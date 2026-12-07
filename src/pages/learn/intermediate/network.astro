@@ -1,0 +1,782 @@
+---
+import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+
+const A = 56;
+const B = 304;
+const steps = [
+  {
+    from: 'A',
+    msg: 'version',
+    text: 'A 主動對 B 發起連線（對 A 來說是出站連線），先送出 version：協定版本、提供的服務、自己的區塊高度與時間。',
+  },
+  { from: 'B', msg: 'version', text: 'B 回覆自己的 version。雙方由此得知對方支援哪些功能。' },
+  { from: 'B', msg: 'verack', text: 'B 用 verack 確認收到 A 的 version。' },
+  {
+    from: 'A',
+    msg: 'verack',
+    text: 'A 也回覆 verack，握手完成。之後雙方才會交換其他訊息，例如 sendcmpct、feefilter、addr。',
+  },
+  {
+    from: 'A',
+    msg: 'inv',
+    text: 'A 收到一筆新交易。它不直接塞給 B，而是用 inv 宣告「我有這筆交易」，只附上 32 位元組的識別雜湊。',
+  },
+  {
+    from: 'B',
+    msg: 'getdata',
+    text: 'B 檢查自己的記憶池，發現還沒有這筆交易，於是用 getdata 索取。如果已經有了，就什麼都不做——省下頻寬。',
+  },
+  {
+    from: 'A',
+    msg: 'tx',
+    text: 'A 送出完整交易。B 驗證通過後放進記憶池，再對自己的其他對等節點重複 inv → getdata → tx。',
+  },
+];
+const rowH = 46;
+const top = 64;
+const svgH = top + steps.length * rowH + 16;
+---
+
+<ArticleLayout
+  title="比特幣 P2P 網路"
+  description="交易與區塊如何在沒有中央伺服器的網路裡傳遍全球？用互動模擬看 inv → getdata → tx 的八卦式傳播、緊湊區塊為什麼更快，以及全節點、輕量級客戶端、記憶池、日蝕攻擊與 BIP-324 加密傳輸。"
+  breadcrumbs={[
+    { label: '學習', href: '/learn/' },
+    { label: '進階知識', href: '/learn/intermediate/' },
+    { label: '比特幣 P2P 網路' },
+  ]}
+  difficulty="intermediate"
+  readingTime="18 分鐘"
+  tags={['P2P 網路', '全節點', '記憶池', '緊湊區塊', 'BIP-324']}
+  prevPage={{ title: '挖礦與共識', href: '/learn/intermediate/mining' }}
+  nextPage={{ title: '深入技術', href: '/learn/advanced/' }}
+>
+  <TLDR tone="bitcoin">
+    <p>
+      ① 比特幣沒有中央伺服器：每個節點只連到少數<strong>對等節點</strong>，交易和區塊靠「宣告 → 索取
+      → 傳送」一跳一跳地擴散到全網。
+    </p>
+    <p>
+      ② <strong>全節點</strong>自己驗證每一條規則，並各自維護一個<strong>記憶池</strong
+      >；輕量級客戶端只看區塊標頭，信任度較低。
+    </p>
+    <p>
+      ③ 緊湊區塊（BIP-152）讓區塊幾乎「零往返」傳播；BIP-324
+      把節點間的流量加密；多樣化的連線則用來抵抗日蝕攻擊。
+    </p>
+  </TLDR>
+
+  <h2>沒有中心的網路</h2>
+  <p>
+    比特幣網路是一張由志願者運行的節點組成的<strong>點對點（P2P）網路</strong>。新節點啟動時，先透過
+    DNS 種子或寫死的種子節點找到第一批對等節點，之後再從彼此交換的位址清單（addr
+    訊息）認識更多節點。
+  </p>
+  <p>
+    連線分成兩種：<strong>出站連線</strong>是你的節點主動挑選、主動連出去的；<strong
+      >入站連線</strong
+    >是別人連進來的。Bitcoin Core 預設會維持 8 條完整中繼的出站連線，外加 2
+    條只傳區塊的出站連線；如果你的節點可以被外部連線，還會接受入站連線（預設總連線數上限
+    125）。出站連線由你自己挑選，比較難被攻擊者操控，因此是安全性的關鍵。
+  </p>
+
+  <h2>交易如何傳遍全網</h2>
+  <p>
+    節點收到一筆新交易並驗證通過後，不會把整筆交易推給所有鄰居，而是先送一個小小的 <code>inv</code
+    >（inventory）宣告。鄰居如果還沒有，就回 <code>getdata</code> 索取，最後才傳送 <code>tx</code
+    >。每一跳都要三段網路延遲，但避免了同一筆交易被重複傳送幾十次。
+  </p>
+  <p>
+    點選下圖任一個節點（或按「隨機節點廣播」）看看訊息如何像漣漪一樣擴散；再切換到「區塊」模式，比較傳統區塊傳播與緊湊區塊的差別。
+  </p>
+
+  <VizFrame
+    label="Fig. 1"
+    title="八卦式傳播模擬"
+    hint="示意模型 · 60 節點"
+    tone="bitcoin"
+    caption="<strong>示意模型</strong>：60 個節點各自隨機選 8 個出站對等節點（固定亂數種子），延遲依距離設定、時間軸放慢播放。真實網路的節點數、延遲、Bitcoin Core 的 inv 隨機延遲（用來保護隱私）都大得多；這裡只用來比較「每一跳需要幾次往返」帶來的差異。"
+  >
+    <div data-gossip>
+      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="傳播模式">
+        <button type="button" class="v-btn" data-mode="tx" aria-pressed="true">交易</button>
+        <button type="button" class="v-btn" data-mode="legacy" aria-pressed="false"
+          >區塊（傳統）</button
+        >
+        <button type="button" class="v-btn" data-mode="compact" aria-pressed="false"
+          >區塊（緊湊區塊）</button
+        >
+        <button type="button" class="v-btn v-btn-primary sm:ml-auto" data-random
+          >隨機節點廣播</button
+        >
+      </div>
+
+      <canvas
+        class="mt-4 block aspect-[4/3] w-full cursor-pointer touch-manipulation rounded-xl bg-[var(--bg-secondary)] sm:aspect-[16/9]"
+        role="img"
+        aria-label="60 個比特幣節點的連線圖；點選節點即可從該節點廣播訊息"></canvas>
+
+      <div
+        class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--text-tertiary)]"
+        data-o="legend"
+      >
+      </div>
+
+      <div class="mt-4 grid gap-4 sm:grid-cols-[1fr_14rem]">
+        <canvas
+          class="block h-[120px] w-full rounded-xl bg-[var(--bg-secondary)]"
+          data-chart
+          role="img"
+          aria-label="已收到訊息的節點數隨時間變化的曲線"></canvas>
+        <div class="grid grid-cols-3 gap-2 sm:grid-cols-1" aria-live="polite">
+          <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
+            <p class="v-label">已收到</p><p class="v-stat text-base" data-o="count">0 / 60</p>
+          </div>
+          <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
+            <p class="v-label">90% 節點收到</p><p class="v-stat text-base" data-o="t90">—</p>
+          </div>
+          <div class="rounded-lg bg-[var(--bg-secondary)] px-3 py-2">
+            <p class="v-label">全部收到</p><p class="v-stat text-base" data-o="t100">—</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </VizFrame>
+
+  <h2>握手與訊息流</h2>
+  <p>
+    兩個節點在交換任何資料之前，必須先完成 <code>version</code> / <code>verack</code> 握手。按「下一步」一則一則看訊息往返：
+  </p>
+
+  <VizFrame
+    label="Fig. 2"
+    title="一次連線的訊息時序"
+    hint="version → verack → inv → getdata → tx"
+    tone="bitcoin"
+    caption="如果雙方都支援 BIP-324（v2 傳輸），在 version 之前還會先做一次金鑰交換，之後所有訊息都經過加密。"
+  >
+    <div data-seq>
+      <svg
+        viewBox={`0 0 360 ${svgH}`}
+        class="mx-auto block w-full max-w-[520px]"
+        role="img"
+        aria-label="節點 A 與節點 B 之間的訊息時序圖"
+      >
+        <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
+          <rect
+            x={A - 40}
+            y="8"
+            width="80"
+            height="30"
+            rx="8"
+            fill="var(--bg-secondary)"
+            stroke="var(--border-strong)"></rect>
+          <text x={A} y="28" text-anchor="middle" fill="var(--text-primary)" font-weight="600"
+            >節點 A</text
+          >
+          <rect
+            x={B - 40}
+            y="8"
+            width="80"
+            height="30"
+            rx="8"
+            fill="var(--bg-secondary)"
+            stroke="var(--border-strong)"></rect>
+          <text x={B} y="28" text-anchor="middle" fill="var(--text-primary)" font-weight="600"
+            >節點 B</text
+          >
+          <line
+            x1={A}
+            y1="38"
+            x2={A}
+            y2={svgH - 6}
+            stroke="var(--border-strong)"
+            stroke-dasharray="4 4"></line>
+          <line
+            x1={B}
+            y1="38"
+            x2={B}
+            y2={svgH - 6}
+            stroke="var(--border-strong)"
+            stroke-dasharray="4 4"></line>
+          <line
+            x1="20"
+            y1={top + 4 * rowH - 23}
+            x2="340"
+            y2={top + 4 * rowH - 23}
+            stroke="var(--border-default)"></line>
+          <text
+            x="340"
+            y={top + 4 * rowH - 29}
+            text-anchor="end"
+            font-size="10"
+            fill="var(--text-tertiary)">握手完成</text
+          >
+          {
+            steps.map((s, i) => {
+              const y = top + i * rowH;
+              const x1 = s.from === 'A' ? A : B;
+              const x2 = s.from === 'A' ? B : A;
+              const dir = x2 > x1 ? 1 : -1;
+              return (
+                <g data-step={i} class="seq-step">
+                  <line
+                    x1={x1}
+                    y1={y}
+                    x2={x2 - dir * 8}
+                    y2={y}
+                    stroke="currentColor"
+                    stroke-width="2"
+                  />
+                  <polygon
+                    points={`${x2},${y} ${x2 - dir * 10},${y - 5} ${x2 - dir * 10},${y + 5}`}
+                    fill="currentColor"
+                  />
+                  <text
+                    x={(A + B) / 2}
+                    y={y - 8}
+                    text-anchor="middle"
+                    fill="currentColor"
+                    font-weight="600"
+                  >
+                    {s.msg}
+                  </text>
+                  <text
+                    x={x1 - dir * 10}
+                    y={y + 4}
+                    text-anchor={dir > 0 ? 'end' : 'start'}
+                    font-size="10"
+                    fill="var(--text-tertiary)"
+                  >
+                    {i + 1}
+                  </text>
+                </g>
+              );
+            })
+          }
+        </g>
+      </svg>
+      <p
+        class="mt-4 min-h-[3.5rem] rounded-xl bg-[var(--bg-secondary)] p-4 text-[14px] leading-relaxed text-[var(--text-secondary)]"
+        data-o="explain"
+        aria-live="polite"
+      >
+        按「下一步」開始。
+      </p>
+      <div class="mt-4 flex flex-wrap items-center gap-2">
+        <button type="button" class="v-btn" data-prev>上一步</button>
+        <button type="button" class="v-btn v-btn-primary" data-next>下一步</button>
+        <button type="button" class="v-btn" data-all>全部顯示</button>
+        <span class="v-stat ml-auto text-[12px] text-[var(--text-tertiary)]" data-o="pos"
+          >0 / {steps.length}</span
+        >
+      </div>
+      <script
+        is:inline
+        type="application/json"
+        data-steps
+        set:html={JSON.stringify(steps.map((s) => s.text))}
+      />
+    </div>
+  </VizFrame>
+
+  <h2>全節點與輕量級客戶端</h2>
+  <p>
+    <strong>全節點</strong>下載並驗證每一個區塊、每一筆交易，自己維護完整的 UTXO
+    集合。它不需要信任任何人：礦工就算掌握多數算力，也無法讓全節點接受一個違反規則的區塊（例如超發獎勵或花費不存在的幣）。這也是「自己跑節點」的價值——見<a
+      href="/learn/basics/running-node">運行節點</a
+    >。
+  </p>
+  <p>
+    <strong>輕量級客戶端</strong
+    >（SPV，簡化支付驗證）只下載區塊標頭，再用默克爾路徑確認某筆交易被打包進某個區塊（原理見<a
+      href="/learn/intermediate/blockchain">區塊與區塊鏈</a
+    >）。它省下大量頻寬與儲存，但假設「工作量最多的鏈就是有效的鏈」，無法自行檢查交易是否合法。早期的
+    BIP-37 布隆過濾器還會洩漏錢包擁有哪些地址；較新的 BIP-157/158
+    緊湊區塊過濾器改由客戶端自行比對，隱私好得多。
+  </p>
+
+  <h2>記憶池：每個節點各自的等候室</h2>
+  <p>
+    已驗證、但還沒被打包進區塊的交易，會暫存在節點的<strong>記憶池</strong
+    >（mempool）。重點是：<strong>沒有「全網唯一的記憶池」</strong
+    >。每個節點的記憶池內容取決於它收到了什麼、設定了什麼政策（最低轉發費率、記憶池大小上限等），所以不同節點看到的記憶池會略有差異。
+  </p>
+  <p>
+    記憶池滿了，節點會先淘汰費率最低的交易；交易被打包進區塊後就從記憶池移除。礦工從自己的記憶池挑出費率最高的一組交易組成區塊模板——這就是上一章<a
+      href="/learn/intermediate/mining">挖礦與共識</a
+    >裡的手續費市場。
+  </p>
+
+  <h2>攻擊與防禦：日蝕、加密與緊湊區塊</h2>
+  <h3>日蝕攻擊</h3>
+  <p>
+    如果攻擊者能讓你的節點<strong>所有</strong
+    >連線都連到他控制的節點，你就被「日蝕」了：他可以隱藏新區塊、餵你一條較弱的鏈，或延遲你看到某筆交易，藉此協助雙花。比特幣節點的防禦思路是讓攻擊者很難包辦你全部的出站連線：依網段分散挑選對等節點、在位址表中限制單一來源能塞入的位址數、重新啟動時優先重連先前的區塊中繼「錨點」節點等。只要還有<strong
+      >一條</strong
+    >連到誠實網路的連線，你就能看到真正工作量最多的鏈。
+  </p>
+  <h3>BIP-324：加密的 P2P 傳輸</h3>
+  <p>
+    傳統的比特幣 P2P 協定是明文的，網路中間人可以輕易辨識、記錄甚至竄改流量。<a
+      href="/bips/bip-0324">BIP-324</a
+    > 定義了 v2 傳輸協定：連線雙方先做一次金鑰交換，之後所有訊息都加密，而且整段流量看起來像隨機位元組，難以被特徵辨識。它不驗證對方身分，但讓被動監聽與大規模竄改的成本大幅提高。Bitcoin
+    Core 已預設啟用 v2 傳輸（與舊版節點連線時自動退回 v1）。
+  </p>
+  <h3>BIP-152：緊湊區塊</h3>
+  <p>
+    區塊裡的交易，絕大多數早就透過交易傳播進了你的記憶池。<a href="/bips/bip-0152">BIP-152</a> 的緊湊區塊因此不傳完整交易，只傳區塊標頭加上每筆交易的短
+    ID（6 位元組）；接收方用自己記憶池裡的交易拼回完整區塊，缺哪幾筆再補要。在「高頻寬模式」下，對等節點甚至不先
+    inv，收到新區塊後直接送出緊湊區塊，把傳播延遲壓到大約半個往返——這正是圖 1 裡「緊湊區塊」模式明顯比傳統模式快的原因。區塊傳得越快，礦工越少白挖到被淘汰的區塊，對小礦工也越公平。
+  </p>
+</ArticleLayout>
+
+<style is:global>
+  [data-seq] .seq-step {
+    color: var(--text-secondary);
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  [data-seq] .seq-step.is-shown {
+    opacity: 1;
+  }
+  [data-seq] .seq-step.is-current {
+    color: var(--accent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-seq] .seq-step {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { cssVar, watch, fitCanvas, onTeardown, prefersReducedMotion } from '@/lib/ec';
+
+  /* ---------------- Fig. 1: gossip simulation ---------------- */
+  function mulberry32(seed: number) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const N = 60;
+  const OUT = 8;
+  type Node = { x: number; y: number; peers: Set<number> };
+  type Leg = { from: number; to: number; t0: number; t1: number; kind: 'inv' | 'getdata' | 'data' };
+  type Mode = 'tx' | 'legacy' | 'compact';
+
+  function buildNetwork() {
+    const rnd = mulberry32(21);
+    const nodes: Node[] = [];
+    // best-candidate sampling for an even spread
+    for (let i = 0; i < N; i++) {
+      let best = { x: 0, y: 0 };
+      let bestD = -1;
+      for (let c = 0; c < 20; c++) {
+        const p = { x: 0.04 + rnd() * 0.92, y: 0.06 + rnd() * 0.88 };
+        let d = Infinity;
+        for (const n of nodes) d = Math.min(d, (n.x - p.x) ** 2 + (n.y - p.y) ** 2);
+        if (d > bestD) {
+          bestD = d;
+          best = p;
+        }
+      }
+      nodes.push({ ...best, peers: new Set() });
+    }
+    for (let i = 0; i < N; i++) {
+      let picked = 0;
+      while (picked < OUT) {
+        const j = Math.floor(rnd() * N);
+        if (j === i || nodes[i].peers.has(j)) continue;
+        nodes[i].peers.add(j);
+        nodes[j].peers.add(i);
+        picked++;
+      }
+    }
+    // per-edge one-way latency (ms)
+    const lat = new Map<string, number>();
+    for (let i = 0; i < N; i++)
+      for (const j of nodes[i].peers) {
+        if (j < i) continue;
+        const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
+        lat.set(`${i}-${j}`, 25 + d * 160 + rnd() * 30);
+      }
+    const L = (i: number, j: number) => lat.get(i < j ? `${i}-${j}` : `${j}-${i}`)!;
+    return { nodes, L };
+  }
+
+  const MODE_LABEL: Record<Mode, string> = {
+    tx: '交易',
+    legacy: '區塊（傳統）',
+    compact: '區塊（緊湊區塊）',
+  };
+  const SLOW = 2.5; // real ms per simulated ms
+
+  function propagate(nodes: Node[], L: (i: number, j: number) => number, src: number, mode: Mode) {
+    const rnd = mulberry32(1000 + src * 7 + (mode === 'tx' ? 1 : mode === 'legacy' ? 2 : 3));
+    const delay = nodes.map(() => -Math.log(1 - rnd()) * 60); // per-node announce delay (tx trickle)
+    const missing = new Map<string, boolean>();
+    const arrive = new Array(N).fill(Infinity);
+    const parent = new Array(N).fill(-1);
+    const done = new Array(N).fill(false);
+    arrive[src] = 0;
+    const VALIDATE = 80; // legacy: full validation before relay
+    const XFER = 180; // legacy: transfer of a full block
+    function cost(u: number, v: number) {
+      const l = L(u, v);
+      if (mode === 'tx') return delay[u] + 3 * l;
+      if (mode === 'legacy') return (u === src ? 0 : VALIDATE) + 3 * l + XFER;
+      const key = `${u}-${v}`;
+      if (!missing.has(key)) missing.set(key, rnd() < 0.15);
+      return (u === src ? 0 : 10) + l + 12 + (missing.get(key) ? 2 * l : 0);
+    }
+    // Dijkstra (N is tiny)
+    for (let k = 0; k < N; k++) {
+      let u = -1;
+      for (let i = 0; i < N; i++) if (!done[i] && (u < 0 || arrive[i] < arrive[u])) u = i;
+      if (u < 0 || arrive[u] === Infinity) break;
+      done[u] = true;
+      for (const v of nodes[u].peers) {
+        const t = arrive[u] + cost(u, v);
+        if (t < arrive[v]) {
+          arrive[v] = t;
+          parent[v] = u;
+        }
+      }
+    }
+    // message legs along the delivery tree
+    const legs: Leg[] = [];
+    for (let v = 0; v < N; v++) {
+      const u = parent[v];
+      if (u < 0) continue;
+      const l = L(u, v);
+      const end = arrive[v];
+      if (mode === 'compact') {
+        const miss = missing.get(`${u}-${v}`);
+        if (miss) {
+          legs.push({ from: u, to: v, t0: end - 3 * l - 12, t1: end - 2 * l - 12, kind: 'data' });
+          legs.push({ from: v, to: u, t0: end - 2 * l, t1: end - l, kind: 'getdata' });
+          legs.push({ from: u, to: v, t0: end - l, t1: end, kind: 'data' });
+        } else legs.push({ from: u, to: v, t0: end - l - 12, t1: end, kind: 'data' });
+      } else {
+        const tail = mode === 'legacy' ? XFER : 0;
+        legs.push({ from: u, to: v, t0: end - 3 * l - tail, t1: end - 2 * l - tail, kind: 'inv' });
+        legs.push({ from: v, to: u, t0: end - 2 * l - tail, t1: end - l - tail, kind: 'getdata' });
+        legs.push({ from: u, to: v, t0: end - l - tail, t1: end, kind: 'data' });
+      }
+    }
+    const sorted = [...arrive].sort((a, b) => a - b);
+    return { arrive, parent, legs, sorted, end: sorted[N - 1] };
+  }
+
+  function mountGossip(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas:not([data-chart])')!;
+    const ctx = canvas.getContext('2d')!;
+    const chart = root.querySelector<HTMLCanvasElement>('[data-chart]')!;
+    const cctx = chart.getContext('2d')!;
+    const modeBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+    const { nodes, L } = buildNetwork();
+    let mode: Mode = 'tx';
+    let run: ReturnType<typeof propagate> | null = null;
+    let runMode: Mode = 'tx';
+    let src = -1;
+    let ghost: { sorted: number[]; mode: Mode } | null = null;
+    let t = 0;
+    let t0 = 0;
+    let raf = 0;
+    let w = 0;
+    let h = 0;
+    let cw = 0;
+    let ch = 0;
+    let visible = true;
+
+    const P = (i: number) => ({ x: 14 + nodes[i].x * (w - 28), y: 14 + nodes[i].y * (h - 28) });
+
+    function legend() {
+      const items =
+        mode === 'compact'
+          ? [
+              ['--accent', 'cmpctblock / blocktxn'],
+              ['--quantum', 'getblocktxn（缺交易時補要）'],
+            ]
+          : [
+              ['--text-tertiary', mode === 'tx' ? 'inv' : 'inv / headers'],
+              ['--quantum', 'getdata'],
+              ['--accent', mode === 'tx' ? 'tx' : 'block'],
+            ];
+      o('legend').innerHTML = items
+        .map(
+          ([c, l]) =>
+            `<span class="inline-flex items-center gap-1.5"><span class="inline-block h-2 w-2 rounded-full" style="background:var(${c})"></span>${l}</span>`
+        )
+        .join('');
+    }
+
+    function draw() {
+      if (!w) return;
+      const border = cssVar('--border-strong');
+      const accent = cssVar('--accent');
+      const q = cssVar('--quantum');
+      const txt = cssVar('--text-primary');
+      const txt3 = cssVar('--text-tertiary');
+      const idle = cssVar('--text-tertiary');
+      const r = Math.max(3.5, Math.min(6, w / 110));
+      ctx.clearRect(0, 0, w, h);
+      // edges
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      for (let i = 0; i < N; i++)
+        for (const j of nodes[i].peers) {
+          if (j < i) continue;
+          const a = P(i);
+          const b = P(j);
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      // delivery tree edges already used
+      if (run) {
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let v = 0; v < N; v++) {
+          const u = run.parent[v];
+          if (u < 0 || run.arrive[v] > t) continue;
+          const a = P(u);
+          const b = P(v);
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        }
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        // messages in flight
+        const col = { inv: txt3, getdata: q, data: accent };
+        for (const g of run.legs) {
+          if (t < g.t0 || t > g.t1) continue;
+          const k = (t - g.t0) / (g.t1 - g.t0 || 1);
+          const a = P(g.from);
+          const b = P(g.to);
+          ctx.fillStyle = col[g.kind];
+          ctx.beginPath();
+          ctx.arc(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // nodes
+      for (let i = 0; i < N; i++) {
+        const p = P(i);
+        const got = run && run.arrive[i] <= t;
+        ctx.fillStyle = got ? accent : idle;
+        ctx.globalAlpha = got ? 1 : 0.55;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        if (i === src) {
+          ctx.strokeStyle = txt;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      drawChart();
+      // stats
+      const count = run ? run.arrive.filter((a) => a <= t).length : 0;
+      o('count').textContent = `${count} / ${N}`;
+      if (run) {
+        const t90 = run.sorted[Math.ceil(N * 0.9) - 1];
+        o('t90').textContent = t >= t90 ? `${Math.round(t90)} ms` : '…';
+        o('t100').textContent = t >= run.end ? `${Math.round(run.end)} ms` : '…';
+      }
+    }
+
+    function drawChart() {
+      if (!cw) return;
+      const accent = cssVar('--accent');
+      const border = cssVar('--border-strong');
+      const txt3 = cssVar('--text-tertiary');
+      cctx.clearRect(0, 0, cw, ch);
+      const padL = 28;
+      const padB = 18;
+      const padT = 10;
+      const padR = 10;
+      const tMax = Math.max(run?.end ?? 0, ghost ? ghost.sorted[N - 1] : 0, 400) * 1.05;
+      const X = (v: number) => padL + (v / tMax) * (cw - padL - padR);
+      const Y = (n: number) => ch - padB - (n / N) * (ch - padT - padB);
+      cctx.strokeStyle = border;
+      cctx.lineWidth = 1;
+      cctx.beginPath();
+      cctx.moveTo(padL, padT);
+      cctx.lineTo(padL, ch - padB);
+      cctx.lineTo(cw - padR, ch - padB);
+      cctx.stroke();
+      cctx.fillStyle = txt3;
+      cctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      cctx.textAlign = 'right';
+      cctx.textBaseline = 'middle';
+      cctx.fillText(String(N), padL - 4, Y(N));
+      cctx.fillText('0', padL - 4, Y(0));
+      cctx.textAlign = 'right';
+      cctx.textBaseline = 'top';
+      cctx.fillText(`${Math.round(tMax)} ms`, cw - padR, ch - padB + 4);
+      const curve = (sorted: number[], upTo: number) => {
+        cctx.beginPath();
+        cctx.moveTo(X(0), Y(0));
+        let n = 0;
+        for (const a of sorted) {
+          if (a > upTo) break;
+          cctx.lineTo(X(a), Y(n));
+          n++;
+          cctx.lineTo(X(a), Y(n));
+        }
+        cctx.lineTo(X(Math.min(upTo, tMax)), Y(n));
+        cctx.stroke();
+      };
+      if (ghost) {
+        cctx.strokeStyle = txt3;
+        cctx.setLineDash([4, 3]);
+        cctx.lineWidth = 1.5;
+        curve(ghost.sorted, Infinity);
+        cctx.setLineDash([]);
+        cctx.textAlign = 'left';
+        cctx.textBaseline = 'top';
+        cctx.fillText(`上一次：${MODE_LABEL[ghost.mode]}`, padL + 6, padT);
+      }
+      if (run) {
+        cctx.strokeStyle = accent;
+        cctx.lineWidth = 2;
+        curve(run.sorted, t);
+        cctx.fillStyle = accent;
+        cctx.textAlign = 'left';
+        cctx.textBaseline = 'top';
+        cctx.fillText(`本次：${MODE_LABEL[runMode]}`, padL + 6, padT + (ghost ? 14 : 0));
+      }
+    }
+
+    function loop(now: number) {
+      t = (now - t0) / SLOW;
+      if (run && t >= run.end) t = run.end;
+      draw();
+      if (run && t < run.end && visible) raf = requestAnimationFrame(loop);
+      else raf = 0;
+    }
+
+    function broadcast(i: number) {
+      if (run && run.end > 0) ghost = { sorted: run.sorted, mode: runMode };
+      src = i;
+      runMode = mode;
+      run = propagate(nodes, L, i, mode);
+      cancelAnimationFrame(raf);
+      if (prefersReducedMotion()) {
+        t = run.end;
+        draw();
+        return;
+      }
+      t = 0;
+      t0 = performance.now();
+      raf = requestAnimationFrame(loop);
+    }
+
+    modeBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        mode = b.dataset.mode as Mode;
+        modeBtns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        legend();
+        if (src >= 0) broadcast(src);
+      })
+    );
+    root
+      .querySelector('[data-random]')!
+      .addEventListener('click', () => broadcast(Math.floor(Math.random() * N)));
+    canvas.addEventListener('click', (e) => {
+      const rc = canvas.getBoundingClientRect();
+      const x = e.clientX - rc.left;
+      const y = e.clientY - rc.top;
+      let best = -1;
+      let bd = 18 * 18;
+      for (let i = 0; i < N; i++) {
+        const p = P(i);
+        const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      }
+      if (best >= 0) broadcast(best);
+    });
+
+    const io = new IntersectionObserver(([en]) => {
+      visible = en.isIntersecting;
+      if (visible && run && t < run.end && !raf) {
+        t0 = performance.now() - t * SLOW;
+        raf = requestAnimationFrame(loop);
+      }
+    });
+    io.observe(canvas);
+    onTeardown(() => {
+      cancelAnimationFrame(raf);
+      io.disconnect();
+    });
+
+    legend();
+    watch(canvas, draw, () => {
+      ({ w, h } = fitCanvas(canvas, ctx));
+      draw();
+    });
+    watch(chart, drawChart, () => {
+      ({ w: cw, h: ch } = fitCanvas(chart, cctx));
+      drawChart();
+    });
+  }
+
+  /* ---------------- Fig. 2: sequence diagram ---------------- */
+  function mountSeq(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const texts: string[] = JSON.parse(root.querySelector('[data-steps]')!.textContent || '[]');
+    const groups = [...root.querySelectorAll<SVGGElement>('.seq-step')];
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    let k = 0; // number of shown steps
+    function render() {
+      groups.forEach((g, i) => {
+        g.classList.toggle('is-shown', i < k);
+        g.classList.toggle('is-current', i === k - 1);
+      });
+      o('explain').textContent = k === 0 ? '按「下一步」開始。' : `${k}. ${texts[k - 1]}`;
+      o('pos').textContent = `${k} / ${groups.length}`;
+    }
+    root.querySelector('[data-next]')!.addEventListener('click', () => {
+      k = Math.min(groups.length, k + 1);
+      render();
+    });
+    root.querySelector('[data-prev]')!.addEventListener('click', () => {
+      k = Math.max(0, k - 1);
+      render();
+    });
+    root.querySelector('[data-all]')!.addEventListener('click', () => {
+      k = groups.length;
+      render();
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-gossip]').forEach(mountGossip);
+    document.querySelectorAll<HTMLElement>('[data-seq]').forEach(mountSeq);
+  });
+</script>

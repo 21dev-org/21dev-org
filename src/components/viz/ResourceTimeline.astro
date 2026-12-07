@@ -1,0 +1,485 @@
+---
+import VizFrame from './VizFrame.astro';
+---
+
+<VizFrame
+  label="Fig. 1"
+  title="資源估算 vs. 實際晶片"
+  hint="對數刻度 · 2017–2027"
+  tone="quantum"
+  caption="縱軸是<strong>物理</strong>量子位元（對數刻度，每格 10 倍）。圓點與方塊是「破解所需」的公開估算；三角形是當年發表的最大閘式量子晶片（未必具備糾錯能力）。陰影是「截至當年最新的 ECC-256 估算」與「截至當年最大晶片」之間的差距。圖上只連接實際資料點，不做任何外推。"
+>
+  <div data-res-timeline class="relative">
+    <div class="mb-3 flex flex-wrap gap-2" role="group" aria-label="顯示的資料系列">
+      <button type="button" class="v-btn" data-series="ECC-256" aria-pressed="true">
+        <span class="inline-block h-2.5 w-2.5 rounded-full" style="background:var(--quantum)"
+        ></span>ECC-256（比特幣）
+      </button>
+      <button type="button" class="v-btn" data-series="RSA-2048" aria-pressed="true">
+        <span class="inline-block h-2.5 w-2.5 rotate-45" style="background:var(--quantum-2)"
+        ></span>RSA-2048
+      </button>
+      <button type="button" class="v-btn" data-series="chip" aria-pressed="true">
+        <span
+          class="inline-block h-0 w-0 border-x-[5px] border-b-[9px] border-x-transparent"
+          style="border-bottom-color:var(--accent)"></span>最大晶片
+      </button>
+    </div>
+    <div class="relative" data-plot>
+      <svg
+        class="block w-full select-none"
+        role="group"
+        aria-label="2017 到 2027 年破解 ECC-256 與 RSA-2048 所需物理量子位元估算，對照當年最大量子晶片的對數刻度圖"
+      ></svg>
+      <div
+        data-tip
+        class="pointer-events-none absolute left-0 top-0 z-10 hidden max-w-[15rem] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-[12px] leading-snug shadow-[var(--shadow-md)]"
+      >
+      </div>
+    </div>
+    <div
+      data-readout
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-[13px] leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+    >
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  import { estimateHistory, hardwareHistory, type Estimate, type Chip } from '@/data/quantum';
+  import { onTeardown } from '@/lib/ec';
+
+  const X0 = 2017;
+  const X1 = 2027;
+  const Y0 = 1; // 10^1
+  const Y1 = 9; // 10^9
+  const SUP: Record<string, string> = {
+    '0': '⁰',
+    '1': '¹',
+    '2': '²',
+    '3': '³',
+    '4': '⁴',
+    '5': '⁵',
+    '6': '⁶',
+    '7': '⁷',
+    '8': '⁸',
+    '9': '⁹',
+  };
+  const pow10 = (e: number) => `10${String(e).replace(/\d/g, (c) => SUP[c])}`;
+  const NS = 'http://www.w3.org/2000/svg';
+
+  function fmtQ(n: number) {
+    if (n >= 1e8) return `${(n / 1e8).toLocaleString('zh-TW', { maximumFractionDigits: 1 })} 億`;
+    if (n >= 1e4) return `${(n / 1e4).toLocaleString('zh-TW', { maximumFractionDigits: 1 })} 萬`;
+    return n.toLocaleString('zh-TW');
+  }
+
+  type Pt =
+    | { kind: 'est'; d: Estimate; year: number; q: number; series: Estimate['target'] }
+    | { kind: 'chip'; d: Chip; year: number; q: number; series: 'chip' };
+
+  const pts: Pt[] = [
+    ...estimateHistory.map((d) => ({
+      kind: 'est' as const,
+      d,
+      year: d.year,
+      q: d.physicalQubits,
+      series: d.target,
+    })),
+    ...hardwareHistory.map((d) => ({
+      kind: 'chip' as const,
+      d,
+      year: d.year,
+      q: d.qubits,
+      series: 'chip' as const,
+    })),
+  ];
+
+  /** latest ECC-256 estimate published at or before year y */
+  const eccAt = (y: number) => {
+    const xs = estimateHistory
+      .filter((e) => e.target === 'ECC-256' && e.year <= y)
+      .sort((a, b) => a.year - b.year);
+    return xs.length ? xs[xs.length - 1].physicalQubits : undefined;
+  };
+  /** largest chip announced at or before year y */
+  const chipAt = (y: number) => {
+    const xs = hardwareHistory.filter((c) => c.year <= y);
+    return xs.length ? Math.max(...xs.map((c) => c.qubits)) : undefined;
+  };
+
+  const el = <K extends keyof SVGElementTagNameMap>(
+    tag: K,
+    attrs: Record<string, string | number>,
+    parent?: Element
+  ) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    parent?.appendChild(n);
+    return n;
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const plot = root.querySelector<HTMLElement>('[data-plot]')!;
+    const svg = root.querySelector('svg')!;
+    const tip = root.querySelector<HTMLElement>('[data-tip]')!;
+    const readout = root.querySelector<HTMLElement>('[data-readout]')!;
+    const visible: Record<string, boolean> = { 'ECC-256': true, 'RSA-2048': true, chip: true };
+    let selected: Pt = pts.find(
+      (p) =>
+        p.kind === 'est' &&
+        p.d.year ===
+          Math.max(...estimateHistory.filter((e) => e.target === 'ECC-256').map((e) => e.year))
+    )!;
+    let lastW = 0;
+
+    function describe(p: Pt) {
+      if (p.kind === 'est')
+        return `${p.d.label}：破解 ${p.d.target} 約需 ${fmtQ(p.q)} 物理量子位元，運算時間 ${p.d.runtime}`;
+      return `${p.d.year} 年 ${p.d.name}：${p.q.toLocaleString('zh-TW')} 物理量子位元`;
+    }
+
+    function renderReadout() {
+      const p = selected;
+      const head =
+        p.kind === 'est'
+          ? `<span class="font-mono text-[11px]" style="color:${p.series === 'ECC-256' ? 'var(--quantum-ink)' : 'var(--quantum-2)'}">${p.d.target} · ${p.year}</span>`
+          : `<span class="font-mono text-[11px]" style="color:var(--accent-ink)">最大晶片 · ${p.year}</span>`;
+      const body =
+        p.kind === 'est'
+          ? `<div class="mt-1 font-semibold text-[var(--text-primary)]">${p.d.label}</div>
+             <div class="mt-1"><span class="v-stat text-[var(--text-primary)]">${fmtQ(p.q)}</span> 物理量子位元 · 運算時間 <span class="v-stat text-[var(--text-primary)]">${p.d.runtime}</span></div>`
+          : `<div class="mt-1 font-semibold text-[var(--text-primary)]">${p.d.name}</div>
+             <div class="mt-1"><span class="v-stat text-[var(--text-primary)]">${p.q.toLocaleString('zh-TW')}</span> 物理量子位元</div>`;
+      readout.innerHTML = `${head}${body}<a href="${p.d.url}" target="_blank" rel="noopener" class="mt-2 inline-block text-[12px] text-[var(--quantum-ink)] underline underline-offset-4">${p.kind === 'est' ? '閱讀論文' : '原始公告'} ↗</a>`;
+    }
+
+    function showTip(p: Pt, x: number, y: number) {
+      tip.innerHTML =
+        p.kind === 'est'
+          ? `<div class="font-semibold text-[var(--text-primary)]">${p.d.label}</div><div class="mt-0.5 text-[var(--text-secondary)]">${p.d.target} · ${fmtQ(p.q)} · ${p.d.runtime}</div>`
+          : `<div class="font-semibold text-[var(--text-primary)]">${p.d.name}</div><div class="mt-0.5 text-[var(--text-secondary)]">${p.year} · ${p.q.toLocaleString('zh-TW')} 量子位元</div>`;
+      tip.classList.remove('hidden');
+      const W = plot.clientWidth;
+      const tw = tip.offsetWidth;
+      const th = tip.offsetHeight;
+      let left = x - tw / 2;
+      left = Math.max(4, Math.min(W - tw - 4, left));
+      let top = y - th - 14;
+      if (top < 4) top = y + 14;
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    }
+    const hideTip = () => tip.classList.add('hidden');
+
+    function render() {
+      const W = plot.clientWidth;
+      if (W < 10) return;
+      lastW = W;
+      const narrow = W < 520;
+      const H = Math.round(Math.max(280, Math.min(420, W * 0.6)));
+      const m = { l: narrow ? 38 : 48, r: 14, t: 14, b: 28 };
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.setAttribute('height', String(H));
+      svg.replaceChildren();
+      const sx = (yr: number) => m.l + ((yr - X0) / (X1 - X0)) * (W - m.l - m.r);
+      const sy = (q: number) => m.t + ((Y1 - Math.log10(q)) / (Y1 - Y0)) * (H - m.t - m.b);
+      const font = narrow ? 10 : 11;
+
+      // grid + axes
+      const g = el('g', {}, svg);
+      for (let e = Y0; e <= Y1; e++) {
+        const y = sy(10 ** e);
+        el(
+          'line',
+          {
+            x1: m.l,
+            x2: W - m.r,
+            y1: y,
+            y2: y,
+            style: 'stroke:var(--border-default)',
+            'stroke-width': 1,
+          },
+          g
+        );
+        if (!narrow || e % 2 === 1) {
+          const t = el(
+            'text',
+            {
+              x: m.l - 6,
+              y: y + 3.5,
+              'text-anchor': 'end',
+              'font-size': font,
+              style: 'fill:var(--text-tertiary);font-family:var(--font-mono)',
+            },
+            g
+          );
+          t.textContent = pow10(e);
+        }
+      }
+      for (let yr = X0; yr <= X1; yr++) {
+        const x = sx(yr);
+        el(
+          'line',
+          { x1: x, x2: x, y1: H - m.b, y2: H - m.b + 4, style: 'stroke:var(--border-strong)' },
+          g
+        );
+        if (!narrow || yr % 2 === 1) {
+          const t = el(
+            'text',
+            {
+              x,
+              y: H - m.b + 16,
+              'text-anchor': 'middle',
+              'font-size': font,
+              style: 'fill:var(--text-tertiary);font-family:var(--font-mono)',
+            },
+            g
+          );
+          t.textContent = narrow ? `'${String(yr).slice(2)}` : String(yr);
+        }
+      }
+      el(
+        'line',
+        { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, style: 'stroke:var(--border-strong)' },
+        g
+      );
+
+      // gap shading: between latest ECC-256 estimate and largest chip to date
+      const firstEcc = Math.min(
+        ...estimateHistory.filter((e) => e.target === 'ECC-256').map((e) => e.year)
+      );
+      if (visible['ECC-256'] && visible.chip && Number.isFinite(firstEcc)) {
+        const top: string[] = [];
+        const bot: string[] = [];
+        for (let yr = firstEcc; yr < X1; yr++) {
+          const e = eccAt(yr);
+          const c = chipAt(yr);
+          if (e === undefined || c === undefined) continue;
+          top.push(`${sx(yr)},${sy(e)}`, `${sx(yr + 1)},${sy(e)}`);
+          bot.unshift(`${sx(yr + 1)},${sy(c)}`, `${sx(yr)},${sy(c)}`);
+        }
+        if (top.length) {
+          el(
+            'polygon',
+            { points: [...top, ...bot].join(' '), style: 'fill:var(--quantum);opacity:.09' },
+            svg
+          );
+          // gap bracket at the latest ECC estimate year
+          const yr = Math.max(
+            ...estimateHistory.filter((e) => e.target === 'ECC-256').map((e) => e.year)
+          );
+          const e = eccAt(yr)!;
+          const c = chipAt(yr)!;
+          const x = sx(yr + 0.5);
+          el(
+            'line',
+            {
+              x1: x,
+              x2: x,
+              y1: sy(e) + 4,
+              y2: sy(c) - 4,
+              style: 'stroke:var(--quantum-ink)',
+              'stroke-width': 1.5,
+              'stroke-dasharray': '3 3',
+            },
+            svg
+          );
+          for (const yy of [sy(e), sy(c)])
+            el(
+              'line',
+              {
+                x1: x - 5,
+                x2: x + 5,
+                y1: yy,
+                y2: yy,
+                style: 'stroke:var(--quantum-ink)',
+                'stroke-width': 1.5,
+              },
+              svg
+            );
+          const lbl = el(
+            'text',
+            {
+              x: x - 8,
+              y: (sy(e) + sy(c)) / 2 + 4,
+              'text-anchor': 'end',
+              'font-size': narrow ? 11 : 12,
+              'font-weight': 600,
+              style:
+                'fill:var(--quantum-ink);font-family:var(--font-mono);paint-order:stroke;stroke:var(--surface-elevated);stroke-width:4',
+            },
+            svg
+          );
+          lbl.textContent = `≈ ${Math.round(e / c).toLocaleString('zh-TW')}×`;
+        }
+      }
+
+      // largest-chip-to-date step line (dashed)
+      if (visible.chip) {
+        const first = Math.min(...hardwareHistory.map((c) => c.year));
+        const path: string[] = [];
+        for (let yr = first; yr < X1; yr++) {
+          const c = chipAt(yr)!;
+          path.push(`${path.length ? 'L' : 'M'}${sx(yr)},${sy(c)}`, `L${sx(yr + 1)},${sy(c)}`);
+        }
+        el(
+          'path',
+          {
+            d: path.join(' '),
+            fill: 'none',
+            style: 'stroke:var(--accent)',
+            'stroke-width': 1.5,
+            'stroke-dasharray': '4 4',
+            opacity: 0.7,
+          },
+          svg
+        );
+      }
+
+      // estimate series lines (connect actual points only)
+      for (const [series, color] of [
+        ['ECC-256', 'var(--quantum)'],
+        ['RSA-2048', 'var(--quantum-2)'],
+      ] as const) {
+        if (!visible[series]) continue;
+        const xs = estimateHistory
+          .filter((e) => e.target === series)
+          .sort((a, b) => a.year - b.year);
+        if (xs.length > 1)
+          el(
+            'polyline',
+            {
+              points: xs.map((e) => `${sx(e.year)},${sy(e.physicalQubits)}`).join(' '),
+              fill: 'none',
+              style: `stroke:${color}`,
+              'stroke-width': 2,
+              opacity: 0.75,
+            },
+            svg
+          );
+      }
+
+      // points (keyboard-focusable)
+      for (const p of pts) {
+        if (!visible[p.series]) continue;
+        const x = sx(p.year);
+        const y = sy(p.q);
+        const isSel = p === selected;
+        const grp = el(
+          'g',
+          {
+            tabindex: 0,
+            role: 'button',
+            'aria-label': describe(p),
+            'aria-pressed': String(isSel),
+            class: 'res-pt',
+            style: 'cursor:pointer;outline:none',
+          },
+          svg
+        );
+        el('circle', { cx: x, cy: y, r: 16, fill: 'transparent' }, grp); // hit area
+        el(
+          'circle',
+          {
+            cx: x,
+            cy: y,
+            r: 11,
+            class: 'res-ring',
+            style: `fill:none;stroke:var(--quantum);stroke-width:2;opacity:${isSel ? 0.9 : 0}`,
+          },
+          grp
+        );
+        if (p.series === 'ECC-256')
+          el(
+            'circle',
+            {
+              cx: x,
+              cy: y,
+              r: 6,
+              style: 'fill:var(--quantum);stroke:var(--surface-elevated);stroke-width:2',
+            },
+            grp
+          );
+        else if (p.series === 'RSA-2048')
+          el(
+            'rect',
+            {
+              x: x - 5,
+              y: y - 5,
+              width: 10,
+              height: 10,
+              transform: `rotate(45 ${x} ${y})`,
+              style: 'fill:var(--quantum-2);stroke:var(--surface-elevated);stroke-width:2',
+            },
+            grp
+          );
+        else
+          el(
+            'path',
+            {
+              d: `M${x},${y - 7} L${x + 6.5},${y + 5} L${x - 6.5},${y + 5} Z`,
+              style: 'fill:var(--accent);stroke:var(--surface-elevated);stroke-width:1.5',
+            },
+            grp
+          );
+
+        const select = () => {
+          selected = p;
+          renderReadout();
+          svg.querySelectorAll<SVGGElement>('.res-pt').forEach((n) => {
+            const on = n === grp;
+            n.setAttribute('aria-pressed', String(on));
+            (n.querySelector('.res-ring') as SVGElement).style.opacity = on ? '0.9' : '0';
+          });
+        };
+        grp.addEventListener('pointerenter', () => showTip(p, x, y));
+        grp.addEventListener('pointerleave', hideTip);
+        grp.addEventListener('focus', () => {
+          showTip(p, x, y);
+          select();
+        });
+        grp.addEventListener('blur', hideTip);
+        grp.addEventListener('click', select);
+        grp.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            select();
+          }
+        });
+      }
+    }
+
+    root.querySelectorAll<HTMLButtonElement>('[data-series]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const k = b.dataset.series!;
+        visible[k] = !visible[k];
+        b.setAttribute('aria-pressed', String(visible[k]));
+        hideTip();
+        render();
+      })
+    );
+
+    const ro = new ResizeObserver(() => {
+      if (Math.abs(plot.clientWidth - lastW) > 1) render();
+    });
+    ro.observe(plot);
+    onTeardown(() => ro.disconnect());
+    renderReadout();
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-res-timeline]').forEach(mount)
+  );
+</script>
+
+<style>
+  [data-res-timeline] :global(.res-pt:focus-visible .res-ring) {
+    opacity: 1 !important;
+    stroke: var(--quantum-ink) !important;
+  }
+</style>

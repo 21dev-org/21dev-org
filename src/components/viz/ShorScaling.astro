@@ -1,0 +1,234 @@
+---
+import VizFrame from './VizFrame.astro';
+import { ecdlpEstimate, sources } from '@/data/quantum';
+
+const toffoli = ecdlpEstimate.toffoliA.toLocaleString('en-US');
+const caption = `古典曲線是 Pollard's rho 的 2<sup>n/2</sup> 次群運算；量子曲線只畫 n³ 的成長趨勢（常數省略，示意）。菱形是 n = 256 的實際電路估算：少於 ${toffoli} 個 Toffoli 閘（<a href="${sources.google2026.url}" target="_blank" rel="noopener" class="underline">Babbush, Gidney et al. 2026</a>）。`;
+---
+
+<VizFrame
+  label="Fig. 2"
+  title="指數 vs. 多項式：金鑰越長，差距越離譜"
+  hint="對數刻度 · 示意"
+  tone="quantum"
+  caption={caption}
+>
+  <div data-shor-scaling data-toffoli={ecdlpEstimate.toffoliA} class="grid min-w-0 gap-5">
+    <canvas
+      class="block h-[260px] w-full rounded-xl bg-[var(--bg-secondary)] sm:h-[300px]"
+      role="img"
+      aria-label="對數刻度折線圖：金鑰長度 32 到 512 位元時，古典 2 的 n/2 次方步數與 Shor 約 n 的三次方個閘的比較，n = 256 處標示實際估算"
+    ></canvas>
+
+    <label class="block">
+      <span class="flex flex-wrap items-baseline justify-between gap-2">
+        <span class="v-label">金鑰長度 n（位元）</span>
+        <span class="v-stat text-sm text-[var(--text-primary)]"
+          >n = <span data-o="n" class="text-[var(--quantum-ink)]">256</span></span
+        >
+      </span>
+      <input
+        type="range"
+        min="32"
+        max="512"
+        step="16"
+        value="256"
+        data-n
+        class="mt-3"
+        aria-label="金鑰長度 n（位元）"
+      />
+    </label>
+
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">古典 · 2<sup>n/2</sup> 次群運算</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="c"></p>
+      </div>
+      <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">Shor · ~n³ 個閘（示意）</p>
+        <p class="v-stat mt-1 text-xl text-[var(--quantum-ink)]" data-o="q"></p>
+      </div>
+      <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">差距</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="ratio"></p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  import { cssVar, fitCanvas, watch } from '@/lib/ec';
+
+  const N_MIN = 32;
+  const N_MAX = 512;
+  const Y_MAX = 80; // log10 axis top
+  const SUP: Record<string, string> = {
+    '0': '⁰',
+    '1': '¹',
+    '2': '²',
+    '3': '³',
+    '4': '⁴',
+    '5': '⁵',
+    '6': '⁶',
+    '7': '⁷',
+    '8': '⁸',
+    '9': '⁹',
+    '-': '⁻',
+  };
+  const sup = (n: number) =>
+    String(n)
+      .split('')
+      .map((c) => SUP[c] ?? c)
+      .join('');
+  const pow10 = (lg: number) => {
+    const e = Math.floor(lg);
+    const m = Math.pow(10, lg - e);
+    return m >= 9.95 ? `≈ 10${sup(e + 1)}` : `≈ ${m.toFixed(1)}×10${sup(e)}`;
+  };
+
+  const lgClassical = (n: number) => (n / 2) * Math.LOG10E * Math.LN2;
+  const lgShor = (n: number) => 3 * Math.log10(n);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const slider = root.querySelector<HTMLInputElement>('[data-n]')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const toffoli = Number(root.dataset.toffoli);
+    let w = 0;
+    let h = 0;
+    let n = 256;
+
+    function readout() {
+      const c = lgClassical(n);
+      const q = lgShor(n);
+      o('n').textContent = String(n);
+      o('c').textContent = `2${sup(n / 2)} ${pow10(c)}`;
+      o('q').textContent = `${n}³ ${pow10(q)}`;
+      o('ratio').textContent = `${pow10(c - q)} 倍`;
+    }
+
+    function draw() {
+      readout();
+      if (w === 0 || h === 0) return;
+      const qc = cssVar('--quantum');
+      const ink = cssVar('--quantum-ink');
+      const acc = cssVar('--accent');
+      const accInk = cssVar('--accent-ink');
+      const dim = cssVar('--border-default');
+      const strong = cssVar('--border-strong');
+      const txt = cssVar('--text-tertiary');
+      const pri = cssVar('--text-primary');
+      ctx.clearRect(0, 0, w, h);
+      const L = 44;
+      const R = 14;
+      const T = 16;
+      const B = h - 30;
+      const X = (v: number) => L + ((v - N_MIN) / (N_MAX - N_MIN)) * (w - L - R);
+      const Y = (lg: number) => B - (lg / Y_MAX) * (B - T);
+
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.lineWidth = 1;
+      // y grid
+      ctx.textAlign = 'right';
+      for (let lg = 0; lg <= Y_MAX; lg += 20) {
+        ctx.strokeStyle = dim;
+        ctx.beginPath();
+        ctx.moveTo(L, Y(lg) + 0.5);
+        ctx.lineTo(w - R, Y(lg) + 0.5);
+        ctx.stroke();
+        ctx.fillStyle = txt;
+        ctx.fillText(`10${sup(lg)}`, L - 6, Y(lg) + 3);
+      }
+      // x ticks
+      ctx.textAlign = 'center';
+      for (const v of [32, 128, 256, 384, 512]) {
+        ctx.fillStyle = txt;
+        ctx.fillText(String(v), X(v), B + 16);
+      }
+
+      const curve = (fn: (n: number) => number, color: string, width: number) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        for (let v = N_MIN; v <= N_MAX; v += 4) {
+          if (v === N_MIN) ctx.moveTo(X(v), Y(fn(v)));
+          else ctx.lineTo(X(v), Y(fn(v)));
+        }
+        ctx.stroke();
+      };
+      curve(lgClassical, acc, 2.2);
+      curve(lgShor, qc, 2.2);
+
+      // labels
+      ctx.textAlign = 'right';
+      ctx.fillStyle = accInk;
+      ctx.fillText('古典 2^(n/2)', X(470), Y(lgClassical(470)) - 8);
+      ctx.fillStyle = ink;
+      ctx.fillText('Shor ~n³', w - R, Y(lgShor(N_MAX)) - 8);
+
+      // n = 256 highlight band
+      ctx.globalAlpha = 0.08;
+      ctx.fillStyle = qc;
+      ctx.fillRect(X(256) - 6, T, 12, B - T);
+      ctx.globalAlpha = 1;
+
+      // sourced estimate marker at n = 256
+      if (toffoli > 0) {
+        const mx = X(256);
+        const my = Y(Math.log10(toffoli));
+        ctx.fillStyle = ink;
+        ctx.beginPath();
+        ctx.moveTo(mx, my - 6);
+        ctx.lineTo(mx + 6, my);
+        ctx.lineTo(mx, my + 6);
+        ctx.lineTo(mx - 6, my);
+        ctx.closePath();
+        ctx.fill();
+        ctx.textAlign = 'left';
+        ctx.fillText('2026 估算', mx + 9, my - 6);
+      }
+
+      // current n cursor
+      const cx = X(n);
+      ctx.strokeStyle = strong;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(cx, T);
+      ctx.lineTo(cx, B);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (const [lg, col] of [
+        [lgClassical(n), acc],
+        [lgShor(n), qc],
+      ] as const) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(cx, Y(lg), 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = pri;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.textAlign = 'start';
+    }
+
+    slider.addEventListener('input', () => {
+      n = Number(slider.value);
+      draw();
+    });
+
+    function resize() {
+      ({ w, h } = fitCanvas(canvas, ctx));
+      draw();
+    }
+    readout();
+    watch(canvas, draw, resize);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-shor-scaling]').forEach(mount)
+  );
+</script>

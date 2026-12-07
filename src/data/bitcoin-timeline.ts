@@ -39,7 +39,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       '密碼學家 David Chaum 發表盲簽名論文，提出匿名電子支付的密碼學基礎，奠定數位隱私貨幣的理論基礎。',
     category: 'genesis',
     significance: 'notable',
-    links: [{ label: '了解 David Chaum', url: '/figures/david-chaum' }],
+    links: [{ label: '了解 David Chaum', url: '/notable-figures/david-chaum' }],
   },
   {
     id: 'digicash',
@@ -50,7 +50,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       '密碼學家 David Chaum 創立 DigiCash 公司，開發首個基於密碼學的電子現金系統 eCash，奠定了數位貨幣的概念基礎。',
     category: 'genesis',
     significance: 'notable',
-    links: [{ label: '了解 David Chaum', url: '/figures/david-chaum' }],
+    links: [{ label: '了解 David Chaum', url: '/notable-figures/david-chaum' }],
   },
   {
     id: 'cypherpunks-list',
@@ -82,7 +82,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       'Adam Back 發明 HashCash，使用工作量證明（Proof of Work）來對抗垃圾郵件。這個概念後來成為比特幣挖礦的核心技術。',
     category: 'genesis',
     significance: 'critical',
-    links: [{ label: '了解 Adam Back', url: '/figures/adam-back' }],
+    links: [{ label: '了解 Adam Back', url: '/notable-figures/adam-back' }],
   },
   {
     id: 'b-money',
@@ -93,7 +93,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       'Wei Dai 在密碼龐克郵件列表發布 b-money 提案，描述了一個匿名、分散式的電子現金系統，影響了比特幣的設計。',
     category: 'genesis',
     significance: 'major',
-    links: [{ label: '了解 Wei Dai', url: '/figures/wei-dai' }],
+    links: [{ label: '了解 Wei Dai', url: '/notable-figures/wei-dai' }],
   },
   {
     id: 'bit-gold',
@@ -104,7 +104,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       'Nick Szabo 提出 Bit Gold 概念，結合工作量證明和數位稀缺性，被認為是比特幣最直接的前身。',
     category: 'genesis',
     significance: 'major',
-    links: [{ label: '了解 Nick Szabo', url: '/figures/nick-szabo' }],
+    links: [{ label: '了解 Nick Szabo', url: '/notable-figures/nick-szabo' }],
   },
   {
     id: 'rpow',
@@ -115,7 +115,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       'Hal Finney 發布 Reusable Proofs of Work (RPOW) 系統，首次實現了可轉讓的工作量證明代幣。',
     category: 'genesis',
     significance: 'major',
-    links: [{ label: '了解 Hal Finney', url: '/figures/hal-finney' }],
+    links: [{ label: '了解 Hal Finney', url: '/notable-figures/hal-finney' }],
   },
 
   // ===== 2008 =====
@@ -139,7 +139,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     significance: 'critical',
     links: [
       { label: '閱讀白皮書', url: '/books/whitepapers' },
-      { label: '了解中本聰', url: '/figures/satoshi-nakamoto' },
+      { label: '了解中本聰', url: '/notable-figures/satoshi-nakamoto' },
     ],
   },
 
@@ -175,7 +175,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     category: 'genesis',
     significance: 'critical',
     blockHeight: 170,
-    links: [{ label: '了解 Hal Finney', url: '/figures/hal-finney' }],
+    links: [{ label: '了解 Hal Finney', url: '/notable-figures/hal-finney' }],
   },
   {
     id: 'first-exchange-rate',
@@ -618,7 +618,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       '比特幣先驅 Hal Finney 因漸凍症（ALS）去世，他是比特幣的首位用戶和重要貢獻者，遺體被冷凍保存。',
     category: 'community',
     significance: 'major',
-    links: [{ label: '了解 Hal Finney', url: '/figures/hal-finney' }],
+    links: [{ label: '了解 Hal Finney', url: '/notable-figures/hal-finney' }],
   },
   {
     id: 'mtgox-collapse',
@@ -973,7 +973,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       'Lightning Labs 發布 lnd 0.4-beta，閃電網路正式在比特幣主網上線，開啟 Layer 2 擴展新時代。',
     category: 'technical',
     significance: 'critical',
-    links: [{ label: '閃電網路資源', url: '/lightning' }],
+    links: [{ label: '閃電網路資源', url: '/learn/lightning/' }],
   },
   {
     id: 'twitter-jack-btc',
@@ -1334,10 +1334,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       'Casey Rodarmor 發布 Ordinals 協議，允許在比特幣上銘刻 NFT，引發關於區塊空間使用的討論。',
     category: 'technical',
     significance: 'major',
-    links: [
-      { label: '了解 Casey Rodarmor', url: '/figures/casey-rodarmor' },
-      { label: 'Ordinals 官網', url: 'https://ordinals.com' },
-    ],
+    links: [{ label: 'Ordinals 官網', url: 'https://ordinals.com' }],
   },
   {
     id: 'brc20',
@@ -1532,16 +1529,6 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     significance: 'critical',
   },
   {
-    id: 'el-salvador-10k-btc',
-    date: '2025-02-15',
-    title: '薩爾瓦多持倉突破 6,000 BTC',
-    titleEn: 'El Salvador Holdings Exceed 6,000 BTC',
-    description:
-      '薩爾瓦多國家比特幣儲備突破 6,000 枚，持續執行每日購買策略，成為主權國家持幣典範。',
-    category: 'adoption',
-    significance: 'notable',
-  },
-  {
     id: 'strategic-bitcoin-reserve',
     date: '2025-03-06',
     title: '美國戰略比特幣儲備法案',
@@ -1561,185 +1548,40 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     significance: 'major',
   },
   {
-    id: 'etf-record-inflows',
-    date: '2025-04-01',
-    title: 'ETF 累計淨流入超過 400 億美元',
-    titleEn: 'ETF Net Inflows Exceed $40B',
+    id: 'bitcoin-core-30',
+    date: '2025-10-12',
+    title: 'Bitcoin Core 30.0 發布',
+    titleEn: 'Bitcoin Core 30.0 Released',
     description:
-      '美國現貨比特幣 ETF 推出一年多後，累計淨流入超過 400 億美元，成為金融史上最成功的 ETF 產品類別之一。',
-    category: 'adoption',
-    significance: 'major',
-  },
-  {
-    id: 'state-btc-reserves',
-    date: '2025-04-15',
-    title: '多州推動比特幣儲備法案',
-    titleEn: 'Multiple States Push Bitcoin Reserve Bills',
-    description:
-      '美國多州（包括德州、佛州、亞利桑那州等）相繼提出比特幣戰略儲備法案，部分州開始將比特幣納入州政府資產配置。',
-    category: 'regulatory',
-    significance: 'major',
-  },
-  {
-    id: 'brazil-btc-reserve',
-    date: '2025-05-01',
-    title: '巴西提議比特幣國家儲備',
-    titleEn: 'Brazil Proposes National Bitcoin Reserve',
-    description:
-      '巴西國會提出法案，建議將國家外匯儲備的 5% 配置於比特幣，成為拉丁美洲第二個考慮大規模採用比特幣的主要經濟體。',
-    category: 'adoption',
-    significance: 'major',
-  },
-  {
-    id: 'lightning-10m-channels',
-    date: '2025-05-15',
-    title: '閃電網路容量突破 10,000 BTC',
-    titleEn: 'Lightning Network Capacity Exceeds 10,000 BTC',
-    description: '閃電網路總容量突破 10,000 BTC，通道數量持續增長，Layer 2 擴展方案日趨成熟。',
-    category: 'technical',
-    significance: 'notable',
-  },
-  {
-    id: 'ark-mainnet',
-    date: '2025-06-01',
-    title: 'Ark 協議主網上線',
-    titleEn: 'Ark Protocol Mainnet Launch',
-    description:
-      '由 Burak 設計的 Ark 協議在比特幣主網上線，為比特幣 Layer 2 生態帶來新的擴展方案，提供即時結算和更高的隱私性。',
+      'Bitcoin Core 30.0 發布，預設中繼政策移除 OP_RETURN 的 80 位元組上限（-datacarriersize 預設改為 100,000），並允許單筆交易含多個 OP_RETURN 輸出。此改動引發社群激烈辯論，部分節點轉用 Bitcoin Knots。',
     category: 'technical',
     significance: 'major',
+    links: [{ label: '發布說明', url: 'https://bitcoincore.org/en/releases/30.0/' }],
   },
   {
-    id: 'fedimint-adoption',
-    date: '2025-06-15',
-    title: 'Fedimint 聯邦銀託管普及',
-    titleEn: 'Fedimint Federation Adoption',
+    id: 'bip-360-361-drafts',
+    date: '2026-02-11',
+    title: '後量子提案 BIP-360（P2MR）與 BIP-361 進入 BIP 庫',
+    titleEn: 'BIP-360 P2MR & BIP-361 Post-Quantum Migration Drafts',
     description:
-      '基於聯邦化 Chaumian eCash 的 Fedimint 協議獲得廣泛採用，為比特幣社群提供隱私保護的託管方案。',
+      'BIP-360 更名為 Pay-to-Merkle-Root（P2MR），移除 Taproot 的 key-path 以抵禦長時間曝險的量子攻擊；BIP-361 提出分階段禁止轉入易受攻擊地址並讓舊簽章退場。兩者皆為草案，尚無啟用時程。',
     category: 'technical',
-    significance: 'notable',
-  },
-  {
-    id: 'bitcoin-asia-2025',
-    date: '2025-06-20',
-    title: 'Bitcoin Asia 2025 香港',
-    titleEn: 'Bitcoin Asia 2025 Hong Kong',
-    description:
-      '亞洲最大的比特幣會議在香港舉行，吸引全球開發者和企業，展示亞太地區比特幣生態的蓬勃發展。',
-    category: 'community',
-    significance: 'notable',
-  },
-  {
-    id: 'nostr-bitcoin-integration',
-    date: '2025-07-01',
-    title: 'Nostr 與閃電網路深度整合',
-    titleEn: 'Nostr-Lightning Deep Integration',
-    description:
-      '去中心化社交協議 Nostr 與閃電網路的整合日趨成熟，Zaps（閃電小費）成為內容創作者的主要收入來源之一。',
-    category: 'adoption',
-    significance: 'notable',
-  },
-  {
-    id: 'op-cat-discussion',
-    date: '2025-07-15',
-    title: 'OP_CAT 復興討論升溫',
-    titleEn: 'OP_CAT Revival Discussion Heats Up',
-    description:
-      '社群對於重新啟用 OP_CAT 操作碼的討論持續升溫，可能為比特幣帶來更強大的智能合約能力。',
-    category: 'technical',
-    significance: 'notable',
-    relatedBips: ['bip-0347'],
-  },
-  {
-    id: 'corporate-btc-treasury',
-    date: '2025-08-01',
-    title: '更多上市公司採用比特幣儲備',
-    titleEn: 'More Public Companies Adopt Bitcoin Treasury',
-    description:
-      '繼 MicroStrategy 之後，更多上市公司宣布將比特幣作為資產負債表上的儲備資產，企業採用趨勢加速。',
-    category: 'adoption',
     significance: 'major',
+    links: [{ label: '量子安全專題', url: '/quantum/migration' }],
   },
   {
-    id: 'silent-payments-adoption',
-    date: '2025-08-15',
-    title: 'Silent Payments 錢包支援',
-    titleEn: 'Silent Payments Wallet Support',
+    id: 'google-ecdlp-estimate-2026',
+    date: '2026-03-30',
+    title: 'Google 研究：破解 256 位元橢圓曲線約需 50 萬物理量子位元',
+    titleEn: 'Google Quantum AI ECDLP Resource Estimate',
     description:
-      '主流比特幣錢包開始支援 Silent Payments（靜默支付），提供更好的接收隱私保護，無需交互即可生成新地址。',
+      'Babbush、Gidney 等人估計，在錯誤率 10⁻³ 的超導架構上，少於 50 萬物理量子位元即可在數分鐘內解出一把 256 位元橢圓曲線私鑰，比先前估算低一個數量級以上；作者以零知識證明公開結果而不公開電路。',
     category: 'technical',
-    significance: 'notable',
-    relatedBips: ['bip-0352'],
-  },
-  {
-    id: 'btc-mining-renewable',
-    date: '2025-09-01',
-    title: '比特幣挖礦可再生能源佔比超過 60%',
-    titleEn: 'Bitcoin Mining Renewable Energy Exceeds 60%',
-    description:
-      '多項研究顯示比特幣挖礦的可再生能源使用比例超過 60%，成為全球能源消耗最「綠」的產業之一。',
-    category: 'community',
-    significance: 'notable',
-  },
-  {
-    id: 'japan-btc-etf',
-    date: '2025-09-15',
-    title: '日本批准首個比特幣現貨 ETF',
-    titleEn: 'Japan Approves First Spot Bitcoin ETF',
-    description:
-      '日本金融廳批准首個比特幣現貨 ETF，成為亞洲主要經濟體中繼香港之後開放此類產品的國家。',
-    category: 'adoption',
-    significance: 'major',
-  },
-  {
-    id: 'great-consensus-cleanup',
-    date: '2025-10-01',
-    title: 'Great Consensus Cleanup 討論',
-    titleEn: 'Great Consensus Cleanup Discussion',
-    description:
-      '比特幣核心開發者持續討論「Great Consensus Cleanup」提案，旨在修復一些長期存在的協議邊界案例。',
-    category: 'technical',
-    significance: 'notable',
-  },
-  {
-    id: 'btc-derivatives-growth',
-    date: '2025-10-15',
-    title: '比特幣衍生品市場創新高',
-    titleEn: 'Bitcoin Derivatives Market Reaches New High',
-    description:
-      '比特幣期貨和選擇權未平倉合約創歷史新高，機構投資者的參與度持續提升，市場結構日趨成熟。',
-    category: 'market',
-    significance: 'notable',
-  },
-  {
-    id: 'ln-mobile-wallets',
-    date: '2025-11-01',
-    title: '閃電網路手機錢包用戶突破千萬',
-    titleEn: 'Lightning Mobile Wallet Users Exceed 10 Million',
-    description:
-      '閃電網路手機錢包（如 Phoenix、Breez、Zeus 等）總用戶數突破 1,000 萬，日常小額支付使用場景持續擴展。',
-    category: 'adoption',
-    significance: 'major',
-  },
-  {
-    id: 'bitcoin-core-28',
-    date: '2025-11-15',
-    title: 'Bitcoin Core 28.0 發布',
-    titleEn: 'Bitcoin Core 28.0 Released',
-    description:
-      'Bitcoin Core 28.0 正式發布，帶來多項性能優化和安全改進，持續強化比特幣網路的穩健性。',
-    category: 'technical',
-    significance: 'notable',
-  },
-  {
-    id: 'btc-remittance-milestone',
-    date: '2025-12-01',
-    title: '比特幣跨境匯款突破 100 億美元',
-    titleEn: 'Bitcoin Cross-Border Remittances Exceed $10B',
-    description:
-      '透過比特幣和閃電網路進行的跨境匯款年總額突破 100 億美元，成為傳統匯款服務的重要替代方案。',
-    category: 'adoption',
-    significance: 'major',
+    significance: 'critical',
+    links: [
+      { label: '論文', url: 'https://arxiv.org/abs/2603.28846' },
+      { label: '量子資源估算', url: '/quantum/resources' },
+    ],
   },
 ];
 

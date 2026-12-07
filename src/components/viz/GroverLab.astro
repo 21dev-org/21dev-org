@@ -1,0 +1,393 @@
+---
+import VizFrame from './VizFrame.astro';
+---
+
+<VizFrame
+  label="Fig. 1"
+  title="Grover 搜尋：一次一點把機率搬到答案上"
+  hint="振幅模擬 · 點長條可改答案"
+  tone="quantum"
+  caption="每根長條是一個候選答案的振幅（可正可負），機率是振幅的平方。Oracle 把答案的振幅翻成負的；擴散把每個振幅「以平均值為鏡」翻轉——答案因此被放大。重複約 π/4·√N 次機率最高，再多做反而會轉過頭。"
+>
+  <div data-grover-lab class="grid min-w-0 gap-5">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="v-label mb-1.5">候選數 N</p>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="選擇候選數 N">
+          <button type="button" class="v-btn" data-n="16" aria-pressed="true">16</button>
+          <button type="button" class="v-btn" data-n="32" aria-pressed="false">32</button>
+          <button type="button" class="v-btn" data-n="64" aria-pressed="false">64</button>
+        </div>
+      </div>
+      <p class="v-stat text-[12px] text-[var(--text-tertiary)]">
+        θ = asin(1/√N) = <span data-o="theta" class="text-[var(--text-primary)]"></span>
+        <br />最佳次數 ≈ π/4·√N
+      </p>
+    </div>
+
+    <canvas
+      class="block h-[220px] w-full cursor-pointer rounded-xl bg-[var(--bg-secondary)] sm:h-[260px]"
+      role="img"
+      aria-label="N 個候選答案的振幅長條圖，標記答案以不同顏色顯示，虛線為平均振幅"></canvas>
+
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="v-btn disabled:opacity-40" data-oracle>① Oracle</button>
+      <button type="button" class="v-btn disabled:opacity-40" data-diffuse disabled
+        >② 擴散 Diffusion</button
+      >
+      <button type="button" class="v-btn v-btn-primary" data-auto aria-pressed="false"
+        >▶ 自動播放</button
+      >
+      <button type="button" class="v-btn" data-reset>重設</button>
+    </div>
+
+    <div class="grid min-w-0 gap-4 sm:grid-cols-[1.3fr_1fr]">
+      <div
+        class="min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
+        <p class="v-label px-1">成功機率 sin²((2k+1)θ) 隨迭代次數 k</p>
+        <canvas
+          data-curve
+          class="mt-2 block h-[120px] w-full"
+          role="img"
+          aria-label="成功機率隨迭代次數變化的曲線，在最佳次數達到高峰後下降"></canvas>
+      </div>
+      <div class="grid grid-cols-3 gap-2 sm:grid-cols-1">
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">迭代 k</p>
+          <p class="v-stat mt-1 text-lg" data-o="k">0</p>
+        </div>
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">成功機率</p>
+          <p class="v-stat mt-1 text-lg text-[var(--quantum-ink)]" data-o="p"></p>
+        </div>
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">最佳 k</p>
+          <p class="v-stat mt-1 text-lg" data-o="opt"></p>
+        </div>
+      </div>
+    </div>
+    <p class="text-[13px] text-[var(--text-secondary)]" data-o="msg" aria-live="polite"></p>
+  </div>
+</VizFrame>
+
+<script>
+  import { cssVar, fitCanvas, onTeardown, prefersReducedMotion, watch } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas:not([data-curve])')!;
+    const ctx = canvas.getContext('2d')!;
+    const curve = root.querySelector<HTMLCanvasElement>('[data-curve]')!;
+    const cctx = curve.getContext('2d')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const nBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-n]')];
+    const btnO = root.querySelector<HTMLButtonElement>('[data-oracle]')!;
+    const btnD = root.querySelector<HTMLButtonElement>('[data-diffuse]')!;
+    const btnA = root.querySelector<HTMLButtonElement>('[data-auto]')!;
+
+    let N = 16;
+    let marked = 5;
+    let amps: Float64Array = new Float64Array(N);
+    let shown: Float64Array = new Float64Array(N); // tweened copy for drawing
+    let k = 0;
+    let phase: 0 | 1 = 0; // 0: next is oracle, 1: next is diffusion
+    let theta = 0;
+    let opt = 0;
+    let w = 0;
+    let h = 0;
+    let cw = 0;
+    let ch = 0;
+    let raf = 0;
+    let timer = 0;
+
+    const kMax = () => Math.ceil(opt * 2.6);
+    const pFormula = (kk: number) => Math.sin((2 * kk + 1) * theta) ** 2;
+
+    function stopAuto() {
+      clearInterval(timer);
+      timer = 0;
+      btnA.setAttribute('aria-pressed', 'false');
+      btnA.textContent = '▶ 自動播放';
+    }
+
+    function reset(newMarked = true) {
+      stopAuto();
+      cancelAnimationFrame(raf);
+      if (newMarked) marked = Math.floor(Math.random() * N);
+      amps = new Float64Array(N).fill(1 / Math.sqrt(N));
+      shown = amps.slice();
+      k = 0;
+      phase = 0;
+      theta = Math.asin(1 / Math.sqrt(N));
+      opt = Math.round(Math.PI / (4 * theta) - 0.5);
+      o('theta').textContent = `${((theta * 180) / Math.PI).toFixed(2)}°`;
+      o('opt').textContent = String(opt);
+      update();
+    }
+
+    function update() {
+      btnO.disabled = phase !== 0;
+      btnD.disabled = phase !== 1;
+      o('k').textContent = phase === 1 ? `${k} + ½` : String(k);
+      const p = amps[marked] ** 2;
+      o('p').textContent = `${(p * 100).toFixed(1)}%`;
+      let msg = '';
+      if (k === 0 && phase === 0) msg = `均勻疊加：每個答案的機率都是 1/${N}。`;
+      else if (phase === 1) msg = 'Oracle 把答案的振幅翻成負的——機率還沒變，但平均值被拉低了。';
+      else if (k < opt)
+        msg = `擴散後答案被放大。理論值 sin²(${2 * k + 1}θ) = ${(pFormula(k) * 100).toFixed(1)}%。`;
+      else if (k === opt)
+        msg = `最佳點！此時量測有 ${(p * 100).toFixed(1)}% 機率得到答案。古典平均要試 ${N / 2} 次。`;
+      else msg = '轉過頭了：振幅繼續旋轉，答案的機率反而下降。Grover 必須算準次數再量測。';
+      o('msg').textContent = msg;
+      draw();
+      drawCurve();
+    }
+
+    function apply(next: Float64Array) {
+      const from = shown.slice();
+      amps = next;
+      if (prefersReducedMotion()) {
+        shown = amps.slice();
+        update();
+        return;
+      }
+      cancelAnimationFrame(raf);
+      const t0 = performance.now();
+      const loop = (now: number) => {
+        const t = Math.min(1, (now - t0) / 380);
+        const e = 1 - Math.pow(1 - t, 3);
+        for (let i = 0; i < N; i++) shown[i] = from[i] + (amps[i] - from[i]) * e;
+        draw();
+        if (t < 1) raf = requestAnimationFrame(loop);
+      };
+      raf = requestAnimationFrame(loop);
+      update();
+    }
+
+    function oracle() {
+      if (phase !== 0) return;
+      const next = amps.slice();
+      next[marked] = -next[marked];
+      phase = 1;
+      apply(next);
+    }
+    function diffuse() {
+      if (phase !== 1) return;
+      let mean = 0;
+      for (let i = 0; i < N; i++) mean += amps[i];
+      mean /= N;
+      const next = amps.map((v) => 2 * mean - v);
+      phase = 0;
+      k++;
+      apply(next);
+    }
+
+    function draw() {
+      if (w === 0 || h === 0) return;
+      const qc = cssVar('--quantum');
+      const acc = cssVar('--accent');
+      const q2 = cssVar('--quantum-2');
+      const dim = cssVar('--border-strong');
+      const txt = cssVar('--text-tertiary');
+      ctx.clearRect(0, 0, w, h);
+      const L = 10;
+      const R = 10;
+      const T = 14;
+      const B = h - 14;
+      const zero = T + (B - T) * 0.62;
+      const up = zero - T;
+      const down = B - zero;
+      const bw = (w - L - R) / N;
+
+      ctx.strokeStyle = dim;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(L, zero + 0.5);
+      ctx.lineTo(w - R, zero + 0.5);
+      ctx.stroke();
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillStyle = txt;
+      ctx.fillText('0', 2, zero - 3);
+
+      for (let i = 0; i < N; i++) {
+        const v = shown[i];
+        const hh = v >= 0 ? v * up : -v * down;
+        ctx.fillStyle = i === marked ? acc : qc;
+        ctx.globalAlpha = i === marked ? 1 : 0.75;
+        const x = L + i * bw + bw * 0.14;
+        const bwid = Math.max(bw * 0.72, 1);
+        if (v >= 0) ctx.fillRect(x, zero - hh, bwid, hh);
+        else ctx.fillRect(x, zero, bwid, hh);
+      }
+      ctx.globalAlpha = 1;
+
+      // mean line
+      let mean = 0;
+      for (let i = 0; i < N; i++) mean += shown[i];
+      mean /= N;
+      const my = mean >= 0 ? zero - mean * up : zero - mean * down;
+      ctx.strokeStyle = q2;
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(L, my);
+      ctx.lineTo(w - R, my);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = q2;
+      ctx.textAlign = 'right';
+      ctx.fillText('平均', w - R, my - 4);
+      ctx.textAlign = 'start';
+
+      // marked label
+      const mx = L + marked * bw + bw / 2;
+      ctx.fillStyle = acc;
+      ctx.textAlign = 'center';
+      const v = shown[marked];
+      const ly = v >= 0 ? zero - v * up - 4 : zero - v * down + 12;
+      ctx.fillText('答案', Math.min(Math.max(mx, 14), w - 14), Math.max(ly, 11));
+      ctx.textAlign = 'start';
+    }
+
+    function drawCurve() {
+      if (cw === 0 || ch === 0) return;
+      const qc = cssVar('--quantum');
+      const acc = cssVar('--accent');
+      const dim = cssVar('--border-default');
+      const txt = cssVar('--text-tertiary');
+      cctx.clearRect(0, 0, cw, ch);
+      const L = 6;
+      const R = 8;
+      const T = 8;
+      const B = ch - 16;
+      const km = kMax();
+      const X = (kk: number) => L + (kk / km) * (cw - L - R);
+      const Y = (p: number) => B - p * (B - T);
+      cctx.strokeStyle = dim;
+      cctx.lineWidth = 1;
+      cctx.beginPath();
+      cctx.moveTo(L, B + 0.5);
+      cctx.lineTo(cw - R, B + 0.5);
+      cctx.moveTo(L, Y(1) + 0.5);
+      cctx.lineTo(cw - R, Y(1) + 0.5);
+      cctx.stroke();
+      // continuous curve
+      cctx.strokeStyle = qc;
+      cctx.lineWidth = 1.6;
+      cctx.beginPath();
+      for (let i = 0; i <= 200; i++) {
+        const kk = (i / 200) * km;
+        if (i === 0) cctx.moveTo(X(kk), Y(pFormula(kk)));
+        else cctx.lineTo(X(kk), Y(pFormula(kk)));
+      }
+      cctx.stroke();
+      // integer points
+      cctx.font = '10px ui-monospace, monospace';
+      cctx.textAlign = 'center';
+      for (let kk = 0; kk <= km; kk++) {
+        cctx.fillStyle = kk === opt ? qc : txt;
+        cctx.beginPath();
+        cctx.arc(X(kk), Y(pFormula(kk)), kk === opt ? 3.5 : 2, 0, Math.PI * 2);
+        cctx.fill();
+        if (kk % Math.max(1, Math.round(km / 8)) === 0 || kk === opt) {
+          cctx.fillStyle = txt;
+          cctx.fillText(String(kk), X(kk), ch - 3);
+        }
+      }
+      cctx.textAlign = 'start';
+      // current
+      if (k <= km) {
+        cctx.fillStyle = acc;
+        cctx.beginPath();
+        cctx.arc(X(k), Y(amps[marked] ** 2), 5, 0, Math.PI * 2);
+        cctx.fill();
+      }
+    }
+
+    function stepAuto() {
+      if (phase === 0 && k >= kMax()) {
+        stopAuto();
+        return;
+      }
+      if (phase === 0) oracle();
+      else diffuse();
+    }
+
+    btnO.addEventListener('click', () => {
+      stopAuto();
+      oracle();
+    });
+    btnD.addEventListener('click', () => {
+      stopAuto();
+      diffuse();
+    });
+    btnA.addEventListener('click', () => {
+      if (timer) return stopAuto();
+      if (phase === 0 && k >= kMax()) reset(false);
+      if (prefersReducedMotion()) {
+        // no animation: jump straight to the optimum
+        while (k < opt || phase === 1) {
+          if (phase === 0) {
+            amps[marked] = -amps[marked];
+            phase = 1;
+          } else {
+            let mean = 0;
+            for (let i = 0; i < N; i++) mean += amps[i];
+            mean /= N;
+            amps = amps.map((v) => 2 * mean - v);
+            phase = 0;
+            k++;
+          }
+        }
+        shown = amps.slice();
+        update();
+        return;
+      }
+      btnA.setAttribute('aria-pressed', 'true');
+      btnA.textContent = '❚❚ 暫停';
+      timer = window.setInterval(stepAuto, 520);
+      stepAuto();
+    });
+    root.querySelector('[data-reset]')!.addEventListener('click', () => reset());
+    nBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        N = Number(b.dataset.n);
+        nBtns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        reset();
+      })
+    );
+    canvas.addEventListener('click', (e) => {
+      const r = canvas.getBoundingClientRect();
+      const i = Math.floor(((e.clientX - r.left - 10) / (r.width - 20)) * N);
+      if (i < 0 || i >= N) return;
+      marked = i;
+      reset(false);
+    });
+
+    onTeardown(() => {
+      clearInterval(timer);
+      cancelAnimationFrame(raf);
+    });
+    reset();
+    watch(
+      canvas,
+      () => {
+        draw();
+        drawCurve();
+      },
+      () => {
+        ({ w, h } = fitCanvas(canvas, ctx));
+        ({ w: cw, h: ch } = fitCanvas(curve, cctx));
+        draw();
+        drawCurve();
+      }
+    );
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-grover-lab]').forEach(mount)
+  );
+</script>

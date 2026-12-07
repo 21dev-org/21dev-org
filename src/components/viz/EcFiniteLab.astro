@@ -1,0 +1,238 @@
+---
+import VizFrame from './VizFrame.astro';
+---
+
+<VizFrame
+  label="Fig. 2"
+  title="私鑰 → 公鑰，以及反過來有多難"
+  hint="F₉₇ · n = 79"
+  tone="bitcoin"
+  caption="左：拖動私鑰 k，看公鑰 Q = k·G 在 79 個點之間跳躍——看不出任何規律。右：給你一把公鑰，只能從 k = 1 一個個試。這個群只有 79 個元素；比特幣的群大約有 2²⁵⁶ 個。"
+>
+  <div data-ec-finite class="grid gap-6 lg:grid-cols-[1.25fr_1fr]">
+    <div>
+      <canvas
+        class="block aspect-square w-full touch-none rounded-xl bg-[var(--bg-secondary)]"
+        role="img"
+        aria-label="有限域上的橢圓曲線點，標示 k 倍 G 的位置"></canvas>
+      <label class="mt-5 block">
+        <span class="flex items-baseline justify-between">
+          <span class="v-label">私鑰 k</span>
+          <span class="v-stat text-sm text-[var(--text-primary)]"
+            >k = <span data-o="k" class="text-[var(--accent-ink)]">7</span> → Q = (<span data-o="qx"
+            ></span>, <span data-o="qy"></span>)</span
+          >
+        </span>
+        <input type="range" min="1" max="78" value="7" data-k class="mt-3" aria-label="私鑰 k" />
+      </label>
+    </div>
+
+    <div
+      class="flex flex-col rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-5"
+    >
+      <p class="v-label">挑戰：找出這把公鑰的私鑰</p>
+      <p class="v-stat mt-2 text-2xl text-[var(--text-primary)]">
+        Q = (<span data-o="tx">?</span>, <span data-o="ty">?</span>)
+      </p>
+      <div class="mt-5 grid grid-cols-2 gap-3">
+        <div class="rounded-lg bg-[var(--surface-elevated)] p-3">
+          <p class="v-label">已嘗試</p>
+          <p class="v-stat mt-1 text-xl" data-o="tries">0</p>
+        </div>
+        <div class="rounded-lg bg-[var(--surface-elevated)] p-3">
+          <p class="v-label">結果</p>
+          <p class="v-stat mt-1 text-xl" data-o="found">—</p>
+        </div>
+      </div>
+      <div class="mt-4 h-1.5 overflow-hidden rounded-full bg-[var(--border-default)]">
+        <div
+          data-o="bar"
+          class="h-full w-0 rounded-full bg-gradient-to-r from-bitcoin-500 to-[var(--quantum)] transition-[width] duration-150"
+        >
+        </div>
+      </div>
+      <div class="mt-5 flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-brute>暴力搜尋</button>
+        <button type="button" class="v-btn" data-new>換一把</button>
+      </div>
+
+      <div class="mt-auto pt-6">
+        <p class="v-label">換成真實的 secp256k1 會怎樣？</p>
+        <p class="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+          最好的古典演算法（Pollard's rho）約需 2¹²⁸ 次群運算。就算全世界每秒做 10¹⁸ 次，也要
+          <span class="v-stat text-[var(--text-primary)]" data-o="years"></span> 年。 Shor 演算法則只需約
+          <span class="v-stat text-[var(--quantum-ink)]">10⁸</span> 個量子邏輯閘。
+        </p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  import {
+    add,
+    allPoints,
+    cssVar,
+    mul,
+    watch,
+    fitCanvas,
+    onTeardown,
+    prefersReducedMotion,
+  } from '@/lib/ec';
+
+  const P = 97;
+  const G = { x: 1, y: 69 };
+  const N = 79;
+  const pts = allPoints(0, 7, P);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const slider = root.querySelector<HTMLInputElement>('[data-k]')!;
+    let w = 0;
+    let h = 0;
+    let k = 7;
+    let target = 1 + Math.floor(Math.random() * (N - 1));
+    let probe = 0;
+    let timer = 0;
+
+    // years for 2^128 ops at 1e18 ops/s
+    const years = Math.pow(2, 128) / 1e18 / 31_557_600;
+    o('years').textContent = years.toExponential(1).replace('e+', ' × 10^');
+
+    const pad = 22;
+    const px = (x: number) => pad + (x / (P - 1)) * (w - pad * 2);
+    const py = (y: number) => h - pad - (y / (P - 1)) * (h - pad * 2);
+
+    function draw() {
+      const accent = cssVar('--accent');
+      const q = cssVar('--quantum');
+      const dim = cssVar('--border-strong');
+      const text = cssVar('--text-secondary');
+      ctx.clearRect(0, 0, w, h);
+
+      // path G → kG
+      let R = G as { x: number; y: number } | null;
+      const path: { x: number; y: number }[] = [];
+      for (let i = 1; i <= k && R; i++) {
+        path.push(R);
+        R = add(R, G, 0, P);
+      }
+      ctx.lineWidth = 1.2;
+      for (let i = 1; i < path.length; i++) {
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.12 + 0.6 * (i / path.length);
+        ctx.beginPath();
+        ctx.moveTo(px(path[i - 1].x), py(path[i - 1].y));
+        ctx.lineTo(px(path[i].x), py(path[i].y));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      for (const p of pts) {
+        ctx.fillStyle = dim;
+        ctx.beginPath();
+        ctx.arc(px(p.x), py(p.y), 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // probe (brute force)
+      if (probe > 0) {
+        const pp = mul(probe, G, 0, P);
+        if (pp) {
+          ctx.strokeStyle = q;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(px(pp.x), py(pp.y), 9, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      // target
+      const T = mul(target, G, 0, P)!;
+      ctx.fillStyle = q;
+      ctx.beginPath();
+      ctx.rect(px(T.x) - 5, py(T.y) - 5, 10, 10);
+      ctx.fill();
+
+      // G and kG
+      const Q = mul(k, G, 0, P)!;
+      ctx.fillStyle = text;
+      ctx.font = '600 11px ui-monospace, monospace';
+      ctx.fillText('G', px(G.x) + 8, py(G.y) - 8);
+      const glow = ctx.createRadialGradient(px(Q.x), py(Q.y), 0, px(Q.x), py(Q.y), 22);
+      glow.addColorStop(0, 'rgba(247,147,26,.5)');
+      glow.addColorStop(1, 'rgba(247,147,26,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(px(Q.x), py(Q.y), 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(px(Q.x), py(Q.y), 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = cssVar('--text-primary');
+      ctx.fillText(`${k}G`, px(Q.x) + 10, py(Q.y) + 4);
+
+      o('k').textContent = String(k);
+      o('qx').textContent = String(Q.x);
+      o('qy').textContent = String(Q.y);
+      o('tx').textContent = String(T.x);
+      o('ty').textContent = String(T.y);
+    }
+
+    function resize() {
+      ({ w, h } = fitCanvas(canvas, ctx));
+      draw();
+    }
+
+    slider.addEventListener('input', () => {
+      k = Number(slider.value);
+      draw();
+    });
+
+    function reset() {
+      clearInterval(timer);
+      probe = 0;
+      o('tries').textContent = '0';
+      o('found').textContent = '—';
+      o('bar').style.width = '0';
+    }
+
+    root.querySelector('[data-new]')!.addEventListener('click', () => {
+      reset();
+      target = 1 + Math.floor(Math.random() * (N - 1));
+      draw();
+    });
+
+    root.querySelector('[data-brute]')!.addEventListener('click', () => {
+      reset();
+      const speed = prefersReducedMotion() ? 0 : 55;
+      const tick = () => {
+        probe++;
+        o('tries').textContent = String(probe);
+        o('bar').style.width = `${(probe / (N - 1)) * 100}%`;
+        draw();
+        if (probe === target) {
+          clearInterval(timer);
+          o('found').textContent = `k = ${probe}`;
+          k = probe;
+          slider.value = String(probe);
+          draw();
+        }
+      };
+      if (speed === 0) {
+        while (probe < target) tick();
+      } else timer = window.setInterval(tick, speed);
+    });
+
+    onTeardown(() => clearInterval(timer));
+    watch(canvas, draw, resize);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ec-finite]').forEach(mount)
+  );
+</script>

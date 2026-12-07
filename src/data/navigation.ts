@@ -119,6 +119,40 @@ export const navigation: MegaMenuItem[] = [
     ],
   },
   {
+    label: '量子安全',
+    href: '/quantum/',
+    featured: {
+      title: '量子威脅總覽',
+      description: '橢圓曲線被攻破了嗎？用互動圖表看懂真相與遷移路線',
+      href: '/quantum/',
+    },
+    sections: [
+      {
+        title: '原理',
+        links: [
+          { label: '橢圓曲線互動實驗室', href: '/quantum/elliptic-curves' },
+          { label: 'Shor 演算法', href: '/quantum/shor' },
+          { label: 'Grover 與挖礦', href: '/quantum/grover' },
+        ],
+      },
+      {
+        title: '風險',
+        links: [
+          { label: '哪些比特幣會曝險', href: '/quantum/exposure' },
+          { label: '量子資源估算', href: '/quantum/resources' },
+          { label: '謠言查核', href: '/quantum/fact-check' },
+        ],
+      },
+      {
+        title: '對策',
+        links: [
+          { label: '後量子簽章', href: '/quantum/post-quantum-signatures' },
+          { label: 'BIP-360 / 361 遷移', href: '/quantum/migration' },
+        ],
+      },
+    ],
+  },
+  {
     label: 'BIPs',
     href: '/bips/',
     sections: [
@@ -205,6 +239,7 @@ export const footerNav = {
       { label: '閃電網路', href: '/tech/lightning/' },
       { label: 'Nostr', href: '/tech/nostr/' },
       { label: 'BIP 文檔', href: '/bips/' },
+      { label: '量子安全', href: '/quantum/' },
     ],
   },
   community: {

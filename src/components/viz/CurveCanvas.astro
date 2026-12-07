@@ -1,0 +1,290 @@
+---
+/**
+ * Animated scalar-multiplication walk on y² = x³ + 7 over F_97.
+ * Every hop is real group arithmetic: Q_{k+1} = Q_k + G.
+ * Used as the homepage hero instrument and as an ambient visual elsewhere.
+ */
+interface Props {
+  class?: string;
+  /** show the numeric readout bar */
+  readout?: boolean;
+  label?: string;
+}
+const {
+  class: className = '',
+  readout = true,
+  label = '橢圓曲線 y² = x³ + 7（mod 97）上的純量乘法動畫',
+} = Astro.props;
+---
+
+<figure class:list={['curve-canvas relative', className]} data-curve-canvas>
+  <canvas class="block h-full w-full" role="img" aria-label={label}></canvas>
+  {
+    readout && (
+      <figcaption class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 font-mono text-[11px] text-[var(--text-tertiary)]">
+        <span>
+          <span class="text-[var(--text-secondary)]">y² = x³ + 7</span> · mod 97 · n = 79
+        </span>
+        <span>
+          k ={' '}
+          <span data-k class="text-[var(--accent-ink)] tabular-nums">
+            1
+          </span>{' '}
+          · Q = (
+          <span data-qx class="tabular-nums text-[var(--text-primary)]">
+            1
+          </span>
+          ,
+          <span data-qy class="tabular-nums text-[var(--text-primary)]">
+            69
+          </span>
+          )
+        </span>
+      </figcaption>
+    )
+  }
+</figure>
+
+<script>
+  import { add, allPoints, cssVar, prefersReducedMotion, type Point } from '@/lib/ec';
+
+  const P = 97;
+  const A = 0;
+  const B = 7;
+  const G = { x: 1, y: 69 };
+  const N = 79;
+  const pts = allPoints(A, B, P);
+
+  type State = { raf: number; ro: ResizeObserver; io: IntersectionObserver };
+  const running = new WeakMap<HTMLElement, State>();
+
+  function mount(root: HTMLElement) {
+    if (running.has(root)) return;
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const kEl = root.querySelector('[data-k]');
+    const qxEl = root.querySelector('[data-qx]');
+    const qyEl = root.querySelector('[data-qy]');
+
+    let w = 0;
+    let h = 0;
+    let dpr = 1;
+    let visible = true;
+    let hover: { x: number; y: number } | null = null;
+
+    const pad = 28;
+    const toPx = (x: number, y: number) => ({
+      px: pad + (x / (P - 1)) * (w - pad * 2),
+      py: h - pad - 22 - (y / (P - 1)) * (h - pad * 2 - 22),
+    });
+
+    let k = 1;
+    let Q: Point = G;
+    let prev: Point = null;
+    let t = 1; // tween 0..1
+    const trail: { x: number; y: number }[] = [{ ...G }];
+    let last = performance.now();
+    const stepMs = 900;
+
+    function resize() {
+      const r = canvas.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = r.width;
+      h = r.height;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw(performance.now());
+    }
+
+    function step() {
+      prev = Q;
+      Q = add(Q, G, A, P);
+      k = (k % N) + 1;
+      if (!Q) {
+        // reached infinity → restart cycle
+        Q = G;
+        k = 1;
+        trail.length = 0;
+      }
+      trail.push({ ...(Q as { x: number; y: number }) });
+      if (trail.length > 14) trail.shift();
+      t = 0;
+      if (kEl) kEl.textContent = String(k);
+      if (qxEl) qxEl.textContent = String(Q!.x);
+      if (qyEl) qyEl.textContent = String(Q!.y);
+    }
+
+    function draw(now: number) {
+      const accent = cssVar('--accent') || '#f7931a';
+      const dim = cssVar('--border-strong') || '#444';
+      const grid = cssVar('--grid-line') || 'rgba(0,0,0,.05)';
+      const text = cssVar('--text-tertiary') || '#888';
+      ctx.clearRect(0, 0, w, h);
+
+      // grid
+      ctx.strokeStyle = grid;
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 8; i++) {
+        const gx = pad + (i / 8) * (w - pad * 2);
+        const gy = pad + (i / 8) * (h - pad * 2 - 22);
+        ctx.beginPath();
+        ctx.moveTo(gx, pad);
+        ctx.lineTo(gx, h - pad - 22);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(pad, gy);
+        ctx.lineTo(w - pad, gy);
+        ctx.stroke();
+      }
+
+      // symmetry axis y = p/2
+      const mid = toPx(0, (P - 1) / 2);
+      ctx.setLineDash([3, 5]);
+      ctx.strokeStyle = dim;
+      ctx.beginPath();
+      ctx.moveTo(pad, mid.py);
+      ctx.lineTo(w - pad, mid.py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // all curve points
+      for (const p of pts) {
+        const { px, py } = toPx(p.x, p.y);
+        const near = hover && Math.hypot(hover.x - px, hover.y - py) < 26;
+        ctx.fillStyle = near ? accent : dim;
+        ctx.beginPath();
+        ctx.arc(px, py, near ? 3.2 : 2, 0, Math.PI * 2);
+        ctx.fill();
+        if (near) {
+          ctx.fillStyle = text;
+          ctx.font = '10px ui-monospace, monospace';
+          ctx.fillText(`(${p.x},${p.y})`, px + 6, py - 6);
+        }
+      }
+
+      // trail
+      const ease = 1 - Math.pow(1 - Math.min(t, 1), 3);
+      for (let i = 1; i < trail.length; i++) {
+        const a = toPx(trail[i - 1].x, trail[i - 1].y);
+        const bP = trail[i];
+        let b = toPx(bP.x, bP.y);
+        if (i === trail.length - 1) {
+          b = { px: a.px + (b.px - a.px) * ease, py: a.py + (b.py - a.py) * ease };
+        }
+        const alpha = i / trail.length;
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.lineWidth = 1 + alpha * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(a.px, a.py);
+        ctx.lineTo(b.px, b.py);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // trail nodes
+      trail.forEach((p, i) => {
+        if (i === trail.length - 1) return;
+        const { px, py } = toPx(p.x, p.y);
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = 0.25 + (i / trail.length) * 0.6;
+        ctx.beginPath();
+        ctx.arc(px, py, 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+
+      // current point with pulse
+      if (Q && trail.length > 1) {
+        const a = toPx(trail[trail.length - 2].x, trail[trail.length - 2].y);
+        const b = toPx(Q.x, Q.y);
+        const cx = a.px + (b.px - a.px) * ease;
+        const cy = a.py + (b.py - a.py) * ease;
+        const pulse = (Math.sin(now / 260) + 1) / 2;
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, 22 + pulse * 8);
+        g.addColorStop(0, 'rgba(247,147,26,0.55)');
+        g.addColorStop(1, 'rgba(247,147,26,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 30, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,.9)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // generator marker
+      const gp = toPx(G.x, G.y);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(gp.px, gp.py, 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = text;
+      ctx.font = '11px ui-monospace, monospace';
+      ctx.fillText('G', gp.px + 11, gp.py + 4);
+    }
+
+    function loop(now: number) {
+      const st = running.get(root);
+      if (!st) return;
+      if (visible) {
+        const dt = now - last;
+        last = now;
+        t += dt / 520;
+        if (t >= 1 + stepMs / 520) step();
+        draw(now);
+      }
+      st.raf = requestAnimationFrame(loop);
+    }
+
+    canvas.addEventListener('pointermove', (e) => {
+      const r = canvas.getBoundingClientRect();
+      hover = { x: e.clientX - r.left, y: e.clientY - r.top };
+      if (prefersReducedMotion()) draw(performance.now());
+    });
+    canvas.addEventListener('pointerleave', () => {
+      hover = null;
+      if (prefersReducedMotion()) draw(performance.now());
+    });
+
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
+    const io = new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      last = performance.now();
+    });
+    io.observe(root);
+
+    const state: State = { raf: 0, ro, io };
+    running.set(root, state);
+
+    // seed a few steps so the first frame already shows a path
+    for (let i = 0; i < 6; i++) step();
+    t = 1;
+    resize();
+
+    if (!prefersReducedMotion()) state.raf = requestAnimationFrame(loop);
+  }
+
+  function init() {
+    document.querySelectorAll<HTMLElement>('[data-curve-canvas]').forEach(mount);
+  }
+
+  document.addEventListener('astro:page-load', init);
+  document.addEventListener('astro:before-swap', () => {
+    document.querySelectorAll<HTMLElement>('[data-curve-canvas]').forEach((root) => {
+      const st = running.get(root);
+      if (!st) return;
+      cancelAnimationFrame(st.raf);
+      st.ro.disconnect();
+      st.io.disconnect();
+      running.delete(root);
+    });
+  });
+</script>

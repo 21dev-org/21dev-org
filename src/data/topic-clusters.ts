@@ -19,6 +19,37 @@ export interface TopicCluster {
 
 export const topicClusters: TopicCluster[] = [
   {
+    id: 'quantum',
+    name: '量子安全',
+    description: '量子電腦對比特幣的威脅與後量子遷移',
+    pillarPage: '/quantum/',
+    relatedPages: [
+      { href: '/quantum/', title: '量子電腦與比特幣總覽', type: 'article' },
+      { href: '/quantum/fact-check', title: '謠言查核：ECC 被攻破了嗎？', type: 'article' },
+      { href: '/quantum/elliptic-curves', title: '橢圓曲線互動實驗室', type: 'article' },
+      { href: '/quantum/exposure', title: '哪些比特幣會曝險', type: 'article' },
+      { href: '/quantum/migration', title: 'BIP-360 / 361 遷移路線', type: 'article' },
+      {
+        href: '/learn/advanced/digital-signatures',
+        title: '數位簽章：ECDSA 與 Schnorr',
+        type: 'article',
+      },
+      { href: '/learn/intermediate/keys-and-addresses', title: '金鑰與地址', type: 'article' },
+    ],
+    relatedBips: [340, 341],
+    keywords: [
+      '量子',
+      '量子電腦',
+      '後量子',
+      'Shor',
+      'Grover',
+      'P2MR',
+      'BIP-360',
+      'BIP-361',
+      'ECDLP',
+    ],
+  },
+  {
     id: 'hd-wallets',
     name: 'HD 錢包',
     description: '階層式確定性錢包標準',

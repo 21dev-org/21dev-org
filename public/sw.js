@@ -1,5 +1,5 @@
 // 21dev.org Service Worker
-const CACHE_NAME = '21dev-v1';
+const CACHE_NAME = '21dev-v2';
 const OFFLINE_URL = '/offline.html';
 
 // Assets to cache immediately on install

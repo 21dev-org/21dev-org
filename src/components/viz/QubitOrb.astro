@@ -1,0 +1,179 @@
+---
+/** Wireframe Bloch sphere with a precessing state vector. Decorative. */
+interface Props {
+  class?: string;
+}
+const { class: className = '' } = Astro.props;
+---
+
+<div class:list={['relative', className]} data-qubit-orb>
+  <canvas class="block h-full w-full" aria-hidden="true"></canvas>
+  <div class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+    <span
+      class="rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)]/80 px-3 py-1 font-mono text-[11px] text-[var(--text-tertiary)] backdrop-blur"
+    >
+      |ψ⟩ = α|0⟩ + β|1⟩
+    </span>
+  </div>
+</div>
+
+<script>
+  import { cssVar, fitCanvas, onTeardown, prefersReducedMotion, watch } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    let w = 0;
+    let h = 0;
+    let raf = 0;
+    let t0 = performance.now();
+
+    const tilt = 0.42;
+    function proj(x: number, y: number, z: number, rot: number) {
+      // rotate around y (spin), then tilt around x
+      const cx = Math.cos(rot) * x + Math.sin(rot) * z;
+      const cz = -Math.sin(rot) * x + Math.cos(rot) * z;
+      const cy = Math.cos(tilt) * y - Math.sin(tilt) * cz;
+      const dz = Math.sin(tilt) * y + Math.cos(tilt) * cz;
+      const R = Math.min(w, h) * 0.36;
+      return { x: w / 2 + cx * R, y: h / 2 - cy * R, z: dz };
+    }
+
+    function ring(
+      fn: (u: number) => [number, number, number],
+      rot: number,
+      color: string,
+      width: number
+    ) {
+      ctx.lineWidth = width;
+      for (let i = 0; i < 96; i++) {
+        const a = proj(...fn((i / 96) * Math.PI * 2), rot);
+        const b = proj(...fn(((i + 1) / 96) * Math.PI * 2), rot);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = a.z < 0 ? 0.18 : 0.6;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function draw(now: number) {
+      const t = (now - t0) / 1000;
+      const q = cssVar('--quantum');
+      const q2 = cssVar('--quantum-2');
+      const line = cssVar('--border-strong');
+      const text = cssVar('--text-tertiary');
+      ctx.clearRect(0, 0, w, h);
+      const rot = t * 0.15;
+
+      // latitude / longitude
+      for (const lat of [-0.6, 0, 0.6]) {
+        const r = Math.cos(Math.asin(lat));
+        ring(
+          (u) => [r * Math.cos(u), lat, r * Math.sin(u)],
+          rot,
+          lat === 0 ? q : line,
+          lat === 0 ? 1.4 : 1
+        );
+      }
+      for (const lon of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
+        ring(
+          (u) => [Math.cos(u) * Math.cos(lon), Math.sin(u), Math.cos(u) * Math.sin(lon)],
+          rot,
+          line,
+          1
+        );
+      }
+
+      // axes labels
+      const top = proj(0, 1.18, 0, rot);
+      const bot = proj(0, -1.24, 0, rot);
+      ctx.fillStyle = text;
+      ctx.font = '12px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('|0⟩', top.x, top.y);
+      ctx.fillText('|1⟩', bot.x, bot.y + 6);
+
+      // state vector precessing
+      const theta = 0.95 + Math.sin(t * 0.7) * 0.35;
+      const phi = t * 1.1;
+      const sx = Math.sin(theta) * Math.cos(phi);
+      const sy = Math.cos(theta);
+      const sz = Math.sin(theta) * Math.sin(phi);
+      const o = proj(0, 0, 0, rot);
+      const tip = proj(sx, sy, sz, rot);
+
+      // trail
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 40; i++) {
+        const tt = t - i * 0.05;
+        const th = 0.95 + Math.sin(tt * 0.7) * 0.35;
+        const ph = tt * 1.1;
+        const p = proj(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph), rot);
+        ctx.fillStyle = q2;
+        ctx.globalAlpha = (1 - i / 40) * 0.6;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 2.2 * (1 - i / 40) + 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      const grad = ctx.createLinearGradient(o.x, o.y, tip.x, tip.y);
+      grad.addColorStop(0, q);
+      grad.addColorStop(1, q2);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.stroke();
+
+      const g = ctx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, 26);
+      g.addColorStop(0, 'rgba(46,230,214,.55)');
+      g.addColorStop(1, 'rgba(46,230,214,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = q2;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = q;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const loop = (now: number) => {
+      draw(now);
+      raf = requestAnimationFrame(loop);
+    };
+
+    const resize = () => {
+      ({ w, h } = fitCanvas(canvas, ctx));
+      draw(performance.now());
+    };
+    watch(canvas, () => draw(performance.now()), resize);
+
+    const io = new IntersectionObserver(([e]) => {
+      cancelAnimationFrame(raf);
+      if (e.isIntersecting && !prefersReducedMotion()) raf = requestAnimationFrame(loop);
+    });
+    io.observe(root);
+    onTeardown(() => {
+      cancelAnimationFrame(raf);
+      io.disconnect();
+    });
+    t0 = performance.now() - 4000;
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-qubit-orb]').forEach(mount)
+  );
+</script>

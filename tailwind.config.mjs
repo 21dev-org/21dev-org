@@ -42,6 +42,15 @@ export default {
           800: '#9A3412',
           900: '#7C2D12',
         },
+        quantum: {
+          DEFAULT: 'var(--quantum)',
+          ink: 'var(--quantum-ink)',
+          2: 'var(--quantum-2)',
+        },
+        accent: {
+          DEFAULT: 'var(--accent)',
+          ink: 'var(--accent-ink)',
+        },
         // Warm neutrals
         neutral: {
           50: '#FAFAF9',
@@ -58,17 +67,8 @@ export default {
         },
       },
       fontFamily: {
-        sans: [
-          'Noto Sans SC',
-          'PingFang SC',
-          'Microsoft YaHei',
-          'sans-serif',
-        ],
-        mono: [
-          'JetBrains Mono',
-          'Fira Code',
-          'monospace',
-        ],
+        sans: ['var(--font-sans)'],
+        mono: ['var(--font-mono)'],
       },
       fontSize: {
         'xs': ['0.75rem', { lineHeight: '1rem' }],

@@ -1,0 +1,518 @@
+---
+import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+const stages = [
+  { id: 'priv', no: '01', title: '私鑰 k', note: '256 位元隨機數，1 ≤ k < n' },
+  {
+    id: 'pub',
+    no: '02',
+    title: '公鑰 K = k·G（未壓縮，65 bytes）',
+    note: '04 ‖ x ‖ y — 橢圓曲線純量乘法，單向',
+  },
+  { id: 'comp', no: '03', title: '壓縮公鑰（33 bytes）', note: '02／03 ‖ x — 前綴記錄 y 的奇偶' },
+  { id: 'sha', no: '04', title: 'SHA-256(壓縮公鑰)', note: '32 bytes' },
+  { id: 'h160', no: '05', title: 'RIPEMD-160 → HASH160', note: '20 bytes，P2PKH 與 P2WPKH 共用' },
+  {
+    id: 'p2pkh',
+    no: '06',
+    title: 'P2PKH 地址（Base58Check）',
+    note: '版本位元組 0x00 ‖ HASH160 ‖ 4 bytes 校驗碼',
+  },
+  {
+    id: 'p2wpkh',
+    no: '07',
+    title: 'P2WPKH 地址（bech32，見證版本 0）',
+    note: 'bc ‖ 1 ‖ q ‖ HASH160 的 5 位元分組 ‖ 校驗碼',
+  },
+  {
+    id: 'tweak',
+    no: '08',
+    title: 'Taproot 調整值 t = H_TapTweak(x(K))',
+    note: 'BIP-341 標籤雜湊；沒有腳本樹時只雜湊內部公鑰',
+  },
+  {
+    id: 'q',
+    no: '09',
+    title: '輸出公鑰 Q = P + t·G（x-only，32 bytes）',
+    note: 'P 為 x(K) 對應的偶數 y 點',
+  },
+  {
+    id: 'p2tr',
+    no: '10',
+    title: 'P2TR 地址（bech32m，見證版本 1）',
+    note: '直接編碼 Q 的 x 座標——不再雜湊',
+  },
+];
+---
+
+<ArticleLayout
+  title="金鑰與地址"
+  description="從一個 256 位元的隨機數開始，經過橢圓曲線乘法、SHA-256、RIPEMD-160 與 Base58Check／bech32／bech32m 編碼，一步步算出 P2PKH、P2WPKH 與 P2TR 地址。附可實際運算的互動圖。"
+  breadcrumbs={[
+    { label: '學習', href: '/learn/' },
+    { label: '進階知識', href: '/learn/intermediate/' },
+    { label: '金鑰與地址' },
+  ]}
+  difficulty="intermediate"
+  readingTime="18 分鐘"
+  tags={['私鑰', '公鑰', 'secp256k1', 'Base58Check', 'bech32', 'Taproot']}
+  prevPage={{ title: '入門基礎', href: '/learn/basics/' }}
+  nextPage={{ title: 'HD 錢包與助記詞', href: '/learn/intermediate/hd-wallets' }}
+>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <strong>私鑰</strong>只是一個 1 到 n−1 之間的隨機整數（n ≈
+      2²⁵⁶）。它的安全性完全來自「猜不到」。
+    </p>
+    <p>
+      ② <strong>公鑰</strong> K = k·G 是曲線上的一個點：正向一瞬間，反向（從 K 求 k）在古典電腦上不可行。
+    </p>
+    <p>
+      ③ <strong>地址</strong>是公鑰（或其雜湊）加上版本與校驗碼的編碼結果：P2PKH 用
+      Base58Check、P2WPKH 用 bech32、P2TR 用 bech32m。
+    </p>
+  </TLDR>
+
+  <h2>私鑰：一個猜不到的數字</h2>
+  <p>
+    比特幣的私鑰是一個 256 位元的整數 k，只要落在 1 到 n−1 之間都合法，其中 n 是 secp256k1
+    曲線上基點 G 的階（略小於 2²⁵⁶）。可能的私鑰數量大約是 10⁷⁷；作為對照，可觀測宇宙估計約有 10⁸⁰
+    個原子。
+  </p>
+  <p>
+    因此產生私鑰的唯一關鍵是<strong>真正的隨機性</strong
+    >：用密碼學安全的亂數產生器，而不是自己挑的數字、密碼或一句話。 私鑰通常以十六進位顯示，或用
+    WIF（Wallet Import Format，Base58Check 編碼，以 K／L 開頭代表壓縮公鑰）匯出。
+    現代錢包則幾乎都從一組助記詞推導出成千上萬把私鑰，見下一章
+    <a href="/learn/intermediate/hd-wallets">HD 錢包與助記詞</a>。
+  </p>
+
+  <h2>從私鑰到地址：一條單向管線</h2>
+  <p>
+    下面的互動圖在你的瀏覽器裡實際執行每一步：secp256k1
+    純量乘法、SHA-256、RIPEMD-160、Base58Check、bech32 與 bech32m， 以及 Taproot 的 BIP-341
+    調整。按「私鑰 = 1」可以對照公開的測試向量。
+  </p>
+
+  <VizFrame
+    label="Fig. 1"
+    title="金鑰到地址的管線"
+    hint="secp256k1 · 即時運算"
+    tone="bitcoin"
+    wide={false}
+  >
+    <div data-key-pipe>
+      <div
+        role="alert"
+        class="mb-5 rounded-xl border-2 border-[var(--danger)] bg-[var(--bg-secondary)] p-4 text-[13px] leading-relaxed text-[var(--text-primary)]"
+      >
+        <strong class="text-[var(--danger)]">⚠ 僅供學習，切勿存入任何比特幣。</strong>
+        瀏覽器產生的金鑰可能被擴充功能、惡意程式或快取讀取；這裡的程式碼也不是常數時間、未經審計。私鑰
+        1、2、3 這類「好猜」的金鑰早就被全世界掃描，任何存進去的錢都會立刻被拿走。
+      </div>
+
+      <label class="block">
+        <span class="v-label">私鑰（十六進位，可直接編輯）</span>
+        <textarea
+          data-hex
+          rows="2"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="私鑰，十六進位"
+          class="mt-2 block w-full resize-none break-all rounded-lg border border-[var(--border-strong)] bg-[var(--bg-secondary)] p-3 font-mono text-[13px] text-[var(--text-primary)]"
+        ></textarea>
+      </label>
+      <p data-err class="mt-2 min-h-[1.2em] text-[12px] text-[var(--danger)]" aria-live="polite">
+      </p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-rand>隨機產生私鑰</button>
+        <button type="button" class="v-btn" data-one>私鑰 = 1（測試向量）</button>
+        <button type="button" class="v-btn" data-replay>重播動畫</button>
+      </div>
+
+      <ol class="mt-6 space-y-2">
+        {
+          stages.map((s) => (
+            <li
+              class="stage rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 sm:p-4"
+              data-stage={s.id}
+            >
+              <div class="flex items-baseline gap-3">
+                <span class="stage-no font-mono text-[11px] text-[var(--text-tertiary)]">
+                  {s.no}
+                </span>
+                <span class="text-[13px] font-semibold text-[var(--text-primary)]">{s.title}</span>
+              </div>
+              <p
+                class="v-stat mt-1.5 break-all text-[12.5px] leading-relaxed text-[var(--text-primary)]"
+                data-out={s.id}
+              >
+                —
+              </p>
+              <p class="mt-1 text-[11.5px] text-[var(--text-tertiary)]">{s.note}</p>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </VizFrame>
+
+  <p>
+    注意兩個分岔：P2PKH 與 P2WPKH 承諾的是公鑰的 <strong>HASH160</strong>（20
+    bytes），花費時才揭露公鑰；P2TR
+    則把（調整後的）公鑰本身直接放進輸出。即使你沒有任何腳本，Taproot 也要做 BIP-341 調整 t = H<sub
+      >TapTweak</sub
+    >(x(P))，讓輸出金鑰可證明「沒有隱藏的腳本路徑」——這正是 BIP-86 單簽錢包的做法。
+  </p>
+
+  <h2>三種地址，三種編碼</h2>
+  <div class="not-prose my-6 overflow-x-auto">
+    <table
+      class="w-full border border-[var(--border-default)] text-sm"
+      aria-label="P2PKH、P2WPKH、P2TR 地址比較"
+    >
+      <thead class="bg-[var(--bg-secondary)]">
+        <tr>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">類型</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">開頭</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">承諾內容</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">編碼</th>
+        </tr>
+      </thead>
+      <tbody class="text-[var(--text-secondary)]">
+        <tr class="border-t border-[var(--border-default)]">
+          <td class="px-3 py-2">P2PKH（傳統）</td><td class="px-3 py-2 font-mono">1…</td><td
+            class="px-3 py-2">HASH160(公鑰)</td
+          ><td class="px-3 py-2">Base58Check</td>
+        </tr>
+        <tr class="border-t border-[var(--border-default)]">
+          <td class="px-3 py-2">P2WPKH（SegWit v0）</td><td class="px-3 py-2 font-mono">bc1q…</td
+          ><td class="px-3 py-2">HASH160(公鑰)</td><td class="px-3 py-2">bech32（BIP-173）</td>
+        </tr>
+        <tr class="border-t border-[var(--border-default)]">
+          <td class="px-3 py-2">P2TR（Taproot）</td><td class="px-3 py-2 font-mono">bc1p…</td><td
+            class="px-3 py-2">調整後公鑰 Q 的 x 座標</td
+          ><td class="px-3 py-2">bech32m（BIP-350）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    <strong>Base58Check</strong> 去掉了容易混淆的 0、O、I、l，並在尾端附 4 bytes 的雙重 SHA-256 校驗碼。
+    <strong>bech32</strong> 全小寫、只用 32 個字元，校驗碼是 BCH 碼，保證偵測出任意 4 個以內的字元錯誤，也更適合
+    QR code。 但 bech32 有個缺陷：結尾是 p 的地址，插入或刪除 q 可能不被察覺。對 v0 的固定長度無害，對
+    v1 以後就成了風險， 因此 BIP-350 只改了一個常數，定義出 <strong>bech32m</strong>。更多格式比較見
+    <a href="/learn/intermediate/address-types">地址類型</a>。
+  </p>
+
+  <h2>壓縮公鑰：只存 x，再加一個奇偶位</h2>
+  <p>
+    曲線方程 y² = x³ + 7 對每個 x 最多只有兩個 y，而且一個是另一個的負值（p − y）。因為 p
+    是奇數，這兩個 y 必然一奇一偶。所以只要存 x 再加 1 個位元的「y
+    是偶數還是奇數」，就能還原整個點。比特幣早期使用 65 bytes 的未壓縮公鑰（04 ‖ x ‖
+    y），之後幾乎全面改用 33 bytes 的壓縮公鑰（02 表示 y 偶、03 表示 y 奇）。 下圖在 F₉₇
+    的玩具曲線上示範——與 secp256k1 同一條方程，只是質數小到能畫出來。
+  </p>
+
+  <VizFrame
+    label="Fig. 2"
+    title="壓縮公鑰：x 加上一個奇偶位"
+    hint="F₉₇ · y² = x³ + 7"
+    tone="bitcoin"
+    wide={false}
+    caption="同一個 x 對應的兩個點上下對稱（y 與 97 − y），一奇一偶。壓縮公鑰只記 x 和奇偶，驗證者解 y² = x³ + 7 得到兩個根，再用前綴 02／03 挑出正確的那個。"
+  >
+    <div data-compress class="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+      <div>
+        <canvas
+          class="block aspect-square w-full touch-none rounded-xl bg-[var(--bg-secondary)]"
+          role="img"
+          aria-label="F97 上 y² = x³ + 7 的所有點，標示公鑰點與其鏡像點"></canvas>
+        <label class="mt-5 block">
+          <span class="flex items-baseline justify-between">
+            <span class="v-label">玩具私鑰 k（1–78）</span>
+            <span class="v-stat text-sm text-[var(--text-primary)]"
+              >k = <span data-o="k">11</span></span
+            >
+          </span>
+          <input
+            type="range"
+            min="1"
+            max="78"
+            value="11"
+            data-k
+            class="mt-3"
+            aria-label="玩具私鑰 k"
+          />
+        </label>
+      </div>
+      <div class="space-y-3 text-[13px]">
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+          <p class="v-label">公鑰點 K = k·G</p>
+          <p class="v-stat mt-1 text-lg text-[var(--text-primary)]">
+            (<span data-o="x"></span>, <span data-o="y"></span>)
+          </p>
+        </div>
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+          <p class="v-label">未壓縮：04 ‖ x ‖ y（玩具版每個座標 1 byte）</p>
+          <p class="v-stat mt-1 break-all text-base text-[var(--text-primary)]" data-o="unc"></p>
+        </div>
+        <div class="rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-4">
+          <p class="v-label">壓縮：前綴 ‖ x</p>
+          <p class="v-stat mt-1 break-all text-base text-[var(--accent-ink)]" data-o="cmp"></p>
+          <p class="mt-1 text-[12px] text-[var(--text-secondary)]" data-o="why"></p>
+        </div>
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+          <p class="v-label">解壓縮：已知 x，求 y</p>
+          <p
+            class="v-stat mt-1 break-all text-[12.5px] leading-relaxed text-[var(--text-primary)]"
+            data-o="dec"
+          >
+          </p>
+        </div>
+      </div>
+    </div>
+  </VizFrame>
+
+  <h2>為什麼不能從地址反推私鑰？</h2>
+  <p>
+    管線上每一步都是單向的：橢圓曲線離散對數（從 K 求 k）在古典電腦上需要約 2¹²⁸ 次運算；SHA-256 與
+    RIPEMD-160 則是抗原像的雜湊函數。對 P2PKH／P2WPKH
+    來說，公鑰在花費之前根本不會出現在鏈上，多了一層雜湊保護；P2TR
+    則直接公開調整後的公鑰。這個差別在討論量子電腦威脅時很重要，詳見
+    <a href="/quantum/elliptic-curves">橢圓曲線與量子威脅</a>。
+  </p>
+  <p>
+    下一步：一把一把地備份私鑰很不實際。<a href="/learn/intermediate/hd-wallets">HD 錢包</a>
+    讓一組 12 或 24 個英文單字就能重建整棵金鑰樹；而私鑰真正被「使用」的地方是簽章，見
+    <a href="/learn/advanced/digital-signatures">數位簽章：ECDSA 與 Schnorr</a>。
+  </p>
+</ArticleLayout>
+
+<style>
+  .stage {
+    transition:
+      border-color 0.3s ease,
+      background-color 0.3s ease,
+      opacity 0.3s ease;
+  }
+  .stage[data-lit='0'] {
+    opacity: 0.45;
+  }
+  .stage[data-lit='1'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .stage[data-lit='1'] .stage-no {
+    color: var(--accent-ink);
+  }
+</style>
+
+<script>
+  import { derive, hex, parsePriv, randomPriv, type Pipeline } from '@/lib/btc-keys';
+  import {
+    allPoints,
+    cssVar,
+    fitCanvas,
+    mod,
+    mul,
+    onTeardown,
+    prefersReducedMotion,
+    watch,
+  } from '@/lib/ec';
+
+  /* ---------- Fig. 1: key → address pipeline ---------- */
+  function mountPipe(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLTextAreaElement>('[data-hex]')!;
+    const err = root.querySelector<HTMLElement>('[data-err]')!;
+    const stages = Array.from(root.querySelectorAll<HTMLElement>('[data-stage]'));
+    const out = (id: string) => root.querySelector<HTMLElement>(`[data-out="${id}"]`)!;
+    let token = 0;
+    let timers: number[] = [];
+    const clearTimers = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+    };
+    onTeardown(clearTimers);
+
+    if (!globalThis.crypto?.subtle) {
+      err.textContent = '這個瀏覽器環境沒有 WebCrypto（crypto.subtle，需要 HTTPS），無法計算雜湊。';
+      return;
+    }
+
+    function animate() {
+      clearTimers();
+      if (prefersReducedMotion()) {
+        stages.forEach((s) => (s.dataset.lit = '1'));
+        return;
+      }
+      stages.forEach((s) => (s.dataset.lit = '0'));
+      stages.forEach((s, i) =>
+        timers.push(window.setTimeout(() => (s.dataset.lit = '1'), 120 + i * 170))
+      );
+    }
+
+    function render(r: Pipeline) {
+      const x = r.pub.x.toString(16).padStart(64, '0');
+      const y = r.pub.y.toString(16).padStart(64, '0');
+      out('priv').textContent = r.priv.toString(16).padStart(64, '0');
+      out('pub').textContent = hex(r.uncompressed);
+      out('pub').title = `x = ${x}\ny = ${y}`;
+      out('comp').textContent =
+        `${hex(r.compressed)}  （y 為${r.pub.y & 1n ? '奇數 → 03' : '偶數 → 02'}）`;
+      out('sha').textContent = hex(r.sha);
+      out('h160').textContent = hex(r.h160);
+      out('p2pkh').textContent = r.p2pkh;
+      out('p2wpkh').textContent = r.p2wpkh;
+      out('tweak').textContent = r.tweak.toString(16).padStart(64, '0');
+      out('q').textContent = hex(r.outputKey);
+      out('p2tr').textContent = r.p2tr;
+    }
+
+    async function run(animateIt = true) {
+      const my = ++token;
+      let k: bigint;
+      try {
+        k = parsePriv(input.value);
+      } catch (e) {
+        err.textContent = (e as Error).message;
+        return;
+      }
+      err.textContent = '';
+      try {
+        const r = await derive(k);
+        if (my !== token) return; // stale (user kept typing)
+        render(r);
+        if (animateIt) animate();
+      } catch (e) {
+        if (my === token) err.textContent = (e as Error).message;
+      }
+    }
+
+    let debounce = 0;
+    input.addEventListener('input', () => {
+      clearTimeout(debounce);
+      debounce = window.setTimeout(() => run(false), 200);
+    });
+    onTeardown(() => clearTimeout(debounce));
+    root.querySelector('[data-rand]')!.addEventListener('click', () => {
+      input.value = randomPriv().toString(16).padStart(64, '0');
+      run();
+    });
+    root.querySelector('[data-one]')!.addEventListener('click', () => {
+      input.value = '1'.padStart(64, '0');
+      run();
+    });
+    root.querySelector('[data-replay]')!.addEventListener('click', animate);
+
+    input.value = randomPriv().toString(16).padStart(64, '0');
+    run();
+  }
+
+  /* ---------- Fig. 2: compressed public keys on the toy curve ---------- */
+  const TP = 97;
+  const TG = { x: 1, y: 69 };
+  const pts = allPoints(0, 7, TP);
+  const h2 = (v: number) => v.toString(16).padStart(2, '0');
+
+  function mountCompress(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const slider = root.querySelector<HTMLInputElement>('[data-k]')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    let w = 0;
+    let h = 0;
+    let k = 11;
+    const pad = 22;
+    const px = (x: number) => pad + (x / (TP - 1)) * (w - pad * 2);
+    const py = (y: number) => h - pad - (y / (TP - 1)) * (h - pad * 2);
+
+    function draw() {
+      const K = mul(k, TG, 0, TP)!;
+      const mirrorY = TP - K.y;
+      const accent = cssVar('--accent');
+      const accentInk = cssVar('--accent-ink');
+      const q = cssVar('--quantum');
+      const dim = cssVar('--border-strong');
+      const text = cssVar('--text-secondary');
+      ctx.clearRect(0, 0, w, h);
+
+      // mid line y = p/2
+      ctx.strokeStyle = dim;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad, py((TP - 1) / 2));
+      ctx.lineTo(w - pad, py((TP - 1) / 2));
+      ctx.stroke();
+      // vertical through x
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(px(K.x), pad);
+      ctx.lineTo(px(K.x), h - pad);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+
+      for (const p of pts) {
+        ctx.fillStyle = dim;
+        ctx.beginPath();
+        ctx.arc(px(p.x), py(p.y), 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // mirror point
+      ctx.strokeStyle = q;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px(K.x), py(mirrorY), 7, 0, Math.PI * 2);
+      ctx.stroke();
+      // K
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(px(K.x), py(K.y), 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '600 11px ui-monospace, monospace';
+      const flip = px(K.x) > w * 0.6;
+      ctx.textAlign = flip ? 'right' : 'left';
+      const lx = px(K.x) + (flip ? -12 : 12);
+      ctx.fillStyle = accentInk;
+      ctx.fillText(`K (y=${K.y}, ${K.y % 2 ? '奇' : '偶'})`, lx, py(K.y) + 4);
+      ctx.fillStyle = text;
+      ctx.fillText(`−K (y=${mirrorY}, ${mirrorY % 2 ? '奇' : '偶'})`, lx, py(mirrorY) + 4);
+      ctx.textAlign = 'left';
+
+      const odd = K.y % 2 === 1;
+      o('k').textContent = String(k);
+      o('x').textContent = String(K.x);
+      o('y').textContent = String(K.y);
+      o('unc').textContent = `04 ${h2(K.x)} ${h2(K.y)}`;
+      o('cmp').textContent = `${odd ? '03' : '02'} ${h2(K.x)}`;
+      o('why').textContent = `y = ${K.y} 是${odd ? '奇' : '偶'}數 → 前綴 ${odd ? '03' : '02'}`;
+      const rhs = mod(K.x * K.x * K.x + 7, TP);
+      const roots = pts.filter((p) => p.x === K.x).map((p) => p.y);
+      o('dec').textContent =
+        `x³ + 7 ≡ ${rhs} (mod 97) → y ∈ {${roots.join(', ')}}；前綴 ${odd ? '03' : '02'} 要${odd ? '奇' : '偶'}數 → y = ${K.y} ✓`;
+    }
+
+    function resize() {
+      ({ w, h } = fitCanvas(canvas, ctx));
+      draw();
+    }
+    slider.addEventListener('input', () => {
+      k = Number(slider.value);
+      draw();
+    });
+    watch(canvas, draw, resize);
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-key-pipe]').forEach(mountPipe);
+    document.querySelectorAll<HTMLElement>('[data-compress]').forEach(mountCompress);
+  });
+</script>

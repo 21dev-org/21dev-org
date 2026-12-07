@@ -33,7 +33,8 @@ export const books: Book[] = [
     author: 'Andreas M. Antonopoulos, David A. Harding',
     translator: '社群翻譯',
     externalUrl: 'https://bitcoinbook-3nd-zh.doge.tg/',
-    description: '2023 年新版，加了 SegWit、Taproot、Schnorr 等內容。',
+    description:
+      '繁體中文全譯本已完成：14 章 + 3 附錄，涵蓋 SegWit、Taproot、Schnorr、PSBT 與錢包恢復，可線上閱讀或下載 EPUB。',
     topics: ['SegWit', 'Taproot', 'Schnorr', 'PSBT'],
     difficulty: 'intermediate',
     pages: 450,

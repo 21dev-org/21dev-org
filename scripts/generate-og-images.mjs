@@ -21,6 +21,7 @@ const CATEGORIES = {
   'learn/intermediate': { color: '#3B82F6', label: 'Intermediate', labelZh: '進階知識' },
   'learn/advanced': { color: '#EF4444', label: 'Advanced', labelZh: '高級技術' },
   'learn/lightning': { color: '#FACC15', label: 'Lightning', labelZh: '閃電網路' },
+  'quantum': { color: '#8B74FF', label: 'Quantum', labelZh: '量子安全' },
   'books': { color: '#EC4899', label: 'Books', labelZh: '推薦書籍' },
   'events': { color: '#14B8A6', label: 'Events', labelZh: '活動' },
   'default': { color: '#F7931A', label: '21dev.org', labelZh: '21dev.org' }

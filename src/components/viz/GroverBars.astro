@@ -1,0 +1,154 @@
+---
+/**
+ * Hero art for the Grover chapter: amplitude bars running real Grover
+ * iterations on N = 24 states, looping from the uniform state to the optimum.
+ */
+interface Props {
+  class?: string;
+}
+const { class: className = '' } = Astro.props;
+---
+
+<div class:list={['relative', className]} data-grover-bars>
+  <canvas
+    class="block h-full w-full"
+    role="img"
+    aria-label="Grover 迭代動畫：一根長條（答案）的振幅逐步升高，其餘長條逐步降低"></canvas>
+  <p
+    class="pointer-events-none absolute inset-x-0 bottom-0 flex justify-between px-4 py-3 font-mono text-[11px] text-[var(--text-tertiary)]"
+  >
+    <span class="text-[var(--text-secondary)]">N = 24 · 振幅</span>
+    <span>k = <span data-k class="tabular-nums text-[var(--quantum-ink)]">0</span></span>
+  </p>
+</div>
+
+<script>
+  import { cssVar, fitCanvas, onTeardown, prefersReducedMotion, watch } from '@/lib/ec';
+
+  const N = 24;
+  const MARK = 15;
+
+  function frames() {
+    // amplitudes after each half-step (oracle, diffusion) up to the optimum
+    const th = Math.asin(1 / Math.sqrt(N));
+    const opt = Math.round(Math.PI / (4 * th) - 0.5);
+    const out: { a: number[]; k: number }[] = [];
+    let a = new Array(N).fill(1 / Math.sqrt(N));
+    out.push({ a: a.slice(), k: 0 });
+    for (let k = 1; k <= opt; k++) {
+      a[MARK] = -a[MARK];
+      out.push({ a: a.slice(), k: k - 1 });
+      const mean = a.reduce((s, v) => s + v, 0) / N;
+      a = a.map((v) => 2 * mean - v);
+      out.push({ a: a.slice(), k });
+    }
+    return out;
+  }
+  const F = frames();
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const kEl = root.querySelector<HTMLElement>('[data-k]')!;
+    let w = 0;
+    let h = 0;
+    let raf = 0;
+    let visible = false;
+    let t0 = performance.now();
+    const HOLD = 900; // ms per half-step
+    const TWEEN = 420;
+
+    function draw(cur: number[], k: number) {
+      if (w === 0 || h === 0) return;
+      const qc = cssVar('--quantum');
+      const q2 = cssVar('--quantum-2');
+      const dim = cssVar('--border-strong');
+      ctx.clearRect(0, 0, w, h);
+      const L = 20;
+      const R = 20;
+      const T = 30;
+      const B = h - 50;
+      const zero = T + (B - T) * 0.72;
+      const up = zero - T;
+      const down = B - zero;
+      const bw = (w - L - R) / N;
+      ctx.strokeStyle = dim;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(L, zero + 0.5);
+      ctx.lineTo(w - R, zero + 0.5);
+      ctx.stroke();
+      const grad = ctx.createLinearGradient(0, T, 0, zero);
+      grad.addColorStop(0, q2);
+      grad.addColorStop(1, qc);
+      for (let i = 0; i < N; i++) {
+        const v = cur[i];
+        const hh = v >= 0 ? v * up : -v * down;
+        const x = L + i * bw + bw * 0.18;
+        ctx.fillStyle = i === MARK ? grad : qc;
+        ctx.globalAlpha = i === MARK ? 1 : 0.55;
+        if (v >= 0) ctx.fillRect(x, zero - hh, bw * 0.64, hh);
+        else ctx.fillRect(x, zero, bw * 0.64, hh);
+      }
+      ctx.globalAlpha = 1;
+      kEl.textContent = String(k);
+    }
+
+    function frameAt(now: number) {
+      const total = F.length * HOLD;
+      const t = (now - t0) % (total + HOLD * 2);
+      const i = Math.min(Math.floor(t / HOLD), F.length - 1);
+      const from = F[Math.max(i - 1, 0)].a;
+      const to = F[i].a;
+      const local = Math.min(1, (t - i * HOLD) / TWEEN);
+      const e = i === 0 ? 1 : 1 - Math.pow(1 - local, 3);
+      return { a: to.map((v, j) => from[j] + (v - from[j]) * e), k: F[i].k };
+    }
+
+    function loop(now: number) {
+      const f = frameAt(now);
+      draw(f.a, f.k);
+      raf = requestAnimationFrame(loop);
+    }
+    function start() {
+      if (raf || prefersReducedMotion() || !visible || w === 0) return;
+      raf = requestAnimationFrame(loop);
+    }
+    function stop() {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    function still() {
+      const last = F[F.length - 1];
+      if (prefersReducedMotion()) draw(last.a, last.k);
+      else {
+        const f = frameAt(performance.now());
+        draw(f.a, f.k);
+      }
+    }
+
+    const io = new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      if (visible) start();
+      else stop();
+    });
+    io.observe(root);
+    onTeardown(() => {
+      stop();
+      io.disconnect();
+    });
+    t0 = performance.now();
+    watch(canvas, still, () => {
+      ({ w, h } = fitCanvas(canvas, ctx));
+      still();
+      if (w === 0) stop();
+      else start();
+    });
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-grover-bars]').forEach(mount)
+  );
+</script>

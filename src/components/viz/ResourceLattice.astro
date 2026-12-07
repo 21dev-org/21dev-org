@@ -1,0 +1,193 @@
+---
+/**
+ * Ambient hero art: a surface-code-like qubit lattice. Data qubits sit on
+ * vertices, measure qubits pulse in waves; now and then a data qubit
+ * flips (error) and its neighbouring stabilisers light up (syndrome).
+ * Purely decorative.
+ */
+interface Props {
+  class?: string;
+}
+const { class: className = '' } = Astro.props;
+---
+
+<div class:list={['relative', className]} data-res-lattice>
+  <canvas
+    class="block h-full w-full"
+    role="img"
+    aria-label="量子位元晶格動畫：資料量子位元與量測量子位元交錯排列"></canvas>
+  <div
+    class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between px-4 py-3 font-mono text-[11px] text-[var(--text-tertiary)]"
+  >
+    <span
+      ><span class="text-[var(--text-secondary)]">●</span> 資料 · <span
+        class="text-[var(--quantum-ink)]">●</span
+      > 量測</span
+    >
+    <span class="text-[var(--danger)]" data-o="err">錯誤偵測中…</span>
+  </div>
+</div>
+
+<script>
+  import { cssVar, onTeardown, prefersReducedMotion, watch } from '@/lib/ec';
+
+  const N = 9; // data qubits per side
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const errEl = root.querySelector<HTMLElement>('[data-o="err"]')!;
+    let w = 0;
+    let h = 0;
+    let raf = 0;
+    let visible = true;
+    let err: { i: number; j: number; t0: number } | null = null;
+    let nextErr = 1200;
+    let colors = { d: '', q1: '', q2: '', danger: '', line: '' };
+    const reduce = prefersReducedMotion();
+    const now = () => (reduce && err ? err.t0 + 300 : performance.now());
+
+    const readColors = () => {
+      colors = {
+        d: cssVar('--text-secondary'),
+        q1: cssVar('--quantum'),
+        q2: cssVar('--quantum-2'),
+        danger: cssVar('--danger'),
+        line: cssVar('--border-strong'),
+      };
+    };
+
+    function draw(now: number) {
+      if (w < 10 || h < 10) return;
+      ctx.clearRect(0, 0, w, h);
+      const pad = 30;
+      const size = Math.min(w, h - 30) - pad * 2;
+      const ox = (w - size) / 2;
+      const oy = (h - 30 - size) / 2;
+      const step = size / (N - 1);
+      const X = (i: number) => ox + i * step;
+      const Y = (j: number) => oy + j * step;
+
+      // lattice lines
+      ctx.strokeStyle = colors.line;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.6;
+      for (let i = 0; i < N; i++) {
+        ctx.beginPath();
+        ctx.moveTo(X(i), Y(0));
+        ctx.lineTo(X(i), Y(N - 1));
+        ctx.moveTo(X(0), Y(i));
+        ctx.lineTo(X(N - 1), Y(i));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      const age = err ? (now - err.t0) / 1600 : 1;
+      // measure qubits (plaquette centres), wave pulse
+      for (let i = 0; i < N - 1; i++)
+        for (let j = 0; j < N - 1; j++) {
+          const cx = X(i) + step / 2;
+          const cy = Y(j) + step / 2;
+          const wave = (Math.sin(now / 700 - (i + j) * 0.55) + 1) / 2;
+          const isZ = (i + j) % 2 === 0;
+          let hit = false;
+          if (err && age < 1)
+            hit = (i === err.i || i === err.i - 1) && (j === err.j || j === err.j - 1);
+          ctx.fillStyle = hit ? colors.danger : isZ ? colors.q1 : colors.q2;
+          ctx.globalAlpha = hit ? 0.35 + 0.5 * (1 - age) : 0.08 + wave * 0.16;
+          ctx.fillRect(cx - step / 2 + 1, cy - step / 2 + 1, step - 2, step - 2);
+          ctx.globalAlpha = hit ? 1 : 0.55 + wave * 0.45;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 3 + wave * 1.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      ctx.globalAlpha = 1;
+
+      // data qubits
+      for (let i = 0; i < N; i++)
+        for (let j = 0; j < N; j++) {
+          const bad = err && age < 1 && err.i === i && err.j === j;
+          ctx.fillStyle = bad ? colors.danger : colors.d;
+          ctx.beginPath();
+          ctx.arc(X(i), Y(j), bad ? 6 : 4, 0, Math.PI * 2);
+          ctx.fill();
+          if (bad) {
+            ctx.strokeStyle = colors.danger;
+            ctx.globalAlpha = 1 - age;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(X(i), Y(j), 6 + age * 22, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+          }
+        }
+    }
+
+    function resize() {
+      const r = canvas.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) {
+        w = h = 0;
+        return;
+      }
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = r.width;
+      h = r.height;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      readColors();
+      draw(now());
+    }
+
+    let last = performance.now();
+    function loop(now: number) {
+      raf = requestAnimationFrame(loop);
+      if (!visible || w < 10) return;
+      nextErr -= now - last;
+      last = now;
+      if (nextErr <= 0) {
+        err = {
+          i: 1 + Math.floor(Math.random() * (N - 2)),
+          j: 1 + Math.floor(Math.random() * (N - 2)),
+          t0: now,
+        };
+        errEl.textContent = `症狀：(${err.i}, ${err.j}) 鄰近穩定子亮起`;
+        nextErr = 2200 + Math.random() * 1600;
+      } else if (err && now - err.t0 > 1600) {
+        err = null;
+        errEl.textContent = '錯誤偵測中…';
+      }
+      draw(now);
+    }
+
+    const io = new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      last = performance.now();
+    });
+    io.observe(root);
+    onTeardown(() => {
+      cancelAnimationFrame(raf);
+      io.disconnect();
+    });
+    watch(
+      canvas,
+      () => {
+        readColors();
+        draw(now());
+      },
+      resize
+    );
+    resize();
+    if (reduce) {
+      err = { i: 4, j: 3, t0: 0 };
+      errEl.textContent = '症狀：鄰近穩定子亮起';
+      draw(now());
+    } else raf = requestAnimationFrame(loop);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-res-lattice]').forEach(mount)
+  );
+</script>

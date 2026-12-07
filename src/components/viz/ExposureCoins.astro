@@ -1,0 +1,175 @@
+---
+/**
+ * Ambient hero art: a field of UTXO "coins". A share of them glow in the
+ * quantum colour as "public key exposed"; the share is taken from
+ * exposure.revealedPubkeyShare so the picture matches the cited figure.
+ * Every few seconds an unexposed coin is "spent" and briefly flashes as
+ * its key enters the mempool. Purely decorative.
+ */
+import { exposure } from '@/data/quantum';
+interface Props {
+  class?: string;
+}
+const { class: className = '' } = Astro.props;
+---
+
+<div class:list={['relative', className]} data-exp-coins>
+  <canvas class="block h-full w-full" role="img" aria-label="UTXO 示意圖：部分硬幣的公鑰已公開"
+  ></canvas>
+  <div
+    class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 px-4 py-3 font-mono text-[11px] text-[var(--text-tertiary)]"
+  >
+    <span
+      ><span class="text-[var(--quantum-ink)]">●</span> 公鑰已公開 · <span
+        class="text-[var(--text-secondary)]">○</span
+      > 僅雜湊</span
+    >
+    <span>&gt; {exposure.revealedPubkeyShare}% BTC · {exposure.revealedAsOf}</span>
+  </div>
+</div>
+
+<script>
+  import { exposure } from '@/data/quantum';
+  import { cssVar, onTeardown, prefersReducedMotion, watch } from '@/lib/ec';
+
+  const COLS = 8;
+  const ROWS = 8;
+
+  // deterministic PRNG so the layout is stable across reloads
+  function rng(seed: number) {
+    return () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const reduce = prefersReducedMotion();
+    let w = 0;
+    let h = 0;
+    let raf = 0;
+    let visible = true;
+    let c = { q: '', q2: '', coin: '', rim: '', text: '' };
+
+    const rand = rng(21);
+    const n = COLS * ROWS;
+    const exposedCount = Math.round((n * exposure.revealedPubkeyShare) / 100);
+    const order = Array.from({ length: n }, (_, i) => i).sort(() => rand() - 0.5);
+    const exposed = new Set(order.slice(0, exposedCount));
+    const phase = Array.from({ length: n }, () => rand() * Math.PI * 2);
+    const size = Array.from({ length: n }, () => 0.72 + rand() * 0.28);
+    let flash: { i: number; t0: number } | null = null;
+    let nextFlash = 1500;
+
+    const readColors = () => {
+      c = {
+        q: cssVar('--quantum'),
+        q2: cssVar('--quantum-2'),
+        coin: cssVar('--bg-tertiary'),
+        rim: cssVar('--border-strong'),
+        text: cssVar('--text-tertiary'),
+      };
+    };
+
+    function draw(now: number) {
+      if (w < 10 || h < 10) return;
+      ctx.clearRect(0, 0, w, h);
+      const pad = 26;
+      const area = Math.min(w, h - 30) - pad * 2;
+      const ox = (w - area) / 2;
+      const oy = (h - 30 - area) / 2;
+      const cell = area / COLS;
+      for (let i = 0; i < n; i++) {
+        const cx = ox + (i % COLS) * cell + cell / 2;
+        const cy = oy + Math.floor(i / COLS) * cell + cell / 2;
+        const r = (cell / 2) * 0.68 * size[i];
+        const isExp = exposed.has(i);
+        const fl = flash && flash.i === i ? Math.max(0, 1 - (now - flash.t0) / 1400) : 0;
+        const pulse = reduce ? 0.6 : (Math.sin(now / 900 + phase[i]) + 1) / 2;
+
+        if (isExp || fl > 0) {
+          const glowR = r * (1.45 + 0.3 * pulse + fl);
+          ctx.fillStyle = fl > 0 ? c.q2 : c.q;
+          ctx.globalAlpha = fl > 0 ? 0.35 * fl : 0.1 + 0.14 * pulse;
+          ctx.beginPath();
+          ctx.arc(cx, cy, glowR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = isExp ? c.q : c.coin;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = fl > 0 ? c.q2 : isExp ? c.q : c.rim;
+        ctx.lineWidth = fl > 0 ? 2 : 1.2;
+        ctx.stroke();
+        // inner ring = coin rim detail
+        ctx.globalAlpha = isExp ? 0.5 : 0.7;
+        ctx.strokeStyle = isExp ? c.coin : c.rim;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.66, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    function resize() {
+      const r = canvas.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) {
+        w = h = 0;
+        return;
+      }
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = r.width;
+      h = r.height;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      readColors();
+      draw(performance.now());
+    }
+
+    let last = performance.now();
+    function loop(now: number) {
+      raf = requestAnimationFrame(loop);
+      if (!visible || w < 10) return;
+      nextFlash -= now - last;
+      last = now;
+      if (nextFlash <= 0) {
+        const pool = order.slice(exposedCount);
+        flash = { i: pool[Math.floor(Math.random() * pool.length)], t0: now };
+        nextFlash = 2400 + Math.random() * 1800;
+      }
+      draw(now);
+    }
+
+    const io = new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      last = performance.now();
+    });
+    io.observe(root);
+    onTeardown(() => {
+      cancelAnimationFrame(raf);
+      io.disconnect();
+    });
+    watch(
+      canvas,
+      () => {
+        readColors();
+        draw(performance.now());
+      },
+      resize
+    );
+    resize();
+    if (!reduce) raf = requestAnimationFrame(loop);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-exp-coins]').forEach(mount)
+  );
+</script>

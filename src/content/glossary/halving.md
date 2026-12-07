@@ -5,7 +5,7 @@ short: 每 210,000 個區塊（約 4 年）區塊獎勵減半的機制。確保�
 aliases: [Halvening, 區塊獎勵減半]
 category: mining
 difficulty: beginner
-relatedTerms: [mining, block, supply]
+relatedTerms: [mining, block]
 seeAlso: [/timeline/]
 ---
 

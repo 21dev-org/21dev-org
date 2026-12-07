@@ -1,0 +1,299 @@
+---
+import VizFrame from './VizFrame.astro';
+import { ecdlpEstimate } from '@/data/quantum';
+---
+
+<VizFrame
+  label="Fig. 2"
+  title="一個邏輯量子位元＝多少物理量子位元？"
+  hint="示意模型 · 表面碼"
+  tone="quantum"
+  caption={`<strong>示意模型，不是工程估算。</strong>用教科書近似 p<sub>L</sub> ≈ 0.1·(p/p<sub>th</sub>)<sup>(d+1)/2</sup>，取閾值 p<sub>th</sub> = 10⁻²、目標邏輯錯誤率 10⁻¹²、每個邏輯量子位元約 2d² 個物理量子位元，再乘上約 ${ecdlpEstimate.logicalQubitsA.toLocaleString('zh-TW')} 個邏輯量子位元。真實論文用了更精巧的架構與編碼技巧，數字因此不同；這張圖只示範「錯誤率越低，糾錯成本下降得越快」。`}
+>
+  <div data-res-surface class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+    <div>
+      <canvas
+        class="mx-auto block aspect-square w-full max-w-[340px] rounded-xl bg-[var(--bg-secondary)]"
+        role="img"
+        aria-label="表面碼示意：一個碼距 d 的邏輯量子位元由 d×d 個資料量子位元與其間的量測量子位元組成"
+      ></canvas>
+      <div class="v-label mt-2 text-center" data-o="patch"></div>
+    </div>
+
+    <div class="flex min-w-0 flex-col">
+      <label class="block">
+        <span class="flex flex-wrap items-baseline justify-between gap-x-3">
+          <span class="v-label">物理錯誤率 p（每次操作出錯的機率）</span>
+          <span class="v-stat text-sm text-[var(--text-primary)]"
+            >p = <span data-o="p" class="text-[var(--quantum-ink)]"></span></span
+          >
+        </span>
+        <input
+          type="range"
+          min="200"
+          max="400"
+          step="5"
+          value="300"
+          data-p
+          class="mt-3"
+          aria-label="物理錯誤率，從 10 的負 2 次方到 10 的負 4 次方"
+        />
+        <span class="v-label mt-1 flex justify-between"
+          ><span>10⁻²（差）</span><span>10⁻⁴（好）</span></span
+        >
+      </label>
+
+      <div class="mt-5 grid grid-cols-2 gap-3">
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <div class="v-label">所需碼距 d</div>
+          <div class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="d"></div>
+        </div>
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <div class="v-label">每個邏輯位元 ≈ 2d²</div>
+          <div class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="per"></div>
+        </div>
+        <div
+          class="col-span-2 rounded-lg border bg-[var(--quantum-soft)] p-3"
+          style="border-color:color-mix(in srgb, var(--quantum) 30%, transparent)"
+        >
+          <div class="v-label">
+            × {ecdlpEstimate.logicalQubitsA.toLocaleString('zh-TW')} 個邏輯量子位元 ≈ 物理量子位元總數（示意）
+          </div>
+          <div class="v-stat mt-1 text-2xl text-[var(--quantum-ink)]" data-o="total"></div>
+        </div>
+      </div>
+
+      <div class="mt-6">
+        <div class="v-label">放到同一把尺上（對數刻度）</div>
+        <div class="relative mt-8 h-2 rounded-full bg-[var(--border-default)]" data-scale>
+          <div
+            class="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[var(--quantum-2)] to-[var(--quantum)] opacity-60"
+            data-o="fill"
+          >
+          </div>
+        </div>
+        <div class="v-label mt-1.5 flex justify-between font-mono" data-ticks></div>
+        <ul class="mt-3 flex flex-col gap-1.5 text-[12px] text-[var(--text-secondary)]" data-legend>
+        </ul>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  import { ecdlpEstimate, hardwareHistory } from '@/data/quantum';
+  import { cssVar, fitCanvas, watch } from '@/lib/ec';
+
+  const P_TH_LOG = -2;
+  const TARGET_LOG = -12;
+  const DRAW_MAX = 25;
+  const S0 = 2; // scale 10^2
+  const S1 = 9; // scale 10^9
+  const SUP: Record<string, string> = {
+    '-': '⁻',
+    '0': '⁰',
+    '1': '¹',
+    '2': '²',
+    '3': '³',
+    '4': '⁴',
+    '5': '⁵',
+    '6': '⁶',
+    '7': '⁷',
+    '8': '⁸',
+    '9': '⁹',
+  };
+  const sup = (n: number) => String(n).replace(/[-\d]/g, (c) => SUP[c]);
+
+  function fmtP(lg: number) {
+    const e = Math.floor(lg + 1e-9);
+    const m = 10 ** (lg - e);
+    return `${m.toFixed(1)} × 10${sup(e)}`;
+  }
+  function fmtQ(n: number) {
+    if (n >= 1e8) return `${(n / 1e8).toLocaleString('zh-TW', { maximumFractionDigits: 1 })} 億`;
+    if (n >= 1e4) return `${(n / 1e4).toLocaleString('zh-TW', { maximumFractionDigits: 1 })} 萬`;
+    return n.toLocaleString('zh-TW');
+  }
+
+  /** Smallest odd d with 0.1·(p/p_th)^((d+1)/2) ≤ 10^-12; null if p ≥ p_th. */
+  function distance(logP: number) {
+    const r = logP - P_TH_LOG; // log10(p/p_th)
+    if (r >= -1e-9) return null;
+    const k = Math.ceil((TARGET_LOG + 1) / r - 1e-9);
+    return { d: 2 * k - 1, logPL: -1 + r * k };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const slider = root.querySelector<HTMLInputElement>('[data-p]')!;
+    const scale = root.querySelector<HTMLElement>('[data-scale]')!;
+    const legend = root.querySelector<HTMLElement>('[data-legend]')!;
+    const ticks = root.querySelector<HTMLElement>('[data-ticks]')!;
+    let w = 0;
+    let h = 0;
+    let d: number | null = 21;
+
+    const chipMax = hardwareHistory.reduce((a, c) => (c.qubits > a.qubits ? c : a));
+    const pos = (n: number) =>
+      `${Math.max(0, Math.min(100, ((Math.log10(n) - S0) / (S1 - S0)) * 100))}%`;
+
+    ticks.innerHTML = [2, 3, 4, 5, 6, 7, 8, 9].map((e) => `<span>10${sup(e)}</span>`).join('');
+
+    const markers = [
+      {
+        n: chipMax.qubits,
+        color: 'var(--accent)',
+        text: `最大晶片 ${chipMax.name}（${chipMax.year}）：${chipMax.qubits.toLocaleString('zh-TW')}`,
+      },
+      {
+        n: ecdlpEstimate.physicalQubits,
+        color: 'var(--quantum-2)',
+        text: `論文估算（p = ${ecdlpEstimate.physicalErrorRate}）：< ${fmtQ(ecdlpEstimate.physicalQubits)}`,
+      },
+    ];
+    for (const m of markers) {
+      const pin = document.createElement('div');
+      pin.className = 'absolute -top-1.5 h-5 w-[3px] -translate-x-1/2 rounded-full';
+      pin.style.left = pos(m.n);
+      pin.style.background = m.color;
+      scale.appendChild(pin);
+      const li = document.createElement('li');
+      li.className = 'flex items-start gap-2';
+      li.innerHTML = `<span class="mt-1 inline-block h-2.5 w-[3px] shrink-0 rounded-full" style="background:${m.color}"></span><span>${m.text}</span>`;
+      legend.appendChild(li);
+    }
+    const me = document.createElement('div');
+    me.className =
+      'absolute -top-6 -translate-x-1/2 whitespace-nowrap font-mono text-[10px] font-semibold';
+    me.style.color = 'var(--quantum-ink)';
+    me.textContent = '▼ 本模型';
+    scale.appendChild(me);
+    const li = document.createElement('li');
+    li.className = 'flex items-start gap-2';
+    li.innerHTML = `<span class="mt-0.5 shrink-0 font-mono text-[10px]" style="color:var(--quantum-ink)">▼</span><span>本模型（上方滑桿）</span>`;
+    legend.appendChild(li);
+
+    function draw() {
+      if (w < 10) return;
+      const q1 = cssVar('--quantum');
+      const q2 = cssVar('--quantum-2');
+      const dataC = cssVar('--text-secondary');
+      const dim = cssVar('--border-strong');
+      const danger = cssVar('--danger');
+      ctx.clearRect(0, 0, w, h);
+      const n = d === null ? 9 : Math.min(d, DRAW_MAX);
+      const pad = 18;
+      const step = (Math.min(w, h) - pad * 2) / Math.max(n - 1, 1);
+      const X = (i: number) => pad + i * step;
+
+      // plaquettes (stabilisers), checkerboard X / Z
+      for (let i = 0; i < n - 1; i++)
+        for (let j = 0; j < n - 1; j++) {
+          ctx.fillStyle = (i + j) % 2 ? q1 : q2;
+          ctx.globalAlpha = d === null ? 0.06 : 0.18;
+          ctx.fillRect(X(i), X(j), step, step);
+        }
+      // boundary half-plaquettes
+      ctx.globalAlpha = d === null ? 0.06 : 0.18;
+      for (let i = 0; i < n - 1; i++) {
+        const cx = X(i) + step / 2;
+        if (i % 2 === 0) {
+          ctx.fillStyle = q1;
+          ctx.beginPath();
+          ctx.arc(cx, X(0), step / 2, Math.PI, 0);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(cx, X(n - 1), step / 2, 0, Math.PI);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = q2;
+          ctx.beginPath();
+          ctx.arc(X(0), cx, step / 2, Math.PI / 2, (3 * Math.PI) / 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(X(n - 1), cx, step / 2, -Math.PI / 2, Math.PI / 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      // measure qubits at plaquette centres
+      const rm = Math.max(1, Math.min(3.2, step * 0.14));
+      for (let i = 0; i < n - 1; i++)
+        for (let j = 0; j < n - 1; j++) {
+          ctx.fillStyle = (i + j) % 2 ? q1 : q2;
+          ctx.globalAlpha = d === null ? 0.3 : 0.9;
+          ctx.beginPath();
+          ctx.arc(X(i) + step / 2, X(j) + step / 2, rm, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      // data qubits at vertices
+      const rd = Math.max(1.2, Math.min(5, step * 0.2));
+      ctx.fillStyle = d === null ? dim : dataC;
+      ctx.globalAlpha = 1;
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++) {
+          ctx.beginPath();
+          ctx.arc(X(i), X(j), rd, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+      if (d === null) {
+        ctx.fillStyle = danger;
+        ctx.font = '600 13px ui-sans-serif, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('p ≥ 閾值：越大越糟', w / 2, h / 2 - 6);
+        ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
+        ctx.fillStyle = cssVar('--text-secondary');
+        ctx.fillText('糾錯無法壓低邏輯錯誤', w / 2, h / 2 + 14);
+        ctx.textAlign = 'start';
+      }
+    }
+
+    function update() {
+      const logP = -Number(slider.value) / 100;
+      const res = distance(logP);
+      d = res ? res.d : null;
+      o('p').textContent = fmtP(logP);
+      if (!res) {
+        o('d').textContent = '∞';
+        o('per').textContent = '—';
+        o('total').textContent = '無法糾錯';
+        o('patch').textContent = '在閾值上：再大的碼距也沒用';
+        o('fill').style.width = '100%';
+        me.style.left = '100%';
+      } else {
+        const per = 2 * res.d * res.d;
+        const total = per * ecdlpEstimate.logicalQubitsA;
+        o('d').textContent = String(res.d);
+        o('per').textContent = per.toLocaleString('zh-TW');
+        o('total').textContent = fmtQ(total);
+        o('patch').textContent =
+          res.d > DRAW_MAX
+            ? `碼距 d = ${res.d}（圖只畫到 ${DRAW_MAX}×${DRAW_MAX}）`
+            : `碼距 d = ${res.d}：${res.d}×${res.d} 資料量子位元 + 量測量子位元`;
+        o('fill').style.width = pos(total);
+        me.style.left = pos(total);
+      }
+      slider.setAttribute('aria-valuetext', `p = ${fmtP(logP)}，碼距 ${res ? res.d : '無限大'}`);
+      draw();
+    }
+
+    function resize() {
+      ({ w, h } = fitCanvas(canvas, ctx));
+      draw();
+    }
+
+    slider.addEventListener('input', update);
+    watch(canvas, draw, resize);
+    update();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-res-surface]').forEach(mount)
+  );
+</script>

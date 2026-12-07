@@ -1,0 +1,196 @@
+---
+import VizFrame from './VizFrame.astro';
+import { signatureSchemes } from '@/data/quantum';
+
+const base = signatureSchemes.find((s) => s.id === 'schnorr')!;
+const baseTotal = base.pubkey + base.sig;
+const fmt = (n: number) => n.toLocaleString('en-US');
+const rows = signatureSchemes.map((s) => {
+  const total = s.pubkey + s.sig;
+  const ratio = total / baseTotal;
+  return {
+    ...s,
+    total,
+    ratioText:
+      s.id === base.id
+        ? '基準'
+        : `×${ratio < 10 ? ratio.toFixed(1) : Math.round(ratio)} vs Schnorr`,
+  };
+});
+---
+
+<VizFrame
+  label="Fig. 1"
+  title="一把公鑰 + 一個簽章，各要多少 bytes？"
+  hint="FIPS 204 / 205 · Falcon · BIP-340"
+  tone="quantum"
+  caption="長條 = 公鑰（淺色）+ 簽章（深色）的位元組數。線性尺度下 Schnorr 細到幾乎看不見——這正是重點；切到對數尺度才看得出彼此的級距（對數尺度下，長條內的公鑰／簽章比例仍按位元組分配）。"
+>
+  <div data-pq-bars>
+    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap gap-2" role="group" aria-label="尺度">
+        <button type="button" class="v-btn" data-scale="linear" aria-pressed="true">線性</button>
+        <button type="button" class="v-btn" data-scale="log" aria-pressed="false">對數</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-4 text-[12px] text-[var(--text-secondary)]">
+        <span class="inline-flex items-center gap-1.5"
+          ><span class="pq-sw pq-sw-pub"></span>公鑰</span
+        >
+        <span class="inline-flex items-center gap-1.5"
+          ><span class="pq-sw pq-sw-sig"></span>簽章</span
+        >
+        <span class="inline-flex items-center gap-1.5"
+          ><span class="pq-sw pq-sw-base"></span>現行（量子易受攻擊）</span
+        >
+      </div>
+    </div>
+
+    <ol class="space-y-4">
+      {
+        rows.map((r) => (
+          <li
+            data-row
+            data-pub={r.pubkey}
+            data-sig={r.sig}
+            class:list={['pq-row', r.pq ? 'is-pq' : 'is-base']}
+          >
+            <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+              <span class="text-[13px] font-semibold text-[var(--text-primary)]">
+                {r.name}
+                <span class="ml-1.5 font-normal text-[var(--text-tertiary)] text-[12px]">
+                  {r.family}
+                </span>
+              </span>
+              <span class="v-stat text-[12px] text-[var(--text-secondary)]">
+                {fmt(r.total)} B ·{' '}
+                <span class={r.pq ? 'text-[var(--quantum-ink)]' : 'text-[var(--accent-ink)]'}>
+                  {r.ratioText}
+                </span>
+              </span>
+            </div>
+            <div class="pq-track mt-1.5" aria-hidden="true">
+              <span class="pq-seg pq-pub" data-pub-bar />
+              <span class="pq-seg pq-sig" data-sig-bar />
+            </div>
+            <p class="mt-1 text-[11.5px] leading-snug text-[var(--text-tertiary)]">
+              公鑰 {fmt(r.pubkey)} B · 簽章 {fmt(r.sig)} B — {r.note}
+            </p>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+</VizFrame>
+
+<style>
+  .pq-track {
+    display: flex;
+    height: 14px;
+    border-radius: 99px;
+    background: var(--bg-secondary);
+    overflow: hidden;
+  }
+  .pq-seg {
+    display: block;
+    height: 100%;
+    width: 0;
+    transition: width 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .pq-row.is-pq .pq-pub {
+    background: color-mix(in srgb, var(--quantum-2) 75%, transparent);
+  }
+  .pq-row.is-pq .pq-sig {
+    background: var(--quantum);
+  }
+  .pq-row.is-base .pq-pub {
+    background: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  .pq-row.is-base .pq-sig {
+    background: var(--accent);
+  }
+  .pq-sw {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+  }
+  .pq-sw-pub {
+    background: color-mix(in srgb, var(--quantum-2) 75%, transparent);
+  }
+  .pq-sw-sig {
+    background: var(--quantum);
+  }
+  .pq-sw-base {
+    background: var(--accent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pq-seg {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { onTeardown, prefersReducedMotion } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')].map((el) => ({
+      pub: Number(el.dataset.pub),
+      sig: Number(el.dataset.sig),
+      pubBar: el.querySelector<HTMLElement>('[data-pub-bar]')!,
+      sigBar: el.querySelector<HTMLElement>('[data-sig-bar]')!,
+    }));
+    const max = Math.max(...rows.map((r) => r.pub + r.sig));
+    const LOG_FLOOR = 10; // log axis starts at 10 bytes
+    let scale: 'linear' | 'log' = 'linear';
+
+    function width(total: number) {
+      if (scale === 'linear') return total / max;
+      return Math.log10(total / LOG_FLOOR) / Math.log10(max / LOG_FLOOR);
+    }
+
+    function apply() {
+      for (const r of rows) {
+        const total = r.pub + r.sig;
+        const w = width(total) * 100;
+        // keep the tiny baseline visible: at least 0.6% of the track
+        const shown = Math.max(w, 0.6);
+        r.pubBar.style.width = `${(shown * r.pub) / total}%`;
+        r.sigBar.style.width = `${(shown * r.sig) / total}%`;
+      }
+    }
+
+    root.querySelectorAll<HTMLButtonElement>('[data-scale]').forEach((b) =>
+      b.addEventListener('click', () => {
+        scale = b.dataset.scale as 'linear' | 'log';
+        root
+          .querySelectorAll('[data-scale]')
+          .forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+        apply();
+      })
+    );
+
+    if (prefersReducedMotion()) {
+      apply();
+      return;
+    }
+    // grow in once the figure scrolls into view
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          apply();
+          io.disconnect();
+        }
+      },
+      { threshold: 0.25 }
+    );
+    io.observe(root);
+    onTeardown(() => io.disconnect());
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-pq-bars]').forEach(mount)
+  );
+</script>

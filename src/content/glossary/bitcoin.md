@@ -702,7 +702,7 @@ seeAlso: [/learn/basics/what-is-bitcoin]
 
 ## 延伸閱讀
 
-- [比特幣白皮書](/whitepaper)
+- [比特幣白皮書](/books/whitepapers)
 - [什麼是錢包？](/glossary/wallet)
 - [什麼是挖礦？](/glossary/mining)
 - [什麼是閃電網路？](/glossary/lightning-network)

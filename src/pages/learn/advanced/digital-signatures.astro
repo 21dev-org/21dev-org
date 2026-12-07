@@ -1,0 +1,516 @@
+---
+import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
+---
+
+<ArticleLayout
+  title="數位簽章：ECDSA 與 Schnorr"
+  description="比特幣用 ECDSA 與 Schnorr 兩種橢圓曲線簽章授權花費。在 79 個點的玩具曲線上一步步簽署與驗證，並親眼看到重複使用 nonce 如何讓私鑰直接外洩。"
+  breadcrumbs={[
+    { label: '學習', href: '/learn/' },
+    { label: '深入技術', href: '/learn/advanced/' },
+    { label: '數位簽章' },
+  ]}
+  difficulty="advanced"
+  readingTime="20 分鐘"
+  tags={['ECDSA', 'Schnorr', 'BIP-340', 'nonce', 'RFC 6979', 'MuSig2']}
+  prevPage={{ title: 'Taproot', href: '/learn/advanced/taproot' }}
+  nextPage={{ title: 'Schnorr 簽章詳解', href: '/learn/advanced/schnorr-signatures' }}
+>
+  <TLDR tone="bitcoin">
+    <p>
+      ① 簽章證明「持有私鑰 d 的人授權了這筆交易」，而且不洩漏 d、不可否認、交易內容也無法被竄改。
+    </p>
+    <p>
+      ② <strong>ECDSA</strong>：s = k⁻¹(z + r·d)；<strong>Schnorr</strong>：s = k + e·d。Schnorr
+      是線性的，因此能把多把金鑰、多個簽章加總成一個。
+    </p>
+    <p>
+      ③ 每次簽章都需要一個全新、保密的 <strong>nonce k</strong>。同一個 k
+      用兩次，任何人都能用兩行代數算出你的私鑰。
+    </p>
+  </TLDR>
+
+  <h2>簽章要證明什麼？</h2>
+  <p>
+    比特幣的每個花費都要附上簽章，它同時提供三件事：<strong>授權</strong
+    >（只有私鑰持有者做得出來）、<strong>不可否認</strong>（簽了就賴不掉）、
+    <strong>完整性</strong>（交易內容被改動，簽章就失效）。比特幣目前使用兩種演算法：傳統與 SegWit
+    v0 輸出用 ECDSA，Taproot（SegWit v1）用
+    <a href="/bips/bip-0340">BIP-340</a> Schnorr。兩者都建立在同一條 secp256k1 曲線上，公鑰都是 P = d·G。
+  </p>
+  <p>
+    下面用和 secp256k1 同一條方程 y² = x³ + 7、但只有 97 個 x 值的玩具曲線示範。基點 G = (1, 69)
+    的階 n = 79，所以所有純量運算都是 mod 79。 z 代表訊息（交易）的雜湊值；在真實系統裡它是 256
+    位元，這裡縮成 0–78 的小整數。
+  </p>
+
+  <h2>簽署與驗證，一步一步</h2>
+
+  <VizFrame
+    label="Fig. 1"
+    title="在玩具曲線上簽署與驗證"
+    hint="F₉₇ · n = 79"
+    tone="bitcoin"
+    wide={false}
+    caption="Schnorr 的挑戰值 e 在真實系統中是 BIP-340 標籤雜湊 H(R ‖ P ‖ m)，這裡用一個簡單的混合函數代替，且省略了 BIP-340 的「偶數 y」規則。由於群只有 79 個元素，竄改訊息後偶爾會碰巧通過驗證（約 1/79）——在 2²⁵⁶ 的真實群裡這種機率可以忽略。"
+  >
+    <div data-sigs>
+      <div class="grid gap-4 sm:grid-cols-3">
+        <label class="block">
+          <span class="flex items-baseline justify-between"
+            ><span class="v-label">私鑰 d</span><span class="v-stat text-sm" data-o="dv">7</span
+            ></span
+          >
+          <input
+            type="range"
+            min="1"
+            max="78"
+            value="7"
+            data-d
+            class="mt-2"
+            aria-label="私鑰 d，1 到 78"
+          />
+        </label>
+        <label class="block">
+          <span class="flex items-baseline justify-between"
+            ><span class="v-label">訊息雜湊 z</span><span class="v-stat text-sm" data-o="zv"
+              >20</span
+            ></span
+          >
+          <input
+            type="range"
+            min="0"
+            max="78"
+            value="20"
+            data-z
+            class="mt-2"
+            aria-label="訊息雜湊 z，0 到 78"
+          />
+        </label>
+        <label class="block">
+          <span class="flex items-baseline justify-between"
+            ><span class="v-label">nonce k</span><span class="v-stat text-sm" data-o="kv">13</span
+            ></span
+          >
+          <input
+            type="range"
+            min="1"
+            max="78"
+            value="13"
+            data-k
+            class="mt-2"
+            aria-label="隨機數 nonce k，1 到 78"
+          />
+        </label>
+      </div>
+      <div class="mt-4 flex flex-wrap gap-2">
+        <button type="button" class="v-btn" data-tamper aria-pressed="false"
+          >驗證時竄改訊息（z + 1）</button
+        >
+        <button type="button" class="v-btn" data-randk>隨機換一個 k</button>
+      </div>
+
+      <div class="mt-5 grid gap-5 lg:grid-cols-[1fr_1.4fr]">
+        <canvas
+          class="block aspect-square w-full touch-none rounded-xl bg-[var(--bg-secondary)]"
+          role="img"
+          aria-label="玩具曲線上的基點 G、公鑰 P 與 nonce 點 R"></canvas>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+          <div
+            class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+          >
+            <p class="text-[13px] font-semibold text-[var(--text-primary)]">ECDSA</p>
+            <ol
+              class="v-stat mt-2 space-y-1 break-all text-[12px] leading-relaxed text-[var(--text-secondary)]"
+              data-o="ecdsa"
+            >
+            </ol>
+            <p class="mt-3 rounded-lg px-3 py-2 text-[13px] font-semibold" data-o="ecdsaOk"></p>
+          </div>
+          <div
+            class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+          >
+            <p class="text-[13px] font-semibold text-[var(--text-primary)]">Schnorr（玩具版）</p>
+            <ol
+              class="v-stat mt-2 space-y-1 break-all text-[12px] leading-relaxed text-[var(--text-secondary)]"
+              data-o="schnorr"
+            >
+            </ol>
+            <p class="mt-3 rounded-lg px-3 py-2 text-[13px] font-semibold" data-o="schnorrOk"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </VizFrame>
+
+  <h2>為什麼驗證會成立？</h2>
+  <p>
+    <strong>Schnorr</strong> 最直觀：簽章者公開 R = k·G 與 s = k + e·d。驗證者檢查 s·G 是否等於 R + e·P。展開左邊：s·G
+    = k·G + e·d·G = R + e·P，等式成立； 而不知道 d 的人無法造出符合的 s。
+  </p>
+  <p>
+    <strong>ECDSA</strong> 繞了一點：r 是 R 的 x 座標 mod n，s = k⁻¹(z + r·d)。驗證者算 w = s⁻¹、u₁ =
+    z·w、u₂ = r·w，再看 u₁·G + u₂·P 的 x 座標是否等於 r。因為 u₁·G + u₂·P = s⁻¹(z + r·d)·G = k·G = R，所以會對上。ECDSA
+    的設計是為了避開當年 Schnorr 的專利；專利在 2008 年到期後，比特幣才在 Taproot 中引入 Schnorr。
+  </p>
+
+  <h2>nonce：簽章裡最危險的數字</h2>
+  <p>
+    k 必須對每個簽章都不同、而且不可預測。如果同一把私鑰用同一個 k 簽了兩個不同的訊息，兩個簽章的 r
+    會相同，任何旁觀者都能解出 k，再解出 d。 2010 年 Sony PS3 的韌體簽章金鑰、2013 年部分 Android
+    比特幣錢包（因系統亂數產生器的缺陷），都是這樣被攻破的。
+  </p>
+
+  <VizFrame
+    label="Fig. 2"
+    title="重複使用 nonce 的災難"
+    hint="ECDSA · mod 79"
+    tone="bitcoin"
+    wide={false}
+    caption="攻擊者只看得到公開資料：兩個訊息雜湊 z₁、z₂ 與兩個簽章 (r, s₁)、(r, s₂)。相同的 r 就是重複使用 nonce 的證據。Schnorr 同樣會中招：s₁ − s₂ = (e₁ − e₂)·d，直接得到 d。"
+  >
+    <div data-reuse>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="block">
+          <span class="flex items-baseline justify-between"
+            ><span class="v-label">訊息 1 的雜湊 z₁</span><span class="v-stat text-sm" data-o="z1v"
+              >11</span
+            ></span
+          >
+          <input
+            type="range"
+            min="0"
+            max="78"
+            value="11"
+            data-z1
+            class="mt-2"
+            aria-label="訊息 1 的雜湊 z1"
+          />
+        </label>
+        <label class="block">
+          <span class="flex items-baseline justify-between"
+            ><span class="v-label">訊息 2 的雜湊 z₂</span><span class="v-stat text-sm" data-o="z2v"
+              >42</span
+            ></span
+          >
+          <input
+            type="range"
+            min="0"
+            max="78"
+            value="42"
+            data-z2
+            class="mt-2"
+            aria-label="訊息 2 的雜湊 z2"
+          />
+        </label>
+      </div>
+      <div class="mt-4 flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-newkey>換一把祕密私鑰與 nonce</button
+        >
+        <button type="button" class="v-btn" data-show-key aria-pressed="false"
+          >揭曉真正的私鑰</button
+        >
+      </div>
+
+      <div class="mt-5 grid gap-4 md:grid-cols-2">
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+          <p class="v-label">公開可見（鏈上）</p>
+          <ul
+            class="v-stat mt-2 space-y-1 break-all text-[13px] text-[var(--text-primary)]"
+            data-o="pub"
+          >
+          </ul>
+        </div>
+        <div class="rounded-xl border border-[var(--danger)] bg-[var(--bg-secondary)] p-4">
+          <p class="v-label">攻擊者的計算（全部 mod 79）</p>
+          <ol
+            class="v-stat mt-2 space-y-1.5 break-all text-[13px] text-[var(--text-primary)]"
+            data-o="steps"
+          >
+          </ol>
+        </div>
+      </div>
+      <p
+        class="mt-4 rounded-lg px-3 py-2 text-[14px] font-semibold"
+        data-o="verdict"
+        aria-live="polite"
+      >
+      </p>
+    </div>
+  </VizFrame>
+
+  <p>
+    解法是讓 k 不再依賴亂數產生器的品質。<strong>RFC 6979</strong> 用 HMAC-DRBG 從私鑰與訊息雜湊確定性地推導
+    k：同一訊息永遠得到同一個 k，不同訊息幾乎不可能撞在一起，Bitcoin Core 的 ECDSA 就採用這個做法。<strong
+      >BIP-340</strong
+    > 對 Schnorr 的建議則是把私鑰（先與輔助隨機資料混合）、公鑰與訊息一起放進標籤雜湊 H<sub
+      >BIP0340/nonce</sub
+    > 得到 k；輔助隨機性能額外抵禦旁路與故障攻擊，但即使它失效也不會退化成重複 nonce。
+  </p>
+
+  <h2>Schnorr 的線性：金鑰聚合與 MuSig2</h2>
+  <p>
+    Schnorr 的 s = k + e·d 對 k 與 d 都是線性的。把兩個人的公鑰相加 P = P₁ + P₂、nonce 點相加 R = R₁
+    + R₂，各自算出的 s₁ + s₂ 就是聚合公鑰 P 的一個有效簽章。 鏈上看起來只是一把普通公鑰與一個 64
+    bytes 簽章，隱私更好、手續費更低。實際協定必須防範「惡意選擇公鑰」等攻擊，因此要用
+    <a href="/learn/advanced/musig2">MuSig2</a>（<a href="/bips/bip-0327">BIP-327</a
+    >）這類經過證明的方案。ECDSA 因為有 k⁻¹，無法這樣直接相加。
+  </p>
+  <p>
+    Schnorr 的完整細節（x-only 公鑰、批次驗證、簽章序列化）見 <a
+      href="/learn/advanced/schnorr-signatures">Schnorr 簽章詳解</a
+    >。
+  </p>
+
+  <h2>量子電腦會改變什麼？</h2>
+  <p>
+    ECDSA 與 Schnorr 的安全性都建立在橢圓曲線離散對數問題上：從 P 求 d 在古典電腦上不可行，但 Shor
+    演算法在足夠大的量子電腦上可以有效解出。這不影響上面的代數，只影響「公開 P
+    是否安全」。延伸閱讀：<a href="/quantum/elliptic-curves">橢圓曲線與量子威脅</a>。
+  </p>
+</ArticleLayout>
+
+<script>
+  import {
+    ecdsaSign,
+    ecdsaVerify,
+    recoverFromNonceReuse,
+    schnorrSign,
+    schnorrVerify,
+    tinv,
+    tmod,
+    tmul,
+    TOY,
+    type TPt,
+  } from '@/lib/btc-keys';
+  import { allPoints, cssVar, fitCanvas, watch } from '@/lib/ec';
+
+  const N = TOY.n;
+  const pts = allPoints(0, 7, TOY.p);
+  const ps = (P: TPt) => (P ? `(${P.x}, ${P.y})` : '∞');
+  const li = (html: string) => `<li>${html}</li>`;
+
+  function setVerdict(el: HTMLElement, ok: boolean, okText: string, badText: string) {
+    el.textContent = ok ? okText : badText;
+    el.style.color = ok ? 'var(--ok)' : 'var(--danger)';
+    el.style.background = 'var(--surface-elevated)';
+    el.style.border = `1px solid ${ok ? 'var(--ok)' : 'var(--danger)'}`;
+  }
+
+  /* ---------- Fig. 1 ---------- */
+  function mountSigs(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const sd = root.querySelector<HTMLInputElement>('[data-d]')!;
+    const sz = root.querySelector<HTMLInputElement>('[data-z]')!;
+    const sk = root.querySelector<HTMLInputElement>('[data-k]')!;
+    const tbtn = root.querySelector<HTMLButtonElement>('[data-tamper]')!;
+    const canvas = root.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    let tamper = false;
+    let w = 0;
+    let h = 0;
+    const pad = 20;
+    const px = (x: number) => pad + (x / (TOY.p - 1)) * (w - pad * 2);
+    const py = (y: number) => h - pad - (y / (TOY.p - 1)) * (h - pad * 2);
+
+    function draw() {
+      const d = Number(sd.value);
+      const k = Number(sk.value);
+      const P = tmul(d);
+      const R = tmul(k);
+      ctx.clearRect(0, 0, w, h);
+      const dim = cssVar('--border-strong');
+      for (const p of pts) {
+        ctx.fillStyle = dim;
+        ctx.beginPath();
+        ctx.arc(px(p.x), py(p.y), 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const mark = (Q: TPt, color: string, label: string, r = 6) => {
+        if (!Q) return;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(px(Q.x), py(Q.y), r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = '600 11px ui-monospace, monospace';
+        ctx.fillText(label, Math.min(px(Q.x) + 9, w - 60), py(Q.y) - 8);
+      };
+      mark(TOY.G, cssVar('--text-secondary'), 'G', 5);
+      mark(P, cssVar('--accent'), `P=${d}G`);
+      mark(R, cssVar('--quantum'), `R=${k}G`);
+    }
+
+    function render() {
+      const d = Number(sd.value);
+      const z = Number(sz.value);
+      const k = Number(sk.value);
+      o('dv').textContent = String(d);
+      o('zv').textContent = String(z);
+      o('kv').textContent = String(k);
+      tbtn.setAttribute('aria-pressed', String(tamper));
+      const zv = tamper ? tmod(z + 1, N) : z;
+      const P = tmul(d);
+
+      // ECDSA
+      const sig = ecdsaSign(d, z, k);
+      const R = tmul(k);
+      if (!sig) {
+        o('ecdsa').innerHTML =
+          li(`R = k·G = ${ps(R)}`) +
+          li(`r = ${R ? R.x : '—'} mod 79 = ${R ? tmod(R.x, N) : '—'}`) +
+          li('r 或 s 為 0：這個 k 不能用，真實簽章器會換一個 k 重來');
+        setVerdict(o('ecdsaOk'), false, '', '✗ 無效的 k（請換一個）');
+      } else {
+        const v = ecdsaVerify(P, zv, sig.r, sig.s);
+        o('ecdsa').innerHTML =
+          li(`公鑰 P = d·G = ${ps(P)}`) +
+          li(`R = k·G = ${ps(sig.R)}`) +
+          li(`r = R.x mod 79 = <b>${sig.r}</b>`) +
+          li(`k⁻¹ = ${sig.kinv}`) +
+          li(`s = k⁻¹(z + r·d) = ${sig.kinv}·(${z} + ${sig.r}·${d}) = <b>${sig.s}</b>`) +
+          li(
+            `<span style="color:var(--text-tertiary)">驗證${tamper ? `（z' = ${zv}）` : ''}：</span>`
+          ) +
+          li(`w = s⁻¹ = ${v.w}，u₁ = z·w = ${v.u1}，u₂ = r·w = ${v.u2}`) +
+          li(`u₁·G + u₂·P = ${ps(v.X)} → x mod 79 = ${v.X ? tmod(v.X.x, N) : '—'}`);
+        setVerdict(
+          o('ecdsaOk'),
+          v.ok,
+          `✓ 有效：x 座標 = r = ${sig.r}`,
+          `✗ 無效：x 座標 ≠ r = ${sig.r}`
+        );
+      }
+
+      // Schnorr
+      const sc = schnorrSign(d, z, k);
+      const sv = schnorrVerify(P, zv, sc.R, sc.s);
+      o('schnorr').innerHTML =
+        li(`R = k·G = ${ps(sc.R)}`) +
+        li(`e = H(R ‖ P ‖ z) = <b>${sc.e}</b>`) +
+        li(`s = k + e·d = ${k} + ${sc.e}·${d} = <b>${sc.s}</b>`) +
+        li(
+          `<span style="color:var(--text-tertiary)">驗證${tamper ? `（z' = ${zv}，e' = ${sv.e}）` : ''}：</span>`
+        ) +
+        li(`s·G = ${ps(sv.lhs)}`) +
+        li(`R + e·P = ${ps(sv.rhs)}`);
+      setVerdict(o('schnorrOk'), sv.ok, '✓ 有效：s·G = R + e·P', '✗ 無效：s·G ≠ R + e·P');
+      draw();
+    }
+
+    [sd, sz, sk].forEach((s) => s.addEventListener('input', render));
+    tbtn.addEventListener('click', () => {
+      tamper = !tamper;
+      render();
+    });
+    root.querySelector('[data-randk]')!.addEventListener('click', () => {
+      sk.value = String(1 + Math.floor(Math.random() * (N - 1)));
+      render();
+    });
+    watch(canvas, draw, () => {
+      ({ w, h } = fitCanvas(canvas, ctx));
+      draw();
+    });
+    render();
+  }
+
+  /* ---------- Fig. 2: nonce reuse ---------- */
+  function mountReuse(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const s1 = root.querySelector<HTMLInputElement>('[data-z1]')!;
+    const s2 = root.querySelector<HTMLInputElement>('[data-z2]')!;
+    const rbtn = root.querySelector<HTMLButtonElement>('[data-show-key]')!;
+    let d = 0;
+    let k = 0;
+    let reveal = false;
+    const rnd = () => 1 + Math.floor(Math.random() * (N - 1));
+
+    function newSecret() {
+      // pick d, k such that both signatures are non-degenerate for every z (simplest: retry on render)
+      d = rnd();
+      k = rnd();
+      reveal = false;
+    }
+
+    function render() {
+      const z1 = Number(s1.value);
+      const z2 = Number(s2.value);
+      o('z1v').textContent = String(z1);
+      o('z2v').textContent = String(z2);
+      rbtn.setAttribute('aria-pressed', String(reveal));
+      let a = ecdsaSign(d, z1, k);
+      let b = ecdsaSign(d, z2, k);
+      let guard = 0;
+      while ((!a || !b) && guard++ < 200) {
+        k = rnd();
+        a = ecdsaSign(d, z1, k);
+        b = ecdsaSign(d, z2, k);
+      }
+      const P = tmul(d);
+      if (!a || !b) return;
+      o('pub').innerHTML =
+        li(`公鑰 P = ${ps(P)}`) +
+        li(`簽章 1：z₁ = ${z1}，(r, s₁) = (<b>${a.r}</b>, ${a.s})`) +
+        li(`簽章 2：z₂ = ${z2}，(r, s₂) = (<b>${b.r}</b>, ${b.s})`) +
+        li(`<span style="color:var(--danger)">兩個 r 相同 → 同一個 nonce！</span>`);
+      const verdict = o('verdict');
+      if (tmod(z1 - z2, N) === 0) {
+        o('steps').innerHTML = li(
+          'z₁ = z₂：兩次簽的是同一個訊息，簽章也完全相同，無從解起。把兩個訊息調成不同值。'
+        );
+        verdict.textContent = '';
+        verdict.removeAttribute('style');
+        return;
+      }
+      const { k: kk, d: dd } = recoverFromNonceReuse(a.r, z1, a.s, z2, b.s);
+      const ds = tmod(a.s - b.s, N);
+      const dz = tmod(z1 - z2, N);
+      o('steps').innerHTML =
+        li(`s₁ − s₂ = k⁻¹(z₁ − z₂) ⇒ k = (z₁ − z₂) / (s₁ − s₂)`) +
+        li(`= ${dz} · ${ds}⁻¹ = ${dz} · ${tinv(ds, N)} = <b>${kk}</b>`) +
+        li(`s₁ = k⁻¹(z₁ + r·d) ⇒ d = (s₁·k − z₁) / r`) +
+        li(
+          `= (${a.s}·${kk} − ${z1}) · ${a.r}⁻¹ = ${tmod(a.s * kk - z1, N)} · ${tinv(a.r, N)} = <b>${dd}</b>`
+        ) +
+        li(`檢查：${dd}·G = ${ps(tmul(dd))} ${ps(tmul(dd)) === ps(P) ? '= P ✓' : '≠ P'}`);
+      const ok = dd === d;
+      if (reveal) {
+        setVerdict(
+          verdict,
+          ok,
+          `真正的私鑰 d = ${d}，攻擊者算出 ${dd} —— 完全吻合。`,
+          `不吻合（d = ${d}）`
+        );
+      } else {
+        setVerdict(
+          verdict,
+          ok,
+          `攻擊者算出私鑰 d = ${dd}，且 ${dd}·G 正好等於公鑰 P。按「揭曉」對照答案。`,
+          ''
+        );
+      }
+    }
+
+    [s1, s2].forEach((s) => s.addEventListener('input', render));
+    root.querySelector('[data-newkey]')!.addEventListener('click', () => {
+      newSecret();
+      render();
+    });
+    rbtn.addEventListener('click', () => {
+      reveal = !reveal;
+      render();
+    });
+    newSecret();
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-sigs]').forEach(mountSigs);
+    document.querySelectorAll<HTMLElement>('[data-reuse]').forEach(mountReuse);
+  });
+</script>

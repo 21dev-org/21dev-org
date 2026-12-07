@@ -5,7 +5,7 @@ short: 將任意長度資料轉換為固定長度輸出的單向函數。比特�
 aliases: [哈希, 散列, Hash Value]
 category: cryptography
 difficulty: beginner
-relatedTerms: [sha256, mining, merkle-tree]
+relatedTerms: [mining, merkle-tree, proof-of-work]
 ---
 
 雜湊（Hash）是將任意長度的資料轉換為固定長度輸出的單向函數。在比特幣中，雜湊函數是最基礎的密碼學工具，用於交易識別、區塊連接、工作量證明和地址生成等核心功能。

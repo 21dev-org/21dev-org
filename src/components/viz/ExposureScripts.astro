@@ -1,0 +1,310 @@
+---
+import VizFrame from './VizFrame.astro';
+import { addressExposure, bip360, signatureSchemes } from '@/data/quantum';
+
+const scheme = (id: string) => {
+  const sc = signatureSchemes.find((x) => x.id === id);
+  if (!sc) throw new Error(`ExposureScripts: missing signature scheme "${id}"`);
+  return sc;
+};
+const ecdsa = scheme('ecdsa');
+const schnorr = scheme('schnorr');
+const PK = ecdsa.pubkey; // compressed secp256k1 pubkey
+const XONLY = schnorr.pubkey;
+
+/* Segment kinds: op = opcode, key = public key (quantum-exposed), hash = hash
+   commitment, sig = signature, data = other data (scripts, control blocks). */
+type Seg = {
+  kind: 'op' | 'key' | 'hash' | 'sig' | 'data';
+  text: string;
+  bytes?: string;
+  w: number;
+};
+type Diagram = {
+  lockName: string;
+  lock: Seg[];
+  spendName: string;
+  spend: Seg[];
+  spendNote: string;
+};
+
+const op = (text: string): Seg => ({ kind: 'op', text, w: 1 });
+
+const diagrams: Record<string, Diagram> = {
+  P2PK: {
+    lockName: 'scriptPubKey',
+    lock: [{ kind: 'key', text: '公鑰', bytes: `${PK} / 65 B`, w: PK }, op('OP_CHECKSIG')],
+    spendName: 'scriptSig',
+    spend: [{ kind: 'sig', text: '簽章', bytes: `≈ ${ecdsa.sig} B`, w: ecdsa.sig }],
+    spendNote: '公鑰早就在鎖定腳本裡，花費前後都看得到。',
+  },
+  P2TR: {
+    lockName: 'scriptPubKey',
+    lock: [op('OP_1'), { kind: 'key', text: 'x-only 調整後公鑰', bytes: `${XONLY} B`, w: XONLY }],
+    spendName: 'witness（key path）',
+    spend: [{ kind: 'sig', text: 'Schnorr 簽章', bytes: `${schnorr.sig} B`, w: schnorr.sig }],
+    spendNote: '輸出本身就是一把公鑰。量子攻擊者算出它的私鑰，就能走 key path 直接花費。',
+  },
+  P2PKH: {
+    lockName: 'scriptPubKey',
+    lock: [
+      op('OP_DUP'),
+      op('OP_HASH160'),
+      { kind: 'hash', text: '公鑰雜湊', bytes: '20 B', w: 20 },
+      op('OP_EQUALVERIFY'),
+      op('OP_CHECKSIG'),
+    ],
+    spendName: 'scriptSig',
+    spend: [
+      { kind: 'sig', text: '簽章', bytes: `≈ ${ecdsa.sig} B`, w: ecdsa.sig },
+      { kind: 'key', text: '公鑰', bytes: `${PK} B`, w: PK },
+    ],
+    spendNote:
+      '花費時才把公鑰交出來驗證雜湊——從這一刻起它就公開了。若同一地址還留有其他 UTXO（地址重用），它們從此變成長曝險。',
+  },
+  P2WPKH: {
+    lockName: 'scriptPubKey',
+    lock: [op('OP_0'), { kind: 'hash', text: '公鑰雜湊', bytes: '20 B', w: 20 }],
+    spendName: 'witness',
+    spend: [
+      { kind: 'sig', text: '簽章', bytes: `≈ ${ecdsa.sig} B`, w: ecdsa.sig },
+      { kind: 'key', text: '公鑰', bytes: `${PK} B`, w: PK },
+    ],
+    spendNote: '和 P2PKH 一樣：見證資料裡附上公鑰，花費即公開；重用地址的其他 UTXO 也跟著曝光。',
+  },
+  P2SH: {
+    lockName: 'scriptPubKey（P2SH）',
+    lock: [
+      op('OP_HASH160'),
+      { kind: 'hash', text: '腳本雜湊', bytes: '20 B', w: 20 },
+      op('OP_EQUAL'),
+    ],
+    spendName: 'scriptSig / witness',
+    spend: [
+      { kind: 'sig', text: '簽章 × m', bytes: `≈ ${ecdsa.sig} B 各`, w: 60 },
+      op('OP_2'),
+      { kind: 'key', text: '公鑰 1', bytes: `${PK} B`, w: PK },
+      { kind: 'key', text: '公鑰 2', bytes: `${PK} B`, w: PK },
+      { kind: 'key', text: '公鑰 3', bytes: `${PK} B`, w: PK },
+      op('OP_3'),
+      op('OP_CHECKMULTISIG'),
+    ],
+    spendNote:
+      '以 2-of-3 多簽為例：花費時揭露整個贖回腳本，裡面所有公鑰一次曝光。P2WSH 改用 32 B 雜湊，道理相同。',
+  },
+  P2MR: {
+    lockName: 'scriptPubKey',
+    lock: [
+      op(`OP_${bip360.witnessVersion}`),
+      { kind: 'hash', text: '腳本樹 Merkle root', bytes: '32 B', w: 32 },
+    ],
+    spendName: 'witness（script path）',
+    spend: [
+      { kind: 'sig', text: '腳本輸入', bytes: '…', w: 40 },
+      { kind: 'data', text: '葉子腳本', bytes: '…', w: 40 },
+      { kind: 'data', text: '控制區塊', bytes: '…', w: 33 },
+    ],
+    spendNote:
+      '沒有 key path，鏈上只承諾一個 Merkle root。花費時只揭露用到的那片葉子腳本——若葉子裡是橢圓曲線公鑰，它在花費時仍會曝光（短曝險）；換成後量子簽章才能完全擋住。',
+  },
+};
+
+const keyOf = (type: string) => type.split(/[（ /]/)[0];
+const items = addressExposure.map((a, i) => {
+  const dg = diagrams[keyOf(a.type)];
+  if (!dg) throw new Error(`ExposureScripts: no script diagram for address type "${a.type}"`);
+  return { ...a, dg, id: `exp-${i}` };
+});
+
+const riskLabel = { high: '高風險', medium: '中風險', low: '低風險' } as const;
+const riskColor = { high: 'var(--danger)', medium: 'var(--accent-ink)', low: 'var(--ok)' } as const;
+const segStyle: Record<Seg['kind'], string> = {
+  op: 'background:var(--bg-tertiary);color:var(--text-secondary);border-color:var(--border-strong)',
+  key: 'background:var(--quantum-soft);color:var(--quantum-ink);border-color:var(--quantum)',
+  hash: 'background:var(--surface-elevated);color:var(--text-primary);border-color:var(--border-strong);border-style:dashed',
+  sig: 'background:var(--surface-elevated);color:var(--text-secondary);border-color:var(--border-default)',
+  data: 'background:var(--surface-elevated);color:var(--text-secondary);border-color:var(--border-default)',
+};
+---
+
+<VizFrame
+  label="Fig. 1"
+  title="公鑰藏在腳本的哪裡？"
+  hint="點選地址類型"
+  tone="quantum"
+  caption="紫色區塊是<strong>公鑰</strong>——量子攻擊者唯一需要的輸入。虛線框是<strong>雜湊</strong>：Shor 演算法對它無能為力，只能等它被打開。切換「鎖定中／花費時」看公鑰何時曝光。位元組數為典型值。"
+>
+  <div data-exp-scripts>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="地址類型">
+      {
+        items.map((a, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            id={`${a.id}-tab`}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+            data-tab={i}
+          >
+            <span
+              class="inline-block h-2 w-2 rounded-full"
+              style={`background:${riskColor[a.risk]}`}
+              aria-hidden="true"
+            />
+            {a.type}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="狀態">
+      <span class="v-label mr-1">狀態：</span>
+      <button type="button" class="v-btn" data-state="lock" aria-pressed="true"
+        >鎖定中（UTXO 等待花費）</button
+      >
+      <button type="button" class="v-btn" data-state="spend" aria-pressed="false"
+        >花費時（交易已廣播）</button
+      >
+    </div>
+
+    {
+      items.map((a, i) => (
+        <div id={`${a.id}-panel`} data-panel={i} hidden={i !== 0} class="mt-5">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span class="font-mono text-lg font-semibold text-[var(--text-primary)]">{a.type}</span>
+            <span class="text-xs text-[var(--text-tertiary)]">
+              {a.prefix.startsWith('（') ? (
+                a.prefix
+              ) : (
+                <>
+                  地址開頭 <span class="font-mono">{a.prefix}</span>
+                </>
+              )}
+            </span>
+            <span
+              class="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+              style={`color:${riskColor[a.risk]};border-color:${riskColor[a.risk]}`}
+            >
+              {riskLabel[a.risk]} · 公鑰{a.pubkeyOnChain}
+            </span>
+          </div>
+
+          <div class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
+            <div data-view="lock">
+              <div class="v-label font-mono">{a.dg.lockName} · 鏈上，一直都在</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                {a.dg.lock.map((s) => (
+                  <div
+                    class="exp-seg flex min-w-[4.5rem] flex-col justify-center rounded-md border px-2 py-1.5"
+                    style={`${segStyle[s.kind]};flex-grow:${s.w}`}
+                  >
+                    <span
+                      class={
+                        s.kind === 'op' ? 'font-mono text-[11px]' : 'text-[12px] font-semibold'
+                      }
+                    >
+                      {s.text}
+                    </span>
+                    {s.bytes && <span class="font-mono text-[10px] opacity-80">{s.bytes}</span>}
+                  </div>
+                ))}
+              </div>
+              <div class="mt-4 border-t border-[var(--border-default)] pt-3 text-[13px]">
+                {a.dg.lock.some((s) => s.kind === 'key') ? (
+                  <span style="color:var(--danger)">
+                    ● 鎖定中就看得到公鑰 → 長曝險：攻擊者有無限時間
+                  </span>
+                ) : (
+                  <span style="color:var(--ok)">
+                    ● 鎖定中只看得到雜湊 → 花費之前，量子電腦無從下手
+                  </span>
+                )}
+              </div>
+            </div>
+            <div data-view="spend" hidden>
+              <div class="v-label font-mono">{a.dg.spendName} · 花費交易廣播後出現在 mempool</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                {a.dg.spend.map((s) => (
+                  <div
+                    class="exp-seg flex min-w-[4.5rem] flex-col justify-center rounded-md border px-2 py-1.5"
+                    style={`${segStyle[s.kind]};flex-grow:${s.w}`}
+                  >
+                    <span
+                      class={
+                        s.kind === 'op' ? 'font-mono text-[11px]' : 'text-[12px] font-semibold'
+                      }
+                    >
+                      {s.text}
+                    </span>
+                    {s.bytes && <span class="font-mono text-[10px] opacity-80">{s.bytes}</span>}
+                  </div>
+                ))}
+              </div>
+              <div class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                {a.dg.spendNote}
+              </div>
+              <div class="mt-4 border-t border-[var(--border-default)] pt-3 text-[13px]">
+                {a.dg.lock.some((s) => s.kind === 'key') ? (
+                  <span style="color:var(--danger)">● 公鑰一直都在 → 長曝險</span>
+                ) : a.dg.spend.some((s) => s.kind === 'key') ? (
+                  <span style="color:var(--accent-ink)">
+                    ● 公鑰此刻進入 mempool → 短曝險：與下一個區塊賽跑（Fig. 2）
+                  </span>
+                ) : (
+                  <span style="color:var(--accent-ink)">
+                    ● 只揭露用到的葉子腳本；若其中是橢圓曲線公鑰，仍有短曝險
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]">{a.why}</div>
+        </div>
+      ))
+    }
+  </div>
+</VizFrame>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+    const panels = [...root.querySelectorAll<HTMLElement>('[data-panel]')];
+    const states = [...root.querySelectorAll<HTMLButtonElement>('[data-state]')];
+    let state: 'lock' | 'spend' = 'lock';
+
+    function select(i: number, focus = false) {
+      tabs.forEach((t, j) => {
+        const on = i === j;
+        t.setAttribute('aria-pressed', String(on));
+        if (on && focus) t.focus();
+      });
+      panels.forEach((p, j) => (p.hidden = i !== j));
+    }
+    function setState(s: 'lock' | 'spend') {
+      state = s;
+      states.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.state === s)));
+      root
+        .querySelectorAll<HTMLElement>('[data-view]')
+        .forEach((v) => (v.hidden = v.dataset.view !== state));
+    }
+
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => select(i));
+      t.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          select((i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length, true);
+        }
+      });
+    });
+    states.forEach((b) =>
+      b.addEventListener('click', () => setState(b.dataset.state as 'lock' | 'spend'))
+    );
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-exp-scripts]').forEach(mount)
+  );
+</script>

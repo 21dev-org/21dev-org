@@ -22,6 +22,12 @@ const sitemapCategories = {
     priority: 0.9,
     changefreq: 'weekly',
   },
+  'sitemap-quantum': {
+    name: '量子安全專題',
+    pattern: '/quantum/',
+    priority: 0.9,
+    changefreq: 'weekly',
+  },
   'sitemap-bips': {
     name: 'BIP 文檔',
     pattern: '/bips/',
