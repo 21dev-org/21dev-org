@@ -107,17 +107,21 @@ const panels = mode === 'both' ? (['cltv', 'csv'] as const) : ([mode] as const);
           </div>
           <div class="mt-3 grid gap-3 sm:grid-cols-2">
             {(m === 'cltv' ? cltvFields : csvFields).map((f) => (
-              <label class="block">
-                <span class="text-[12px] text-[var(--text-secondary)]">{f.lab}</span>
-                <input
-                  type="text"
-                  inputmode="text"
-                  spellcheck="false"
-                  value={f.v}
-                  data-lk-f={f.k}
-                  class="mt-1 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
-                />
-              </label>
+              <div>
+                <label class="block">
+                  <span class="text-[12px] text-[var(--text-secondary)]">{f.lab}</span>
+                  <input
+                    type="text"
+                    inputmode="text"
+                    spellcheck="false"
+                    autocomplete="off"
+                    value={f.v}
+                    data-lk-f={f.k}
+                    class="mt-1 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+                  />
+                </label>
+                <p class="lk-err mt-1 text-[12px]" data-lk-err hidden />
+              </div>
             ))}
           </div>
           <ol class="mt-4 space-y-1.5" data-lk-out aria-live="polite" />
@@ -128,6 +132,12 @@ const panels = mode === 'both' ? (['cltv', 'csv'] as const) : ([mode] as const);
 </VizFrame>
 
 <style>
+  [data-bc2-lock] .lk-err {
+    color: var(--danger);
+  }
+  [data-bc2-lock] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
   [data-bc2-lock] :global(.lk-step) {
     display: grid;
     grid-template-columns: 1.75rem minmax(0, 1fr);
@@ -164,12 +174,40 @@ const panels = mode === 'both' ? (['cltv', 'csv'] as const) : ([mode] as const);
 
 <script>
   import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, reflect, DASH, type Parsed } from '@/lib/validate';
 
   const T = 500_000_000;
+  const U32 = 0xffffffff;
+  // Per-field range. The script argument may be negative (that is one of the checks)
+  // and up to 5 bytes; every transaction / chain field is an unsigned integer.
+  const LIMITS: Record<string, { min: number; max: number; label: string }> = {
+    arg: { min: -0xffffffffff, max: 0xffffffffff, label: '腳本參數' },
+    lt: { min: 0, max: U32, label: 'nLockTime' },
+    seq: { min: 0, max: U32, label: 'nSequence' },
+    h: { min: 0, max: U32, label: '區塊高度' },
+    mtp: { min: 0, max: U32, label: 'MTP' },
+    ver: { min: 0, max: U32, label: 'version' },
+    blocks: { min: 0, max: U32, label: '區塊數' },
+    secs: { min: 0, max: U32, label: '秒數' },
+  };
+  /** Decimal, or 0x + 1–10 hex digits. No partial parses, no fractions. */
+  function parseField(k: string, raw: string): Parsed<number> {
+    const lim = LIMITS[k];
+    const t = raw.trim();
+    if (/^0x/i.test(t)) {
+      const body = t.slice(2);
+      if (!/^[0-9a-f]{1,10}$/i.test(body))
+        return { ok: false, error: `${lim.label}：0x 後面需要 1–10 個十六進位字元（0–9、a–f）。` };
+      const v = parseInt(body, 16);
+      if (v > lim.max)
+        return { ok: false, error: `${lim.label}不可大於 0x${lim.max.toString(16)}。` };
+      return { ok: true, value: v };
+    }
+    return parseIntStrict(t, lim);
+  }
   const num = (s: string) => {
     const t = s.trim().toLowerCase();
-    const v = t.startsWith('0x') ? parseInt(t.slice(2), 16) : Number(t);
-    return Number.isFinite(v) ? v : NaN;
+    return t.startsWith('0x') ? parseInt(t.slice(2), 16) : Number(t);
   };
   const hx = (n: number) => '0x' + (n >>> 0).toString(16).padStart(8, '0');
   type St = 'ok' | 'bad' | 'skip';
@@ -267,12 +305,19 @@ const panels = mode === 'both' ? (['cltv', 'csv'] as const) : ([mode] as const);
 
     const renderPanel = (p: HTMLElement) => {
       const vals: Record<string, number> = {};
-      p.querySelectorAll<HTMLInputElement>('[data-lk-f]').forEach(
-        (i) => (vals[i.dataset.lkF!] = num(i.value))
-      );
+      let bad = false;
+      p.querySelectorAll<HTMLInputElement>('[data-lk-f]').forEach((i) => {
+        const r = parseField(i.dataset.lkF!, i.value);
+        const errEl = i.closest('label')!.nextElementSibling as HTMLElement | null;
+        if (!reflect(i, errEl, r)) bad = true;
+        else vals[i.dataset.lkF!] = r.value;
+      });
       const out = p.querySelector<HTMLElement>('[data-lk-out]')!;
-      if (Object.values(vals).some((x) => Number.isNaN(x))) {
-        out.innerHTML = step('bad', '有欄位不是數字。');
+      if (bad) {
+        out.innerHTML = `<li class="lk-step skip"><span class="lk-ico" aria-hidden="true">–</span><span>${DASH}</span></li>`;
+        p.querySelectorAll<HTMLButtonElement>('[data-lk-preset]').forEach((b) =>
+          b.setAttribute('aria-pressed', 'false')
+        );
         return;
       }
       out.innerHTML = p.dataset.lkPanel === 'cltv' ? cltv(vals) : csv(vals);

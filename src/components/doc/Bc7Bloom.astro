@@ -104,6 +104,9 @@ const inputCls =
     color: var(--accent-ink);
     font-weight: 600;
   }
+  [data-bc7-bloom] :global(input[aria-invalid='true']) {
+    border-color: var(--danger);
+  }
   [data-bc7-bloom] :global(.bf-bit.is-probe) {
     outline: 2px solid var(--quantum);
     outline-offset: 1px;
@@ -158,6 +161,8 @@ const inputCls =
   }
 
   const enc = new TextEncoder();
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   const positions = (s: string, k: number, m: number) => {
     const d = enc.encode(s);
     return Array.from(
@@ -205,24 +210,48 @@ const inputCls =
         `n = ${n}：已設為 1 的位元 ${on.size}/${m}，理論誤判率 (1 − e^(−kn/m))^k ≈ ${(fpr * 100).toFixed(2)}%`;
     };
 
-    const add = (s: string) => {
+    const setInvalid = (el: HTMLInputElement, bad: boolean) =>
+      el.setAttribute('aria-invalid', String(bad));
+    /** Returns false (and sets msg) when the item is refused, so nothing is dropped silently. */
+    const add = (s: string): boolean => {
       s = s.trim();
-      if (!s || items.includes(s) || items.length >= 12) return;
+      if (!s) {
+        msg =
+          '<span class="text-[color-mix(in_srgb,var(--danger)_75%,var(--text-primary))]">請先輸入要插入的資料。</span>';
+        return false;
+      }
+      if (items.includes(s)) {
+        msg = `「${esc(s)}」已經插入過了：布隆過濾器是集合，再插入一次位元也不會變。`;
+        return false;
+      }
+      if (items.length >= 12) {
+        msg =
+          '<span class="text-[color-mix(in_srgb,var(--danger)_75%,var(--text-primary))]">這個示範最多插入 12 筆；先按「清空」再試。</span>';
+        return false;
+      }
       items.push(s);
       const k = Number(kI.value);
       const m = Number(mI.value);
       probe = positions(s, k, m);
-      msg = `插入「${s}」：把位元 ${probe.join('、')} 設為 1（紫框）。`;
+      msg = `插入「${esc(s)}」：把位元 ${probe.join('、')} 設為 1（紫框）。`;
+      return true;
     };
 
-    root.querySelector('[data-act="insert"]')!.addEventListener('click', () => {
-      add(ins.value);
-      ins.value = '';
+    const doInsert = () => {
+      const ok = add(ins.value);
+      setInvalid(ins, !ok && !ins.value.trim());
+      if (ok) ins.value = '';
       render();
-    });
+    };
+    root.querySelector('[data-act="insert"]')!.addEventListener('click', doInsert);
     root.querySelector('[data-act="presets"]')!.addEventListener('click', () => {
-      presets.forEach(add);
-      msg = `插入 ${presets.length} 筆範例資料。`;
+      const added = presets.filter((p) => add(p)).length;
+      msg =
+        added === presets.length
+          ? `插入 ${added} 筆範例資料。`
+          : added === 0
+            ? '範例資料都已插入過（或已達 12 筆上限），沒有新增。'
+            : `插入 ${added} 筆範例資料；其餘已插入過或超過 12 筆上限。`;
       probe = [];
       render();
     });
@@ -234,7 +263,14 @@ const inputCls =
     });
     const query = () => {
       const s = q.value.trim();
-      if (!s) return;
+      setInvalid(q, !s);
+      if (!s) {
+        probe = [];
+        msg =
+          '<span class="text-[color-mix(in_srgb,var(--danger)_75%,var(--text-primary))]">請先輸入要查詢的資料。</span>';
+        render();
+        return;
+      }
       const k = Number(kI.value);
       const m = Number(mI.value);
       probe = positions(s, k, m);
@@ -242,22 +278,17 @@ const inputCls =
       items.forEach((it) => positions(it, k, m).forEach((p) => on.add(p)));
       const hits = probe.filter((p) => on.has(p)).length;
       if (hits < probe.length) {
-        msg = `查詢「${s}」：位元 ${probe.join('、')} 中有 ${probe.length - hits} 個是 0 → <strong class="text-[var(--ok)]">一定不在集合裡</strong>。`;
+        msg = `查詢「${esc(s)}」：位元 ${probe.join('、')} 中有 ${probe.length - hits} 個是 0 → <strong class="text-[var(--ok)]">一定不在集合裡</strong>。`;
       } else if (items.includes(s)) {
-        msg = `查詢「${s}」：位元 ${probe.join('、')} 全是 1 → <strong class="text-[var(--accent-ink)]">可能在集合裡</strong>（它確實被插入過）。`;
+        msg = `查詢「${esc(s)}」：位元 ${probe.join('、')} 全是 1 → <strong class="text-[var(--accent-ink)]">可能在集合裡</strong>（它確實被插入過）。`;
       } else {
-        msg = `查詢「${s}」：位元 ${probe.join('、')} 全是 1，但它從沒被插入 → <strong class="text-[var(--danger)]">誤判（false positive）</strong>。誤判正是 BIP 37 想用來「混淆」的雜訊。`;
+        msg = `查詢「${esc(s)}」：位元 ${probe.join('、')} 全是 1，但它從沒被插入 → <strong class="text-[color-mix(in_srgb,var(--danger)_75%,var(--text-primary))]">誤判（false positive）</strong>。誤判正是 BIP 37 想用來「混淆」的雜訊。`;
       }
       render();
     };
     root.querySelector('[data-act="query"]')!.addEventListener('click', query);
     q.addEventListener('keydown', (e) => e.key === 'Enter' && query());
-    ins.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      add(ins.value);
-      ins.value = '';
-      render();
-    });
+    ins.addEventListener('keydown', (e) => e.key === 'Enter' && doInsert());
     mI.addEventListener('input', () => {
       probe = [];
       render();

@@ -8,15 +8,15 @@ import VizFrame from '@/components/viz/VizFrame.astro';
 interface Props {
   title?: string;
   label?: string;
-  value?: number;
-  presets?: number[];
+  value?: string;
+  presets?: string[];
   caption?: string;
 }
 const {
   title = 'CompactSize 編碼器',
   label = '互動圖',
-  value = 515,
-  presets = [0, 252, 253, 515, 65535, 65536, 4294967296],
+  value = '515',
+  presets = ['0', '252', '253', '515', '65535', '65536', '4294967296', '18446744073709551615'],
   caption = 'CompactSize 是 P2P 與交易格式用的長度前綴，多位元組數值一律小端序。下方的 VARINT 是 Bitcoin Core 內部資料庫（UTXO 集、undo 檔）用的另一種編碼，兩者不能混用。',
 } = Astro.props;
 ---
@@ -24,22 +24,23 @@ const {
 <VizFrame label={label} title={title} hint="輸入數字" caption={caption} tone="bitcoin">
   <div data-bc2-cs>
     <label class="block">
-      <span class="text-[12px] text-[var(--text-secondary)]">數值（0 到 2⁵³ − 1）</span>
+      <span class="text-[12px] text-[var(--text-secondary)]">數值（0 到 2⁶⁴ − 1 的整數）</span>
       <input
-        type="number"
-        min="0"
-        step="1"
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
         value={value}
         data-cs-in
         inputmode="numeric"
         class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
       />
     </label>
+    <p class="cs-err mt-1.5 text-[12px]" data-cs-err hidden></p>
     <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例數值">
       {
         presets.map((p) => (
-          <button type="button" class="v-btn" data-cs-preset={p}>
-            {p.toLocaleString('en-US')}
+          <button type="button" class="v-btn" data-cs-preset={p} aria-pressed="false">
+            {p === '18446744073709551615' ? '2⁶⁴ − 1' : BigInt(p).toLocaleString('en-US')}
           </button>
         ))
       }
@@ -64,6 +65,12 @@ const {
 </VizFrame>
 
 <style>
+  [data-bc2-cs] .cs-err {
+    color: var(--danger);
+  }
+  [data-bc2-cs] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
   [data-bc2-cs] :global(.cs-b) {
     display: inline-block;
     min-width: 2.25rem;
@@ -83,6 +90,7 @@ const {
 
 <script>
   import { onTeardown } from '@/lib/ec';
+  import { parseBigUint, reflect, DASH } from '@/lib/validate';
 
   const h1 = (n: bigint) => n.toString(16).padStart(2, '0');
   function le(v: bigint, n: number) {
@@ -91,24 +99,23 @@ const {
     return out;
   }
   function compact(v: bigint): { prefix: string | null; bytes: string[]; note: string } {
-    if (v < 253n)
-      return { prefix: null, bytes: [h1(v)], note: '小於 253：直接用 1 個位元組表示。' };
+    if (v < 253n) return { prefix: null, bytes: [h1(v)], note: '小於 253：直接用 1 個位元組表示' };
     if (v <= 0xffffn)
       return {
         prefix: 'fd',
         bytes: le(v, 2),
-        note: '253 到 0xFFFF：前綴 0xFD，後接 2 bytes 小端序，共 3 bytes。',
+        note: '253 到 0xFFFF：前綴 0xFD，後接 2 bytes 小端序',
       };
     if (v <= 0xffffffffn)
       return {
         prefix: 'fe',
         bytes: le(v, 4),
-        note: '到 0xFFFFFFFF：前綴 0xFE，後接 4 bytes，共 5 bytes。',
+        note: '0x10000 到 0xFFFFFFFF：前綴 0xFE，後接 4 bytes 小端序',
       };
     return {
       prefix: 'ff',
       bytes: le(v, 8),
-      note: '更大的值：前綴 0xFF，後接 8 bytes，共 9 bytes。',
+      note: '更大的值（到 2⁶⁴ − 1）：前綴 0xFF，後接 8 bytes 小端序',
     };
   }
   // serialize.h WriteVarInt (VarIntMode::DEFAULT)
@@ -133,27 +140,38 @@ const {
     const chip = (b: string, prefix = false) =>
       `<span class="cs-b${prefix ? ' is-prefix' : ''}">${b}</span>`;
 
+    const err = root.querySelector<HTMLElement>('[data-cs-err]');
+    const csBytes = root.querySelector<HTMLElement>('[data-cs-bytes]')!;
+    const csNote = root.querySelector<HTMLElement>('[data-cs-note]')!;
+    const viBytes = root.querySelector<HTMLElement>('[data-vi-bytes]')!;
+    const viNote = root.querySelector<HTMLElement>('[data-vi-note]')!;
+
     const render = () => {
-      let v: bigint;
-      try {
-        const n = Math.floor(Number(input.value));
-        v = BigInt(Number.isFinite(n) && n >= 0 ? Math.min(n, Number.MAX_SAFE_INTEGER) : 0);
-      } catch {
-        v = 0n;
+      const raw = input.value.trim();
+      // reject explicit negatives / fractions / exponents with a specific message
+      const r = /^-/.test(raw)
+        ? ({ ok: false, error: '數值不可為負數。' } as const)
+        : /[.eE]/.test(raw) && !/^0x/i.test(raw)
+          ? ({ ok: false, error: '數值必須是整數（不可有小數點或指數）。' } as const)
+          : parseBigUint(raw, 64, '數值');
+      reflect(input, err, r);
+      if (!r.ok) {
+        csBytes.textContent = DASH;
+        csNote.textContent = DASH;
+        viBytes.textContent = DASH;
+        viNote.textContent = DASH;
+        presets.forEach((p) => p.setAttribute('aria-pressed', 'false'));
+        return;
       }
+      const v = r.value;
       const c = compact(v);
-      const csBytes = root.querySelector<HTMLElement>('[data-cs-bytes]')!;
       csBytes.innerHTML =
         (c.prefix ? chip(c.prefix, true) : '') + c.bytes.map((b) => chip(b)).join('');
       const total = c.bytes.length + (c.prefix ? 1 : 0);
-      root.querySelector('[data-cs-note]')!.textContent =
-        `${c.note}（${total} byte${total > 1 ? 's' : ''}）`;
+      csNote.textContent = `${c.note}，共 ${total} byte${total > 1 ? 's' : ''}。`;
       const vi = varint(v);
-      root.querySelector<HTMLElement>('[data-vi-bytes]')!.innerHTML = vi
-        .map((b) => chip(b))
-        .join('');
-      root.querySelector('[data-vi-note]')!.textContent =
-        `${vi.length} byte${vi.length > 1 ? 's' : ''}：每個位元組 7 bits、高位元 1 表示「後面還有」，大端序，且每多一組先減 1 讓編碼唯一。`;
+      viBytes.innerHTML = vi.map((b) => chip(b)).join('');
+      viNote.textContent = `${vi.length} byte${vi.length > 1 ? 's' : ''}：每個位元組 7 bits、高位元 1 表示「後面還有」，大端序，且每多一組先減 1 讓編碼唯一。`;
       presets.forEach((p) =>
         p.setAttribute('aria-pressed', String(BigInt(p.dataset.csPreset!) === v))
       );

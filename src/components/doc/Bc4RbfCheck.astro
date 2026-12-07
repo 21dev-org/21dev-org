@@ -69,7 +69,7 @@ const origFields = [
   field('origVsize', '原交易大小', 'vB'),
 ];
 const descFields = [
-  field('descFee', '它的子孫手續費合計', 'sat'),
+  field('descFee', '子孫手續費合計', 'sat'),
   field('descVsize', '子孫大小合計', 'vB'),
 ];
 const newFields = [
@@ -111,16 +111,15 @@ const newFields = [
             <legend class="px-1 text-xs font-semibold text-[var(--text-primary)]">{g.t}</legend>
             <div class="grid grid-cols-2 gap-2 sm:grid-cols-1">
               {g.f.map((f) => (
-                <label class="mt-1 block min-w-0">
-                  <span class="v-label">
+                <label class="mt-1 flex min-w-0 flex-col">
+                  <span class="v-label flex-1">
                     {f.lab}（{f.unit}）
                   </span>
                   <input
-                    type="number"
-                    min={f.k === 'descVsize' || f.unit === 'sat' ? '0' : '1'}
-                    max={f.unit === 'vB' ? MAX_VSIZE : MAX_SAT}
-                    step="1"
+                    type="text"
                     inputmode="numeric"
+                    autocomplete="off"
+                    spellcheck="false"
                     required
                     data-rbf-in={f.k}
                     aria-describedby={errId}
@@ -164,6 +163,7 @@ const newFields = [
 
 <script>
   import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, DASH } from '@/lib/validate';
 
   type P = Record<string, number>;
 
@@ -184,17 +184,23 @@ const newFields = [
     const maxV = Number(root.dataset.maxVsize);
     const maxSat = Number(root.dataset.maxSat);
     const el = (k: string) => ins.find((i) => i.dataset.rbfIn === k)!;
-    const val = (k: string) => Number(el(k).value);
+    const val = (k: string) => {
+      const r = parseIntStrict(el(k).value, { min: 0 });
+      return r.ok ? r.value : NaN;
+    };
     /** Problem with one field, or null when it holds a usable value. No coercion. */
     const problem = (inp: HTMLInputElement): string | null => {
       const k = inp.dataset.rbfIn!;
-      const raw = inp.value.trim();
-      if (inp.validity.badInput) return '不是數字';
+      const raw = inp.value.trim().replace(/[,_\s]/g, '');
       if (raw === '') return '不能空白';
-      const n = Number(raw);
-      if (!Number.isFinite(n)) return '不是數字';
-      if (n < 0) return '不能是負數';
-      if (!Number.isInteger(n)) return '必須是整數';
+      if (/^-/.test(raw)) return '不能是負數';
+      if (/^\d*\.\d+$|^\d+\.$/.test(raw)) return '必須是整數';
+      const r = parseIntStrict(raw, { min: 0 });
+      if (!r.ok)
+        return /範圍/.test(r.error)
+          ? '超過 2,100 萬 BTC'
+          : '必須是非負整數（不可用指數或其他字元）';
+      const n = r.value;
       const isSize = k.endsWith('Vsize');
       if (isSize && k !== 'descVsize' && n === 0) return '不能是 0';
       if (isSize && n > maxV)
@@ -211,6 +217,8 @@ const newFields = [
         state === 'ok' ? 'var(--ok)' : state === 'bad' ? 'var(--danger)' : 'var(--text-secondary)';
     };
     const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const rate = (n: number) =>
+      n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     const row = (ok: boolean, title: string, detail: string) => {
       const li = document.createElement('div');
@@ -219,7 +227,8 @@ const newFields = [
         'flex gap-3 rounded-xl border p-3 text-sm leading-relaxed ' +
         (ok ? 'border-[var(--ok)]' : 'border-[var(--danger)]');
       const badge = document.createElement('span');
-      badge.className = 'mt-0.5 shrink-0 font-mono text-xs font-semibold';
+      // fixed width so 通過 / 不通過 badges line the rule titles up
+      badge.className = 'mt-0.5 w-[3.25rem] shrink-0 text-center font-mono text-xs font-semibold';
       badge.style.color = ok ? 'var(--ok)' : 'var(--danger)';
       badge.textContent = ok ? '通過' : '不通過';
       const body = document.createElement('span');
@@ -242,9 +251,13 @@ const newFields = [
       if (issues.length) {
         err.textContent = issues.map((x) => `${labelOf(x.inp)}${x.why}`).join('；') + '。';
         err.classList.remove('hidden');
-        out.replaceChildren();
-        need.textContent = '輸入有誤，先修正上面標紅的欄位。';
-        setMini('bad', '輸入有誤，無法判斷');
+        const dash = document.createElement('p');
+        dash.className = 'text-sm text-[var(--text-secondary)]';
+        dash.textContent = DASH;
+        out.replaceChildren(dash);
+        need.textContent = DASH;
+        setMini('none', DASH);
+        pbtns.forEach((b) => b.setAttribute('aria-pressed', 'false'));
         return;
       }
       err.textContent = '';
@@ -278,7 +291,7 @@ const newFields = [
         row(
           r6,
           '規則 6（簡化）：費率要更好',
-          `新費率 ${fmt(newRate)} sat/vB，原交易 ${fmt(of / ov)}、連同子孫整體 ${fmt(oldRate)} sat/vB。`
+          `新費率 ${rate(newRate)} sat/vB，原交易 ${rate(of / ov)}、連同子孫整體 ${rate(oldRate)} sat/vB。`
         )
       );
       const minFee = Math.max(sumFee + r4min, Math.floor(Math.max(of / ov, oldRate) * nv) + 1);
@@ -288,18 +301,26 @@ const newFields = [
         ok ? `可以替換・至少 ${fmt(minFee)} sat` : `會被拒絕・至少要 ${fmt(minFee)} sat`
       );
       need.textContent = ok
-        ? `可以替換。在這組條件下，替換交易至少要付 ${fmt(minFee)} sat（≈ ${fmt(minFee / nv)} sat/vB）。`
-        : `會被拒絕（reject-reason：${!(r3 && r4) ? 'insufficient fee' : 'replacement-failed'}）。這組條件下至少要付 ${fmt(minFee)} sat（≈ ${fmt(minFee / nv)} sat/vB）。`;
+        ? `可以替換。在這組條件下，替換交易至少要付 ${fmt(minFee)} sat（≈ ${rate(minFee / nv)} sat/vB）。`
+        : `會被拒絕（reject-reason：${!(r3 && r4) ? 'insufficient fee' : 'replacement-failed'}）。這組條件下至少要付 ${fmt(minFee)} sat（≈ ${rate(minFee / nv)} sat/vB）。`;
     };
 
+    // Highlight a preset only while every field still matches it exactly.
+    const syncPresets = () =>
+      pbtns.forEach((b, j) =>
+        b.setAttribute(
+          'aria-pressed',
+          String(ins.every((i) => val(i.dataset.rbfIn!) === (presets[j][i.dataset.rbfIn!] ?? 0)))
+        )
+      );
     const onEdit = () => {
-      pbtns.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+      syncPresets();
       render();
     };
     const load = (i: number) => {
       const p = presets[i];
       ins.forEach((el) => (el.value = String(p[el.dataset.rbfIn!] ?? 0)));
-      pbtns.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+      syncPresets();
       render();
     };
     const onPreset = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.rbfPreset));

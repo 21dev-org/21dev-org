@@ -12,6 +12,7 @@ interface Props {
   p?: number;
 }
 const { label = '互動圖', values = [37, 5, 61, 22, 90, 47], p = 4 } = Astro.props;
+const MAX_N = 64;
 ---
 
 <VizFrame
@@ -21,16 +22,23 @@ const { label = '互動圖', values = [37, 5, 61, 22, 90, 47], p = 4 } = Astro.p
   caption="BIP 158 的 basic filter 用 P = 19、M = 784,931：元素雜湊後映射到 [0, N·M)，排序取差值再編碼。差值平均約為 M，因此每個元素約占 P + 2 位元上下。這裡用小數字示意編碼本身。"
   tone="bitcoin"
 >
-  <div data-bc7-gr data-values={values.join(', ')} data-p={p}>
+  <div data-bc7-gr data-values={values.join(', ')} data-p={p} data-max={MAX_N}>
     <div class="grid gap-4 sm:grid-cols-[1fr_auto]">
       <label class="block min-w-0">
-        <span class="v-label">集合中的值（已雜湊映射後，逗號分隔，最多 12 個）</span>
+        <span class="v-label"
+          >集合中的值（已雜湊映射後的 0–100,000 整數，逗號分隔，最多 {MAX_N} 個）</span
+        >
         <input
           type="text"
+          inputmode="numeric"
           data-vals
-          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          class="gr-input mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           aria-label="集合中的值"
         />
+        <span
+          class="mt-1.5 block text-xs text-[color-mix(in_srgb,var(--danger)_75%,var(--text-primary))]"
+          data-err
+          hidden></span>
       </label>
       <label class="block sm:w-48">
         <span class="v-label">Rice 參數 P：<span class="v-stat" data-p-out></span></span>
@@ -78,6 +86,9 @@ const { label = '互動圖', values = [37, 5, 61, 22, 90, 47], p = 4 } = Astro.p
   [data-bc7-gr] :global(.gr-r) {
     color: var(--quantum-ink);
   }
+  [data-bc7-gr] :global(.gr-input[aria-invalid='true']) {
+    border-color: var(--danger);
+  }
   [data-bc7-gr] :global(td) {
     padding: 0.35rem 0.75rem 0.35rem 0;
     border-top: 1px solid var(--border-default);
@@ -86,6 +97,24 @@ const { label = '互動圖', values = [37, 5, 61, 22, 90, 47], p = 4 } = Astro.p
 </style>
 
 <script>
+  import { parseIntStrict, reflect, DASH, type Parsed } from '@/lib/validate';
+
+  /** Every token must be a non-negative integer ≤ 100,000; nothing is dropped or rounded. */
+  function parseList(raw: string, maxN: number): Parsed<{ vals: number[]; dupes: number }> {
+    const tokens = raw.split(/[,，\s]+/).filter((t) => t !== '');
+    if (!tokens.length) return { ok: false, error: '請輸入至少一個值。' };
+    if (tokens.length > maxN)
+      return { ok: false, error: `最多 ${maxN} 個值（目前 ${tokens.length} 個）。` };
+    const out: number[] = [];
+    for (const [i, t] of tokens.entries()) {
+      const r = parseIntStrict(t, { min: 0, max: 100000, label: `第 ${i + 1} 個值（${t}）` });
+      if (!r.ok) return r;
+      out.push(r.value);
+    }
+    const vals = [...new Set(out)].sort((a, b) => a - b);
+    return { ok: true, value: { vals, dupes: out.length - vals.length } };
+  }
+
   function mount(root: HTMLElement) {
     if (root.dataset.ready) return;
     root.dataset.ready = '1';
@@ -93,25 +122,27 @@ const { label = '互動圖', values = [37, 5, 61, 22, 90, 47], p = 4 } = Astro.p
     const pI = root.querySelector<HTMLInputElement>('[data-p-in]')!;
     const rows = root.querySelector<HTMLElement>('[data-rows]')!;
     const sum = root.querySelector<HTMLElement>('[data-sum]')!;
+    const err = root.querySelector<HTMLElement>('[data-err]')!;
+    const maxN = Number(root.dataset.max ?? 64);
     valsI.value = root.dataset.values ?? '';
     pI.value = root.dataset.p ?? '4';
 
     const render = () => {
       const P = Number(pI.value);
       root.querySelector('[data-p-out]')!.textContent = String(P);
-      const vals = [
-        ...new Set(
-          valsI.value
-            .split(/[,，\s]+/)
-            .map((s) => Math.floor(Number(s)))
-            .filter((n) => Number.isFinite(n) && n >= 0 && n <= 100000)
-        ),
-      ]
-        .slice(0, 12)
-        .sort((a, b) => a - b);
+      const parsed = parseList(valsI.value, maxN);
+      reflect(valsI, err, parsed);
+      rows.innerHTML = '';
+      if (!parsed.ok) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${DASH}</td><td>${DASH}</td><td>${DASH}</td><td>${DASH}</td><td>${DASH}</td>`;
+        rows.appendChild(tr);
+        sum.textContent = `${DASH}（先修正上方的輸入）`;
+        return;
+      }
+      const { vals, dupes } = parsed.value;
       let prev = 0;
       let bits = 0;
-      rows.innerHTML = '';
       for (const v of vals) {
         const d = v - prev;
         prev = v;
@@ -121,12 +152,8 @@ const { label = '互動圖', values = [37, 5, 61, 22, 90, 47], p = 4 } = Astro.p
         const rs = r.toString(2).padStart(P, '0');
         bits += q + 1 + P;
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td>${v}</td><td>${d}</td><td>${q}</td><td>${r}</td><td><span class="gr-q">${qs}</span> <span class="gr-r">${rs}</span></td>`;
+        tr.innerHTML = `<td>${v.toLocaleString('en-US')}</td><td>${d.toLocaleString('en-US')}</td><td>${q}</td><td>${r}</td><td><span class="gr-q">${qs}</span> <span class="gr-r">${rs}</span></td>`;
         rows.appendChild(tr);
-      }
-      if (!vals.length) {
-        sum.textContent = '請輸入至少一個 0–100000 之間的整數。';
-        return;
       }
       const max = vals[vals.length - 1];
       const fixed = Math.max(1, Math.ceil(Math.log2(max + 1)));
@@ -134,7 +161,8 @@ const { label = '互動圖', values = [37, 5, 61, 22, 90, 47], p = 4 } = Astro.p
       const best = Math.max(1, Math.round(Math.log2(avgD * Math.LN2)));
       sum.innerHTML =
         `共 <strong class="text-[var(--text-primary)]">${bits} 位元</strong>（平均每個 ${(bits / vals.length).toFixed(1)} 位元）；若每個值都用固定 ${fixed} 位元直接存，要 ${fixed * vals.length} 位元。` +
-        ` P 太小，商的一元編碼會變長；P 太大，每個餘數都浪費位元。以這組平均差值約 ${avgD.toFixed(0)} 來看，P ≈ ${best} 附近最省。`;
+        ` P 太小，商的一元編碼會變長；P 太大，每個餘數都浪費位元。以這組平均差值約 ${avgD.toFixed(0)} 來看，P ≈ ${best} 附近最省。` +
+        (dupes ? `（集合不含重複元素，已合併 ${dupes} 個重複值。）` : '');
     };
     valsI.addEventListener('input', render);
     pI.addEventListener('input', render);
