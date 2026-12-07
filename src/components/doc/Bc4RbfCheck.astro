@@ -57,7 +57,7 @@ const {
       newVsize: 141,
     },
   ],
-  caption = '規則 3、4 是精確計算；規則 6（feerate diagram 必須嚴格改善）在這裡簡化成「新交易費率要高於被替換那一包的整體費率」，真實節點會比較整個 cluster 的費率圖。另有規則 5：牽涉的 cluster 不得超過 100 個。',
+  caption = '規則 3、4 是精確計算；規則 6（feerate diagram 必須嚴格改善）在這裡簡化成「新交易費率要高於被替換那一包的整體費率」，真實節點會比較整個 cluster 的費率圖。另有規則 5：一次替換牽涉的數量有上限，這裡不模擬。',
 } = Astro.props;
 const field = (k: string, lab: string, unit: string) => ({ k, lab, unit });
 const origFields = [
@@ -112,7 +112,7 @@ const newFields = [
                     step="1"
                     inputmode="numeric"
                     data-rbf-in={f.k}
-                    class="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)]"
+                    class="mt-1 min-h-[40px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)] aria-[invalid=true]:border-[var(--danger)]"
                   />
                 </label>
               ))}
@@ -122,11 +122,19 @@ const newFields = [
       }
     </div>
 
+    <p class="mt-2 hidden text-sm text-[var(--danger)]" role="alert" data-rbf-err></p>
+    <p
+      class="mt-3 rounded-xl border p-3 text-sm font-semibold sm:hidden"
+      aria-hidden="true"
+      data-rbf-mini
+    >
+    </p>
+
     <label class="mt-3 flex flex-wrap items-center gap-2 text-sm text-[var(--text-secondary)]">
       incrementalrelayfee
       <select
         data-rbf-incr
-        class="min-h-[40px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 font-mono text-sm text-[var(--text-primary)]"
+        class="min-h-[40px] rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 font-mono text-sm text-[var(--text-primary)]"
       >
         <option value="0.1" selected>0.1 sat/vB（30.0 起預設）</option>
         <option value="1">1 sat/vB（舊版預設）</option>
@@ -156,10 +164,21 @@ const newFields = [
     const out = root.querySelector<HTMLElement>('[data-rbf-out]')!;
     const need = root.querySelector<HTMLElement>('[data-rbf-need]')!;
     const pbtns = [...root.querySelectorAll<HTMLButtonElement>('[data-rbf-preset]')];
+    const err = root.querySelector<HTMLElement>('[data-rbf-err]')!;
+    const mini = root.querySelector<HTMLElement>('[data-rbf-mini]')!;
+    const labelOf = (el: HTMLInputElement) =>
+      el.closest('label')?.querySelector('.v-label')?.textContent?.trim() ?? '';
 
     const val = (k: string) => {
       const el = ins.find((i) => i.dataset.rbfIn === k)!;
-      return Math.max(0, Number(el.value) || 0);
+      return Number(el.value) || 0;
+    };
+    const setMini = (state: 'ok' | 'bad' | 'none', text: string) => {
+      mini.textContent = text;
+      mini.style.borderColor =
+        state === 'ok' ? 'var(--ok)' : state === 'bad' ? 'var(--danger)' : 'var(--border-default)';
+      mini.style.color =
+        state === 'ok' ? 'var(--ok)' : state === 'bad' ? 'var(--danger)' : 'var(--text-secondary)';
     };
     const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 
@@ -184,6 +203,24 @@ const newFields = [
     };
 
     const render = () => {
+      const badIns = ins.filter(
+        (el) => el.validity.badInput || (el.value.trim() !== '' && !(Number(el.value) >= 0))
+      );
+      ins.forEach((el) =>
+        badIns.includes(el)
+          ? el.setAttribute('aria-invalid', 'true')
+          : el.removeAttribute('aria-invalid')
+      );
+      if (badIns.length) {
+        err.textContent = `${badIns.map(labelOf).join('、')}不能是負數或非數字，請輸入 0 以上的數字。`;
+        err.classList.remove('hidden');
+        out.replaceChildren();
+        need.textContent = '輸入有誤，先修正上面標紅的欄位。';
+        setMini('none', '輸入有誤，無法判斷');
+        return;
+      }
+      err.textContent = '';
+      err.classList.add('hidden');
       const of = val('origFee'),
         ov = Math.max(1, val('origVsize')),
         df = val('descFee'),
@@ -208,7 +245,7 @@ const newFields = [
         row(
           r4,
           '規則 4：多付的部分要付得起自己的頻寬',
-          `多付 ${fmt(nf - sumFee)} sat，至少需要 ${incr} × ${fmt(nv)} vB = ${fmt(r4min)} sat。`
+          `${nf - sumFee >= 0 ? `多付 ${fmt(nf - sumFee)}` : `少付 ${fmt(sumFee - nf)}`} sat，至少要多付 ${incr} × ${fmt(nv)} vB = ${fmt(r4min)} sat。`
         ),
         row(
           r6,
@@ -218,11 +255,19 @@ const newFields = [
       );
       const minFee = Math.max(sumFee + r4min, Math.floor(Math.max(of / ov, oldRate) * nv) + 1);
       const ok = r3 && r4 && r6;
+      setMini(
+        ok ? 'ok' : 'bad',
+        ok ? `可以替換・至少 ${fmt(minFee)} sat` : `會被拒絕・至少要 ${fmt(minFee)} sat`
+      );
       need.textContent = ok
         ? `可以替換。在這組條件下，替換交易至少要付 ${fmt(minFee)} sat（≈ ${fmt(minFee / nv)} sat/vB）。`
         : `會被拒絕（reject-reason：${!(r3 && r4) ? 'insufficient fee' : 'replacement-failed'}）。這組條件下至少要付 ${fmt(minFee)} sat（≈ ${fmt(minFee / nv)} sat/vB）。`;
     };
 
+    const onEdit = () => {
+      pbtns.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+      render();
+    };
     const load = (i: number) => {
       const p = presets[i];
       ins.forEach((el) => (el.value = String(p[el.dataset.rbfIn!] ?? 0)));
@@ -231,11 +276,11 @@ const newFields = [
     };
     const onPreset = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.rbfPreset));
     pbtns.forEach((b) => b.addEventListener('click', onPreset));
-    ins.forEach((el) => el.addEventListener('input', render));
+    ins.forEach((el) => el.addEventListener('input', onEdit));
     incrSel.addEventListener('change', render);
     onTeardown(() => {
       pbtns.forEach((b) => b.removeEventListener('click', onPreset));
-      ins.forEach((el) => el.removeEventListener('input', render));
+      ins.forEach((el) => el.removeEventListener('input', onEdit));
       incrSel.removeEventListener('change', render);
     });
     load(0);

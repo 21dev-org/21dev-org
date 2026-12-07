@@ -16,8 +16,9 @@ const {
   label = '互動圖',
   title = 'nBits 解碼器：4 bytes 怎麼變成 256-bit 目標值',
   initial = '1d00ffff',
-  caption = '<code>target = 係數 × 256^(指數 − 3)</code>；係數的最高位元（0x00800000）是符號位，有效的目標值不會設它。難度以創世區塊的 <code>0x1d00ffff</code> 為 1。平均需要的雜湊次數約為 2²⁵⁶ ÷ (target + 1)。',
+  caption = '<code>target = 係數 × 256^(指數 − 3)</code>；係數的最高位元（0x00800000）是符號位，有效的目標值不會設它。難度以創世區塊的 <code>0x1d00ffff</code> 為 1。平均需要的雜湊次數為 2²⁵⁶ ÷ (target + 1)，這裡取整數部分。數字以 BigInt 精確計算；位數太多時才改寫成 ≈ 科學記號，並標明是近似值。',
 } = Astro.props;
+const errId = `bc1-bits-err-${Math.random().toString(36).slice(2, 8)}`;
 const presets = [
   { bits: '1d00ffff', name: '創世區塊' },
   { bits: '1903a30c', name: '0x1903a30c' },
@@ -47,13 +48,14 @@ const presets = [
           autocomplete="off"
           spellcheck="false"
           maxlength="8"
-          class="min-h-[2.5rem] w-32 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 font-mono text-[var(--text-primary)]"
+          aria-describedby={errId}
+          class="min-h-[2.5rem] w-32 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 font-mono text-[var(--text-primary)] aria-[invalid=true]:border-[var(--danger)]"
         />
       </span>
     </label>
-    <p data-err class="mt-2 hidden text-sm text-[var(--danger)]" role="status"></p>
+    <p data-err id={errId} class="mt-2 hidden text-sm text-[var(--danger)]" role="status"></p>
 
-    <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div class="mt-4 grid grid-cols-2 gap-3">
       <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
         <p class="v-label">指數（第 1 byte）</p>
         <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-exp>—</p>
@@ -62,13 +64,15 @@ const presets = [
         <p class="v-label">係數（後 3 bytes）</p>
         <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-man>—</p>
       </div>
-      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+      <div class="col-span-2 rounded-xl bg-[var(--bg-secondary)] p-3 sm:col-span-1">
         <p class="v-label">難度</p>
         <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-diff>—</p>
+        <p class="mt-1 hidden text-xs text-[var(--text-secondary)]" data-diff-note></p>
       </div>
-      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+      <div class="col-span-2 rounded-xl bg-[var(--bg-secondary)] p-3 sm:col-span-1">
         <p class="v-label">平均要試的雜湊次數</p>
         <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-work>—</p>
+        <p class="mt-1 hidden text-xs text-[var(--text-secondary)]" data-work-note></p>
       </div>
     </div>
 
@@ -88,14 +92,48 @@ const presets = [
 <script>
   const MAX = 0xffffn << 208n; // target of 0x1d00ffff
   const TWO256 = 1n << 256n;
+  const EXACT_DIGITS = 16; // longer integers switch to the labelled ≈ form
+  const SUP: Record<string, string> = {
+    '-': '⁻',
+    '0': '⁰',
+    '1': '¹',
+    '2': '²',
+    '3': '³',
+    '4': '⁴',
+    '5': '⁵',
+    '6': '⁶',
+    '7': '⁷',
+    '8': '⁸',
+    '9': '⁹',
+  };
+  const sup = (n: number) => [...String(n)].map((c) => SUP[c]).join('');
+  const group = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
-  function sci(x: number) {
-    if (!isFinite(x)) return '—';
-    if (x === 0) return '0';
-    if (x >= 1e-3 && x < 1e12) return x.toLocaleString('en-US', { maximumSignificantDigits: 6 });
-    const e = Math.floor(Math.log10(x));
-    const m = x / 10 ** e;
-    return `${m.toFixed(2)} × 10<sup>${e}</sup>`;
+  // q is a positive BigInt equal to value × 10^shift; returns "≈ d.dddd × 10ⁿ" (truncated).
+  function approx(q: bigint, shift: number) {
+    const d = q.toString();
+    const e = d.length - 1 - shift;
+    return `≈ ${d[0]}.${(d.slice(1, 5) + '0000').slice(0, 4)} × 10${sup(e)}`;
+  }
+
+  // Exact integer if short enough, else the approximate form.
+  function bigInt(n: bigint): { text: string; approx: boolean } {
+    const d = n.toString();
+    if (d.length <= EXACT_DIGITS) return { text: group(d), approx: false };
+    return { text: approx(n, 0), approx: true };
+  }
+
+  // difficulty = MAX / target, exact integer part plus 4 decimals while it stays short.
+  function difficulty(target: bigint): { text: string; approx: boolean } {
+    const SCALE = 40;
+    const q = (MAX * 10n ** BigInt(SCALE)) / target;
+    const int = q / 10n ** BigInt(SCALE);
+    if (int === 0n) return { text: approx(q, SCALE), approx: true };
+    const digits = int.toString();
+    if (digits.length > EXACT_DIGITS) return { text: approx(q, SCALE), approx: true };
+    if (digits.length > 10) return { text: group(digits), approx: false };
+    const frac = (q % 10n ** BigInt(SCALE)).toString().padStart(SCALE, '0').slice(0, 4);
+    return { text: frac === '0000' ? group(digits) : `${group(digits)}.${frac}`, approx: false };
   }
 
   function decode(hex: string) {
@@ -103,7 +141,7 @@ const presets = [
     const exp = n >>> 24;
     const neg = (n & 0x00800000) !== 0;
     const man = n & 0x007fffff;
-    let target =
+    const target =
       exp <= 3 ? BigInt(man) >> BigInt(8 * (3 - exp)) : BigInt(man) << BigInt(8 * (exp - 3));
     const overflow = target >= TWO256;
     return { exp, man, neg, target, overflow };
@@ -117,44 +155,90 @@ const presets = [
     const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
     const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-preset]')];
 
+    const showNote = (sel: string, on: boolean | string) => {
+      const el = $(sel);
+      el.textContent =
+        typeof on === 'string' ? on : on ? '近似值：只取前 5 位有效數字（截去其餘位數）。' : '';
+      el.classList.toggle('hidden', !on);
+    };
+    const clearOutputs = (expText = '—', manText = '—') => {
+      $('[data-exp]').textContent = expText;
+      $('[data-man]').textContent = manText;
+      $('[data-diff]').textContent = '—';
+      $('[data-work]').textContent = '—';
+      showNote('[data-diff-note]', false);
+      showNote('[data-work-note]', false);
+      $('[data-target]').textContent = '';
+      $('[data-zeros]').textContent = '';
+    };
+    const fail = (msg: string) => {
+      input.setAttribute('aria-invalid', 'true');
+      err.textContent = msg;
+      err.classList.remove('hidden');
+    };
+
     function render(hex: string) {
       presets.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === hex)));
       if (!/^[0-9a-f]{1,8}$/.test(hex)) {
-        err.textContent = '請輸入 1–8 個十六進位字元。';
-        err.classList.remove('hidden');
+        clearOutputs();
+        fail(
+          hex === ''
+            ? '請輸入 nBits：1–8 個十六進位字元（0–9、a–f）。'
+            : `「${hex}」不是有效的 nBits：只能有 1–8 個十六進位字元（0–9、a–f）。`
+        );
         return;
       }
       const { exp, man, neg, target, overflow } = decode(hex.padStart(8, '0'));
-      const problems: string[] = [];
-      if (neg && man !== 0) problems.push('符號位被設定：這是「負數」目標值，區塊不可能有效。');
-      if (overflow) problems.push('超出 256 bits：目標值溢位，視為無效。');
-      if (target === 0n) problems.push('目標值為 0：沒有任何雜湊能小於等於它。');
-      err.textContent = problems.join(' ');
-      err.classList.toggle('hidden', problems.length === 0);
+      const expText = `0x${exp.toString(16).padStart(2, '0')} = ${exp}`;
+      const manText = `0x${man.toString(16).padStart(6, '0')}`;
 
-      $('[data-exp]').textContent = `0x${exp.toString(16).padStart(2, '0')} = ${exp}`;
-      $('[data-man]').textContent = `0x${man.toString(16).padStart(6, '0')}`;
-      const ok = !overflow && target > 0n && !(neg && man !== 0);
-      $('[data-diff]').innerHTML = ok ? sci(Number((MAX * 10n ** 18n) / target) / 1e18) : '—';
-      $('[data-work]').innerHTML = ok ? sci(Number(TWO256 / (target + 1n))) : '—';
+      if (neg && man !== 0) {
+        clearOutputs(expText, `${manText}（符號位 = 1）`);
+        fail(
+          '負目標值，無效：係數的最高位元（0x00800000）是符號位，這裡被設成 1，所以這個 nBits 表示一個負數目標值。Bitcoin Core 解碼時會標記為 negative，區塊直接被拒，不會有任何雜湊「小於」它。'
+        );
+        return;
+      }
+      if (overflow) {
+        clearOutputs(expText, manText);
+        fail('目標值溢位，無效：展開後超過 256 bits。');
+        return;
+      }
+      if (target === 0n) {
+        clearOutputs(expText, manText);
+        fail('目標值為 0，無效：沒有任何雜湊能小於等於它。');
+        return;
+      }
+      input.removeAttribute('aria-invalid');
+      err.textContent = '';
+      err.classList.add('hidden');
 
-      const t = overflow ? '' : target.toString(16).padStart(64, '0');
+      $('[data-exp]').textContent = expText;
+      $('[data-man]').textContent = manText;
+      const d = difficulty(target);
+      $('[data-diff]').textContent = d.text;
+      showNote(
+        '[data-diff-note]',
+        d.approx || (d.text.includes('.') ? '整數部分精確；小數只列到第 4 位（截去其餘）。' : false)
+      );
+      const w = bigInt(TWO256 / (target + 1n));
+      $('[data-work]').textContent = w.text;
+      showNote('[data-work-note]', w.approx);
+
+      const t = target.toString(16).padStart(64, '0');
       const lead = t.match(/^0*/)?.[0].length ?? 0;
       const box = $('[data-target]');
       box.textContent = '';
-      if (t) {
-        const z = document.createElement('span');
-        z.className = 'text-[var(--text-secondary)]';
-        z.textContent = t.slice(0, lead);
-        const s = document.createElement('span');
-        s.className = 'font-semibold text-[var(--accent-ink)]';
-        s.textContent = t.slice(lead);
-        box.append(z, s);
-      }
-      const bits = overflow ? 0 : 256 - target.toString(2).length;
-      $('[data-zeros]').textContent = t
-        ? `區塊雜湊（當成 256-bit 整數）必須 ≤ 這個值：前面至少要有 ${bits} 個 0 bit（${lead} 個十六進位 0）。`
-        : '';
+      const z = document.createElement('span');
+      z.className = 'text-[var(--text-secondary)]';
+      z.textContent = t.slice(0, lead);
+      const s = document.createElement('span');
+      s.className = 'font-semibold text-[var(--accent-ink)]';
+      s.textContent = t.slice(lead);
+      box.append(z, s);
+      const bits = 256 - target.toString(2).length;
+      $('[data-zeros]').textContent =
+        `區塊雜湊（當成 256-bit 整數）必須 ≤ 這個值：前面至少要有 ${bits} 個 0 bit（${lead} 個十六進位 0）。`;
     }
 
     const set = (hex: string) => {
