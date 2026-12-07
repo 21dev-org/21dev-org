@@ -76,7 +76,11 @@ export const topicClusters: TopicCluster[] = [
       { href: '/bips/bip-0144/', title: 'BIP-144: 網路序列化', type: 'bip' },
       { href: '/bips/bip-0173/', title: 'BIP-173: Bech32 地址', type: 'bip' },
       { href: '/learn/intermediate/address-types/', title: '地址類型詳解', type: 'article' },
-      { href: '/learn/intermediate/transaction-structure/', title: '交易結構', type: 'article' },
+      {
+        href: '/learn/intermediate/transaction-structure/',
+        title: '交易結構（入門）',
+        type: 'article',
+      },
     ],
     relatedBips: [141, 143, 144, 173],
     keywords: ['SegWit', '隔離見證', 'Bech32', 'bc1', '交易延展性'],
@@ -104,7 +108,11 @@ export const topicClusters: TopicCluster[] = [
     description: '比特幣交易結構與處理',
     pillarPage: '/learn/intermediate/transaction-structure/',
     relatedPages: [
-      { href: '/learn/intermediate/transaction-structure/', title: '交易結構', type: 'article' },
+      {
+        href: '/learn/intermediate/transaction-structure/',
+        title: '交易結構（入門）',
+        type: 'article',
+      },
       { href: '/learn/intermediate/utxo-model/', title: 'UTXO 模型', type: 'article' },
       { href: '/learn/intermediate/fee-estimation/', title: '手續費估算', type: 'article' },
       { href: '/learn/intermediate/rbf-cpfp/', title: 'RBF 與 CPFP', type: 'article' },

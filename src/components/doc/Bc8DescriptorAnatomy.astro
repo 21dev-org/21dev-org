@@ -94,7 +94,7 @@ const presets: { name: string; s: string }[] = [
         id="bc8-desc-input"
         rows="3"
         spellcheck="false"
-        class="mt-2 block w-full resize-y rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]"
+        class="mt-2 block w-full resize-none overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]"
         data-desc-input></textarea>
       <p class="mt-2 font-mono text-sm text-[var(--text-secondary)]" aria-live="polite">
         校驗碼：<span class="font-semibold text-[var(--accent-ink)]" data-desc-ck>—</span>
@@ -195,13 +195,62 @@ const presets: { name: string; s: string }[] = [
   );
   const OPEN: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
   type Tok = { t: string; k: 'fn' | 'origin' | 'key' | 'path' | 'arg' | 'punct'; d?: string };
+  /** What one comma-separated argument of a function turned out to be. */
+  type Arg = { kind: 'empty' | 'key' | 'num' | 'fn' | 'tree' | 'mixed'; fn?: string; num?: number };
+  type Frame = { ch: string; fn?: string; args: Arg[] };
+  const ONE_KEY = new Set(['wpkh', 'pkh', 'pk', 'pk_k', 'pk_h', 'combo', 'rawtr']);
+  const WRAP = new Set(['sh', 'wsh']);
+  const MULTI_MAX: Record<string, number> = {
+    multi: 20,
+    sortedmulti: 20,
+    multi_a: 999,
+    sortedmulti_a: 999,
+  };
+  const mark = (fr: Frame | undefined, kind: Arg['kind'], extra: Partial<Arg> = {}) => {
+    if (!fr) return;
+    const a = fr.args[fr.args.length - 1];
+    if (a.kind === 'empty' || (a.kind === 'key' && kind === 'key'))
+      Object.assign(a, { kind }, extra);
+    else a.kind = 'mixed';
+  };
+  /** Argument-count / argument-kind check for a closed function; returns an error or undefined. */
+  function checkArgs(fn: string, raw: Arg[]): string | undefined {
+    const args = raw.length === 1 && raw[0].kind === 'empty' ? [] : raw;
+    const c = `<code>${esc(fn)}()</code>`;
+    if (args.some((a) => a.kind === 'empty')) return `${c} 有空白的參數`;
+    if (ONE_KEY.has(fn)) {
+      if (args.length !== 1) return `${c} 只接受 1 把金鑰，這裡有 ${args.length} 個參數`;
+      if (args[0].kind !== 'key') return `${c} 的參數必須是金鑰`;
+    } else if (WRAP.has(fn)) {
+      if (args.length !== 1) return `${c} 只能包 1 個內層描述符，這裡有 ${args.length} 個參數`;
+      if (args[0].kind !== 'fn')
+        return `${c} 裡面必須是另一個描述符函式，例如 <code>wpkh(…)</code>`;
+    } else if (fn === 'tr') {
+      if (args.length < 1 || args.length > 2)
+        return `${c} 接受 1 把內部金鑰，可再加 1 個腳本樹；這裡有 ${args.length} 個參數`;
+      if (args[0].kind !== 'key') return `${c} 的第一個參數必須是金鑰`;
+      if (args[1] && args[1].kind !== 'fn' && args[1].kind !== 'tree')
+        return `${c} 的第二個參數必須是腳本樹（例如 <code>pk(…)</code> 或 <code>{…,…}</code>）`;
+    } else if (fn in MULTI_MAX) {
+      const [k, ...keys] = args;
+      if (!k || k.kind !== 'num') return `${c} 的第一個參數必須是門檻 k`;
+      if (!keys.length) return `${c} 至少要有 1 把金鑰`;
+      if (keys.some((a) => a.kind !== 'key')) return `${c} 在 k 之後只能放金鑰`;
+      if (keys.length > MULTI_MAX[fn])
+        return `${c} 最多 ${MULTI_MAX[fn]} 把金鑰，這裡有 ${keys.length} 把`;
+      if (k.num! < 1 || k.num! > keys.length)
+        return `${c} 的門檻必須滿足 1 ≤ k ≤ n，這裡 k = ${k.num}、n = ${keys.length}`;
+    }
+    return undefined;
+  }
   const esc = (x: string) =>
     x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
   /** Tokenise a descriptor body; returns tokens or a parse-error message. */
   function parse(body: string, fnD: Record<string, string>): { toks: Tok[]; err?: string } {
     const toks: Tok[] = [];
-    const stack: { ch: string; fn?: string }[] = [];
+    const stack: Frame[] = [];
+    const top = () => stack[stack.length - 1];
     let i = 0;
     let err: string | undefined;
     const parentFn = () => [...stack].reverse().find((x) => x.fn)?.fn;
@@ -222,7 +271,8 @@ const presets: { name: string; s: string }[] = [
                 : `<code>${esc(name)}</code> 不是描述符或 Miniscript 函式，Bitcoin Core 會拒絕。`)),
         });
         toks.push({ t: '(', k: 'punct' });
-        stack.push({ ch: '(', fn: name });
+        mark(top(), 'fn', { fn: name });
+        stack.push({ ch: '(', fn: name, args: [{ kind: 'empty' }] });
         i += m[0].length;
         continue;
       }
@@ -233,6 +283,7 @@ const presets: { name: string; s: string }[] = [
           k: 'origin',
           d: `金鑰來源（key origin）：主金鑰指紋 <code>${esc(m[1])}</code> 加上從主金鑰到這把金鑰的路徑 <code>${esc(pth)}</code>。不影響地址，但硬體錢包靠它找到自己的金鑰。`,
         });
+        mark(top(), 'key');
         i += m[0].length;
         continue;
       }
@@ -242,26 +293,30 @@ const presets: { name: string; s: string }[] = [
           k: 'path',
           d: `xpub 之後的推導步驟 <code>${esc(m[0])}</code>：通常第一段是鏈（0 接收、1 找零），<code>*</code> 是萬用字元，代表一整個範圍的索引。`,
         });
+        mark(top(), 'key');
         i += m[0].length;
         continue;
       }
       const ch = body[i];
       if (ch in OPEN) {
-        stack.push({ ch });
+        mark(top(), ch === '{' ? 'tree' : 'mixed');
+        stack.push({ ch, args: [{ kind: 'empty' }] });
         toks.push({ t: ch, k: 'punct' });
         i++;
         continue;
       }
       if (ch === ')' || ch === ']' || ch === '}') {
-        const top = stack.pop();
-        if ((!top || OPEN[top.ch] !== ch) && !err)
+        const fr = stack.pop();
+        if ((!fr || OPEN[fr.ch] !== ch) && !err)
           err = `括號不成對：第 ${i + 1} 個字元的 <code>${ch}</code>`;
+        else if (fr?.fn && !err) err = checkArgs(fr.fn, fr.args);
         toks.push({ t: ch, k: 'punct' });
         i++;
         continue;
       }
       if (ch === ',') {
         if (!stack.length && !err) err = '最外層不能有逗號';
+        top()?.args.push({ kind: 'empty' });
         toks.push({ t: ch, k: 'punct' });
         i++;
         continue;
@@ -275,6 +330,7 @@ const presets: { name: string; s: string }[] = [
       const t = m ? m[0] : ch;
       if (/^[0-9]+$/.test(t)) {
         const pf = parentFn();
+        mark(top(), 'num', { num: Number(t) });
         toks.push({
           t,
           k: 'arg',
@@ -287,6 +343,7 @@ const presets: { name: string; s: string }[] = [
         });
       } else {
         if (!stack.length && !err) err = `<code>${esc(t)}</code> 必須包在某個函式裡`;
+        mark(top(), 'key');
         toks.push({
           t,
           k: 'key',
@@ -319,6 +376,19 @@ const presets: { name: string; s: string }[] = [
     const warn = root.querySelector<HTMLElement>('[data-desc-warn]')!;
     const HINT = '點選上面任一個彩色片段，看它代表什麼；<code>#</code> 後面 8 個字元是校驗碼。';
     let descs: string[] = [];
+    /** Grow the textarea to fit its content so it never scrolls internally. */
+    const fit = () => {
+      input.style.height = 'auto';
+      const cs = getComputedStyle(input);
+      const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+      input.style.height = `${input.scrollHeight + border}px`;
+    };
+    let lastW = 0;
+    const onResize = () => {
+      if (input.clientWidth === lastW) return;
+      lastW = input.clientWidth;
+      fit();
+    };
 
     const showWarn = (html: string | null) => {
       warn.classList.toggle('hidden', !html);
@@ -361,6 +431,7 @@ const presets: { name: string; s: string }[] = [
       }
       out.textContent = ck!;
       if (given !== null && given !== ck) {
+        input.setAttribute('aria-invalid', 'true');
         showWarn(
           `校驗碼不符：貼上的是 <code>#${esc(given) || '（空）'}</code>，依內容算出的是 <code>#${ck}</code>。Bitcoin Core 會拒絕校驗碼不符的描述符。`
         );
@@ -370,6 +441,7 @@ const presets: { name: string; s: string }[] = [
       btns.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
       input.value = strs[i];
       render();
+      fit();
     };
     const onBar = (e: Event) => {
       const t = (e.target as HTMLElement).closest<HTMLButtonElement>('.dtok');
@@ -382,6 +454,7 @@ const presets: { name: string; s: string }[] = [
         b.setAttribute('aria-pressed', String(input.value.trim() === strs[j]))
       );
       render();
+      fit();
     };
     const offs: (() => void)[] = [];
     btns.forEach((b, i) => {
@@ -393,6 +466,8 @@ const presets: { name: string; s: string }[] = [
     input.addEventListener('input', onInput);
     offs.push(() => bar.removeEventListener('click', onBar));
     offs.push(() => input.removeEventListener('input', onInput));
+    window.addEventListener('resize', onResize);
+    offs.push(() => window.removeEventListener('resize', onResize));
     onTeardown(() => offs.forEach((f) => f()));
     pick(0);
   }

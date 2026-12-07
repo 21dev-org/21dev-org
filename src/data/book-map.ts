@@ -46,7 +46,19 @@ const rules: [RegExp, BookChapterKey][] = [
   [/learn\/(lightning|advanced\/(dlc|coinjoin))/, 'l2'],
   [/tech\/bitcoin-core\/(hd-wallets|descriptors|backup-recovery|wallet-backup)/, 'wallets'],
   [/tech\/bitcoin-core\/(addresses|base58|bech32|x-only|libsecp256k1)/, 'keys'],
-  [/tech\/bitcoin-core\/(schnorr|sighash)/, 'sigs'],
+  [/tech\/bitcoin-core\/(schnorr|sighash|musig2|tagged-hashes|x-only)/, 'sigs'],
+  [
+    /tech\/bitcoin-core\/(taproot|key-path|script-path|leaf-versions|miniscript|multisig|op-c|timelock|nsequence)/,
+    'auth',
+  ],
+  [
+    /tech\/bitcoin-core\/(mempool|rbf|full-rbf|cpfp|bumpfee|package-relay|v3-|cluster-mempool|ancestor|standardness|transaction-pinning|pay-to-anchor|orphan-transactions|testmempoolaccept)/,
+    'fees',
+  ],
+  [
+    /tech\/bitcoin-core\/(pruning|bitcoin-cli|rpc-|rest-api|zmq|data-directory|block-files|leveldb|dbcache|reindex|txindex|coinstatsindex|logging|chainparams|test-networks|assumeutxo|assumevalid|ibd)/,
+    'core',
+  ],
   [/tech\/bitcoin-core\/(fees|fee-estimation|vbytes|tx-weight|dust|package-relay|v3-)/, 'fees'],
   [
     /tech\/bitcoin-core\/(p2p|node-discovery|peer-|version-handshake|compact-block|bip324|spv)/,
@@ -57,7 +69,10 @@ const rules: [RegExp, BookChapterKey][] = [
     /tech\/bitcoin-core\/(mining|difficulty|consensus|block-subsidy|softfork|version-bits|selfish)/,
     'mining',
   ],
-  [/tech\/bitcoin-core\/(script|scriptpubkey|taproot|segwit|transaction|wtxid)/, 'tx'],
+  [
+    /tech\/bitcoin-core\/(script|scriptpubkey|segwit|transaction|wtxid|witness|tx-weight|vbytes|txid|sigops|op-return)/,
+    'tx',
+  ],
   [
     /tech\/bitcoin-core\/(51-attack|eclipse|node-security|wallet-encryption|hardware-wallet)/,
     'security',

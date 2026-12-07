@@ -3,6 +3,7 @@
  * Pruning simulator. Blocks are appended into blk/rev file pairs; when the
  * on-disk total exceeds the prune target, whole files are deleted oldest first,
  * but never a file that still holds one of the most recent 288 blocks.
+ * Deletions are permanent: raising the target later only stops further pruning.
  */
 import VizFrame from '@/components/viz/VizFrame.astro';
 
@@ -85,6 +86,10 @@ const {
       data-pr-msg
     >
     </p>
+    <p class="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+      修剪無法復原：已刪除的檔案不會因為調高 <code>-prune</code>
+      而回來，只會停止繼續刪除；要找回舊區塊只能重新下載整條鏈（<code>-reindex</code>）。
+    </p>
   </div>
 </VizFrame>
 
@@ -165,67 +170,81 @@ const {
     const addB = $<HTMLButtonElement>('[data-pr="add"]');
     const playB = $<HTMLButtonElement>('[data-pr="play"]');
     const resetB = $<HTMLButtonElement>('[data-pr="reset"]');
-    let count = 1;
+    type File = { start: number; end: number };
+    let files: File[] = [];
+    // Deletions are permanent: this set only ever grows until reset.
+    let deleted = new Set<number>();
+    let lastPruned: number[] = [];
     let timer = 0;
 
-    const simulate = () => {
+    const perFile = () => Math.max(1, Math.floor((BLK * 1.048576) / Number(bIn.value)));
+    const tipOf = () => files[files.length - 1].end;
+    const keptCount = () => files.length - deleted.size;
+
+    /** Delete oldest files while over target, never one holding the last 288 blocks. */
+    const prune = () => {
       const target = Number(tIn.value);
-      const per = Math.max(1, Math.floor((BLK * 1.048576) / Number(bIn.value))); // blocks per file
-      const deleted = new Set<number>();
-      let lastPruned = -1;
-      for (let n = 1; n <= count; n++) {
-        const tip = n * per - 1;
-        const keepFrom = tip - KEEP + 1;
-        let use = (n - deleted.size) * PAIR;
-        for (let f = 0; f < n && use > target; f++) {
-          if (deleted.has(f)) continue;
-          const lastH = (f + 1) * per - 1;
-          if (lastH >= keepFrom) break;
-          deleted.add(f);
-          use -= PAIR;
-          if (n === count) lastPruned = f;
-        }
+      const keepFrom = tipOf() - KEEP + 1;
+      let use = keptCount() * PAIR;
+      for (let f = 0; f < files.length && use > target; f++) {
+        if (deleted.has(f)) continue;
+        if (files[f].end >= keepFrom) break;
+        deleted.add(f);
+        lastPruned.push(f);
+        use -= PAIR;
       }
-      const tip = count * per - 1;
-      const keepFrom = tip - KEEP + 1;
-      return { target, per, deleted, tip, keepFrom, lastPruned };
     };
+    const write = () => {
+      const start = files.length ? tipOf() + 1 : 0;
+      files.push({ start, end: start + perFile() - 1 });
+      prune();
+    };
+    const init = () => {
+      files = [];
+      deleted = new Set();
+      lastPruned = [];
+      write();
+    };
+    let raisedAfterDelete = false;
 
     const render = () => {
-      const s = simulate();
+      const target = Number(tIn.value);
       $('[data-pr-tv]').textContent = tIn.value;
       $('[data-pr-bv]').textContent = bIn.value;
-      const kept = count - s.deleted.size;
+      const tip = tipOf();
+      const keepFrom = tip - KEEP + 1;
+      const kept = keptCount();
       const use = kept * PAIR;
-      const scale = Math.max(use, s.target) * 1.1;
+      const scale = Math.max(use, target) * 1.1;
       $('[data-pr-bar]').style.width = `${(use / scale) * 100}%`;
-      $('[data-pr-line]').style.left = `${(s.target / scale) * 100}%`;
-      $('[data-pr-use]').textContent = `${Math.round(use)} / ${s.target} MiB（紅線＝目標）`;
+      $('[data-pr-line]').style.left = `${(target / scale) * 100}%`;
+      $('[data-pr-use]').textContent = `${Math.round(use)} / ${target} MiB（紅線＝目標）`;
       filesEl.replaceChildren(
-        ...Array.from({ length: count }, (_, f) => {
+        ...files.map((file, f) => {
           const li = document.createElement('li');
           li.className = 'pr-file';
-          const lastH = (f + 1) * s.per - 1;
-          if (s.deleted.has(f)) li.classList.add('is-del');
-          else if (lastH >= s.keepFrom) li.classList.add('is-prot');
+          if (deleted.has(f)) li.classList.add('is-del');
+          else if (file.end >= keepFrom) li.classList.add('is-prot');
           li.textContent = `blk${String(f).padStart(5, '0')}`;
           const sub = document.createElement('span');
           sub.className = 'block text-[10px] text-[var(--text-secondary)]';
-          sub.textContent = `#${f * s.per}–${lastH}`;
+          sub.textContent = `#${file.start}–${file.end}`;
           li.append(sub);
           return li;
         })
       );
-      const firstKept = [...Array(count).keys()].find((f) => !s.deleted.has(f)) ?? 0;
-      const prot = Array.from({ length: count }, (_, f) => f).filter(
-        (f) => !s.deleted.has(f) && (f + 1) * s.per - 1 >= s.keepFrom
-      ).length;
-      let text = `鏈頂高度 ${s.tip}，每個檔案約 ${s.per} 個區塊。保留 ${kept} 個檔案，其中 ${prot} 個含最近 288 塊；仍能提供高度 ${firstKept * s.per} 以後的區塊。`;
-      if (s.lastPruned >= 0)
-        text = `剛刪掉 blk/rev${String(s.lastPruned).padStart(5, '0')}。` + text;
-      if (kept * PAIR > s.target) text += ' 目前超出目標：較新的檔案都含最近 288 塊，不能刪。';
+      const firstKept = files.findIndex((_, f) => !deleted.has(f));
+      const prot = files.filter((file, f) => !deleted.has(f) && file.end >= keepFrom).length;
+      let text = `鏈頂高度 ${tip}，目前每個新檔案約 ${perFile()} 個區塊。保留 ${kept} 個檔案，其中 ${prot} 個含最近 288 塊；仍能提供高度 ${files[firstKept].start} 以後的區塊。`;
+      if (lastPruned.length)
+        text =
+          `剛刪掉 ${lastPruned.map((f) => `blk/rev${String(f).padStart(5, '0')}`).join('、')}。` +
+          text;
+      if (use > target) text += ' 目前超出目標：較新的檔案都含最近 288 塊，不能刪。';
+      else if (raisedAfterDelete && deleted.size)
+        text += ' 調高目標只會停止繼續刪除，已刪除的檔案不會回來。';
       msg.textContent = text;
-      addB.disabled = count >= MAX;
+      addB.disabled = files.length >= MAX;
     };
 
     const stop = () => {
@@ -235,9 +254,11 @@ const {
       playB.textContent = '自動播放';
     };
     const add = () => {
-      if (count < MAX) count++;
+      lastPruned = [];
+      raisedAfterDelete = false;
+      if (files.length < MAX) write();
       render();
-      if (count >= MAX) stop();
+      if (files.length >= MAX) stop();
     };
     const onAdd = () => {
       stop();
@@ -246,32 +267,50 @@ const {
     const onPlay = () => {
       if (timer) return stop();
       if (prefersReducedMotion()) {
-        count = Math.min(MAX, count + 8);
+        lastPruned = [];
+        raisedAfterDelete = false;
+        for (let k = 0; k < 8 && files.length < MAX; k++) write();
         return render();
       }
-      if (count >= MAX) count = 1;
+      if (files.length >= MAX) init();
       playB.setAttribute('aria-pressed', 'true');
       playB.textContent = '暫停';
       timer = window.setInterval(add, 700);
     };
     const onReset = () => {
       stop();
-      count = 1;
+      init();
+      raisedAfterDelete = false;
+      render();
+    };
+    let prevTarget = Number(tIn.value);
+    const onTarget = () => {
+      const t = Number(tIn.value);
+      lastPruned = [];
+      raisedAfterDelete = t > prevTarget;
+      prevTarget = t;
+      prune();
+      render();
+    };
+    // Block size only affects files written from now on.
+    const onBlock = () => {
+      lastPruned = [];
       render();
     };
     addB.addEventListener('click', onAdd);
     playB.addEventListener('click', onPlay);
     resetB.addEventListener('click', onReset);
-    tIn.addEventListener('input', render);
-    bIn.addEventListener('input', render);
+    tIn.addEventListener('input', onTarget);
+    bIn.addEventListener('input', onBlock);
     onTeardown(() => {
       stop();
       addB.removeEventListener('click', onAdd);
       playB.removeEventListener('click', onPlay);
       resetB.removeEventListener('click', onReset);
-      tIn.removeEventListener('input', render);
-      bIn.removeEventListener('input', render);
+      tIn.removeEventListener('input', onTarget);
+      bIn.removeEventListener('input', onBlock);
     });
+    init();
     render();
   }
 
