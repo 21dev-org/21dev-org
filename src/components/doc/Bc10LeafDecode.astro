@@ -1,0 +1,194 @@
+---
+/**
+ * Control-byte decoder for Taproot script-path spends (BIP-341).
+ * Input one hex byte → leaf version (b & 0xfe), parity bit (b & 1), and what
+ * consensus / default policy do with that leaf version.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '解碼控制塊第一個位元組',
+  caption = '葉子版本 = <code>c[0] &amp; 0xfe</code>，奇偶位 = <code>c[0] &amp; 1</code>。BIP-341 建議的可用值：<code>0xc0</code>–<code>0xfe</code> 之間 32 個偶數，加上 <code>0x66</code>、<code>0x7e</code>、<code>0x80</code>、<code>0x84</code>、<code>0x96</code>、<code>0x98</code>、<code>0xba</code>、<code>0xbc</code>、<code>0xbe</code>。',
+} = Astro.props;
+const presets = ['c0', 'c1', 'c2', '50'];
+---
+
+<VizFrame label={label} title={title} hint="輸入 1 個位元組" caption={caption} tone="bitcoin">
+  <div data-bc10-leaf>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]"
+        >控制塊第一個位元組（2 個十六進位字元，可加 0x）</span
+      >
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        value="c1"
+        maxlength="4"
+        data-lv-in
+        class="mt-1.5 h-10 w-full max-w-[12rem] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+      />
+    </label>
+    <p class="lv-err mt-1.5 text-[12px]" data-lv-err hidden></p>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((p) => (
+          <button type="button" class="v-btn font-mono" data-lv-preset={p} aria-pressed="false">
+            0x{p}
+          </button>
+        ))
+      }
+    </div>
+
+    <dl class="mt-4 grid gap-3 sm:grid-cols-3" aria-live="polite">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">二進位</dt>
+        <dd class="mt-1 font-mono text-base text-[var(--text-primary)]" data-lv-bin>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">葉子版本（b &amp; 0xfe）</dt>
+        <dd class="mt-1 font-mono text-base text-[var(--text-primary)]" data-lv-ver>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">奇偶位（b &amp; 1）</dt>
+        <dd class="mt-1 text-sm text-[var(--text-primary)]" data-lv-par>—</dd>
+      </div>
+      <div class="lv-verdict rounded-xl border p-3 sm:col-span-3" data-lv-box>
+        <dt class="v-label">這個葉子版本</dt>
+        <dd
+          class="mt-1 max-w-[40em] text-sm leading-relaxed text-[var(--text-primary)]"
+          data-lv-out
+        >
+          —
+        </dd>
+      </div>
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc10-leaf] .lv-err {
+    color: var(--danger);
+  }
+  [data-bc10-leaf] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bc10-leaf] .lv-verdict {
+    border-color: var(--border-default);
+    background: var(--bg-secondary);
+  }
+  [data-bc10-leaf] .lv-verdict[data-tone='ok'] {
+    border-color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 10%, transparent);
+  }
+  [data-bc10-leaf] .lv-verdict[data-tone='warn'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc10-leaf] .lv-verdict[data-tone='bad'] {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseHexWidth, reflect, DASH } from '@/lib/validate';
+
+  /** BIP-341 footnote: leaf versions that avoid clashing with P2WPKH / P2WSH first bytes. */
+  const RECOMMENDED = new Set<number>([
+    ...Array.from({ length: 32 }, (_, i) => 0xc0 + 2 * i),
+    0x66,
+    0x7e,
+    0x80,
+    0x84,
+    0x96,
+    0x98,
+    0xba,
+    0xbc,
+    0xbe,
+  ]);
+  const hx = (n: number) => `0x${n.toString(16).padStart(2, '0')}`;
+
+  function verdict(v: number): { tone: string; html: string } {
+    if (v === 0xc0)
+      return {
+        tone: 'ok',
+        html: '<strong>Tapscript（BIP-342）</strong>：目前唯一定義了規則的葉子版本，腳本照 BIP-342 執行。',
+      };
+    if (v === 0x50)
+      return {
+        tone: 'bad',
+        html: '<strong>與 annex 標記衝突，不可用</strong>：見證最後一個元素若以 <code>0x50</code> 開頭會被當成 annex，這樣的控制塊根本不會被當成控制塊。',
+      };
+    if (RECOMMENDED.has(v))
+      return {
+        tone: 'warn',
+        html: '<strong>未定義</strong>：共識上無條件成功（留給未來軟分叉），預設政策不轉發（<code>DISCOURAGE_UPGRADABLE_TAPROOT_VERSION</code>）。',
+      };
+    return {
+      tone: 'warn',
+      html: '<strong>未定義且不在 BIP-341 建議範圍</strong>：共識上同樣無條件成功、預設政策不轉發，但它會和 P2WPKH / P2WSH 見證的首位元組混淆，不宜拿來定義新版本。',
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLInputElement>('[data-lv-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-lv-err]');
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-lv-preset]')];
+    const bin = root.querySelector<HTMLElement>('[data-lv-bin]')!;
+    const ver = root.querySelector<HTMLElement>('[data-lv-ver]')!;
+    const par = root.querySelector<HTMLElement>('[data-lv-par]')!;
+    const box = root.querySelector<HTMLElement>('[data-lv-box]')!;
+    const out = root.querySelector<HTMLElement>('[data-lv-out]')!;
+
+    const render = () => {
+      const r = parseHexWidth(input.value, 2, '位元組');
+      reflect(input, err, r);
+      if (!r.ok) {
+        bin.textContent = DASH;
+        ver.textContent = DASH;
+        par.textContent = DASH;
+        out.textContent = DASH;
+        delete box.dataset.tone;
+        presets.forEach((p) => p.setAttribute('aria-pressed', 'false'));
+        return;
+      }
+      const b = parseInt(r.value, 16);
+      const v = b & 0xfe;
+      const s = b.toString(2).padStart(8, '0');
+      bin.textContent = `${s.slice(0, 7)} ${s[7]}`;
+      ver.textContent = hx(v);
+      par.textContent = b & 1 ? '1：輸出公鑰 Q 的 y 為奇數' : '0：輸出公鑰 Q 的 y 為偶數';
+      const vd = verdict(v);
+      box.dataset.tone = vd.tone;
+      out.innerHTML = vd.html;
+      presets.forEach((p) =>
+        p.setAttribute('aria-pressed', String(p.dataset.lvPreset === r.value))
+      );
+    };
+    const preset = (e: Event) => {
+      input.value = `0x${(e.currentTarget as HTMLElement).dataset.lvPreset!}`;
+      render();
+    };
+    input.addEventListener('input', render);
+    presets.forEach((p) => p.addEventListener('click', preset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presets.forEach((p) => p.removeEventListener('click', preset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc10-leaf]').forEach(mount)
+  );
+</script>

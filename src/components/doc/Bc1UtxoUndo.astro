@@ -74,6 +74,19 @@ const {
     border-color: var(--quantum);
     box-shadow: inset 3px 0 0 var(--quantum);
   }
+  [data-bc1-undo] :global(.ux-gone) {
+    opacity: 0.55;
+    border-style: dashed;
+    transition: opacity 600ms ease;
+  }
+  [data-bc1-undo] :global(.ux-gone code) {
+    text-decoration: line-through;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-bc1-undo] :global(.ux-gone) {
+      transition: none;
+    }
+  }
   [data-bc1-undo] :global(.ux-tag) {
     font-size: 11px;
     font-weight: 600;
@@ -81,6 +94,9 @@ const {
 </style>
 
 <script>
+  import { onTeardown } from '@/lib/ec';
+  /** How long spent / deleted coins stay visible (struck through) before removal. */
+  const LINGER_MS = 600;
   interface Coin {
     op: string;
     btc: string;
@@ -135,6 +151,9 @@ const {
     let tip = 100;
     let fresh = new Set<string>();
     let back = new Set<string>();
+    /** Coins just removed: shown struck through for LINGER_MS, then dropped. */
+    let gone: { c: Coin; why: string }[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let msg = '從高度 100 開始。按「連接下一塊」。';
     const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
 
@@ -144,6 +163,7 @@ const {
       const blockUndo: Coin[][] = [];
       fresh = new Set();
       back = new Set();
+      gone = [];
       let spent = 0;
       txs.forEach((tx, ti) => {
         if (ti > 0) {
@@ -151,6 +171,7 @@ const {
           tx.ins.forEach((op) => {
             const i = utxos.findIndex((c) => c.op === op);
             txUndo.push(utxos[i]);
+            gone.push({ c: utxos[i], why: '已花費（寫進 undo）' });
             utxos.splice(i, 1);
             spent++;
           });
@@ -173,8 +194,13 @@ const {
       const blockUndo = undos.pop()!;
       fresh = new Set();
       back = new Set();
+      gone = [];
       for (let ti = txs.length - 1; ti >= 0; ti--) {
         const tx = txs[ti];
+        utxos.forEach((c) => {
+          if (c.op.startsWith(`${tx.id}:`))
+            gone.push({ c, why: `刪除（區塊 #${tip} 建立的輸出）` });
+        });
         utxos = utxos.filter((c) => !c.op.startsWith(`${tx.id}:`));
         if (ti > 0) {
           blockUndo[ti - 1].forEach((c) => {
@@ -194,20 +220,35 @@ const {
     function render() {
       $('[data-tip]').textContent = `鏈尖高度 ${tip}`;
       $('[data-msg]').textContent = msg;
-      const sorted = [...utxos].sort((x, y) => x.h - y.h || x.op.localeCompare(y.op));
+      const goneWhy = new Map(gone.map((g) => [g.c.op, g.why]));
+      const sorted = [...utxos, ...gone.map((g) => g.c)].sort(
+        (x, y) => x.h - y.h || x.op.localeCompare(y.op)
+      );
       $('[data-utxos]').innerHTML = sorted
         .map((c) =>
-          coinLine(
-            c,
-            fresh.has(c.op) ? 'ux-new' : back.has(c.op) ? 'ux-back' : '',
-            fresh.has(c.op)
-              ? ' <span class="ux-tag" style="color:var(--ok)">新增</span>'
-              : back.has(c.op)
-                ? ' <span class="ux-tag" style="color:var(--quantum-ink)">從 undo 放回</span>'
-                : ''
-          )
+          goneWhy.has(c.op)
+            ? coinLine(
+                c,
+                'ux-gone',
+                ` <span class="ux-tag" style="color:var(--danger)">${goneWhy.get(c.op)}</span>`
+              )
+            : coinLine(
+                c,
+                fresh.has(c.op) ? 'ux-new' : back.has(c.op) ? 'ux-back' : '',
+                fresh.has(c.op)
+                  ? ' <span class="ux-tag" style="color:var(--ok)">新增</span>'
+                  : back.has(c.op)
+                    ? ' <span class="ux-tag" style="color:var(--quantum-ink)">從 undo 放回</span>'
+                    : ''
+              )
         )
         .join('');
+      clearTimeout(timer);
+      if (gone.length)
+        timer = setTimeout(() => {
+          gone = [];
+          render();
+        }, LINGER_MS);
       const u = undos[undos.length - 1];
       $('[data-undo-title]').textContent = u
         ? `rev*.dat：區塊 ${tip} 的 undo 紀錄（CBlockUndo）`
@@ -224,9 +265,16 @@ const {
       root.querySelector<HTMLButtonElement>('[data-op="disconnect"]')!.disabled = tip <= 100;
     }
 
-    root.querySelector('[data-op="connect"]')!.addEventListener('click', connect);
-    root.querySelector('[data-op="disconnect"]')!.addEventListener('click', disconnect);
+    const cBtn = root.querySelector<HTMLButtonElement>('[data-op="connect"]')!;
+    const dBtn = root.querySelector<HTMLButtonElement>('[data-op="disconnect"]')!;
+    cBtn.addEventListener('click', connect);
+    dBtn.addEventListener('click', disconnect);
     render();
+    onTeardown(() => {
+      clearTimeout(timer);
+      cBtn.removeEventListener('click', connect);
+      dBtn.removeEventListener('click', disconnect);
+    });
   }
 
   document.addEventListener('astro:page-load', () =>

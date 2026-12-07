@@ -15,49 +15,54 @@
 
 ## 固定抽樣頁面（每輪同一組，1366px 深＋淺色，加 375px）
 
-| 模板 | 頁面 |
-| --- | --- |
-| 首頁 | `/` |
-| 專題樞紐 | `/quantum/` |
-| 專題章節 | `/quantum/exposure`、`/quantum/shor` |
-| 新學習文章 | `/learn/intermediate/blockchain`、`/learn/intermediate/keys-and-addresses` |
-| 舊學習文章 | `/learn/intermediate/utxo-model`、`/learn/basics/what-is-bitcoin` |
+| 模板           | 頁面                                                                       |
+| -------------- | -------------------------------------------------------------------------- |
+| 首頁           | `/`                                                                        |
+| 專題樞紐       | `/quantum/`                                                                |
+| 專題章節       | `/quantum/exposure`、`/quantum/shor`                                       |
+| 新學習文章     | `/learn/intermediate/blockchain`、`/learn/intermediate/keys-and-addresses` |
+| 舊學習文章     | `/learn/intermediate/utxo-model`、`/learn/basics/what-is-bitcoin`          |
 | 技術文件（舊） | `/tech/bitcoin-core/mempool`、`/tech/lightning/htlc`、`/tech/nostr/nip-01` |
-| 樞紐頁 | `/learn/`、`/tech/`、`/bips/` |
-| BIP | `/bips/bip-0141` |
-| 人物 | `/notable-figures/pieter-wuille` |
-| 術語 | `/glossary/taproot` |
-| 工具 | `/tools/script-decoder` |
+| 樞紐頁         | `/learn/`、`/tech/`、`/bips/`                                              |
+| BIP            | `/bips/bip-0141`                                                           |
+| 人物           | `/notable-figures/pieter-wuille`                                           |
+| 術語           | `/glossary/taproot`                                                        |
+| 工具           | `/tools/script-decoder`                                                    |
 
 ## 分數紀錄（獨立審查者，嚴格評分）
 
-| 輪次 | 日期 | 新模板 | 舊模板 | 全站 | 備註 |
-| --- | --- | --- | --- | --- | --- |
-| 1 | 2026-12-07 | 8.2–8.4 | 5.6–6.5 | ≈ 7.0 | 舊頁沿用舊標記 |
-| 2 | 2026-12-07 | 8.0–8.4 | 6.0–7.6 | ≈ 7.6 | 修正對比、清單、樞紐頁 |
-| 3 | 2026-12-07 | 7.0–8.0 | 5.0–6.5 | 6.7 | 換了更大、更多舊頁的抽樣 |
+| 輪次 | 日期       | 新模板  | 舊模板  | 全站  | 備註                     |
+| ---- | ---------- | ------- | ------- | ----- | ------------------------ |
+| 1    | 2026-12-07 | 8.2–8.4 | 5.6–6.5 | ≈ 7.0 | 舊頁沿用舊標記           |
+| 2    | 2026-12-07 | 8.0–8.4 | 6.0–7.6 | ≈ 7.6 | 修正對比、清單、樞紐頁   |
+| 3    | 2026-12-07 | 7.0–8.0 | 5.0–6.5 | 6.7   | 換了更大、更多舊頁的抽樣 |
 
 ### Lightning 區塊（`tech/lightning`，107 頁全數改寫）
 
 固定抽樣：樞紐頁、payment-lifecycle、commitment-tx、splicing、htlc、mpp、sphinx、bolt12-offers、gossip、watchtowers。
 
-| 輪次 | 區塊平均 | 最佳頁 | 備註 |
-| --- | --- | --- | --- |
-| 改寫前 | ≈ 6 | — | 清單塞在 `<pre>`，無互動圖 |
-| L1 | ≈ 7.9 | commitment-tx 8.5 | 全部改寫、每頁至少一張互動圖 |
-| L2 | ≈ 8.2 | commitment-tx 8.8 | 行動版時序圖、搜尋正規化、規格修正 |
-| L3 | ≈ 8.5 | commitment-tx 9.1 | 描述改寫；同輪發現計算器回歸，已修 |
+| 輪次   | 區塊平均 | 最佳頁            | 備註                               |
+| ------ | -------- | ----------------- | ---------------------------------- |
+| 改寫前 | ≈ 6      | —                 | 清單塞在 `<pre>`，無互動圖         |
+| L1     | ≈ 7.9    | commitment-tx 8.5 | 全部改寫、每頁至少一張互動圖       |
+| L2     | ≈ 8.2    | commitment-tx 8.8 | 行動版時序圖、搜尋正規化、規格修正 |
+| L3     | ≈ 8.5    | commitment-tx 9.1 | 描述改寫；同輪發現計算器回歸，已修 |
 
 ### Bitcoin Core 區塊（`tech/bitcoin-core`，162 頁全數改寫）
 
 固定抽樣：樞紐頁、block-header、transaction、mempool、taproot、difficulty、version-handshake、compact-blocks、descriptors、rbf、pruning。
 
-| 輪次 | 區塊平均 | 最佳頁 | 備註 |
-| --- | --- | --- | --- |
-| BC1 | ≈ 8.6 | taproot 8.9 | 全部改寫、67 個自訂互動元件 |
-| BC2 | ≈ 8.8 | taproot / version-handshake / compact-blocks 9.1 | nBits 精確計算、ByteLayout 換行、31.0 來源 |
-| BC3 | ≈ 9.0 | block-header / rbf 9.2 | 描述符解析、29.1 手續費事實、圖文同欄寬 |
-| BC4 | ≈ 9.0 | block-header 9.3 | 剪枝不可逆、描述符語境規則；之後再修一輪（未重評） |
+| 輪次 | 區塊平均                           | 最佳頁                                            | 備註                                                                                     |
+| ---- | ---------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| BC1  | ≈ 8.6                              | taproot 8.9                                       | 全部改寫、67 個自訂互動元件                                                              |
+| BC2  | ≈ 8.8                              | taproot / version-handshake / compact-blocks 9.1  | nBits 精確計算、ByteLayout 換行、31.0 來源                                               |
+| BC3  | ≈ 9.0                              | block-header / rbf 9.2                            | 描述符解析、29.1 手續費事實、圖文同欄寬                                                  |
+| BC4  | ≈ 9.0                              | block-header 9.3                                  | 剪枝不可逆、描述符語境規則；之後再修一輪（未重評）                                       |
+| BC5  | 抽樣 9.36／保留組 9.20             | —                                                 | 共用輸入驗證（validate.ts）、樞紐頁扁平排序搜尋                                          |
+| BC6  | 抽樣 9.35／保留組 9.31、9.22       | —                                                 | BIP 383、getaddr 方向、MINIMALDATA 等事實修正；SeqFlow 圖例                              |
+| BC7  | 抽樣 9.45／保留組 9.43、9.44、9.37 | hub / rbf / cluster-mempool / coinstatsindex 9.50 | 對照 Core v30.0 原始碼修正日誌等級與 getaddr 時機；之後修 SeqFlow 對比、圖內清單樣式外洩 |
+
+保留組（holdout）每輪換新的隨機頁，避免只把抽樣頁修到滿分。
 
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
 

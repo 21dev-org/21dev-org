@@ -17,6 +17,15 @@ interface Props {
   parentName?: string;
   childName?: string;
   caption?: string;
+  /** fix the parent fee (read-only input) and explain why, e.g. ephemeral dust needs 0 fee */
+  parentFeeLockedNote?: string;
+  /** policy size caps (vB); exceeding them is an input error, e.g. TRUC 10,000 / 1,000 */
+  maxParentVsize?: number;
+  maxChildVsize?: number;
+  /** name of the policy behind the caps, used in error messages (e.g. 'TRUC') */
+  capName?: string;
+  /** short fact line shown above the inputs, e.g. the anchor output's value */
+  note?: string;
 }
 const {
   title = 'CPFP：子交易要付多少？',
@@ -29,13 +38,26 @@ const {
   parentName = '父交易',
   childName = '子交易',
   caption = '套件費率 = (父手續費 + 子手續費) ÷ (父大小 + 子大小)。父交易單獨低於 mempoolminfee 會被拒絕，但以「一父一子」套件（1p1c）提交或中繼時，節點會用整包的費率來判斷。',
+  parentFeeLockedNote,
+  maxParentVsize = 1_000_000,
+  maxChildVsize = 1_000_000,
+  capName = '',
+  note,
 } = Astro.props;
 const inputCls =
-  'mt-1 min-h-[40px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)]';
+  'mt-1 min-h-[40px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)] read-only:cursor-not-allowed read-only:bg-[var(--bg-tertiary)]';
 ---
 
 <VizFrame label={label} title={title} hint="改數字" caption={caption} tone="bitcoin">
-  <div data-bc4-pkg>
+  <div data-bc4-pkg data-max-pv={maxParentVsize} data-max-cv={maxChildVsize} data-cap={capName}>
+    {
+      note && (
+        <p
+          class="mb-3 max-w-[40em] text-sm leading-relaxed text-[var(--text-secondary)]"
+          set:html={note}
+        />
+      )
+    }
     <div class="grid gap-3 sm:grid-cols-2">
       <fieldset
         class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
@@ -48,10 +70,21 @@ const inputCls =
             autocomplete="off"
             value={parentFee}
             data-pk="pf"
+            readonly={parentFeeLockedNote ? true : undefined}
+            aria-describedby={parentFeeLockedNote ? 'pk-lock-note' : undefined}
             class={inputCls}
           /></label
         >
         <p class="pk-err mt-1 text-[12px]" data-pk-err="pf" hidden></p>
+        {
+          parentFeeLockedNote && (
+            <p
+              id="pk-lock-note"
+              class="mt-1 text-[12px] leading-snug text-[var(--text-secondary)]"
+              set:html={parentFeeLockedNote}
+            />
+          )
+        }
         <label class="mt-2 block"
           ><span class="v-label">大小（vB）</span><input
             type="text"
@@ -131,7 +164,9 @@ const inputCls =
     </div>
 
     <dl class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+      <div
+        class="flex flex-col justify-between rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
         <dt class="v-label">父交易費率（sat/vB）</dt><dd
           class="v-stat mt-1 whitespace-nowrap text-[var(--text-primary)]"
           data-pk-o="pr"
@@ -139,7 +174,9 @@ const inputCls =
           —
         </dd>
       </div>
-      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+      <div
+        class="flex flex-col justify-between rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
         <dt class="v-label">子交易需付（sat）</dt><dd
           class="v-stat mt-1 whitespace-nowrap text-[var(--accent-ink)]"
           data-pk-o="cf"
@@ -147,15 +184,19 @@ const inputCls =
           —
         </dd>
       </div>
-      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
-        <dt class="v-label">子交易自身費率（sat/vB）</dt><dd
+      <div
+        class="flex flex-col justify-between rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
+        <dt class="v-label">子交易費率（sat/vB）</dt><dd
           class="v-stat mt-1 whitespace-nowrap text-[var(--text-primary)]"
           data-pk-o="cr"
         >
           —
         </dd>
       </div>
-      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+      <div
+        class="flex flex-col justify-between rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
         <dt class="v-label">套件費率（sat/vB）</dt><dd
           class="v-stat mt-1 whitespace-nowrap text-[var(--text-primary)]"
           data-pk-o="kr"
@@ -190,10 +231,13 @@ const inputCls =
     const minv = root.querySelector<HTMLElement>('[data-pk-minv]')!;
     const barp = root.querySelector<HTMLElement>('[data-pk-barp]')!;
     const barc = root.querySelector<HTMLElement>('[data-pk-barc]')!;
+    const maxPv = Number(root.dataset.maxPv) || 1_000_000;
+    const maxCv = Number(root.dataset.maxCv) || 1_000_000;
+    const cap = root.dataset.cap ? `${root.dataset.cap} ` : '';
     const RULES: Record<string, (raw: string) => Parsed<number>> = {
       pf: (r) => parseIntStrict(r, { min: 0, max: 2_100_000_000_000_000, label: '父交易手續費' }),
-      pv: (r) => parseIntStrict(r, { min: 1, max: 1_000_000, label: '父交易大小' }),
-      cv: (r) => parseIntStrict(r, { min: 1, max: 1_000_000, label: '子交易大小' }),
+      pv: (r) => parseIntStrict(r, { min: 1, max: maxPv, label: `${cap}父交易大小（vB）` }),
+      cv: (r) => parseIntStrict(r, { min: 1, max: maxCv, label: `${cap}子交易大小（vB）` }),
       t: (r) => parseNumberStrict(r, { min: 0, max: 100_000, label: '目標套件費率' }),
     };
     const check = (k: string) => {
