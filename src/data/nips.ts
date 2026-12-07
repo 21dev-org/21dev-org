@@ -109,7 +109,7 @@ export const nips: NIP[] = [
     titleZh: '中繼器資訊',
     status: 'Final',
     category: 'relay',
-    summary: '中繼器通過 HTTP 提供元數據的規範。',
+    summary: '中繼器通過 HTTP 提供元資料的規範。',
     importance: 'important',
   },
   {
@@ -325,7 +325,7 @@ export const nips: NIP[] = [
     titleZh: 'Nostr Connect',
     status: 'Final',
     category: 'client',
-    summary: '遠程簽名協議，類似 WalletConnect。',
+    summary: '遠端簽名協議，類似 WalletConnect。',
     importance: 'important',
   },
   {
@@ -434,7 +434,7 @@ export const nips: NIP[] = [
     titleZh: '禮物包裝',
     status: 'Final',
     category: 'messaging',
-    summary: '隱藏事件元數據的加密包裝。',
+    summary: '隱藏事件元資料的加密包裝。',
     importance: 'important',
   },
   {
@@ -473,10 +473,10 @@ export const nips: NIP[] = [
   {
     number: 71,
     title: 'Video Events',
-    titleZh: '視頻事件',
+    titleZh: '影片事件',
     status: 'Draft',
     category: 'content',
-    summary: '在 Nostr 上發布視頻內容。',
+    summary: '在 Nostr 上發布影片內容。',
   },
   {
     number: 72,
@@ -505,10 +505,10 @@ export const nips: NIP[] = [
   {
     number: 78,
     title: 'Application-specific data',
-    titleZh: '應用數據',
+    titleZh: '應用資料',
     status: 'Draft',
     category: 'other',
-    summary: '應用程式專用數據的規範。',
+    summary: '應用程式專用資料的規範。',
   },
   {
     number: 84,
@@ -529,10 +529,10 @@ export const nips: NIP[] = [
   {
     number: 90,
     title: 'Data Vending Machines',
-    titleZh: '數據販賣機',
+    titleZh: '資料販賣機',
     status: 'Draft',
     category: 'other',
-    summary: '付費數據服務的規範。',
+    summary: '付費資料服務的規範。',
   },
   {
     number: 92,
@@ -545,10 +545,10 @@ export const nips: NIP[] = [
   {
     number: 94,
     title: 'File Metadata',
-    titleZh: '文件元數據',
+    titleZh: '文件元資料',
     status: 'Final',
     category: 'content',
-    summary: '文件的元數據規範。',
+    summary: '文件的元資料規範。',
   },
   {
     number: 96,

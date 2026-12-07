@@ -524,7 +524,7 @@ function estimateNextDifficulty(periodStartTime, periodEndTime, currentDifficult
 1. 給礦工適應時間
 2. 減少波動
 3. 降低操縱風險
-4. 足夠的數據點
+4. 足夠的資料點
 
 更頻繁調整的問題：
 - 更容易被操縱

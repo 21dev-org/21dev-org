@@ -36,7 +36,7 @@ seeAlso: [/learn/basics/how-bitcoin-works]
 ```
 區塊（Block）：
 - 一批交易的容器
-- 包含元數據（時間、難度等）
+- 包含元資料（時間、難度等）
 - 約每 10 分鐘產生一個
 
 鏈（Chain）：

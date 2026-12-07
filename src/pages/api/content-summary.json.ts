@@ -66,7 +66,7 @@ export const GET: APIRoute = async () => {
       {
         name: 'Tech',
         url: '/tech/',
-        description: 'Bitcoin Core、Lightning、Nostr 技術文檔',
+        description: 'Bitcoin Core、Lightning、Nostr 技術文件',
         sections: [
           {
             name: 'Bitcoin Core',

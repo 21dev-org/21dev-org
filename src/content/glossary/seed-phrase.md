@@ -111,7 +111,7 @@ mnemonic = normalize_nfkd(mnemonic)
 
 步驟 2：構建 salt
 salt = "mnemonic" + passphrase
-（passphrase 默認為空字串）
+（passphrase 預設為空字串）
 
 步驟 3：PBKDF2 密鑰派生
 seed = PBKDF2(

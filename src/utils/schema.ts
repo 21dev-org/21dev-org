@@ -1,6 +1,6 @@
 /**
  * JSON-LD Schema 工具函數
- * 用於生成結構化數據，優化 SEO 和 AI 搜尋引擎
+ * 用於生成結構化資料，最佳化 SEO 和 AI 搜尋引擎
  */
 
 import { siteConfig } from '@/data/site';
@@ -81,7 +81,7 @@ export function generateBreadcrumbSchema(items: BreadcrumbItem[]) {
 
 /**
  * 生成 TechArticle schema
- * 用於技術文章，包含 BIP 文檔和教程
+ * 用於技術文章，包含 BIP 文件和教程
  */
 export function generateTechArticleSchema(article: TechArticleData) {
   const baseUrl = siteConfig.url;

@@ -238,7 +238,7 @@ export const footerNav = {
       { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
       { label: '閃電網路', href: '/tech/lightning/' },
       { label: 'Nostr', href: '/tech/nostr/' },
-      { label: 'BIP 文檔', href: '/bips/' },
+      { label: 'BIP 文件', href: '/bips/' },
       { label: '量子安全', href: '/quantum/' },
     ],
   },

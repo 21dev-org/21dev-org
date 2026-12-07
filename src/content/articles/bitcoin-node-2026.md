@@ -86,6 +86,6 @@ rpcpassword=your_secure_password
 
 ## 延伸閱讀
 
-- [Bitcoin Core 完整文檔](/tech/bitcoin-core/)
+- [Bitcoin Core 完整文件](/tech/bitcoin-core/)
 - [執行節點入門](/learn/basics/running-node)
 - [安全基礎](/learn/basics/security-basics)

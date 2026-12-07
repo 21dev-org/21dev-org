@@ -46,4 +46,4 @@ relatedTerms: [testnet, bitcoin, blockchain]
 
 ## 連接主網
 
-運行 Bitcoin Core 時，默認連接主網。需要特別指定參數才能連接測試網。
+運行 Bitcoin Core 時，預設連接主網。需要特別指定參數才能連接測試網。

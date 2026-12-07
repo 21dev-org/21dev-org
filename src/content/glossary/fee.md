@@ -212,7 +212,7 @@ SegWit 引入了權重和虛擬位元組：
 1. mempool.space
    - 即時費率建議
    - 區塊視覺化
-   - 歷史數據
+   - 歷史資料
 
 2. bitcoinfees.earn.com
    - 費率估算

@@ -115,7 +115,7 @@ seeAlso: [/learn/basics/running-node]
 
 定義：
 - 完全驗證所有區塊（同全節點）
-- 驗證後刪除舊區塊數據
+- 驗證後刪除舊區塊資料
 - 只保留最近的區塊
 
 工作方式：
@@ -127,12 +127,12 @@ seeAlso: [/learn/basics/running-node]
 │      ↓                                          │
 │  保留 UTXO 集合                                 │
 │      ↓                                          │
-│  刪除舊區塊數據（只保留最新 N 個區塊）           │
+│  刪除舊區塊資料（只保留最新 N 個區塊）           │
 │                                                 │
 └─────────────────────────────────────────────────┘
 
 設置（Bitcoin Core）：
-prune=550  # 保留至少 550 MB 區塊數據
+prune=550  # 保留至少 550 MB 區塊資料
 
 優點：
 - 大幅減少儲存需求（~10-20 GB）
@@ -200,7 +200,7 @@ prune=550  # 保留至少 550 MB 區塊數據
 - 完整交易索引
 
 儲存需求：
-- 基本：~600 GB（區塊數據）
+- 基本：~600 GB（區塊資料）
 - + txindex：額外 ~30 GB
 - + coinstatsindex：額外 ~10 GB
 
@@ -309,7 +309,7 @@ gpg --verify SHA256SUMS.asc
 tar xvf bitcoin-26.0-x86_64-linux-gnu.tar.gz
 sudo install -m 0755 -o root -g root -t /usr/local/bin bitcoin-26.0/bin/*
 
-# 4. 創建數據目錄
+# 4. 創建資料目錄
 mkdir ~/.bitcoin
 
 # 5. 創建配置檔

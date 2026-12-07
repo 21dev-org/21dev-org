@@ -204,7 +204,7 @@ OP_1 <32-byte tweaked-pubkey>
 
 校驗碼：
 - SHA256(SHA256(data)) 的前 4 bytes
-- 附加在數據末尾
+- 附加在資料末尾
 ```
 
 ### Bech32
@@ -299,8 +299,8 @@ function generateP2TRAddress(privateKey) {
 
 Base58Check 驗證：
 1. 解碼 Base58
-2. 分離數據和校驗碼（最後 4 bytes）
-3. 計算數據的 SHA256(SHA256())
+2. 分離資料和校驗碼（最後 4 bytes）
+3. 計算資料的 SHA256(SHA256())
 4. 比較前 4 bytes
 
 Bech32/Bech32m 驗證：
@@ -437,8 +437,8 @@ P2WSH 多簽（bc1q 長地址）：
 ```
 不是真正的「地址」：
 - 不可花費的輸出
-- 用於在區塊鏈上嵌入數據
-- 最多 80 bytes 數據
+- 用於在區塊鏈上嵌入資料
+- 最多 80 bytes 資料
 
 用途：
 - 時間戳服務

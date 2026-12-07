@@ -159,7 +159,7 @@ export const topicClusters: TopicCluster[] = [
       { href: '/learn/lightning/htlc/', title: 'HTLC', type: 'article' },
       { href: '/learn/lightning/routing/', title: '路由', type: 'article' },
       { href: '/learn/lightning/invoices/', title: '發票', type: 'article' },
-      { href: '/tech/lightning/', title: '技術文檔', type: 'tech' },
+      { href: '/tech/lightning/', title: '技術文件', type: 'tech' },
       { href: '/tech/lightning/submarine-swaps/', title: 'Submarine Swaps', type: 'tech' },
       { href: '/tech/lightning/splicing/', title: 'Splicing', type: 'tech' },
       { href: '/tech/lightning/bolt12-offers/', title: 'BOLT12 Offers', type: 'tech' },

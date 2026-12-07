@@ -1,14 +1,14 @@
 ---
 term: 數位簽名
 termEn: Digital Signature
-short: 使用私鑰對交易數據進行加密簽署，證明交易由私鑰持有者授權。比特幣支持 ECDSA 和 Schnorr 兩種簽名算法。
+short: 使用私鑰對交易資料進行加密簽署，證明交易由私鑰持有者授權。比特幣支持 ECDSA 和 Schnorr 兩種簽名算法。
 aliases: [簽名, Signature]
 category: cryptography
 difficulty: intermediate
 relatedTerms: [private-key, public-key, transaction]
 ---
 
-數位簽名是比特幣安全性的核心機制，它使用私鑰對交易數據進行加密簽署，證明交易確實由私鑰持有者授權。任何人都可以用對應的公鑰驗證簽名的有效性，但只有私鑰持有者才能產生有效簽名。
+數位簽名是比特幣安全性的核心機制，它使用私鑰對交易資料進行加密簽署，證明交易確實由私鑰持有者授權。任何人都可以用對應的公鑰驗證簽名的有效性，但只有私鑰持有者才能產生有效簽名。
 
 ## 數位簽名的本質
 
@@ -690,7 +690,7 @@ function parseDER(sig) {
 secp256k1 的選擇原因：
 
 1. 效率高
-   - 特殊結構允許優化
+   - 特殊結構允許最佳化
    - 驗證速度快 30%
 
 2. 無後門疑慮

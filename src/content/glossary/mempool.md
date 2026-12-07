@@ -478,7 +478,7 @@ bitcoin-cli testmempoolaccept '["<hex>"]'
 
 礦工端：
 
-1. 優化打包策略
+1. 最佳化打包策略
    - 最大化費用收入
    - 包含 CPFP 交易鏈
 ```
@@ -554,7 +554,7 @@ bitcoin-cli testmempoolaccept '["<hex>"]'
 
 現狀問題：
 - 祖先/後代追蹤複雜
-- 替換規則難以最優化
+- 替換規則難以最最佳化
 
 新設計：
 - 將相關交易分組為「叢集」

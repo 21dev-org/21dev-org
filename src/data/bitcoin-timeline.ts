@@ -1,4 +1,4 @@
-// 比特幣大事件數據結構
+// 比特幣大事件資料結構
 export interface BitcoinMilestone {
   id: string;
   date: string; // 格式: "YYYY-MM-DD"
@@ -15,7 +15,7 @@ export interface BitcoinMilestone {
   blockHeight?: number;
 }
 
-// 特殊節日數據結構
+// 特殊節日資料結構
 export interface BitcoinHoliday {
   id: string;
   date: string; // 格式: "MM-DD" (每年固定日期)
@@ -573,7 +573,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'FinCEN 虛擬貨幣指引',
     titleEn: 'FinCEN Virtual Currency Guidance',
     description:
-      '美國金融犯罪執法網絡（FinCEN）發布首個虛擬貨幣監管指引，將比特幣交易所歸類為貨幣服務業務（MSB）。',
+      '美國金融犯罪執法網路（FinCEN）發布首個虛擬貨幣監管指引，將比特幣交易所歸類為貨幣服務業務（MSB）。',
     category: 'regulatory',
     significance: 'major',
   },
@@ -803,7 +803,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'SegWit 正式提案',
     titleEn: 'SegWit Formal Proposal',
     description:
-      '隔離見證（SegWit）軟分叉正式提案發布，透過將簽名數據分離來解決交易延展性問題並間接增加區塊容量。',
+      '隔離見證（SegWit）軟分叉正式提案發布，透過將簽名資料分離來解決交易延展性問題並間接增加區塊容量。',
     category: 'technical',
     significance: 'major',
     relatedBips: ['bip-0141'],

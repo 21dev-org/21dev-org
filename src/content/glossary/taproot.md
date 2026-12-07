@@ -236,7 +236,7 @@ Taproot 腳本樹：
 
 Taproot 優勢：
 - 結算交易看起來像普通支付
-- 減少鏈上數據
+- 減少鏈上資料
 - 提高複雜合約的可行性
 ```
 
@@ -244,13 +244,13 @@ Taproot 優勢：
 
 ```
 Taproot 被用於：
-- 在見證資料中嵌入任意數據
+- 在見證資料中嵌入任意資料
 - 創建 Bitcoin NFT（Ordinals）
 - BRC-20 代幣
 
 技術細節：
 - 使用腳本路徑的見證資料
-- envelope 格式嵌入數據
+- envelope 格式嵌入資料
 - 利用 Tapscript 的靈活性
 ```
 
@@ -341,8 +341,8 @@ signature = schnorr_sign(tweaked_private_key, message)
 背景：Ordinals 使用 Taproot
 事實：
 - Taproot 設計是增強隱私
-- 數據嵌入與 Taproot 本身無關
-- OP_RETURN 也可以嵌入數據
+- 資料嵌入與 Taproot 本身無關
+- OP_RETURN 也可以嵌入資料
 ```
 
 ## 延伸閱讀
