@@ -325,7 +325,7 @@ export const quantumTimeline: QuantumMilestone[] = [
   },
   {
     date: '2026-02',
-    title: 'BIP-360 更名 P2MR、BIP-361 獲得編號',
+    title: 'BIP-360 更名 P2MR（02-10）、BIP-361 獲得編號（02-11）',
     kind: 'bitcoin',
     detail: '後量子輸出類型與舊簽章退場計畫，兩者皆為 Draft。',
   },
@@ -535,3 +535,7 @@ export const quantumChapters: QuantumChapter[] = [
     minutes: 8,
   },
 ];
+
+/** Largest announced gate-based chip so far, and the one gap figure the whole site uses. */
+export const largestChip = hardwareHistory.reduce((a, b) => (b.qubits > a.qubits ? b : a));
+export const qubitGap = Math.round(ecdlpEstimate.physicalQubits / largestChip.qubits);

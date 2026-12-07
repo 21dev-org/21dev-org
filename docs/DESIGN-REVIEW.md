@@ -1,0 +1,48 @@
+# 設計審查標準與紀錄
+
+改版目標：全站每個模板達到 **9.5 / 10**。本文件固定評分標準與抽樣頁面，讓每一輪的分數可以互相比較。
+
+## 評分標準（每項 0–10，取平均）
+
+1. **層級**：一眼看出頁面重點；標題、導言、內文層級清楚，中文行長 ≤ 40 字。
+2. **對齊與節奏**：內容左緣與頁首 logo 對齊；區塊間距使用同一套節奏（py-20/28）。
+3. **一致性**：只用設計 token（`--accent`、`--quantum`、`--text-*`、`--border-*`）；圓角 12 / 18 / 28；不出現 Tailwind 原生紅黃綠藍。
+4. **對比**：所有文字 ≥ 4.5:1（大字 ≥ 3:1），淺深兩色主題都量測。
+5. **視覺化**：每篇教學／技術文章至少一張互動圖或圖解（`VizFrame`），不用 `<pre>` 排版清單或時間線。
+6. **互動品質**：控制項有 hover / focus / pressed 狀態；動畫 ≤ 700ms、尊重 `prefers-reduced-motion`；換頁後重新掛載、離開時清理。
+7. **行動版**：375px 無橫向捲動、無被遮擋內容、表格可捲動、觸控目標 ≥ 40px。
+8. **事實**：數字來自 `src/data/quantum.ts` 等資料檔並附來源與日期。
+
+## 固定抽樣頁面（每輪同一組，1366px 深＋淺色，加 375px）
+
+| 模板 | 頁面 |
+| --- | --- |
+| 首頁 | `/` |
+| 專題樞紐 | `/quantum/` |
+| 專題章節 | `/quantum/exposure`、`/quantum/shor` |
+| 新學習文章 | `/learn/intermediate/blockchain`、`/learn/intermediate/keys-and-addresses` |
+| 舊學習文章 | `/learn/intermediate/utxo-model`、`/learn/basics/what-is-bitcoin` |
+| 技術文件（舊） | `/tech/bitcoin-core/mempool`、`/tech/lightning/htlc`、`/tech/nostr/nip-01` |
+| 樞紐頁 | `/learn/`、`/tech/`、`/bips/` |
+| BIP | `/bips/bip-0141` |
+| 人物 | `/notable-figures/pieter-wuille` |
+| 術語 | `/glossary/taproot` |
+| 工具 | `/tools/script-decoder` |
+
+## 分數紀錄（獨立審查者，嚴格評分）
+
+| 輪次 | 日期 | 新模板 | 舊模板 | 全站 | 備註 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 2026-12-07 | 8.2–8.4 | 5.6–6.5 | ≈ 7.0 | 舊頁沿用舊標記 |
+| 2 | 2026-12-07 | 8.0–8.4 | 6.0–7.6 | ≈ 7.6 | 修正對比、清單、樞紐頁 |
+| 3 | 2026-12-07 | 7.0–8.0 | 5.0–6.5 | 6.7 | 換了更大、更多舊頁的抽樣 |
+
+Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
+
+## 尚未達標的部分
+
+約 450 篇舊技術文件（`/tech/**`、部分 `/learn/**`、`/bips/**`、`/glossary/**`）只靠全站 CSS 改善，標記本身仍是舊的：清單與時間線寫在 `<pre>` 裡、沒有互動圖、hero 區空白。CSS 已到極限，接下來要逐區改寫標記：
+
+1. 建立共用元件：步驟（Steps）、時間線（Timeline）、規格表（SpecTable）、圖解外框（已有 `VizFrame`）。
+2. 用 codemod 處理重複樣式（例如 546 個相同的卡片 div）。
+3. 先完整改寫一個區塊（建議 `tech/lightning`，最薄的一區）當範本並評分，再按區塊平行展開。

@@ -1561,10 +1561,10 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
   {
     id: 'bip-360-361-drafts',
     date: '2026-02-11',
-    title: '後量子提案 BIP-360（P2MR）與 BIP-361 進入 BIP 庫',
+    title: '後量子提案：BIP-360 更名 P2MR、BIP-361 獲得編號',
     titleEn: 'BIP-360 P2MR & BIP-361 Post-Quantum Migration Drafts',
     description:
-      'BIP-360 更名為 Pay-to-Merkle-Root（P2MR），移除 Taproot 的 key-path 以抵禦長時間曝險的量子攻擊；BIP-361 提出分階段禁止轉入易受攻擊地址並讓舊簽章退場。兩者皆為草案，尚無啟用時程。',
+      '2026-02-10 BIP-360 更名為 Pay-to-Merkle-Root（P2MR），移除 Taproot 的 key-path 以抵禦長時間曝險的量子攻擊；隔天 BIP-361 獲得編號，提出分階段禁止轉入易受攻擊地址並讓舊簽章退場。兩者皆為草案，尚無啟用時程。',
     category: 'technical',
     significance: 'major',
     links: [{ label: '量子安全專題', url: '/quantum/migration' }],
