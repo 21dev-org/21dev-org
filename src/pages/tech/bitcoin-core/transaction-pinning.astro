@@ -75,7 +75,7 @@ import Bc4RbfCheck from '@/components/doc/Bc4RbfCheck.astro';
       {
         title: '規則 5 釘住',
         points: [
-          '替換能牽涉的交易數量有上限（31.0 起改以受影響的 cluster 計算，確切數值請見 release notes）',
+          '替換能牽動的範圍有上限：31.0 起以 cluster 計，最多牽動 100 個 cluster',
           '攻擊者讓衝突交易牽動大量交易，使替換直接被拒',
         ],
       },
@@ -100,37 +100,51 @@ import Bc4RbfCheck from '@/components/doc/Bc4RbfCheck.astro';
   <h2>閃電網路的情境</h2>
   <SeqFlow
     label="Fig. 2"
-    title="HTLC 過期前的競賽"
-    actors={['Alice', 'Mempool', 'Bob（攻擊者）']}
+    title="轉發節點被釘住：HTLC 兩頭落空"
+    actors={['Mallory（上游）', 'Bob（轉發）', 'Mallory′（下游）', 'Mempool／鏈']}
     messages={[
       {
-        from: 'Bob（攻擊者）',
-        to: 'Mempool',
-        label: '承諾交易 + 大型低費率子交易',
-        note: 'Bob 廣播承諾交易，再掛上一筆又大又便宜的子交易，把整包費率壓低，但總手續費墊高。',
+        from: 'Mallory（上游）',
+        to: 'Bob（轉發）',
+        label: '上游通道：新增 HTLC',
+        note: 'Mallory 經 Bob 付款給自己的另一個節點 Mallory′，preimage 在她手上。',
       },
       {
-        from: 'Alice',
-        to: 'Mempool',
-        label: '想加速／替換',
-        note: 'Alice 需要在 HTLC 到期前讓承諾交易上鏈，以便用 timeout 路徑取回資金。但要替換或拉動 Bob 的那一包，代價高到不合理。',
+        from: 'Bob（轉發）',
+        to: 'Mallory′（下游）',
+        label: '下游通道：轉發 HTLC',
+        note: '下游 HTLC 比上游早至少 <code>cltv_expiry_delta</code> 個區塊到期；Bob 必須在上游到期前，先在下游用 timeout 收回。',
       },
       {
-        from: 'Mempool',
-        to: 'Alice',
-        label: '被拒絕（insufficient fee）',
-        note: 'Alice 的替換付不起規則 3 的要求；交易遲遲不確認。',
+        from: 'Mallory′（下游）',
+        to: 'Mempool／鏈',
+        label: '釘住：低費率的 preimage 認領',
+        note: 'Mallory′ 不在通道內結算，而是廣播一筆低費率、大體積（總手續費高）的 preimage 認領交易（或先釘住承諾交易），讓它卡在 mempool 又難以替換。',
+      },
+      {
+        from: 'Bob（轉發）',
+        to: 'Mempool／鏈',
+        label: '下游 HTLC-timeout：上不了鏈',
+        note: 'Bob 的 timeout 交易和被釘住的交易衝突，替換要付超過整包的手續費（規則 3）。若 Bob 沒監看 mempool，也拿不到裡面的 preimage。',
         kind: 'fail',
       },
       {
-        from: 'Bob（攻擊者）',
-        to: 'Mempool',
-        label: '在上游用 preimage 領錢',
-        note: 'HTLC 到期後 Bob 在另一個通道拿 preimage 領走款項，Alice 卻來不及取回這一側——損失資金。',
+        from: 'Bob（轉發）',
+        to: 'Mallory（上游）',
+        label: '上游 HTLC 退回 Mallory',
+        note: 'Bob 沒有 preimage，上游 HTLC 結算不了：到期時只能取消，或由 Mallory 上鏈以 timeout 取回。哪條路錢都回到 Mallory。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Mallory′（下游）',
+        to: 'Mempool／鏈',
+        label: 'preimage 認領確認',
+        note: '下游的錢被 Mallory′ 領走，上游的錢退回 Mallory：Bob 損失整筆 HTLC 金額。',
         kind: 'onchain',
       },
     ]}
-    caption="實際的攻擊細節依通道類型與 HTLC 方向而異；重點是「讓對方的交易在期限內無法上鏈」。"
+    legend={{ fail: 'Bob 受阻', onchain: '攻擊者得手' }}
+    caption="Mallory 與 Mallory′ 由同一人控制。重點是讓 Bob 的 timeout 交易在上游到期前上不了鏈；細節依通道類型而異。"
   />
 
   <h2>緩解方案</h2>

@@ -70,6 +70,8 @@
 
 保留組（holdout）每輪換新的隨機頁，避免只把抽樣頁修到滿分。
 
+| BC11 | 新保留組 12 頁首評 9.41（4 major／8 minor／0 blocker） | median-time-past 9.51 | 首次採「無預設分、逐項附證據」；之後修表格行內 code 撐破欄寬（全站）、閃電釘選攻擊方向、32.1 PSBT v2、reindex/chainparams/headers 事實 |
+
 **評分規則（BC11 起）**：不設預設分數，每項分數都要附證據；「達標」定義為：全新保留組的第一次審查沒有任何高於 nit 等級的問題。各輪新保留組的首評分數：BC7 9.37、BC8 9.20、BC9 9.45、BC10 ≈ 9.45。
 
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
