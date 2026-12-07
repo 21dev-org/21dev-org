@@ -64,6 +64,8 @@
 
 | BC8 | 抽樣 9.41／保留組 9.40、9.42、9.45、新保留組 9.20 | block-header / transaction / taproot 等 11 頁 9.50 | SeqFlow 未到步驟對比仍不足、kind 被當配色用；之後全面稽核 52 頁 SeqFlow 圖例、修 4 處經原始碼確認的事實錯誤 |
 
+| BC9 | A 9.48／B 9.45／C 9.48／D 9.47／E 9.48／新保留組 F 9.45 | 多數頁 9.48（僅行動版扣分） | 剩 UTXO 圖透明度對比、淺色 --danger 小字、verifychain 等級事實；之後加 --danger-ink、修 40px 目標 |
+
 保留組（holdout）每輪換新的隨機頁，避免只把抽樣頁修到滿分。
 
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
