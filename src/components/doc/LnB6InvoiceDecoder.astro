@@ -86,6 +86,14 @@ const start = presets[initial] ?? presets[1];
     >
     </div>
 
+    <div
+      class="mt-2 flex flex-wrap gap-1.5"
+      role="group"
+      aria-label="選擇要查看的欄位"
+      data-seg-nav
+    >
+    </div>
+
     <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-tertiary)]">
       <span><i class="lnb6-key" style="--c:var(--accent)"></i>前綴 hrp</span>
       <span><i class="lnb6-key" style="--c:var(--text-tertiary)"></i>時間戳</span>
@@ -119,9 +127,8 @@ const start = presets[initial] ?? presets[1];
   [data-lnb6-inv] :global(.lnb6-seg.is-on) {
     background: color-mix(in srgb, var(--c) 38%, transparent);
   }
-  [data-lnb6-inv] :global(.lnb6-seg:focus-visible) {
-    outline: 2px solid var(--c);
-    outline-offset: 1px;
+  [data-lnb6-inv] :global(.lnb6-nav) {
+    box-shadow: inset 0 -3px 0 var(--c);
   }
   .lnb6-key {
     display: inline-block;
@@ -194,7 +201,7 @@ const start = presets[initial] ?? presets[1];
     '9': { name: 'features', desc: '這張發票需要或支援的功能位（BOLT 9）。' },
   };
 
-  type Seg = { text: string; color: string; html: string };
+  type Seg = { text: string; color: string; html: string; name: string };
 
   function decode(raw: string) {
     const s = raw
@@ -230,11 +237,13 @@ const start = presets[initial] ?? presets[1];
         : `金額 <code>${esc(m[2] + (m[3] ?? ''))}</code> = ${(msat / 1000).toLocaleString('zh-TW')} sats（${msat.toLocaleString('zh-TW')} msat）。乘數 m/u/n/p 分別是 10⁻³/10⁻⁶/10⁻⁹/10⁻¹² BTC。`;
     segs.push({
       text: hrp,
+      name: '前綴 hrp',
       color: 'var(--accent)',
       html: `<strong>Human-readable part</strong>  <code>ln</code> + 網路 <code>${m[1]}</code>（${net}）。${amountTxt}`,
     });
     segs.push({
       text: '1',
+      name: '分隔符',
       color: 'var(--text-tertiary)',
       html: '<strong>分隔符號</strong>  bech32 以最後一個「1」分開前綴與資料。',
     });
@@ -242,6 +251,7 @@ const start = presets[initial] ?? presets[1];
     const ts = wordsToInt(words.slice(0, 7));
     segs.push({
       text: dataStr.slice(0, 7),
+      name: '時間戳',
       color: 'var(--text-tertiary)',
       html: `<strong>timestamp</strong>  7 個字元 = 35 bits，UNIX 秒數 <code>${ts}</code>（${new Date(ts * 1000).toISOString().replace('.000Z', 'Z')}）。`,
     });
@@ -286,6 +296,7 @@ const start = presets[initial] ?? presets[1];
       fields.push({ tag, name, value });
       segs.push({
         text: dataStr.slice(i, i + 3 + len),
+        name: `${tag} · ${name}`,
         color: 'var(--quantum)',
         html: `<strong>${esc(tag)} · ${esc(name)}</strong>  類型 <code>${esc(tag)}</code>（${words[i]}）、長度 <code>${esc(dataStr.slice(i + 1, i + 3))}</code> = ${len} 個字元（${len * 5} bits）。${info ? info.desc : '不認識的欄位：讀取方應略過。'}<br><span class="font-mono text-xs break-all">${esc(value)}</span>`,
       });
@@ -295,11 +306,13 @@ const start = presets[initial] ?? presets[1];
     const sig = toBytes(words.slice(sigStart, sigStart + 104));
     segs.push({
       text: dataStr.slice(sigStart, sigStart + 104),
+      name: '簽章',
       color: 'var(--quantum-2)',
       html: `<strong>signature</strong>  104 個字元 = 520 bits：64 bytes 簽章（r‖s）加 1 byte recovery id（${sig[64]}）。簽的是前綴與資料的 SHA-256；此處未驗證。<br><span class="font-mono text-xs break-all">${hex(sig.slice(0, 64))}</span>`,
     });
     segs.push({
       text: dataStr.slice(-6),
+      name: 'checksum',
       color: 'var(--danger-ink)',
       html: `<strong>checksum</strong>  6 個字元的 bech32 校驗碼，用來抓打錯字。${checksumOk ? '✓ 驗證通過。' : '✗ 驗證失敗——字串有錯。'}`,
     });
@@ -323,6 +336,7 @@ const start = presets[initial] ?? presets[1];
     const input = root.querySelector<HTMLTextAreaElement>('[data-input]')!;
     const status = root.querySelector<HTMLElement>('[data-status]')!;
     const segBox = root.querySelector<HTMLElement>('[data-segs]')!;
+    const segNav = root.querySelector<HTMLElement>('[data-seg-nav]')!;
     const detail = root.querySelector<HTMLElement>('[data-detail]')!;
     const exp = root.querySelector<HTMLElement>('[data-expiry]')!;
     const presetBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-preset]')];
@@ -339,26 +353,33 @@ const start = presets[initial] ?? presets[1];
         status.textContent = `${r.segs.length - 5} 個 tagged field · checksum ${r.checksumOk ? '通過' : '失敗'}`;
         status.style.color = r.checksumOk ? 'var(--text-tertiary)' : 'var(--danger-ink)';
         segBox.innerHTML = '';
+        segNav.innerHTML = '';
         r.segs.forEach((sg, k) => {
+          // The inline segments are thin (one glyph tall) mouse shortcuts; the button row
+          // below is the ≥40px, keyboard-reachable way to pick each part.
           const span = document.createElement('span');
           span.className = 'lnb6-seg';
           span.style.setProperty('--c', sg.color);
           span.textContent = sg.text;
-          span.tabIndex = 0;
-          span.setAttribute('role', 'button');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'v-btn lnb6-nav';
+          btn.style.setProperty('--c', sg.color);
+          btn.textContent = sg.name;
+          btn.setAttribute('aria-pressed', 'false');
           const show = () => {
             segBox.querySelectorAll('.lnb6-seg').forEach((e) => e.classList.remove('is-on'));
+            segNav
+              .querySelectorAll('.lnb6-nav')
+              .forEach((e) => e.setAttribute('aria-pressed', 'false'));
             span.classList.add('is-on');
+            btn.setAttribute('aria-pressed', 'true');
             detail.innerHTML = sg.html;
           };
           span.addEventListener('click', show);
-          span.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              show();
-            }
-          });
+          btn.addEventListener('click', show);
           segBox.append(span);
+          segNav.append(btn);
           if (k === (root.dataset.focus === 'expiry' ? 2 : 0)) show();
         });
         const end = r.ts + r.expiry;
@@ -383,6 +404,7 @@ const start = presets[initial] ?? presets[1];
         status.textContent = `無法解碼：${(e as Error).message}`;
         status.style.color = 'var(--danger-ink)';
         segBox.textContent = input.value.trim();
+        segNav.innerHTML = '';
         detail.textContent = '';
         exp.innerHTML = '';
       }
