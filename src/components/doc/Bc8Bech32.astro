@@ -1,0 +1,312 @@
+---
+/**
+ * Bech32 / Bech32m decoder: split an address into HRP, separator, witness
+ * version, program and checksum; run the BIP-173 polymod and check which
+ * constant it matches and whether that is the right one for the version.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '拆解一個 bc1 地址',
+  label = '互動圖',
+  caption = 'polymod 結果等於 <code>1</code> 表示 Bech32、等於 <code>0x2bc830a3</code> 表示 Bech32m。BIP-350 規定：見證版本 0 必須用 Bech32，版本 1 以上必須用 Bech32m。',
+} = Astro.props;
+
+const presets = [
+  { name: 'P2WPKH', a: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' },
+  { name: 'P2WSH', a: 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3' },
+  { name: 'P2TR', a: 'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr' },
+];
+---
+
+<VizFrame label={label} title={title} hint="可編輯" caption={caption} tone="bitcoin">
+  <div data-bc8-bech>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="範例地址">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-preset={p.a}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+      <button type="button" class="v-btn" data-typo>打錯一個字元</button>
+    </div>
+    <label class="v-label mt-4 block" for="bc8-bech-in">地址</label>
+    <input
+      id="bc8-bech-in"
+      type="text"
+      spellcheck="false"
+      autocomplete="off"
+      class="mt-2 block min-h-[2.75rem] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 font-mono text-xs text-[var(--text-primary)]"
+      data-bech-in
+    />
+
+    <p
+      class="mt-4 break-all rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-sm leading-7"
+      data-bech-split
+      aria-label="地址各部分"
+    >
+    </p>
+    <ul
+      class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]"
+      aria-hidden="true"
+    >
+      <li><span class="bk bk-hrp">bc</span> HRP</li>
+      <li><span class="bk bk-sep">1</span> 分隔符</li>
+      <li><span class="bk bk-ver">q</span> 見證版本</li>
+      <li><span class="bk bk-prog">…</span> 見證程式</li>
+      <li><span class="bk bk-ck">……</span> 校驗碼（6 字元）</li>
+    </ul>
+
+    <dl class="mt-4 grid gap-2 text-sm sm:grid-cols-2" aria-live="polite" data-bech-out></dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc8-bech] :global(.bk) {
+    padding: 0.05rem 0.15rem;
+    border-radius: 0.3rem;
+    color: var(--text-primary);
+  }
+  [data-bc8-bech] :global(.bk-hrp) {
+    background: color-mix(in srgb, var(--quantum) 22%, transparent);
+  }
+  [data-bc8-bech] :global(.bk-sep) {
+    background: var(--bg-tertiary);
+  }
+  [data-bc8-bech] :global(.bk-ver) {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    font-weight: 700;
+  }
+  [data-bc8-bech] :global(.bk-prog) {
+    background: color-mix(in srgb, var(--quantum-2) 14%, transparent);
+  }
+  [data-bc8-bech] :global(.bk-ck) {
+    background: color-mix(in srgb, var(--ok) 26%, transparent);
+    font-weight: 600;
+  }
+  [data-bc8-bech] :global(.bk-bad) {
+    background: color-mix(in srgb, var(--danger) 30%, transparent);
+    text-decoration: underline;
+  }
+  [data-bc8-bech] :global(.row) {
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    padding: 0.6rem 0.8rem;
+  }
+  [data-bc8-bech] :global(.row dt) {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+  }
+  [data-bc8-bech] :global(.row dd) {
+    margin-top: 0.15rem;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+  }
+  [data-bc8-bech] :global(.row.bad) {
+    border-color: var(--danger);
+  }
+  [data-bc8-bech] :global(.row.good) {
+    border-color: var(--ok);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const C = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  const M = 0x2bc830a3;
+  function polymod(v: number[]) {
+    let c = 1;
+    for (const x of v) {
+      const t = c >>> 25;
+      c = ((c & 0x1ffffff) << 5) ^ x;
+      for (let i = 0; i < 5; i++) if ((t >>> i) & 1) c ^= GEN[i];
+    }
+    return c >>> 0;
+  }
+  const hrpExp = (h: string) => [
+    ...[...h].map((c) => c.charCodeAt(0) >> 5),
+    0,
+    ...[...h].map((c) => c.charCodeAt(0) & 31),
+  ];
+  function toBytes(d: number[]) {
+    let acc = 0;
+    let bits = 0;
+    const out: number[] = [];
+    for (const v of d) {
+      acc = (acc << 5) | v;
+      bits += 5;
+      while (bits >= 8) {
+        bits -= 8;
+        out.push((acc >> bits) & 255);
+      }
+    }
+    const padOk = bits < 5 && ((acc << (8 - bits)) & 255) === 0;
+    return { out, padOk };
+  }
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLInputElement>('[data-bech-in]')!;
+    const split = root.querySelector<HTMLElement>('[data-bech-split]')!;
+    const out = root.querySelector<HTMLElement>('[data-bech-out]')!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-preset]')];
+    const typo = root.querySelector<HTMLButtonElement>('[data-typo]')!;
+    let badPos = -1;
+
+    const row = (k: string, v: string, cls = '') =>
+      `<div class="row ${cls}"><dt>${k}</dt><dd>${v}</dd></div>`;
+
+    const run = () => {
+      const raw = input.value.trim();
+      const s = raw.toLowerCase();
+      const p = s.lastIndexOf('1');
+      const mixed = raw !== raw.toLowerCase() && raw !== raw.toUpperCase();
+      if (p < 1 || s.length - p - 1 < 7) {
+        split.innerHTML = esc(raw) || '&nbsp;';
+        out.innerHTML = row('結果', '找不到分隔符 <code>1</code>，或資料部分太短', 'bad');
+        return;
+      }
+      const hrp = s.slice(0, p);
+      const data = s.slice(p + 1);
+      const vals = [...data].map((c) => C.indexOf(c));
+      const badChar = vals.findIndex((v) => v < 0);
+      const chars = [...raw.slice(p + 1)].map((c, i) => {
+        const cls =
+          i === badPos || vals[i] < 0
+            ? 'bk-bad'
+            : i === 0
+              ? 'bk-ver'
+              : i >= data.length - 6
+                ? 'bk-ck'
+                : 'bk-prog';
+        return `<span class="bk ${cls}">${esc(c)}</span>`;
+      });
+      split.innerHTML = `<span class="bk bk-hrp">${esc(raw.slice(0, p))}</span><span class="bk bk-sep">1</span>${chars.join('')}`;
+      if (badChar >= 0) {
+        out.innerHTML = row(
+          '結果',
+          `字元 <code>${esc(data[badChar])}</code> 不在 Bech32 字元集裡`,
+          'bad'
+        );
+        return;
+      }
+      const pm = polymod([...hrpExp(hrp), ...vals]);
+      const enc = pm === 1 ? 'Bech32' : pm === M ? 'Bech32m' : null;
+      const ver = vals[0];
+      const { out: prog, padOk } = toBytes(vals.slice(1, -6));
+      const rows: string[] = [];
+      rows.push(
+        row(
+          'HRP',
+          `${esc(hrp)}（${hrp === 'bc' ? '主網' : hrp === 'tb' ? '測試網 / signet' : hrp === 'bcrt' ? 'regtest' : '未知網路'}）`
+        )
+      );
+      rows.push(
+        row(
+          'polymod',
+          `0x${pm.toString(16)} → ${enc ?? '兩種常數都不符：校驗失敗'}`,
+          enc ? 'good' : 'bad'
+        )
+      );
+      if (enc) {
+        const want = ver === 0 ? 'Bech32' : 'Bech32m';
+        const okEnc = enc === want;
+        let type = '未定義的見證類型';
+        if (ver === 0 && prog.length === 20) type = 'P2WPKH';
+        else if (ver === 0 && prog.length === 32) type = 'P2WSH';
+        else if (ver === 1 && prog.length === 32) type = 'P2TR';
+        const okLen =
+          prog.length >= 2 &&
+          prog.length <= 40 &&
+          (ver !== 0 || prog.length === 20 || prog.length === 32);
+        rows.push(
+          row(
+            '見證版本',
+            `${ver}（字元 <code>${C[ver] ?? '?'}</code>），應使用 ${want}`,
+            okEnc ? 'good' : 'bad'
+          )
+        );
+        rows.push(row('見證程式', `${prog.length} bytes · ${type}`, okLen && padOk ? '' : 'bad'));
+        rows.push(
+          row('程式內容（hex）', prog.map((b) => b.toString(16).padStart(2, '0')).join(''))
+        );
+        const valid = okEnc && okLen && padOk && !mixed && ver <= 16;
+        rows.push(
+          row(
+            '結論',
+            valid
+              ? '有效的 SegWit 地址'
+              : mixed
+                ? '大小寫混用，無效'
+                : !okEnc
+                  ? `校驗碼是 ${enc}，但版本 ${ver} 必須用 ${want}：無效`
+                  : '格式不符規則：無效',
+            valid ? 'good' : 'bad'
+          )
+        );
+      }
+      out.innerHTML = rows.join('');
+    };
+
+    const setPreset = (b: HTMLButtonElement) => {
+      presets.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      input.value = b.dataset.preset ?? '';
+      badPos = -1;
+      run();
+    };
+    const doTypo = () => {
+      const s = input.value.trim();
+      const p = s.lastIndexOf('1');
+      if (p < 1 || s.length - p - 1 < 8) return;
+      const len = s.length - p - 1;
+      const i = 1 + Math.floor(Math.random() * (len - 1));
+      const cur = s[p + 1 + i].toLowerCase();
+      let ch = cur;
+      while (ch === cur) ch = C[Math.floor(Math.random() * 32)];
+      input.value = s.slice(0, p + 1 + i) + ch + s.slice(p + 2 + i);
+      badPos = i;
+      presets.forEach((x) => x.setAttribute('aria-pressed', 'false'));
+      run();
+    };
+    const onInput = () => {
+      badPos = -1;
+      presets.forEach((x) => x.setAttribute('aria-pressed', 'false'));
+      run();
+    };
+    const offs = presets.map((b) => {
+      const f = () => setPreset(b);
+      b.addEventListener('click', f);
+      return () => b.removeEventListener('click', f);
+    });
+    typo.addEventListener('click', doTypo);
+    input.addEventListener('input', onInput);
+    onTeardown(() => {
+      offs.forEach((f) => f());
+      typo.removeEventListener('click', doTypo);
+      input.removeEventListener('input', onInput);
+    });
+    setPreset(presets[0]);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc8-bech]').forEach(mount)
+  );
+</script>

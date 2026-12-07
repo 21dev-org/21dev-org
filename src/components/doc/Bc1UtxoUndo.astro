@@ -1,0 +1,235 @@
+---
+/**
+ * UTXO set + undo data stepper. Connect blocks 101–103 on top of a small
+ * UTXO set and watch coins being spent (written to rev*.dat as CTxUndo) and
+ * created; disconnect the tip to restore spent coins from its undo record.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '連接與斷開區塊：UTXO 集合與 undo 紀錄',
+  caption = '金額與 txid 為示意。連接區塊時，被花掉的 coin（高度、是否 coinbase、金額、腳本）依交易與輸入順序寫進 <code>rev*.dat</code>；coinbase 沒有輸入，所以沒有 undo 項目。斷開時反向處理：刪掉這個區塊產生的輸出，再把 undo 裡的 coin 放回去。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="連接 / 斷開鏈尖" caption={caption} tone="bitcoin">
+  <div data-bc1-undo>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="v-btn" data-op="disconnect">← 斷開鏈尖</button>
+      <button type="button" class="v-btn v-btn-primary" data-op="connect">連接下一塊 →</button>
+      <span class="v-stat text-sm text-[var(--text-secondary)]" data-tip></span>
+    </div>
+    <p
+      class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-msg
+      aria-live="polite"
+    >
+    </p>
+
+    <div class="mt-4 grid gap-4 lg:grid-cols-2">
+      <div>
+        <p class="v-label">chainstate：目前的 UTXO 集合</p>
+        <ul class="mt-2 list-none space-y-1.5 !pl-0" data-utxos></ul>
+      </div>
+      <div>
+        <p class="v-label" data-undo-title>rev*.dat：鏈尖區塊的 undo 紀錄</p>
+        <div class="mt-2 space-y-2" data-undo></div>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc1-undo] :global(button:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  [data-bc1-undo] :global(.ux-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    padding: 6px 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  [data-bc1-undo] :global(.ux-row code) {
+    color: var(--text-primary);
+  }
+  [data-bc1-undo] :global(.ux-new) {
+    border-color: var(--ok);
+    box-shadow: inset 3px 0 0 var(--ok);
+  }
+  [data-bc1-undo] :global(.ux-back) {
+    border-color: var(--quantum);
+    box-shadow: inset 3px 0 0 var(--quantum);
+  }
+  [data-bc1-undo] :global(.ux-tag) {
+    font-size: 11px;
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  interface Coin {
+    op: string;
+    btc: string;
+    owner: string;
+    h: number;
+    cb: boolean;
+  }
+  interface Tx {
+    id: string;
+    ins: string[];
+    outs: { btc: string; owner: string }[];
+  }
+  const INIT: Coin[] = [
+    { op: 'a1f0…:0', btc: '5.0', owner: 'Alice', h: 90, cb: false },
+    { op: 'b7c2…:1', btc: '2.0', owner: 'Bob', h: 95, cb: false },
+    { op: 'cb99…:0', btc: '3.125', owner: '礦工', h: 99, cb: true },
+  ];
+  const BLOCKS: Tx[][] = [
+    [
+      { id: 'cb101…', ins: [], outs: [{ btc: '3.1251', owner: '礦工' }] },
+      {
+        id: 'tx1…',
+        ins: ['a1f0…:0'],
+        outs: [
+          { btc: '4.0', owner: 'Carol' },
+          { btc: '0.9999', owner: 'Alice' },
+        ],
+      },
+    ],
+    [
+      { id: 'cb102…', ins: [], outs: [{ btc: '3.1252', owner: '礦工' }] },
+      { id: 'tx2…', ins: ['b7c2…:1', 'tx1…:1'], outs: [{ btc: '2.9997', owner: 'Dave' }] },
+    ],
+    [
+      { id: 'cb103…', ins: [], outs: [{ btc: '3.1251', owner: '礦工' }] },
+      {
+        id: 'tx3…',
+        ins: ['tx1…:0'],
+        outs: [
+          { btc: '1.5', owner: 'Erin' },
+          { btc: '2.4999', owner: 'Carol' },
+        ],
+      },
+    ],
+  ];
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    let utxos: Coin[] = INIT.map((c) => ({ ...c }));
+    const undos: Coin[][][] = [];
+    let tip = 100;
+    let fresh = new Set<string>();
+    let back = new Set<string>();
+    let msg = '從高度 100 開始。按「連接下一塊」。';
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+
+    function connect() {
+      const txs = BLOCKS[tip - 100];
+      const h = tip + 1;
+      const blockUndo: Coin[][] = [];
+      fresh = new Set();
+      back = new Set();
+      let spent = 0;
+      txs.forEach((tx, ti) => {
+        if (ti > 0) {
+          const txUndo: Coin[] = [];
+          tx.ins.forEach((op) => {
+            const i = utxos.findIndex((c) => c.op === op);
+            txUndo.push(utxos[i]);
+            utxos.splice(i, 1);
+            spent++;
+          });
+          blockUndo.push(txUndo);
+        }
+        tx.outs.forEach((o, vi) => {
+          const op = `${tx.id}:${vi}`;
+          utxos.push({ op, btc: o.btc, owner: o.owner, h, cb: ti === 0 });
+          fresh.add(op);
+        });
+      });
+      undos.push(blockUndo);
+      tip = h;
+      msg = `連接區塊 ${h}：花掉 ${spent} 個 coin（寫進 undo），新增 ${fresh.size} 個輸出。`;
+      render();
+    }
+
+    function disconnect() {
+      const txs = BLOCKS[tip - 101];
+      const blockUndo = undos.pop()!;
+      fresh = new Set();
+      back = new Set();
+      for (let ti = txs.length - 1; ti >= 0; ti--) {
+        const tx = txs[ti];
+        utxos = utxos.filter((c) => !c.op.startsWith(`${tx.id}:`));
+        if (ti > 0) {
+          blockUndo[ti - 1].forEach((c) => {
+            utxos.push(c);
+            back.add(c.op);
+          });
+        }
+      }
+      msg = `斷開區塊 ${tip}：刪除它產生的輸出，並用 undo 紀錄放回 ${back.size} 個被花掉的 coin。`;
+      tip--;
+      render();
+    }
+
+    const coinLine = (c: Coin, cls = '', tag = '') =>
+      `<li class="ux-row ${cls}"><code>${c.op}</code><span>${c.btc} BTC · ${c.owner} · 高度 ${c.h}${c.cb ? ' · coinbase' : ''}${tag}</span></li>`;
+
+    function render() {
+      $('[data-tip]').textContent = `鏈尖高度 ${tip}`;
+      $('[data-msg]').textContent = msg;
+      const sorted = [...utxos].sort((x, y) => x.h - y.h || x.op.localeCompare(y.op));
+      $('[data-utxos]').innerHTML = sorted
+        .map((c) =>
+          coinLine(
+            c,
+            fresh.has(c.op) ? 'ux-new' : back.has(c.op) ? 'ux-back' : '',
+            fresh.has(c.op)
+              ? ' <span class="ux-tag" style="color:var(--ok)">新增</span>'
+              : back.has(c.op)
+                ? ' <span class="ux-tag" style="color:var(--quantum-ink)">從 undo 放回</span>'
+                : ''
+          )
+        )
+        .join('');
+      const u = undos[undos.length - 1];
+      $('[data-undo-title]').textContent = u
+        ? `rev*.dat：區塊 ${tip} 的 undo 紀錄（CBlockUndo）`
+        : 'rev*.dat：（高度 100 之前的紀錄略）';
+      $('[data-undo]').innerHTML = u
+        ? u
+            .map(
+              (txu, i) =>
+                `<div class="rounded-xl bg-[var(--bg-secondary)] p-3"><p class="v-label">CTxUndo #${i}（${BLOCKS[tip - 101][i + 1].id}，coinbase 跳過）</p><ul class="mt-2 list-none space-y-1.5 !pl-0">${txu.map((c) => coinLine(c)).join('')}</ul></div>`
+            )
+            .join('')
+        : '<p class="text-sm text-[var(--text-secondary)]">先連接一個區塊。</p>';
+      root.querySelector<HTMLButtonElement>('[data-op="connect"]')!.disabled = tip >= 103;
+      root.querySelector<HTMLButtonElement>('[data-op="disconnect"]')!.disabled = tip <= 100;
+    }
+
+    root.querySelector('[data-op="connect"]')!.addEventListener('click', connect);
+    root.querySelector('[data-op="disconnect"]')!.addEventListener('click', disconnect);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc1-undo]').forEach(mount)
+  );
+</script>

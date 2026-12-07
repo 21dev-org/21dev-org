@@ -1,535 +1,208 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Bc3NonceSearch from '@/components/doc/Bc3NonceSearch.astro';
 ---
 
 <ArticleLayout
   title="Mining"
-  description="比特幣挖礦機制：區塊模板、難度調整和礦池協議"
+  description="礦工反覆雜湊 80 bytes 的區塊頭，直到結果低於目標值；本頁涵蓋工作量證明、難度調整、coinbase 與礦池協議。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Mining' },
   ]}
   difficulty="intermediate"
-  readingTime="20 分鐘"
+  readingTime="14 分鐘"
+  tags={['PoW', 'BIP 34', 'BIP 141']}
   prevPage={{ title: 'PSBT', href: '/tech/bitcoin-core/psbt' }}
   nextPage={{ title: 'Wallet Descriptors', href: '/tech/bitcoin-core/descriptors' }}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR tone="bitcoin">
+    <p>① 挖礦就是找一個區塊頭，使 <code>SHA256(SHA256(header))</code> 小於目標值。</p>
+    <p>② 每 2016 個區塊調整一次目標，讓平均出塊時間維持在約 10 分鐘。</p>
+    <p>③ 獎勵 = 區塊補貼（目前 3.125 BTC）+ 手續費，寫在每個區塊的第一筆 coinbase 交易裡。</p>
+  </TLDR>
+
+  <h2>工作量證明</h2>
   <p>
-    比特幣挖礦是透過工作量證明（Proof of Work）來保護網路安全和發行新幣的過程。
-    礦工競爭解決計算難題，勝出者獲得打包區塊的權利和區塊獎勵。
+    區塊頭只有 80 bytes，礦工能改的主要是 nonce、時間戳，以及（透過 coinbase 的 extranonce
+    間接改變的）Merkle 根：
+  </p>
+  <ByteLayout
+    label="Fig. 1"
+    title="被雜湊的 80 bytes 區塊頭"
+    fields={[
+      {
+        name: 'version',
+        bytes: 4,
+        desc: '區塊版本，也用來發出 BIP-9 軟分叉訊號；部分位元常被當成額外的 nonce 空間（version rolling）。',
+        hex: '00000020',
+      },
+      { name: 'prev hash', bytes: 32, desc: '上一個區塊的雜湊（內部位元組序），把區塊串成鏈。' },
+      {
+        name: 'merkle root',
+        bytes: 32,
+        desc: '所有交易 txid 的 Merkle 根。改 coinbase 的 extranonce 就會改變它，等於多一層搜尋空間。',
+      },
+      {
+        name: 'time',
+        bytes: 4,
+        desc: 'Unix 時間。必須大於前 11 個區塊的中位數時間，且不能超過節點時間太多（約 2 小時）。',
+      },
+      {
+        name: 'bits',
+        bytes: 4,
+        desc: '目標值的壓縮編碼：1 byte 指數 + 3 bytes 係數。',
+        hex: 'ffff001d',
+      },
+      {
+        name: 'nonce',
+        bytes: 4,
+        desc: '32 位元計數器，只有約 43 億種值；現代礦機不到一秒就能試完，所以需要 extranonce 與 version rolling。',
+      },
+    ]}
+  />
+  <p>雜湊結果完全不可預測，只能一個一個試。試試看把難度調高，平均要試的次數會怎麼變：</p>
+  <Bc3NonceSearch label="Fig. 2" />
+
+  <h2>目標、難度與算力</h2>
+  <pre><code>{`# bits → target
+exponent = bits >> 24
+mantissa = bits & 0x007fffff
+target   = mantissa × 256^(exponent − 3)
+
+# 難度 1 對應 bits = 0x1d00ffff
+difficulty = target(0x1d00ffff) / target(目前)
+
+# 期望要算的雜湊數 ≈ difficulty × 2³²
+# 全網算力 ≈ difficulty × 2³² / 600 秒`}</code></pre>
+  <KeyFacts
+    facts={[
+      { label: '調整週期', value: '2016 區塊', note: '約兩週' },
+      { label: '目標出塊時間', value: '10 分鐘', note: '2016 × 600 秒 = 1,209,600 秒' },
+      { label: '單次調整上限', value: '×4 或 ÷4', note: '實際時間被夾在 ½ 週到 8 週之間' },
+      { label: '算力單位', value: 'EH/s', note: '全網以 10¹⁸ 次雜湊／秒計' },
+    ]}
+  />
+  <pre><code>{`# 每 2016 個區塊（簡化自 src/pow.cpp）
+actual   = time(本週期最後一塊) − time(本週期第一塊)   # 只跨 2015 個間隔
+actual   = clamp(actual, 1,209,600 / 4, 1,209,600 × 4)
+new_target = old_target × actual / 1,209,600   # 不超過難度 1 的目標`}</code></pre>
+  <p>
+    注意這裡量的是 2015 個區塊間隔，而不是 2016
+    個——這個「差一」錯誤從最早的版本就存在，也是時間扭曲攻擊（timewarp）的根源之一。
   </p>
 
-  <div class="not-prose my-6 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-600 dark:text-bitcoin-400">
-      <strong>經濟激勵：</strong>
-      挖礦獎勵 = 區塊補貼 + 交易手續費。 區塊補貼每 210,000 區塊減半，目前為 3.125 BTC（2024 年減半後）。
+  <h2>Coinbase 交易</h2>
+  <Steps
+    steps={[
+      {
+        title: '唯一的輸入',
+        body: 'prevout 的 txid 全為 0、索引為 0xffffffff。scriptSig 長度 2–100 bytes，BIP-34 要求以區塊高度開頭，之後可放 extranonce 與礦池標記。',
+        code: '03 40 0d 0c ...   # push 3 bytes：0x0c0d40 = 789,824（小端序）',
+      },
+      {
+        title: '輸出：獎勵',
+        body: '輸出總額不得超過「補貼 + 所有交易手續費」，少拿的部分直接消失。coinbase 的輸出要等 100 個確認才能花費。',
+      },
+      {
+        title: '輸出：見證承諾（BIP-141）',
+        body: '含 SegWit 交易的區塊必須有一個 OP_RETURN 輸出承諾所有 wtxid 的 Merkle 根；coinbase 的見證放 32 bytes 的保留值。',
+        code: 'OP_RETURN 0x24 aa21a9ed <commitment>\ncommitment = SHA256d(witness_root ‖ witness_reserved_value)',
+      },
+    ]}
+  />
+  <table>
+    <thead>
+      <tr><th>減半次數</th><th>區塊高度</th><th>補貼</th><th>約略年份</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0</td><td>0 – 209,999</td><td>50 BTC</td><td>2009–2012</td></tr>
+      <tr><td>1</td><td>210,000 – 419,999</td><td>25 BTC</td><td>2012–2016</td></tr>
+      <tr><td>2</td><td>420,000 – 629,999</td><td>12.5 BTC</td><td>2016–2020</td></tr>
+      <tr><td>3</td><td>630,000 – 839,999</td><td>6.25 BTC</td><td>2020–2024</td></tr>
+      <tr><td>4</td><td>840,000 – 1,049,999</td><td>3.125 BTC</td><td>2024–2028</td></tr>
+    </tbody>
+  </table>
+
+  <h2>挑選交易</h2>
+  <p>
+    區塊上限是 4,000,000 WU 與 80,000 個 sigops。Bitcoin Core
+    長期以「祖先費率」（交易與其未確認祖先的平均費率）做貪婪選擇；31.0 版起改用 <strong
+      >cluster mempool</strong
+    >，把相連的交易分成 cluster，再依「一起被打包時的 chunk 費率」排序，區塊模板、驅逐與 RBF
+    都用同一套排序。細節見 <a href="/tech/bitcoin-core/cluster-mempool">Cluster Mempool</a>。
+  </p>
+
+  <h2>礦池與 Stratum</h2>
+  <p>
+    單一礦工的出塊機率很低，礦池把算力合併、按貢獻的 share 分潤。礦機與礦池之間最常見的協議是
+    Stratum V1（JSON 行協議）：
+  </p>
+  <SeqFlow
+    label="Fig. 3"
+    title="Stratum V1：礦機與礦池"
+    actors={['礦機', '礦池']}
+    messages={[
+      {
+        from: '礦機',
+        to: '礦池',
+        label: 'mining.subscribe',
+        note: '回應中帶有 <code>extranonce1</code> 與 <code>extranonce2</code> 的長度，礦機在這個空間內改 coinbase。',
+      },
+      {
+        from: '礦機',
+        to: '礦池',
+        label: 'mining.authorize',
+        note: '用礦工帳號（worker 名稱）登入。',
+      },
+      {
+        from: '礦池',
+        to: '礦機',
+        label: 'mining.set_difficulty',
+        note: 'share 的難度遠低於全網難度，讓礦池能頻繁收到工作量證明以估算各礦工的算力。',
+      },
+      {
+        from: '礦池',
+        to: '礦機',
+        label: 'mining.notify',
+        note: '工作內容：job_id、prevhash、coinbase 前後兩段、Merkle 分支、version、nbits、ntime、是否清除舊工作。交易由礦池決定。',
+      },
+      {
+        from: '礦機',
+        to: '礦池',
+        label: 'mining.submit',
+        note: '送出 worker、job_id、extranonce2、ntime、nonce。若剛好也達到全網目標，礦池就把整個區塊用 <code>submitblock</code> 送給節點。',
+        kind: 'onchain',
+      },
+    ]}
+  />
+  <pre><code>{`{"id": 1, "method": "mining.subscribe", "params": ["miner/1.0"]}
+{"id": 1, "result": [[["mining.set_difficulty", "1"], ["mining.notify", "1"]], "08000002", 4], "error": null}
+
+{"id": null, "method": "mining.notify",
+ "params": ["job_id", "prevhash", "coinb1", "coinb2", ["branch1", "branch2"], "version", "nbits", "ntime", true]}
+
+{"id": 4, "method": "mining.submit", "params": ["worker.1", "job_id", "extranonce2", "ntime", "nonce"]}`}</code></pre>
+  <Callout type="info" title="Stratum V1 的限制">
+    <p>
+      明文傳輸、交易全由礦池挑選。<a href="/tech/bitcoin-core/stratum-v2">Stratum V2</a> 改用加密的二進位協議，並讓礦工可以自己決定區塊內容。
     </p>
-  </div>
+  </Callout>
 
-  <h2 id="pow">工作量證明</h2>
-
-  <h3>挖礦目標</h3>
-  <p>找到一個 nonce，使區塊頭的雜湊值小於目標值：</p>
-  <pre><code class="language-text" is:raw>SHA256(SHA256(block_header)) &lt; target
-
-區塊頭 (80 bytes):
-├── version (4 bytes)
-├── prev_block_hash (32 bytes)
-├── merkle_root (32 bytes)
-├── timestamp (4 bytes)
-├── bits (4 bytes) - 壓縮的目標值
-└── nonce (4 bytes) - 礦工調整的值</code></pre>
-
-  <h3>難度與目標</h3>
-  <pre><code class="language-text" is:raw>difficulty = max_target / current_target
-
-max_target = 0x00000000FFFF0000...0000 (難度 1)
-
-範例:
-- 目標: 0x00000000000000000004... (前導零越多越難)
-- 難度: 約 80 萬億 (2024 年)</code></pre>
-
-  <h3>雜湊率單位</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>單位</th>
-        <th>雜湊/秒</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>H/s</td>
-        <td>1</td>
-        <td>每秒雜湊</td>
-      </tr>
-      <tr>
-        <td>KH/s</td>
-        <td>10³</td>
-        <td>千</td>
-      </tr>
-      <tr>
-        <td>MH/s</td>
-        <td>10⁶</td>
-        <td>百萬</td>
-      </tr>
-      <tr>
-        <td>GH/s</td>
-        <td>10⁹</td>
-        <td>十億</td>
-      </tr>
-      <tr>
-        <td>TH/s</td>
-        <td>10¹²</td>
-        <td>兆（現代 ASIC）</td>
-      </tr>
-      <tr>
-        <td>PH/s</td>
-        <td>10¹⁵</td>
-        <td>拍（礦池）</td>
-      </tr>
-      <tr>
-        <td>EH/s</td>
-        <td>10¹⁸</td>
-        <td>艾（全網）</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h2 id="difficulty-adjustment">難度調整</h2>
-  <p>每 2016 個區塊（約 2 週）調整一次難度，目標是維持 10 分鐘的出塊時間：</p>
-
-  <pre><code class="language-text" is:raw>new_difficulty = old_difficulty × (2 週 / 實際時間)
-
-限制:
-- 最多增加 4 倍
-- 最多減少到 1/4
-
-計算:
-expected_time = 2016 × 10 分鐘 = 20160 分鐘
-actual_time = last_block_time - first_block_time
-
-adjustment_factor = expected_time / actual_time
-new_target = old_target × adjustment_factor</code></pre>
-
-  <h2 id="block-template">區塊模板</h2>
-
-  <h3>getblocktemplate RPC</h3>
-  <pre><code class="language-bash" is:raw># 獲取區塊模板
-bitcoin-cli getblocktemplate '{"rules": ["segwit"]}'
-
-# 結果
-{
-  "version": 536870912,
-  "previousblockhash": "00000000000000000002...",
-  "transactions": [...],
-  "coinbaseaux": {},
-  "coinbasevalue": 312500000,  # 區塊獎勵 (satoshis)
-  "target": "00000000000000000004...",
-  "mintime": 1700000000,
-  "mutable": ["time", "transactions", "prevblock"],
-  "noncerange": "00000000ffffffff",
-  "sigoplimit": 80000,
-  "sizelimit": 4000000,
-  "weightlimit": 4000000,
-  "curtime": 1700000100,
-  "bits": "17034219",
-  "height": 800000
-}</code></pre>
-
-  <h3>交易選擇</h3>
-  <pre><code class="language-text" is:raw>礦工選擇交易的優先級:
-
-1. 祖先費率 (Ancestor Feerate)
-   - 計算整個交易包的平均費率
-   - 包括所有未確認的父交易
-
-2. 區塊權重限制
-   - 最大 4,000,000 weight units
-   - 約 1 MB 實際資料 + witness 折扣
-
-3. 排序算法
-   - 按祖先費率從高到低
-   - 確保父交易在子交易之前</code></pre>
-
-  <h2 id="coinbase">Coinbase 交易</h2>
-  <p>每個區塊的第一筆交易是 coinbase，創造新幣：</p>
-
-  <pre><code class="language-text" is:raw>Coinbase 交易結構:
-├── inputs: 1 個
-│   ├── txid: 00000...0000 (32 個零)
-│   ├── vout: 0xffffffff
-│   └── scriptSig: 區塊高度 + 額外 nonce + 任意資料
-└── outputs: 多個
-    ├── 區塊獎勵地址
-    └── witness commitment (SegWit)</code></pre>
-
-  <h3>Coinbase 腳本</h3>
-  <pre><code class="language-text" is:raw>scriptSig 要求 (BIP-34):
-- 必須以區塊高度開頭
-- 最多 100 bytes
-
-範例:
-03 (高度編碼長度)
-40 0d 0c (區塊高度: 789,824)
-... (額外 nonce 和礦池標識)</code></pre>
-
-  <h3>Witness Commitment</h3>
-  <pre><code class="language-text" is:raw>SegWit 區塊要求在 coinbase 包含 witness commitment:
-
-OP_RETURN
-6a24aa21a9ed  (固定前綴)
-&lt;32 bytes commitment&gt;
-
-commitment = SHA256(SHA256(
-  witness_root || witness_reserved_value
-))</code></pre>
-
-  <h2 id="stratum">Stratum 協議</h2>
-  <p>礦池與礦機之間的通訊協議：</p>
-
-  <h3>連接和訂閱</h3>
-  <pre><code class="language-json" is:raw>// 礦機 → 礦池: 訂閱
-{"id": 1, "method": "mining.subscribe", "params": ["miner/1.0"]}
-
-// 礦池 → 礦機: 響應
-{
-  "id": 1,
-  "result": [
-    [
-      ["mining.set_difficulty", "subscription_id"],
-      ["mining.notify", "subscription_id"]
-    ],
-    "extranonce1",
-    4  // extranonce2 大小
-  ],
-  "error": null
-}</code></pre>
-
-  <h3>授權</h3>
-  <pre><code class="language-json" is:raw>// 礦機 → 礦池: 授權
-{"id": 2, "method": "mining.authorize", "params": ["worker.1", "password"]}
-
-// 礦池 → 礦機
-{"id": 2, "result": true, "error": null}</code></pre>
-
-  <h3>工作分配</h3>
-  <pre><code class="language-json" is:raw>// 礦池 → 礦機: 新工作
-{
-  "id": null,
-  "method": "mining.notify",
-  "params": [
-    "job_id",
-    "prevhash",
-    "coinbase1",
-    "coinbase2",
-    ["merkle_branch_1", "merkle_branch_2", ...],
-    "version",
-    "nbits",
-    "ntime",
-    true  // 清除舊工作
-  ]
-}</code></pre>
-
-  <h3>提交份額</h3>
-  <pre><code class="language-json" is:raw>// 礦機 → 礦池: 提交
-{
-  "id": 3,
-  "method": "mining.submit",
-  "params": [
-    "worker.1",
-    "job_id",
-    "extranonce2",
-    "ntime",
-    "nonce"
-  ]
-}
-
-// 礦池 → 礦機
-{"id": 3, "result": true, "error": null}</code></pre>
-
-  <h2 id="stratum-v2">Stratum V2</h2>
-  <p>新一代礦池協議，改進安全性和去中心化：</p>
-
-  <ul>
-    <li><strong>加密通訊</strong>：使用 AEAD 加密</li>
-    <li><strong>二進制協議</strong>：比 JSON 更高效</li>
-    <li><strong>Job Negotiation</strong>：礦工可以構建自己的區塊模板</li>
-    <li><strong>更低延遲</strong>：最佳化的消息格式</li>
-  </ul>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>計算區塊雜湊</h3>
-  <pre><code class="language-typescript" is:raw>import * as crypto from 'crypto';
-
-interface BlockHeader {
-  version: number;
-  prevBlockHash: string;
-  merkleRoot: string;
-  timestamp: number;
-  bits: number;
-  nonce: number;
-}
-
-function serializeHeader(header: BlockHeader): Buffer {
-  const buffer = Buffer.alloc(80);
-
-  buffer.writeInt32LE(header.version, 0);
-  Buffer.from(header.prevBlockHash, 'hex').reverse().copy(buffer, 4);
-  Buffer.from(header.merkleRoot, 'hex').reverse().copy(buffer, 36);
-  buffer.writeUInt32LE(header.timestamp, 68);
-  buffer.writeUInt32LE(header.bits, 72);
-  buffer.writeUInt32LE(header.nonce, 76);
-
-  return buffer;
-}
-
-function hashBlock(header: BlockHeader): string {
-  const serialized = serializeHeader(header);
-  const hash1 = crypto.createHash('sha256').update(serialized).digest();
-  const hash2 = crypto.createHash('sha256').update(hash1).digest();
-  return hash2.reverse().toString('hex');
-}
-
-// 範例
-const header: BlockHeader = {
-  version: 0x20000000,
-  prevBlockHash: '00000000000000000002...',
-  merkleRoot: 'abc123...',
-  timestamp: 1700000000,
-  bits: 0x17034219,
-  nonce: 0,
-};
-
-const blockHash = hashBlock(header);
-console.log('Block hash:', blockHash);</code></pre>
-
-  <h3>難度計算</h3>
-  <pre><code class="language-typescript" is:raw>// bits 轉目標值
-function bitsToTarget(bits: number): bigint {
-  const exponent = (bits >> 24) &amp; 0xff;
-  const mantissa = bits &amp; 0x007fffff;
-
-  if (exponent &lt;= 3) {
-    return BigInt(mantissa >> (8 * (3 - exponent)));
-  } else {
-    return BigInt(mantissa) &lt;&lt; BigInt(8 * (exponent - 3));
-  }
-}
-
-// 計算難度
-function calculateDifficulty(bits: number): number {
-  const maxTarget = bitsToTarget(0x1d00ffff);
-  const currentTarget = bitsToTarget(bits);
-  return Number(maxTarget) / Number(currentTarget);
-}
-
-// 範例
-const bits = 0x17034219;
-const target = bitsToTarget(bits);
-const difficulty = calculateDifficulty(bits);
-
-console.log('Target:', target.toString(16));
-console.log('Difficulty:', difficulty.toExponential(2));</code></pre>
-
-  <h3>建立 Merkle 樹</h3>
-  <pre><code class="language-typescript" is:raw>function doubleSha256(data: Buffer): Buffer {
-  const hash1 = crypto.createHash('sha256').update(data).digest();
-  return crypto.createHash('sha256').update(hash1).digest();
-}
-
-function buildMerkleRoot(txids: string[]): string {
-  if (txids.length === 0) {
-    throw new Error('No transactions');
-  }
-
-  // 轉換為 Buffer 並反轉（內部位元組順序）
-  let hashes = txids.map((txid) =&gt;
-    Buffer.from(txid, 'hex').reverse()
-  );
-
-  while (hashes.length &gt; 1) {
-    const newHashes: Buffer[] = [];
-
-    // 如果奇數，複製最後一個
-    if (hashes.length % 2 === 1) {
-      hashes.push(hashes[hashes.length - 1]);
-    }
-
-    for (let i = 0; i &lt; hashes.length; i += 2) {
-      const combined = Buffer.concat([hashes[i], hashes[i + 1]]);
-      newHashes.push(doubleSha256(combined));
-    }
-
-    hashes = newHashes;
-  }
-
-  return hashes[0].reverse().toString('hex');
-}</code></pre>
-
-  <h3>簡單挖礦模擬</h3>
-  <pre><code class="language-typescript" is:raw>async function simpleMining(
-  header: BlockHeader,
-  targetBits: number
-): Promise&lt;{ nonce: number; hash: string } | null&gt; {
-  const target = bitsToTarget(targetBits);
-
-  for (let nonce = 0; nonce &lt; 0xffffffff; nonce++) {
-    header.nonce = nonce;
-    const hash = hashBlock(header);
-    const hashBigInt = BigInt('0x' + hash);
-
-    if (hashBigInt &lt; target) {
-      return { nonce, hash };
-    }
-
-    // 每 100 萬次報告進度
-    if (nonce % 1000000 === 0) {
-      console.log(`Tried ${nonce} nonces...`);
-    }
-  }
-
-  return null;
-}
-
-// 注意: 這只是演示，真正的挖礦需要
-// - 調整 coinbase 的 extranonce
-// - 使用 ASIC 硬體
-// - 連接礦池</code></pre>
-
-  <h2 id="mining-rpc">挖礦 RPC</h2>
-
-  <h3>常用命令</h3>
-  <pre><code class="language-bash" is:raw># 獲取挖礦資訊
-bitcoin-cli getmininginfo
-
-# 結果
-{
-  "blocks": 800000,
-  "difficulty": 55621444139429.57,
-  "networkhashps": 4.5e+20,
-  "pooledtx": 15000,
-  "chain": "main"
-}
-
-# 獲取網路雜湊率
-bitcoin-cli getnetworkhashps
-
-# 估算區塊數量
-bitcoin-cli getnetworkhashps 120 -1  # 最近 120 區塊
-
-# 提交區塊
-bitcoin-cli submitblock "hexdata..."</code></pre>
-
-  <h2 id="economics">挖礦經濟</h2>
-
-  <h3>獎勵時間表</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>減半次數</th>
-        <th>區塊範圍</th>
-        <th>獎勵</th>
-        <th>年份</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>0</td>
-        <td>0 - 209,999</td>
-        <td>50 BTC</td>
-        <td>2009-2012</td>
-      </tr>
-      <tr>
-        <td>1</td>
-        <td>210,000 - 419,999</td>
-        <td>25 BTC</td>
-        <td>2012-2016</td>
-      </tr>
-      <tr>
-        <td>2</td>
-        <td>420,000 - 629,999</td>
-        <td>12.5 BTC</td>
-        <td>2016-2020</td>
-      </tr>
-      <tr>
-        <td>3</td>
-        <td>630,000 - 839,999</td>
-        <td>6.25 BTC</td>
-        <td>2020-2024</td>
-      </tr>
-      <tr>
-        <td>4</td>
-        <td>840,000 - 1,049,999</td>
-        <td>3.125 BTC</td>
-        <td>2024-2028</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>收益計算</h3>
-  <pre><code class="language-typescript" is:raw>interface MiningProfitability {
-  hashrate: number;      // TH/s
-  powerConsumption: number; // Watts
-  electricityCost: number;  // $/kWh
-  poolFee: number;       // 比例 (0.02 = 2%)
-  btcPrice: number;      // USD
-}
-
-function calculateDailyProfit(
-  params: MiningProfitability,
-  networkHashrate: number,  // EH/s
-  blockReward: number
-): { revenue: number; cost: number; profit: number } {
-  const blocksPerDay = 144;
-  const totalRewardPerDay = blocksPerDay * blockReward;
-
-  // 份額 = 我的雜湊率 / 全網雜湊率
-  const share = (params.hashrate * 1e12) / (networkHashrate * 1e18);
-
-  // 日收入
-  const btcPerDay = totalRewardPerDay * share * (1 - params.poolFee);
-  const revenue = btcPerDay * params.btcPrice;
-
-  // 電費
-  const kwhPerDay = (params.powerConsumption * 24) / 1000;
-  const cost = kwhPerDay * params.electricityCost;
-
-  return {
-    revenue,
-    cost,
-    profit: revenue - cost,
-  };
-}</code></pre>
-
-  <h2 id="best-practices">最佳實踐</h2>
-  <ul>
-    <li><strong>使用 Stratum V2</strong>：更安全、更去中心化</li>
-    <li><strong>分散礦池</strong>：避免算力集中</li>
-    <li><strong>監控難度</strong>：預測收益變化</li>
-    <li><strong>最佳化電力</strong>：選擇低電費地區</li>
-    <li><strong>備份配置</strong>：保護礦工身份和設定</li>
-  </ul>
-
-  <h2 id="resources">相關資源</h2>
+  <h2>延伸閱讀</h2>
   <ul>
     <li>
-      <a href="https://braiins.com/stratum-v2" target="_blank" rel="noopener noreferrer"
-        >Stratum V2</a
-      >
+      <a href="/tech/bitcoin-core/getblocktemplate">getblocktemplate</a>：礦池從節點取得區塊模板
     </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0034.md"
-        target="_blank"
-        rel="noopener noreferrer">BIP-34 Coinbase 高度</a
-      >
-    </li>
-    <li><a href="/tech/bitcoin-core/consensus">共識機制</a></li>
-    <li><a href="/tech/bitcoin-core/block-structure">區塊結構</a></li>
+    <li><a href="/tech/bitcoin-core/rpc-mining">挖礦 RPC</a>：submitblock、getmininginfo 等命令</li>
+    <li><a href="/tech/bitcoin-core/difficulty">難度</a>：bits 編碼與調整演算法的細節</li>
+    <li><a href="/tech/bitcoin-core/selfish-mining">自私挖礦</a>：礦工扣留區塊的策略</li>
   </ul>
 </ArticleLayout>

@@ -1,0 +1,180 @@
+---
+/**
+ * Rescan range: drag the wallet birthday and the rescan start height over a
+ * schematic chain; toggle pruning to see when rescanblockchain refuses to run.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+  tip?: number;
+}
+const {
+  title = '從哪裡開始掃，決定找不找得到錢',
+  label = '互動圖',
+  tip = 900000,
+  caption = '高度為示意。修剪節點只保留最近的區塊，起點落在已刪除的範圍時，<code>rescanblockchain</code> 會直接回報錯誤，而不是悄悄少掃。',
+} = Astro.props;
+const pruneAt = tip - 60000;
+---
+
+<VizFrame label={label} title={title} hint="拖曳調整" caption={caption} tone="bitcoin">
+  <div data-bc8-rescan data-tip={tip} data-prune={pruneAt}>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >錢包第一筆交易的高度 <span class="v-stat text-[var(--text-primary)]" data-bv
+          ></span></span
+        >
+        <input type="range" min="0" max={tip} step="1000" value="780000" class="mt-3" data-birth />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >rescan 起點 start_height <span class="v-stat text-[var(--text-primary)]" data-sv
+          ></span></span
+        >
+        <input type="range" min="0" max={tip} step="1000" value="760000" class="mt-3" data-start />
+      </label>
+    </div>
+    <div class="mt-4 flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-pruned aria-pressed="false"
+        >節點有修剪（prune）</button
+      >
+    </div>
+
+    <div class="relative mt-6 h-12" aria-hidden="true">
+      <div
+        class="absolute inset-x-0 top-3 h-6 overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-tertiary)]"
+      >
+        <div class="rs-pruned absolute inset-y-0 left-0 hidden" data-prune-bar></div>
+        <div class="rs-scan absolute inset-y-0" data-scan-bar></div>
+      </div>
+      <div class="rs-birth absolute top-0 h-12 w-0.5" data-birth-mark></div>
+    </div>
+    <div
+      class="mt-1 flex justify-between font-mono text-[11px] text-[var(--text-secondary)]"
+      aria-hidden="true"
+    >
+      <span>0（創世）</span><span>{tip.toLocaleString('en-US')}（鏈頂）</span>
+    </div>
+    <ul
+      class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]"
+      aria-hidden="true"
+    >
+      <li><span class="rs-key rs-scan"></span> 會掃描的區塊</li>
+      <li><span class="rs-key rs-pruned"></span> 已修剪（不在硬碟上）</li>
+      <li><span class="rs-key rs-birth"></span> 第一筆交易</li>
+    </ul>
+
+    <div
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-rs-out
+    >
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc8-rescan] :global(.rs-scan) {
+    background: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  [data-bc8-rescan] :global(.rs-pruned) {
+    background: repeating-linear-gradient(135deg, var(--border-strong) 0 4px, transparent 4px 9px);
+  }
+  [data-bc8-rescan] :global(.rs-birth) {
+    background: var(--quantum);
+  }
+  [data-bc8-rescan] :global(.rs-key) {
+    display: inline-block;
+    height: 0.7rem;
+    width: 1.2rem;
+    vertical-align: middle;
+    border-radius: 0.2rem;
+    border: 1px solid var(--border-default);
+  }
+  [data-bc8-rescan] :global(.err) {
+    color: var(--danger);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const tip = Number(root.dataset.tip);
+    const pruneAt = Number(root.dataset.prune);
+    const birth = root.querySelector<HTMLInputElement>('[data-birth]')!;
+    const start = root.querySelector<HTMLInputElement>('[data-start]')!;
+    const pr = root.querySelector<HTMLButtonElement>('[data-pruned]')!;
+    const bv = root.querySelector<HTMLElement>('[data-bv]')!;
+    const sv = root.querySelector<HTMLElement>('[data-sv]')!;
+    const pBar = root.querySelector<HTMLElement>('[data-prune-bar]')!;
+    const sBar = root.querySelector<HTMLElement>('[data-scan-bar]')!;
+    const mark = root.querySelector<HTMLElement>('[data-birth-mark]')!;
+    const out = root.querySelector<HTMLElement>('[data-rs-out]')!;
+    let pruned = false;
+    const pct = (h: number) => `${((h / tip) * 100).toFixed(2)}%`;
+    const fmt = (n: number) => n.toLocaleString('en-US');
+
+    const render = () => {
+      const b = Number(birth.value);
+      const s = Number(start.value);
+      bv.textContent = fmt(b);
+      sv.textContent = fmt(s);
+      pr.setAttribute('aria-pressed', String(pruned));
+      pBar.classList.toggle('hidden', !pruned);
+      pBar.style.width = pct(pruneAt);
+      sBar.style.left = pct(s);
+      sBar.style.width = pct(tip - s);
+      mark.style.left = `calc(${pct(b)} - 1px)`;
+      const lines: string[] = [];
+      if (pruned && s < pruneAt) {
+        lines.push(
+          `<span class="err">錯誤：</span><code>Can't rescan beyond pruned data.</code> 這個節點只剩高度 ${fmt(pruneAt)} 之後的區塊。要嘛把起點往後移，要嘛關掉修剪重新下載區塊。`
+        );
+      } else {
+        lines.push(
+          `會檢查 <strong class="text-[var(--text-primary)]">${fmt(tip - s + 1)}</strong> 個區塊（${fmt(s)} → ${fmt(tip)}）。`
+        );
+        if (s > b) {
+          lines.push(
+            `<span class="err">起點太晚：</span>高度 ${fmt(b)} 到 ${fmt(s - 1)} 之間的交易不會被找到，餘額可能偏少。`
+          );
+        } else if (b - s > 100000) {
+          lines.push('起點遠早於第一筆交易：結果正確，只是多花時間掃描用不到的區塊。');
+        } else {
+          lines.push(
+            '起點略早於第一筆交易：既不會漏，也沒有浪費太多時間——這就是記錄錢包生日的好處。'
+          );
+        }
+        if (pruned && b < pruneAt) {
+          lines.push(
+            '<span class="err">注意：</span>第一筆交易落在已修剪的範圍，這台修剪節點無論如何都找不回那段歷史。'
+          );
+        }
+      }
+      out.innerHTML = lines.map((l) => `<p class="mt-1 first:mt-0">${l}</p>`).join('');
+    };
+
+    const fp = () => ((pruned = !pruned), render());
+    birth.addEventListener('input', render);
+    start.addEventListener('input', render);
+    pr.addEventListener('click', fp);
+    onTeardown(() => {
+      birth.removeEventListener('input', render);
+      start.removeEventListener('input', render);
+      pr.removeEventListener('click', fp);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc8-rescan]').forEach(mount)
+  );
+</script>

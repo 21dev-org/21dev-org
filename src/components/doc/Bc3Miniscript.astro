@@ -1,0 +1,205 @@
+---
+/**
+ * Policy → Miniscript → Script explorer with a few hand-checked presets.
+ * Each preset lists its spending paths and the witness each one needs.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Path {
+  name: string;
+  witness: string;
+  cond: string;
+}
+interface Preset {
+  id: string;
+  name: string;
+  policy: string;
+  ms: string;
+  desc: string;
+  script: string;
+  paths: Path[];
+  note: string;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  presets?: Preset[];
+}
+const {
+  title = 'Policy → Miniscript → Script',
+  label = '互動圖',
+  presets = [
+    {
+      id: 'recovery',
+      name: '單簽＋延遲恢復',
+      policy: 'or(99@pk(A),1@and(pk(B),older(4320)))',
+      ms: 'or_d(pk(A),and_v(v:pk(B),older(4320)))',
+      desc: 'wsh(or_d(pk(A),and_v(v:pk(B),older(4320))))',
+      script:
+        '<A> OP_CHECKSIG\nOP_IFDUP OP_NOTIF\n  <B> OP_CHECKSIGVERIFY\n  <e010> OP_CHECKSEQUENCEVERIFY\nOP_ENDIF',
+      paths: [
+        { name: 'A 隨時可花', witness: '<sig_A>', cond: '無額外條件' },
+        {
+          name: 'B 等 4320 個區塊後',
+          witness: '<sig_B> <空>',
+          cond: '交易版本 ≥ 2，且這個輸入的 nSequence ≥ 4320（約 30 天）',
+        },
+      ],
+      note: '權重 99:1 告訴編譯器 A 幾乎總是會用，所以把 pk(A) 放在 or_d 左邊：走 A 時見證最短。<code>pk(A)</code> 是 B 型且具 d、u 性質（可用空簽名「放棄」並乾淨地回傳 0），正好滿足 or_d 對左子式的要求。4320 以腳本數字編碼成 2 bytes <code>e010</code>。',
+    },
+    {
+      id: 'multi',
+      name: '2-of-3（P2WSH）',
+      policy: 'thresh(2,pk(A),pk(B),pk(C))',
+      ms: 'multi(2,A,B,C)',
+      desc: 'wsh(multi(2,A,B,C))',
+      script: 'OP_2 <A> <B> <C> OP_3 OP_CHECKMULTISIG',
+      paths: [
+        { name: 'A＋C 簽名', witness: '<空> <sig_A> <sig_C>', cond: '簽名順序必須跟公鑰順序一致' },
+        { name: 'A＋B 簽名', witness: '<空> <sig_A> <sig_B>', cond: '同上' },
+      ],
+      note: '開頭的空元素是 OP_CHECKMULTISIG 多彈一個元素的歷史錯誤；BIP-147 規定它必須為空（NULLDUMMY）。<code>multi</code> 只能用在 P2SH／P2WSH，Tapscript 中被停用。',
+    },
+    {
+      id: 'multi_a',
+      name: '2-of-3（Tapscript）',
+      policy: 'thresh(2,pk(A),pk(B),pk(C))',
+      ms: 'multi_a(2,A,B,C)',
+      desc: 'tr(K,multi_a(2,A,B,C))',
+      script: '<A> OP_CHECKSIG\n<B> OP_CHECKSIGADD\n<C> OP_CHECKSIGADD\nOP_2 OP_NUMEQUAL',
+      paths: [
+        {
+          name: 'A＋C 簽名',
+          witness: '<sig_C> <空> <sig_A>',
+          cond: '每把公鑰對應一個見證元素；不簽的用空元素',
+        },
+      ],
+      note: 'BIP-342 停用了 OP_CHECKMULTISIG，改用 OP_CHECKSIGADD 累加計數。見證由底到頂依序對應 C、B、A，最先執行的 &lt;A&gt; OP_CHECKSIG 取用最上面的元素。K 是 Taproot 內部公鑰，可以是協作用的聚合公鑰，或不可花費的 NUMS 點。',
+    },
+    {
+      id: 'hash',
+      name: '簽名＋雜湊鎖',
+      policy: 'and(pk(A),sha256(H))',
+      ms: 'and_v(v:pk(A),sha256(H))',
+      desc: 'wsh(and_v(v:pk(A),sha256(H)))',
+      script: '<A> OP_CHECKSIGVERIFY\nOP_SIZE <20> OP_EQUALVERIFY\nOP_SHA256 <H> OP_EQUAL',
+      paths: [
+        {
+          name: 'A 簽名並給出原像',
+          witness: '<preimage> <sig_A>',
+          cond: 'preimage 必須剛好 32 bytes',
+        },
+      ],
+      note: '<code>v:</code> 包裝把 OP_CHECKSIG 換成 OP_CHECKSIGVERIFY，讓 pk(A) 變成 V 型，才能放在 and_v 左邊。<code>OP_SIZE &lt;20&gt; OP_EQUALVERIFY</code>（0x20 = 32）先檢查原像長度，避免可塑性。',
+    },
+  ],
+} = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="選一個範例"
+  tone="bitcoin"
+  caption="見證一律列為「由底到頂」，最後一項在堆疊最上面。同一個 policy 可能編譯出不同但等價的 miniscript，這裡列的是其中一種有效寫法；A、B、C、H 代表公鑰與雜湊值。"
+>
+  <div data-bc3-ms>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-ms-pick={p.id}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="mt-4 grid">
+      {
+        presets.map((p, i) => (
+          <div
+            class:list={['ms-panel [grid-area:1/1]', i !== 0 && 'is-hidden']}
+            data-ms-panel={p.id}
+          >
+            <ol class="space-y-2">
+              <li class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+                <p class="v-label">① Policy（人寫的需求）</p>
+                <p class="mt-1 break-all font-mono text-sm text-[var(--text-primary)]">
+                  {p.policy}
+                </p>
+              </li>
+              <li class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+                <p class="v-label">② Miniscript（描述符：{p.desc}）</p>
+                <p class="mt-1 break-all font-mono text-sm text-[var(--accent-ink)]">{p.ms}</p>
+              </li>
+              <li class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+                <p class="v-label">③ Script（實際上鏈的位元組）</p>
+                <pre class="mt-1 overflow-x-auto whitespace-pre rounded-lg bg-[var(--code-bg)] px-3 py-2 font-mono text-xs text-[var(--code-text)]">
+                  {p.script}
+                </pre>
+              </li>
+            </ol>
+            <p class="v-label mt-4">花費路徑</p>
+            <div class="mt-2 overflow-x-auto">
+              <table class="w-full min-w-[300px] text-left text-sm">
+                <thead>
+                  <tr class="text-[var(--text-secondary)]">
+                    <th class="py-1 pr-3 font-medium">路徑</th>
+                    <th class="py-1 pr-3 font-medium">見證（由底到頂）</th>
+                    <th class="py-1 font-medium">條件</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {p.paths.map((r) => (
+                    <tr class="border-t border-[var(--border-default)] align-top">
+                      <td class="py-1.5 pr-3 text-[var(--text-primary)]">{r.name}</td>
+                      <td class="py-1.5 pr-3 font-mono text-xs text-[var(--text-primary)]">
+                        {r.witness}
+                      </td>
+                      <td class="py-1.5 text-[var(--text-secondary)]">{r.cond}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p
+              class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+              set:html={p.note}
+            />
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc3-ms] :global(.ms-panel.is-hidden) {
+    visibility: hidden;
+  }
+</style>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-ms-pick]')];
+    const panels = [...root.querySelectorAll<HTMLElement>('[data-ms-panel]')];
+    root.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-ms-pick]');
+      if (!b) return;
+      const id = b.dataset.msPick;
+      btns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      panels.forEach((p) => p.classList.toggle('is-hidden', p.dataset.msPanel !== id));
+    });
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc3-ms]').forEach(mount)
+  );
+</script>

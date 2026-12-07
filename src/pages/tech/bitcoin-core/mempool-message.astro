@@ -1,304 +1,172 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
   title="Mempool Message"
-  description="了解 P2P 協議中的 mempool 消息，用於請求對等節點的交易池內容。"
+  description="BIP 35 的 mempool 訊息向對方要整個交易池清單；Core 預設不回應而是斷線，看它的格式、條件與替代做法。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Mempool Message' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="7 分鐘"
+  tags={['BIP 35', 'P2P']}
   prevPage={{ title: 'Mempool', href: '/tech/bitcoin-core/mempool' }}
   nextPage={{ title: 'Mempool Policy', href: '/tech/bitcoin-core/mempool-policy' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Mempool 消息是比特幣 P2P 協議中用於請求對等節點交易池內容的消息。
-        收到此請求後，節點會回應包含其 mempool 中所有交易 ID 的 inv 消息。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>mempool</code>（BIP 35）是空 payload 的請求：「把你交易池裡的交易用 <code>inv</code> 列給我」。
+    </p>
+    <p>
+      ② 主要使用者是 BIP 37 的 SPV 錢包：先 <code>filterload</code>，再 <code>mempool</code
+      >，只拿到符合過濾器的未確認交易。
+    </p>
+    <p>
+      ③ Bitcoin Core 預設關閉 bloom filter，此時收到 <code>mempool</code> 會<strong>直接斷線</strong
+      >；Core 自己也從不送這個訊息。
+    </p>
+  </TLDR>
 
-      <h2>Mempool 消息概述</h2>
+  <h2>一則沒有內容的訊息</h2>
+  <p>
+    <code>mempool</code> 的 payload 長度是 0，整則訊息只剩 v1 的 24 bytes 標頭。點選欄位看各段內容（以主網為例）：
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Mempool 消息的作用:
+  <ByteLayout
+    label="Fig. 1"
+    title="mempool 訊息（v1 傳輸）"
+    fields={[
+      {
+        name: 'magic',
+        bytes: 4,
+        desc: '網路魔數。主網是 <code>f9 be b4 d9</code>，詳見 <a href="/tech/bitcoin-core/network-magic">Network Magic</a>。',
+        hex: 'f9 be b4 d9',
+      },
+      {
+        name: 'command',
+        bytes: 12,
+        desc: 'ASCII 的 <code>mempool</code>，後面補 0 到 12 bytes。',
+        hex: '6d 65 6d 70 6f 6f 6c 00 00 00 00 00',
+      },
+      {
+        name: 'length',
+        bytes: 4,
+        desc: 'payload 長度，uint32 little-endian，這裡是 0。',
+        hex: '00 00 00 00',
+      },
+      {
+        name: 'checksum',
+        bytes: 4,
+        desc: 'SHA256(SHA256(payload)) 的前 4 bytes。空 payload 的值固定是 <code>5d f6 e0 e2</code>，和 <code>verack</code>、<code>wtxidrelay</code> 等空訊息相同。',
+        hex: '5d f6 e0 e2',
+      },
+    ]}
+    total="共 24 bytes，payload 為空"
+    caption="在 BIP 324 的 v2 加密傳輸下，<code>mempool</code> 有 1 byte 的短訊息 ID（15），不再需要 12 bytes 的名稱。"
+  />
 
-請求流程:
-┌─────────┐    mempool      ┌─────────┐
-│ Node A  │ ─────────────→  │ Node B  │
-│         │  inv(tx1,tx2,..)│         │
-│         │ ←─────────────  │         │
-└─────────┘                 └─────────┘
+  <h2>Bitcoin Core 怎麼回應</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="SPV 錢包向 Core 節點要 mempool"
+    actors={['SPV 錢包', 'Core 節點']}
+    messages={[
+      {
+        from: 'SPV 錢包',
+        to: 'Core 節點',
+        label: 'filterload',
+        note: '設定 BIP 37 bloom filter，描述錢包關心的位址與 outpoint。只有節點開了 <code>-peerbloomfilters</code>（宣告 NODE_BLOOM）才會接受。',
+      },
+      {
+        from: 'SPV 錢包',
+        to: 'Core 節點',
+        label: 'mempool',
+        note: '請求交易池清單。Core 只記下「下次要回應」，實際回應在下一次對這個節點的交易公告時機送出。',
+      },
+      {
+        from: 'Core 節點',
+        to: 'SPV 錢包',
+        label: 'inv（過濾後）',
+        note: '逐筆檢查：費率低於對方 <code>feefilter</code> 的略過、不符合 bloom filter 的略過。對方協商過 wtxidrelay 就用 <code>MSG_WTX</code> + wtxid，否則 <code>MSG_TX</code> + txid；每則 <code>inv</code> 最多 50,000 項。',
+      },
+      {
+        from: 'SPV 錢包',
+        to: 'Core 節點',
+        label: 'getdata',
+        note: '錢包再對自己有興趣的交易要完整內容。',
+      },
+      {
+        from: 'Core 節點',
+        to: 'SPV 錢包',
+        label: '斷線',
+        note: '如果節點<strong>沒有</strong>開 bloom filter、對方也沒有 <code>mempool</code> 權限，Core 會直接斷線（對方有 <code>noban</code> 權限時只忽略）。這是預設情況。',
+        kind: 'fail',
+      },
+    ]}
+  />
 
-用途:
-1. 啟動時同步 mempool
-2. 發現遺漏的交易
-3. 錢包恢復時找回未確認交易
-4. 調試和分析
+  <h3>回應前的檢查</h3>
+  <Steps
+    steps={[
+      {
+        title: '節點有宣告 NODE_BLOOM，或對方有 mempool 權限？',
+        body: '兩者皆否：斷線（<code>noban</code> 節點例外，只忽略）。<code>-peerbloomfilters</code> 自 0.19 起預設關閉，所以預設就是這條路。',
+      },
+      {
+        title: '上傳流量已達 -maxuploadtarget？',
+        body: '達到上限且對方沒有 <code>mempool</code> 權限：同樣斷線（<code>noban</code> 例外）。',
+      },
+      {
+        title: '排入下一次交易公告',
+        body: '標記這個節點要收 mempool 清單，在下一次 trickle 時機送出 <code>inv</code>，套用 feefilter 與 bloom filter。',
+      },
+    ]}
+  />
+  <pre><code>{`# 允許特定節點（例如自己的監控程式）使用 mempool 訊息，不必對所有人開 bloom filter
+whitelist=mempool@192.168.1.50
 
-特點:
-- 可能返回大量 inv
-- 需要後續 getdata 獲取交易
-- 可以被限制或禁用</code></pre>
+# 或對所有人開啟 BIP 37（不建議：隱私差、可被用來消耗節點資源）
+peerbloomfilters=1`}</code></pre>
 
-      <h2>消息格式</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Mempool 消息格式:
-
-┌─────────────────────────────────────────┐
-│ (empty payload - 0 bytes)               │
-└─────────────────────────────────────────┘
-
-完整 P2P 消息:
-┌──────────────────────────────────────────────┐
-│ magic (4 bytes)                              │
-│ command: "mempool" (12 bytes, padded)        │
-│ length: 0 (4 bytes)                          │
-│ checksum: 0x5df6e0e2 (4 bytes)               │
-│ payload: (empty)                             │
-└──────────────────────────────────────────────┘
-
-回應:
-- inv 消息
-- 包含所有 mempool 中的交易
-- 使用 MSG_TX 或 MSG_WTX 類型
-
-// 非常簡單的請求消息</code></pre>
-
-      <h2>回應處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>處理 mempool 請求:
-
-def on_mempool_request(peer):
-    # 檢查是否允許
-    if not peer.relay_txes:
-        return  # 對方不接受交易中繼
-
-    # 收集 mempool 中的所有交易
-    txids = []
-    for tx in mempool.get_all():
-        if peer.wants_wtxid:
-            txids.append((MSG_WTX, tx.wtxid))
-        else:
-            txids.append((MSG_TX, tx.txid))
-
-    # 發送 inv
-    # 可能分多個消息（每個最多 50000 項）
-    for batch in chunks(txids, MAX_INV_SZ):
-        send_inv(peer, batch)
-
-限制:
-MAX_INV_SZ = 50000  # 每個 inv 最多項目
-
-如果 mempool 很大:
-- 可能發送多個 inv 消息
-- 接收方需要處理大量 inv</code></pre>
-
-      <h2>使用場景</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Mempool 消息的使用場景:
-
-1. 節點啟動
-   - 新啟動的節點 mempool 為空
-   - 發送 mempool 請求獲取交易
-   - 快速填充 mempool
-
-2. 重新連接
-   - 斷線後重新連接
-   - 可能錯過了一些交易
-   - 使用 mempool 請求補齊
-
-3. 錢包恢復
-   - 導入舊錢包
-   - 可能有未確認交易
-   - 請求 mempool 尋找相關交易
-
-4. 分析工具
-   - 區塊鏈分析
-   - 費率估算
-   - 網路監控
-
-5. 礦池
-   - 獲取可打包的交易
-   - 構建區塊模板</code></pre>
-
-      <h2>限制與安全</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Mempool 請求的限制:
-
-1. Bloom Filter 關聯
-   BIP-37 規定:
-   - 如果設置了 bloom filter
-   - mempool 回應會被過濾
-   - 只返回匹配的交易
-
-2. 速率限制
-   - 不應頻繁請求
-   - 可能被視為濫用
-   - 某些節點可能忽略
-
-3. 隱私考量
-   - mempool 內容洩露交易狀態
-   - 可能被用於追蹤
-   - 一些節點禁用此功能
-
-4. 頻寬考量
-   - 大 mempool 可能包含數千交易
-   - 回應可能很大
-   - 後續 getdata 更大
-
-配置選項:
-# bitcoin.conf
-# 禁止 bloom filter（隱含影響 mempool）
-peerbloomfilters=0
-
-// 一些隱私增強配置可能限制 mempool 請求</code></pre>
-
-      <h2>與 Bloom Filter 的關係</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>BIP-37 Bloom Filter 與 mempool:
-
-設置 filter 後:
-1. 發送 filterload 設置過濾器
-2. 發送 mempool 請求
-3. 回應只包含匹配的交易
-
-流程:
-┌─────────┐   filterload    ┌─────────┐
-│ SPV     │ ─────────────→  │ Full    │
-│ Wallet  │    mempool      │ Node    │
-│         │ ─────────────→  │         │
-│         │  inv(filtered)  │         │
-│         │ ←─────────────  │         │
-└─────────┘                 └─────────┘
-
-這用於:
-- SPV 錢包查找自己的交易
-- 減少頻寬使用
-- 只獲取相關交易
-
-注意:
-- BIP-37 有隱私問題
-- 已被 BIP-157/158 取代
-- 仍在使用但不推薦</code></pre>
-
-      <h2>調試與監控</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 監控 mempool 相關活動
-
-# 查看本地 mempool 狀態
+  <h2>常見誤解</h2>
+  <Callout type="warning" title="Core 不會用它同步 mempool">
+    <p>
+      Bitcoin Core 啟動時不會送 <code>mempool</code> 給其他節點；它把交易池存在 <code
+        >mempool.dat</code
+      >，重啟時從磁碟載回，之後再靠一般的交易中繼補上新交易。礦池建區塊模板也是用自己節點的
+      mempool（<code>getblocktemplate</code>），不是向別人要。
+    </p>
+  </Callout>
+  <ul>
+    <li><strong>隱私</strong>：回應會揭露節點交易池的內容與時間點，這也是預設關閉的原因之一。</li>
+    <li>
+      <strong>頻寬</strong>：交易池可能有數萬筆交易，每項 <code>inv</code> 36 bytes，回應加上之後的 <code
+        >getdata</code
+      > 都不小。
+    </li>
+    <li>
+      <strong>BIP 37 的地位</strong>：bloom filter 的隱私與資源問題讓多數輕錢包改用 BIP 157/158 的 <a
+        href="/tech/bitcoin-core/compact-block-filters">Compact Block Filters</a
+      >，但那套機制不涵蓋未確認交易。
+    </li>
+  </ul>
+  <pre><code>{`# 看自己節點的交易池，用 RPC 就好
 bitcoin-cli getmempoolinfo
-{
-  "loaded": true,
-  "size": 5000,
-  "bytes": 2500000,
-  "usage": 8000000,
-  "total_fee": 0.5,
-  "maxmempool": 300000000,
-  "mempoolminfee": 0.00001,
-  "minrelaytxfee": 0.00001
-}
+bitcoin-cli getrawmempool`}</code></pre>
 
-# 獲取 mempool 中所有交易
-bitcoin-cli getrawmempool
-["txid1", "txid2", ...]
-
-# 日誌設置
-# bitcoin.conf
-debug=mempool
-debug=net
-
-# 日誌輸出:
-# "Received mempool request from peer=5"
-# "Sending 3500 inv items for mempool request"
-
-# 估計 mempool inv 大小
-tx_count = 5000
-inv_size = tx_count * 36  # 180 KB</code></pre>
-
-      <h2>實現細節</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Bitcoin Core 中的實現:
-
-// 處理 mempool 請求
-void PeerManager::ProcessMempool(CNode& node) {
-    // 檢查是否中繼交易
-    if (!node.m_tx_relay) {
-        return;
-    }
-
-    // 檢查連接是否建立
-    if (!node.fSuccessfullyConnected) {
-        return;
-    }
-
-    // 收集 mempool 交易
-    std::vector&lt;CInv&gt; vtxid;
-    {
-        LOCK(mempool.cs);
-        vtxid.reserve(mempool.size());
-
-        for (const auto& entry : mempool.mapTx) {
-            const uint256& hash = node.m_wtxid_relay ?
-                entry.GetTx().GetWitnessHash() :
-                entry.GetTx().GetHash();
-
-            vtxid.push_back(CInv(
-                node.m_wtxid_relay ? MSG_WTX : MSG_TX,
-                hash));
-        }
-    }
-
-    // 應用 bloom filter（如果有）
-    if (node.m_bloom_filter) {
-        // 過濾...
-    }
-
-    // 發送 inv
-    connman.PushMessage(&node,
-        CNetMsgMaker(node.GetCommonVersion())
-            .Make(NetMsgType::INV, vtxid));
-}
-
-// 發送 mempool 請求
-void PeerManager::SendMempool(CNode& node) {
-    connman.PushMessage(&node,
-        CNetMsgMaker(node.GetCommonVersion())
-            .Make(NetMsgType::MEMPOOL));
-}</code></pre>
-
-      <h2>最佳實踐</h2>
-
-      <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg my-6">
-        <ul class="text-blue-800 dark:text-blue-200 space-y-2 mb-0">
-          <li><strong>謹慎使用：</strong>mempool 請求可能返回大量資料</li>
-          <li><strong>啟動時使用：</strong>主要在節點啟動時發送一次</li>
-          <li><strong>不要頻繁請求：</strong>可能被視為濫用</li>
-          <li><strong>處理大回應：</strong>準備處理數千個 inv</li>
-          <li><strong>考慮隱私：</strong>請求可能洩露資訊</li>
-        </ul>
-      </div>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Mempool：</strong>交易池</li>
-        <li><strong>Mempool Policy：</strong>交易池策略</li>
-        <li><strong>Inv Message：</strong>庫存通告</li>
-        <li><strong>Bloom Filters：</strong>BIP-37 過濾器</li>
-        <li><strong>Transaction Broadcast：</strong>交易廣播</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/bloom-filters">Bloom Filters</a>：BIP 37 過濾器與它的問題</li>
+    <li><a href="/tech/bitcoin-core/inv-message">Inv Message</a>：回應所用的公告格式</li>
+    <li><a href="/tech/bitcoin-core/feefilter">Feefilter</a>：回應時套用的費率門檻</li>
+    <li><a href="/tech/bitcoin-core/mempool">Mempool</a>：交易池本身</li>
+  </ul>
 </ArticleLayout>

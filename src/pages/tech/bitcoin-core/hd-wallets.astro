@@ -1,583 +1,336 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Bc8DerivePath from '@/components/doc/Bc8DerivePath.astro';
 ---
 
 <ArticleLayout
   title="HD Wallets"
-  description="階層確定性錢包：BIP-32/39/44/84/86 密鑰推導標準"
+  description="一顆種子推出整棵金鑰樹：BIP-39 助記詞、BIP-32 擴展金鑰、硬化推導與 BIP-44/84/86 路徑怎麼搭配。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'HD Wallets' },
   ]}
   difficulty="intermediate"
-  readingTime="20 分鐘"
+  readingTime="15 分鐘"
+  tags={['BIP-32', 'BIP-39', 'BIP-44']}
   prevPage={{ title: 'Descriptors', href: '/tech/bitcoin-core/descriptors' }}
   nextPage={{ title: 'PSBT', href: '/tech/bitcoin-core/psbt' }}
 >
-  <h2 id="overview">概述</h2>
-  <p>
-    階層確定性錢包（Hierarchical Deterministic Wallet）允許從單一種子
-    派生無限數量的密鑰對，同時只需備份一個助記詞。 這是現代比特幣錢包的標準實現方式。
-  </p>
-
-  <div class="not-prose my-6 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>核心優勢：</strong>
-      12/24 個助記詞可以恢復整個錢包的所有地址和交易歷史， 無需備份每個私鑰。
+  <TLDR tone="bitcoin">
+    <p>① 階層確定性（HD）錢包從<strong>單一種子</strong>確定地推出無限多把金鑰，備份一次就夠。</p>
+    <p>② BIP-32 定義推導方式：<strong>硬化推導</strong>需要私鑰，一般推導只用公鑰就能往下算。</p>
+    <p>
+      ③ 路徑 <code>m/purpose′/coin′/account′/change/index</code> 只是慣例，真正決定地址類型的是腳本。
     </p>
-  </div>
+  </TLDR>
 
-  <h2 id="bip39">BIP-39: 助記詞</h2>
-
-  <h3>助記詞生成</h3>
-  <pre><code class="language-text" is:raw>助記詞生成流程:
-
-1. 生成熵 (Entropy)
-   - 128 bits: 12 詞
-   - 160 bits: 15 詞
-   - 192 bits: 18 詞
-   - 224 bits: 21 詞
-   - 256 bits: 24 詞
-
-2. 添加校驗和
-   checksum = SHA256(entropy)[0:entropy_bits/32]
-   total_bits = entropy_bits + checksum_bits
-
-3. 分割為 11 位組
-   每 11 位對應詞表中的一個單詞
-   2^11 = 2048 個單詞
-
-範例 (128 bits):
-熵:          128 bits
-校驗和:        4 bits (128/32)
-總計:        132 bits
-單詞數:       12 個 (132/11)</code></pre>
-
-  <h3>從助記詞到種子</h3>
-  <pre><code class="language-typescript" is:raw>import { pbkdf2 } from '@noble/hashes/pbkdf2';
+  <h2>從熵到種子：BIP-39</h2>
+  <p>
+    多數錢包用 BIP-39 把隨機熵轉成一串英文單字，方便抄寫。熵越長，單字越多；最後再用 PBKDF2
+    把單字（加上選用的 passphrase）拉成 64 bytes 的種子：
+  </p>
+  <Steps
+    steps={[
+      {
+        title: '產生熵',
+        body: '128、160、192、224 或 256 bits 的隨機數，分別對應 12、15、18、21、24 個單字。',
+      },
+      {
+        title: '附上校驗位元',
+        body: '取 <code>SHA256(entropy)</code> 的前 <code>ENT / 32</code> bits 接在熵後面。128 bits 熵配 4 bits 校驗，共 132 bits。',
+      },
+      {
+        title: '每 11 bits 查一個字',
+        body: '詞表有 2<sup>11</sup> = 2048 個字。132 bits ÷ 11 = 12 個單字。',
+      },
+      {
+        title: '拉伸成種子',
+        body: 'PBKDF2-HMAC-SHA512，2048 輪，salt 為 <code>"mnemonic" + passphrase</code>（皆做 NFKD 正規化），輸出 64 bytes。',
+      },
+    ]}
+  />
+  <pre><code>{`import { pbkdf2 } from '@noble/hashes/pbkdf2';
 import { sha512 } from '@noble/hashes/sha512';
 
-// BIP-39 助記詞到種子
-function mnemonicToSeed(
-  mnemonic: string,
-  passphrase: string = ''
-): Uint8Array {
-  const mnemonicBytes = new TextEncoder().encode(
-    mnemonic.normalize('NFKD')
-  );
-  const salt = new TextEncoder().encode(
-    ('mnemonic' + passphrase).normalize('NFKD')
-  );
-
-  // PBKDF2-HMAC-SHA512, 2048 輪
-  return pbkdf2(sha512, mnemonicBytes, salt, {
-    c: 2048,
-    dkLen: 64,
-  });
+// BIP-39 助記詞 → 種子
+function mnemonicToSeed(mnemonic: string, passphrase = ''): Uint8Array {
+  const m = new TextEncoder().encode(mnemonic.normalize('NFKD'));
+  const salt = new TextEncoder().encode(('mnemonic' + passphrase).normalize('NFKD'));
+  return pbkdf2(sha512, m, salt, { c: 2048, dkLen: 64 }); // PBKDF2-HMAC-SHA512, 2048 輪
 }
 
-// 驗證助記詞校驗和
+// 驗證助記詞的校驗位元
 function validateMnemonic(mnemonic: string): boolean {
-  const words = mnemonic.trim().split(/\s+/);
+  const words = mnemonic.trim().split(/\\s+/);
+  if (![12, 15, 18, 21, 24].includes(words.length)) return false;
+  if (words.some((w) => !WORDLIST.includes(w))) return false;
+  const bits = words.map((w) => WORDLIST.indexOf(w).toString(2).padStart(11, '0')).join('');
+  const csLen = bits.length / 33; // 總長 = ENT + ENT/32
+  const entropy = new Uint8Array(bits.slice(0, -csLen).match(/.{8}/g)!.map((b) => parseInt(b, 2)));
+  const expected = [...sha256(entropy)].map((b) => b.toString(2).padStart(8, '0')).join('');
+  return bits.slice(-csLen) === expected.slice(0, csLen);
+}`}</code></pre>
+  <Callout type="info" title="Bitcoin Core 不產生助記詞">
+    <p>
+      Bitcoin Core 的錢包同樣是 BIP-32 HD 錢包，但種子是隨機產生的，<strong>沒有 BIP-39 單字</strong
+      >。要備份 Core 的錢包，請匯出描述符或備份錢包檔（見 <a href="/tech/bitcoin-core/wallet-backup"
+        >Wallet Backup</a
+      >）。若要用硬體錢包或其他軟體的助記詞，可以把它們的 xpub 以描述符匯入 Core。
+    </p>
+  </Callout>
 
-  if (![12, 15, 18, 21, 24].includes(words.length)) {
-    return false;
-  }
+  <h2>主金鑰與擴展金鑰：BIP-32</h2>
+  <p>
+    種子經 <code>HMAC-SHA512(key = "Bitcoin seed", seed)</code> 得到 64 bytes：左半 32 bytes 是主私鑰，右半是<strong
+      >鏈碼</strong
+    >（chain code）。私鑰或公鑰配上鏈碼，就是可以繼續往下推導的「擴展金鑰」，序列化後固定 78 bytes：
+  </p>
+  <ByteLayout
+    label="Fig. 1"
+    title="擴展金鑰（xpub / xprv）的 78 bytes"
+    fields={[
+      {
+        name: 'version',
+        bytes: 4,
+        desc: '決定 Base58 編碼後的前綴：<code>0x0488B21E</code> → xpub、<code>0x0488ADE4</code> → xprv、<code>0x043587CF</code> → tpub、<code>0x04358394</code> → tprv。',
+        hex: '04 88 b2 1e',
+      },
+      { name: 'depth', bytes: 1, desc: '在樹中的深度，主金鑰為 0。', hex: '03' },
+      {
+        name: 'parent fingerprint',
+        bytes: 4,
+        desc: '父公鑰 <code>HASH160</code> 的前 4 bytes；主金鑰填 0。描述符裡 <code>[d34db33f/…]</code> 的指紋則是<em>主金鑰</em>的指紋。',
+      },
+      {
+        name: 'child number',
+        bytes: 4,
+        desc: '這把金鑰是父節點的第幾個孩子。大於等於 <code>0x80000000</code>（2<sup>31</sup>）的是硬化推導。',
+        hex: '80 00 00 00',
+      },
+      {
+        name: 'chain code',
+        bytes: 32,
+        desc: '鏈碼，與金鑰一起決定所有子金鑰。只有金鑰沒有鏈碼，就無法推導子金鑰。',
+      },
+      {
+        name: 'key',
+        bytes: 33,
+        desc: '公鑰為 33 bytes 壓縮格式；私鑰前面補一個 <code>0x00</code> 湊成 33 bytes。',
+      },
+    ]}
+    caption="78 bytes 再加 4 bytes 校驗碼做 Base58Check，xpub 與 xprv 都是 111 個字元。"
+  />
+  <p>
+    ypub、zpub 這些前綴來自 SLIP-132，是個別錢包用來暗示腳本類型的版本 bytes，並非 BIP-32
+    本身的規範；描述符一律使用 xpub，腳本類型由 <code>wpkh()</code>、<code>tr()</code> 等函式表達。
+  </p>
 
-  // 檢查每個詞是否在詞表中
-  for (const word of words) {
-    if (!WORDLIST.includes(word)) {
-      return false;
-    }
-  }
-
-  // 驗證校驗和
-  const bits = words.map(w =&gt; WORDLIST.indexOf(w))
-    .map(i =&gt; i.toString(2).padStart(11, '0'))
-    .join('');
-
-  const entropyBits = bits.slice(0, -bits.length / 33);
-  const checksumBits = bits.slice(-bits.length / 33);
-
-  const entropy = new Uint8Array(
-    entropyBits.match(/.{8}/g)!.map(b =&gt; parseInt(b, 2))
-  );
-
-  const hash = sha256(entropy);
-  const expectedChecksum = [...hash]
-    .map(b =&gt; b.toString(2).padStart(8, '0'))
-    .join('')
-    .slice(0, checksumBits.length);
-
-  return checksumBits === expectedChecksum;
-}</code></pre>
-
-  <h2 id="bip32">BIP-32: 密鑰推導</h2>
-
-  <h3>擴展密鑰</h3>
-  <pre><code class="language-text" is:raw>Extended Key 結構 (78 bytes):
-
-┌─────────────────────────────────────────────────────────┐
-│ Version    │ Depth │ Fingerprint │ Child # │ Chaincode │
-│  4 bytes   │ 1 byte│   4 bytes   │ 4 bytes │ 32 bytes  │
-├─────────────────────────────────────────────────────────┤
-│                        Key                              │
-│                      33 bytes                           │
-│         (私鑰加 0x00 前綴 或 壓縮公鑰)                   │
-└─────────────────────────────────────────────────────────┘
-
-Version bytes:
-- xprv: 0x0488ADE4 (mainnet private)
-- xpub: 0x0488B21E (mainnet public)
-- tprv: 0x04358394 (testnet private)
-- tpub: 0x043587CF (testnet public)
-
-SegWit 版本:
-- yprv/ypub: P2SH-P2WPKH (BIP-49)
-- zprv/zpub: P2WPKH (BIP-84)
-
-Taproot 版本:
-- xprv/xpub: P2TR (使用不同推導路徑)</code></pre>
-
-  <h3>子密鑰推導</h3>
-  <pre><code class="language-text" is:raw>推導類型:
-
-正常推導 (Normal/Non-hardened):
-- 索引: 0 到 2^31 - 1
-- 可從 xpub 推導子 xpub
-- 路徑表示: m/0/1/2
-
-硬化推導 (Hardened):
-- 索引: 2^31 到 2^32 - 1
-- 需要私鑰才能推導
-- 路徑表示: m/0'/1'/2' 或 m/0h/1h/2h
-
-安全性差異:
-┌─────────────────────────────────────────────────────────┐
-│ 如果子私鑰和 xpub 洩露:                                 │
-│                                                         │
-│ 正常推導: 可計算父私鑰和所有兄弟私鑰！                  │
-│ 硬化推導: 其他密鑰仍然安全                              │
-└─────────────────────────────────────────────────────────┘</code></pre>
-
-  <h3>TypeScript 實作</h3>
-  <pre><code class="language-typescript" is:raw>import { hmac } from '@noble/hashes/hmac';
+  <h3>一般推導與硬化推導</h3>
+  <Compare
+    options={[
+      {
+        title: '一般推導',
+        tag: '索引 0 … 2³¹−1',
+        points: [
+          'HMAC 輸入是<strong>父公鑰</strong> ‖ 索引',
+          '只有 xpub 也能算出子公鑰——watch-only 與收款伺服器靠這點運作',
+          '路徑寫成 <code>m/0/1</code>',
+        ],
+        verdict: '風險：父 xpub + 任一子私鑰 → 可反推父私鑰與所有兄弟私鑰',
+        tone: 'bad',
+      },
+      {
+        title: '硬化推導',
+        tag: '索引 2³¹ … 2³²−1',
+        points: [
+          'HMAC 輸入是 <code>0x00</code> ‖ <strong>父私鑰</strong> ‖ 索引',
+          '沒有私鑰就算不出子金鑰，xpub 無法往下推',
+          "路徑寫成 <code>m/0′</code>、<code>m/0h</code> 或 <code>m/0'</code>",
+        ],
+        verdict: '子私鑰外洩不會牽連父金鑰與其他帳戶',
+        tone: 'good',
+      },
+    ]}
+  />
+  <pre><code>{`import { hmac } from '@noble/hashes/hmac';
 import { sha512 } from '@noble/hashes/sha512';
 import * as secp256k1 from '@noble/secp256k1';
 
 interface ExtendedKey {
-  version: Uint8Array;
   depth: number;
-  fingerprint: Uint8Array;
+  fingerprint: Uint8Array; // 父指紋
   childNumber: number;
   chaincode: Uint8Array;
-  key: Uint8Array;  // 33 bytes
+  key: Uint8Array; // 33 bytes：0x00 ‖ 私鑰，或壓縮公鑰
 }
 
-// 從種子創建主密鑰
 function createMasterKey(seed: Uint8Array): ExtendedKey {
   const I = hmac(sha512, 'Bitcoin seed', seed);
-  const IL = I.slice(0, 32);  // 私鑰
-  const IR = I.slice(32);     // 鏈碼
-
-  // 驗證私鑰有效性
-  if (!secp256k1.utils.isValidPrivateKey(IL)) {
-    throw new Error('Invalid master key');
-  }
-
-  return {
-    version: new Uint8Array([0x04, 0x88, 0xAD, 0xE4]),
-    depth: 0,
-    fingerprint: new Uint8Array(4),
-    childNumber: 0,
-    chaincode: IR,
-    key: new Uint8Array([0x00, ...IL]),
-  };
+  const IL = I.slice(0, 32); // 主私鑰
+  const IR = I.slice(32); // 鏈碼
+  if (!secp256k1.utils.isValidPrivateKey(IL)) throw new Error('Invalid master key');
+  return { depth: 0, fingerprint: new Uint8Array(4), childNumber: 0, chaincode: IR, key: new Uint8Array([0x00, ...IL]) };
 }
 
-// 子密鑰推導
-function deriveChild(
-  parent: ExtendedKey,
-  index: number
-): ExtendedKey {
-  const isHardened = index &gt;= 0x80000000;
-
+function deriveChild(parent: ExtendedKey, index: number): ExtendedKey {
+  const isPrivate = parent.key[0] === 0x00;
+  const parentPub = isPrivate ? secp256k1.getPublicKey(parent.key.slice(1), true) : parent.key;
   let data: Uint8Array;
-
-  if (isHardened) {
-    // 硬化: 0x00 || 私鑰 || 索引
-    if (parent.key[0] !== 0x00) {
-      throw new Error('Cannot derive hardened child from xpub');
-    }
-    data = new Uint8Array([
-      0x00,
-      ...parent.key.slice(1),
-      ...uint32BE(index),
-    ]);
+  if (index >= 0x80000000) {
+    // 硬化：0x00 ‖ 私鑰 ‖ 索引
+    if (!isPrivate) throw new Error('Cannot derive hardened child from xpub');
+    data = new Uint8Array([0x00, ...parent.key.slice(1), ...uint32BE(index)]);
   } else {
-    // 正常: 公鑰 || 索引
-    const pubkey = parent.key[0] === 0x00
-      ? secp256k1.getPublicKey(parent.key.slice(1), true)
-      : parent.key;
-    data = new Uint8Array([
-      ...pubkey,
-      ...uint32BE(index),
-    ]);
+    // 一般：公鑰 ‖ 索引
+    data = new Uint8Array([...parentPub, ...uint32BE(index)]);
   }
-
   const I = hmac(sha512, parent.chaincode, data);
   const IL = I.slice(0, 32);
   const IR = I.slice(32);
 
-  // 計算子密鑰
-  let childKey: Uint8Array;
-  if (parent.key[0] === 0x00) {
-    // 私鑰 + IL
-    const parentKey = BigInt('0x' + bytesToHex(parent.key.slice(1)));
-    const tweak = BigInt('0x' + bytesToHex(IL));
-    const childKeyBigInt = (parentKey + tweak) % secp256k1.CURVE.n;
-    childKey = new Uint8Array([
-      0x00,
-      ...hexToBytes(childKeyBigInt.toString(16).padStart(64, '0')),
-    ]);
+  let key: Uint8Array;
+  if (isPrivate) {
+    // 子私鑰 = (父私鑰 + IL) mod n
+    const k = (BigInt('0x' + bytesToHex(parent.key.slice(1))) + BigInt('0x' + bytesToHex(IL))) % secp256k1.CURVE.n;
+    key = new Uint8Array([0x00, ...hexToBytes(k.toString(16).padStart(64, '0'))]);
   } else {
-    // 公鑰點加法
-    const parentPoint = secp256k1.Point.fromHex(bytesToHex(parent.key));
-    const tweakPoint = secp256k1.Point.fromPrivateKey(IL);
-    const childPoint = parentPoint.add(tweakPoint);
-    childKey = childPoint.toRawBytes(true);
+    // 子公鑰 = 父公鑰 + IL·G
+    key = secp256k1.Point.fromHex(bytesToHex(parent.key)).add(secp256k1.Point.fromPrivateKey(IL)).toRawBytes(true);
   }
-
-  // 計算父指紋
-  const parentPubkey = parent.key[0] === 0x00
-    ? secp256k1.getPublicKey(parent.key.slice(1), true)
-    : parent.key;
-  const fingerprint = hash160(parentPubkey).slice(0, 4);
-
-  return {
-    version: parent.version,
-    depth: parent.depth + 1,
-    fingerprint,
-    childNumber: index,
-    chaincode: IR,
-    key: childKey,
-  };
+  return { depth: parent.depth + 1, fingerprint: hash160(parentPub).slice(0, 4), childNumber: index, chaincode: IR, key };
 }
 
-// 從路徑推導
-function derivePath(
-  master: ExtendedKey,
-  path: string
-): ExtendedKey {
-  const segments = path.split('/');
+function derivePath(master: ExtendedKey, path: string): ExtendedKey {
+  const [m, ...segs] = path.split('/');
+  if (m !== 'm') throw new Error('Path must start with m');
+  return segs.reduce((k, s) => {
+    const hardened = /['h]$/.test(s);
+    const i = parseInt(s.replace(/['h]$/, ''), 10);
+    return deriveChild(k, hardened ? i + 0x80000000 : i);
+  }, master);
+}`}</code></pre>
 
-  if (segments[0] !== 'm') {
-    throw new Error('Path must start with m');
-  }
-
-  let key = master;
-
-  for (const segment of segments.slice(1)) {
-    const hardened = segment.endsWith("'") || segment.endsWith('h');
-    const index = parseInt(segment.replace(/['h]$/, ''), 10);
-    const childIndex = hardened ? index + 0x80000000 : index;
-    key = deriveChild(key, childIndex);
-  }
-
-  return key;
-}</code></pre>
-
-  <h2 id="bip44">BIP-44/49/84/86: 推導路徑</h2>
-
-  <h3>路徑標準</h3>
-  <pre><code class="language-text" is:raw>推導路徑格式:
-m / purpose' / coin_type' / account' / change / address_index</code></pre>
-
-  <p class="text-sm text-[var(--text-secondary)] mt-4 mb-4">層級說明:</p>
+  <h2>路徑慣例：BIP-44 / 49 / 84 / 86</h2>
+  <p>
+    BIP-44 把樹切成五層，後來的 BIP-49、84、86 沿用同樣的結構，只換掉 <code>purpose</code>
+    來代表不同的腳本類型。下圖可以組出任意一條路徑，看看哪幾層是硬化的、帳戶 xpub 能推到哪裡：
+  </p>
+  <Bc8DerivePath label="Fig. 2" />
   <table>
     <thead>
-      <tr>
-        <th>層級</th>
-        <th>說明</th>
-      </tr>
+      <tr><th>層級</th><th>意義</th><th>值</th></tr>
     </thead>
     <tbody>
-      <tr>
-        <td><code>m</code></td>
-        <td>主密鑰</td>
-      </tr>
-      <tr>
-        <td><code>purpose'</code></td>
-        <td
-          >BIP 編號 (硬化)<br />
-          <span class="text-xs"
-            >44' = BIP-44 (Legacy)<br />
-            49' = BIP-49 (P2SH-SegWit)<br />
-            84' = BIP-84 (Native SegWit)<br />
-            86' = BIP-86 (Taproot)</span
-          >
-        </td>
-      </tr>
-      <tr>
-        <td><code>coin_type'</code></td>
-        <td
-          >幣種 (硬化)<br />
-          <span class="text-xs"
-            >0' = Bitcoin mainnet<br />
-            1' = Bitcoin testnet</span
-          >
-        </td>
-      </tr>
-      <tr>
-        <td><code>account'</code></td>
-        <td>帳戶索引 (硬化)<br /><span class="text-xs">0', 1', 2'...</span></td>
-      </tr>
-      <tr>
-        <td><code>change</code></td>
-        <td>0 = 接收地址, 1 = 找零地址</td>
-      </tr>
-      <tr>
-        <td><code>address_idx</code></td>
-        <td>地址索引 0, 1, 2...</td>
-      </tr>
+      <tr
+        ><td><code>purpose′</code></td><td>用哪一份 BIP 的規則</td><td
+          >44′ P2PKH、49′ P2SH-P2WPKH、84′ P2WPKH、86′ P2TR</td
+        ></tr
+      >
+      <tr><td><code>coin_type′</code></td><td>幣種</td><td>0′ 比特幣主網、1′ 所有測試網</td></tr>
+      <tr><td><code>account′</code></td><td>帳戶，彼此隔離</td><td>0′、1′、2′ …</td></tr>
+      <tr><td><code>change</code></td><td>外部鏈或內部鏈</td><td>0 收款、1 找零</td></tr>
+      <tr><td><code>address_index</code></td><td>第幾個地址</td><td>0、1、2 …</td></tr>
     </tbody>
   </table>
-
-  <h3>各 BIP 路徑範例</h3>
-  <pre><code class="language-text" is:raw>BIP-44 (P2PKH - Legacy):
-m/44'/0'/0'/0/0  →  1ABC...
-m/44'/0'/0'/0/1  →  1DEF...
-m/44'/0'/0'/1/0  →  1GHI... (找零)
-
-BIP-49 (P2SH-P2WPKH):
-m/49'/0'/0'/0/0  →  3ABC...
-m/49'/0'/0'/0/1  →  3DEF...
-
-BIP-84 (P2WPKH - Native SegWit):
-m/84'/0'/0'/0/0  →  bc1q...
-m/84'/0'/0'/0/1  →  bc1q...
-
-BIP-86 (P2TR - Taproot):
-m/86'/0'/0'/0/0  →  bc1p...
-m/86'/0'/0'/0/1  →  bc1p...</code></pre>
-
-  <h3>地址生成</h3>
-  <pre><code class="language-typescript" is:raw>import { bech32, bech32m } from 'bech32';
-import * as crypto from 'crypto';
-
-type AddressType = 'p2pkh' | 'p2sh-p2wpkh' | 'p2wpkh' | 'p2tr';
-
-interface WalletAccount {
-  masterSeed: Uint8Array;
-  accountPath: string;
-  addressType: AddressType;
-}
-
-// 生成地址
-function generateAddress(
-  account: WalletAccount,
-  change: 0 | 1,
-  index: number
-): { address: string; path: string } {
-  const master = createMasterKey(account.masterSeed);
-  const path = `${account.accountPath}/${change}/${index}`;
-  const derived = derivePath(master, path);
-
-  const pubkey = derived.key[0] === 0x00
-    ? secp256k1.getPublicKey(derived.key.slice(1), true)
-    : derived.key;
-
-  let address: string;
-
-  switch (account.addressType) {
-    case 'p2pkh':
-      address = pubkeyToP2PKH(pubkey);
-      break;
-    case 'p2sh-p2wpkh':
-      address = pubkeyToP2SHP2WPKH(pubkey);
-      break;
-    case 'p2wpkh':
-      address = pubkeyToP2WPKH(pubkey);
-      break;
-    case 'p2tr':
-      address = pubkeyToP2TR(pubkey);
-      break;
-  }
-
-  return { address, path };
-}
+  <p>把推導出的公鑰轉成地址，就看腳本類型：</p>
+  <pre><code>{`import { bech32, bech32m } from 'bech32';
 
 function hash160(data: Uint8Array): Uint8Array {
-  const sha = crypto.createHash('sha256').update(data).digest();
-  return new Uint8Array(
-    crypto.createHash('ripemd160').update(sha).digest()
-  );
+  return ripemd160(sha256(data));
 }
 
+// m/84'/0'/0'/0/i → bc1q…（見證版本 0 + 20 bytes 公鑰雜湊）
 function pubkeyToP2WPKH(pubkey: Uint8Array): string {
-  const hash = hash160(pubkey);
-  const words = bech32.toWords(hash);
-  words.unshift(0);  // witness version 0
-  return bech32.encode('bc', words);
+  return bech32.encode('bc', [0, ...bech32.toWords(hash160(pubkey))]);
 }
 
+// m/86'/0'/0'/0/i → bc1p…（見證版本 1 + 32 bytes tweak 後的 x-only 公鑰）
 function pubkeyToP2TR(pubkey: Uint8Array): string {
-  // 使用 x-only 公鑰 (去掉前綴)
-  const xonly = pubkey.slice(1);
+  const xonly = pubkey.slice(1); // 去掉 02/03 前綴
+  const tweaked = taprootTweak(xonly); // BIP-86：沒有腳本樹的 tweak
+  return bech32m.encode('bc', [1, ...bech32m.toWords(tweaked)]);
+}`}</code></pre>
 
-  // Taproot tweak (無腳本樹)
-  const tweakedPubkey = taprootTweak(xonly);
+  <h2>恢復時要掃多遠：gap limit</h2>
+  <p>
+    HD 錢包可以推出無限多個地址，恢復時必須決定什麼時候停止。BIP-44 建議的做法是 <strong
+      >gap limit</strong
+    >：
+  </p>
+  <Steps
+    steps={[
+      { title: '從索引 0 開始推導地址', body: '收款鏈與找零鏈各自進行。' },
+      { title: '查每個地址有沒有交易', body: '有交易就記下目前用到的最高索引。' },
+      {
+        title: '連續 20 個空地址就停',
+        body: '例如 <code>…/0/0</code>、<code>…/0/1</code> 有交易，<code>…/0/2</code> 到 <code>…/0/21</code> 都沒有，掃描結束。',
+      },
+    ]}
+  />
+  <Callout type="warning" title="Bitcoin Core 的做法不一樣">
+    <p>
+      Core 不用 20 的 gap limit，而是對每個啟用中的描述符預先推導一段範圍（keypool，預設 1000
+      個），並在掃描區塊時比對這整段範圍。因此一個錢包若曾在其他軟體裡一口氣產生超過 20
+      個沒收到錢的地址，匯入 Core 通常仍找得到資金；反過來，Core 的錢包匯入只掃 20
+      個的軟體時則可能漏掉。
+    </p>
+  </Callout>
 
-  const words = bech32m.toWords(tweakedPubkey);
-  words.unshift(1);  // witness version 1
-  return bech32m.encode('bc', words);
-}
-
-// 批量生成地址
-function generateAddresses(
-  account: WalletAccount,
-  count: number,
-  change: 0 | 1 = 0
-): Array&lt;{ address: string; path: string; index: number }&gt; {
-  const addresses = [];
-
-  for (let i = 0; i &lt; count; i++) {
-    const { address, path } = generateAddress(account, change, i);
-    addresses.push({ address, path, index: i });
-  }
-
-  return addresses;
-}</code></pre>
-
-  <h2 id="gap-limit">Gap Limit</h2>
-  <pre><code class="language-text" is:raw>Gap Limit 概念:
-
-問題:
-- HD 錢包可以生成無限地址
-- 恢復時如何知道生成多少個？
-
-解決方案: Gap Limit
-- 預設: 連續 20 個未使用地址
-- 恢復時掃描直到連續 20 個空地址
-
-掃描流程:
-1. 從索引 0 開始生成地址
-2. 查詢每個地址的交易歷史
-3. 如果有交易，記錄最高使用索引
-4. 繼續掃描直到連續 20 個未使用
-
-錢包恢復:
-m/84'/0'/0'/0/0  ✓ 有交易
-m/84'/0'/0'/0/1  ✓ 有交易
-m/84'/0'/0'/0/2  ✗ 無交易
-...
-m/84'/0'/0'/0/21 ✗ 無交易 (連續 20 個)
-→ 停止掃描，恢復完成</code></pre>
-
-  <h2 id="xpub-sharing">xpub 共享</h2>
-  <pre><code class="language-text" is:raw>xpub 用途:
-
-Watch-only 錢包:
-- 只需 xpub 即可追蹤餘額
-- 無法簽名交易
-- 用於會計、監控
-
-商家收款:
-- 電商伺服器只存 xpub
-- 為每筆訂單生成新地址
-- 私鑰離線保管
-
-安全考量:
-┌─────────────────────────────────────────────────────────┐
-│ xpub 洩露影響:                                          │
-│ - 所有地址隱私暴露                                      │
-│ - 可追蹤所有交易                                        │
-│ - 餘額完全暴露                                          │
-│                                                         │
-│ xpub + 任一子私鑰洩露 (非硬化推導):                     │
-│ - 可計算所有私鑰！                                      │
-│ - 資金完全被盜                                          │
-└─────────────────────────────────────────────────────────┘
-
-最佳實踐:
-- 使用帳戶級別 xpub (m/84'/0'/0')
-- 不要共享根 xpub (m)
-- 考慮使用 Output Descriptors</code></pre>
-
-  <h2 id="passphrase">Passphrase (25th Word)</h2>
-  <pre><code class="language-text" is:raw>BIP-39 Passphrase:
-
-功能:
-- 助記詞 + passphrase = 完全不同的種子
-- 類似「第 25 個詞」
-- 提供額外安全層
-
-用途:
-1. 合理否認 (Plausible Deniability)
-   - 空 passphrase → 小額錢包（誘餌）
-   - 真正 passphrase → 主要資金
-
-2. 多帳戶
-   - 同一助記詞 + 不同 passphrase
-   - 完全獨立的錢包
-
-3. 雙因素備份
-   - 助記詞 + passphrase 分開保管
-
-注意:
-- passphrase 錯誤會導向有效但空的錢包
-- 無法驗證 passphrase 正確性
-- 必須精確記住（區分大小寫、空格等）</code></pre>
-
-  <h2 id="best-practices">最佳實踐</h2>
+  <h2>xpub 與 passphrase</h2>
+  <p>
+    帳戶層 xpub 能推出該帳戶的所有公鑰，適合交給 watch-only
+    錢包或收款伺服器，私鑰則離線保管。但要記得它洩露的不只是一個地址：
+  </p>
+  <Compare
+    options={[
+      {
+        title: '只有 xpub 外洩',
+        points: ['該帳戶所有地址、交易與餘額全部曝光', '資金本身仍然安全'],
+        verdict: '隱私損失',
+        tone: 'neutral',
+      },
+      {
+        title: 'xpub + 任一個一般推導的子私鑰',
+        points: ['可反推出帳戶私鑰', '進而算出整個帳戶的所有私鑰'],
+        verdict: '資金損失',
+        tone: 'bad',
+      },
+    ]}
+  />
+  <p>
+    因此只分享帳戶層（<code>m/84′/0′/0′</code>）的 xpub，不要分享根
+    xpub，並優先用描述符來傳遞（它同時寫明腳本類型與路徑）。
+  </p>
+  <p>
+    BIP-39 的 <strong>passphrase</strong>（俗稱第 25 個字）會進入 PBKDF2 的 salt，同一組單字配上不同
+    passphrase 就是完全不同的種子。它可以用來：
+  </p>
   <ul>
-    <li><strong>使用 BIP-84/86</strong>：優先使用 SegWit/Taproot 路徑</li>
-    <li><strong>備份助記詞</strong>：離線、多份、安全保管</li>
-    <li><strong>驗證備份</strong>：定期測試恢復流程</li>
-    <li><strong>使用 passphrase</strong>：考慮使用 passphrase 增加安全性</li>
-    <li><strong>帳戶分離</strong>：不同用途使用不同帳戶索引</li>
-    <li><strong>考慮 Descriptors</strong>：現代錢包優先使用 Output Descriptors</li>
+    <li>把單字與 passphrase 分開保管，任何一份單獨被拿走都動不了錢</li>
+    <li>同一組單字開出彼此獨立的多個錢包</li>
+    <li>空 passphrase 放少量資金當誘餌，真正的資金放在另一個 passphrase 之下</li>
   </ul>
+  <Callout type="danger" title="passphrase 沒有對錯">
+    <p>
+      輸錯 passphrase
+      不會報錯，只會打開一個有效但空的錢包。大小寫、空白都要一模一樣，忘了就無法找回。
+    </p>
+  </Callout>
 
-  <h2 id="resources">相關資源</h2>
+  <h2>延伸閱讀</h2>
   <ul>
     <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-32: HD Wallets</a
-      >
+      <a href="/tech/bitcoin-core/descriptors">Descriptors</a>：把腳本類型、路徑與 xpub 寫成一行
     </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-39: Mnemonic</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-44: Multi-Account</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-84: Native SegWit</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-86: Taproot</a
-      >
-    </li>
-    <li><a href="/tech/bitcoin-core/descriptors">Wallet Descriptors</a></li>
-    <li><a href="/tech/bitcoin-core/addresses">Address Types</a></li>
+    <li><a href="/tech/bitcoin-core/addresses">Address Types</a>：各種腳本對應的地址格式</li>
+    <li><a href="/tech/bitcoin-core/watchonly">Watch-Only Wallets</a>：只用 xpub 監看餘額</li>
+    <li><a href="/tech/bitcoin-core/wallet-backup">Wallet Backup</a>：Core 錢包該備份什麼</li>
   </ul>
 </ArticleLayout>

@@ -1,293 +1,164 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc5Announce from '@/components/doc/Bc5Announce.astro';
 ---
 
 <ArticleLayout
   title="Sendheaders Message"
-  description="了解 P2P 協議中的 sendheaders 消息，啟用區塊頭直接推送模式。"
+  description="sendheaders 請對方改用區塊頭直接通告新區塊、省下一次來回；也說明節點何時送出它、何時又退回 inv。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Sendheaders' },
   ]}
   difficulty="intermediate"
-  readingTime="6 分鐘"
+  readingTime="7 分鐘"
+  tags={['BIP130']}
   prevPage={{ title: 'Headers Message', href: '/tech/bitcoin-core/headers-message' }}
   nextPage={{ title: 'Compact Blocks', href: '/tech/bitcoin-core/compact-blocks' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Sendheaders（BIP-130）是比特幣 P2P 協議中用於請求區塊頭直接推送的消息。
-        啟用後，對等節點會使用 headers 消息而非 inv 來通告新區塊，減少延遲。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>sendheaders</code> 沒有 payload，意思是「之後有新區塊，請直接送 headers 給我，不要送 inv」。
+    </p>
+    <p>② 這樣接收方一拿到區塊頭就能驗證並直接索取區塊，少一次來回。</p>
+    <p>③ 新區塊超過 8 個、或區塊頭接不上時，Bitcoin Core 仍會退回 inv。</p>
+  </TLDR>
 
-      <h2>Sendheaders 概述</h2>
+  <h2>少一次來回</h2>
+  <Compare
+    options={[
+      {
+        title: '沒有 sendheaders',
+        tag: 'inv',
+        tone: 'neutral',
+        points: [
+          '對方送 <code>inv</code>：只有區塊雜湊',
+          '接收方送 <code>getheaders</code> 補區塊頭，再要區塊',
+          '多一次來回，才知道這個區塊接在哪裡',
+        ],
+      },
+      {
+        title: '送過 sendheaders',
+        tag: 'headers',
+        tone: 'good',
+        points: [
+          '對方送 <code>headers</code>：直接附上新區塊頭',
+          '接收方立刻驗證工作量證明、確認接得上',
+          '馬上用 <code>getdata</code> 要區塊',
+        ],
+      },
+    ]}
+  />
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Sendheaders 的目的:
+  <SeqFlow
+    label="Fig. 1"
+    title="sendheaders 之後的新區塊通告"
+    actors={['節點 A', '節點 B']}
+    messages={[
+      {
+        from: '節點 B',
+        to: '節點 A',
+        label: 'sendheaders',
+        note: 'B 的區塊頭已經同步得差不多了，告訴 A：之後用 headers 通告新區塊。每條連線只需送一次。',
+      },
+      {
+        from: '節點 A',
+        to: '節點 A',
+        label: '收到新區塊',
+        note: 'A 驗證並接上一個新區塊。',
+      },
+      {
+        from: '節點 A',
+        to: '節點 B',
+        label: 'headers(1)',
+        note: 'A 確認 B 已有這個區塊的父區塊頭，直接送新區塊頭。',
+      },
+      {
+        from: '節點 B',
+        to: '節點 A',
+        label: 'getdata(block)',
+        note: 'B 驗過區塊頭，向 A 要完整區塊（或 compact block）。',
+      },
+      {
+        from: '節點 A',
+        to: '節點 B',
+        label: 'block',
+        note: 'B 完整驗證後接上主鏈，再通告給自己的對等節點。',
+      },
+    ]}
+  />
 
-傳統模式（使用 inv）:
-┌─────────┐    inv(block)    ┌─────────┐
-│ Node A  │ ──────────────→  │ Node B  │
-│         │  getheaders      │         │
-│         │ ←──────────────  │         │
-│         │    headers       │         │
-│         │ ──────────────→  │         │
-└─────────┘                  └─────────┘
-需要 3 次消息往返
+  <h2>訊息格式</h2>
+  <p>payload 是空的，整則訊息只有 24 位元組標頭。以主網為例：</p>
+  <ByteLayout
+    label="Fig. 2"
+    title="主網上完整的 sendheaders 訊息"
+    fields={[
+      { name: 'magic', bytes: 4, desc: '主網識別碼。', hex: 'f9 be b4 d9' },
+      {
+        name: 'command',
+        bytes: 12,
+        desc: '<code>"sendheaders"</code> 共 11 個字元，補一個 <code>0x00</code>。',
+        hex: '73 65 6e 64 68 65 61 64 65 72 73 00',
+      },
+      { name: 'length', bytes: 4, desc: 'payload 長度為 0。', hex: '00 00 00 00' },
+      {
+        name: 'checksum',
+        bytes: 4,
+        desc: '空 payload 的雙重 SHA-256 前 4 位元組，與 verack 相同。',
+        hex: '5d f6 e0 e2',
+      },
+    ]}
+    total="24 bytes"
+  />
 
-Sendheaders 模式:
-┌─────────┐    headers       ┌─────────┐
-│ Node A  │ ──────────────→  │ Node B  │
-└─────────┘                  └─────────┘
-只需 1 次消息
+  <h2>Bitcoin Core 何時送出</h2>
+  <ul>
+    <li>共同協議版本至少 70012（BIP130，Bitcoin Core 0.12.0 起支援）。</li>
+    <li>
+      <strong>不是</strong
+      >握手後立刻送：要等到對方的已知最佳區塊累積工作量超過「最低鏈工作量」，也就是和這個對等節點的區塊頭同步告一段落。同步途中就收到
+      headers 通告，會干擾同步狀態的追蹤。
+    </li>
+    <li>每條連線只送一次；對方是修剪節點也送，因為修剪節點同樣會通告新區塊。</li>
+  </ul>
+  <p>
+    收到 <code>sendheaders</code> 的一方只是記下「這個對等節點偏好 headers」。這個偏好是單向的：A 送給
+    B，只改變 B 通告給 A 的方式。
+  </p>
 
-優勢:
-1. 減少往返延遲
-2. 更快的區塊傳播
-3. 簡化通訊流程</code></pre>
+  <h2>每次通告要用哪種訊息</h2>
+  <p>
+    實際送哪一種，還取決於有幾個新區塊、對方是不是高頻寬 compact
+    對等節點、以及新區塊頭能不能接上對方已知的鏈。切換下面的條件試試：
+  </p>
 
-      <h2>消息格式</h2>
+  <Bc5Announce label="Fig. 3" />
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Sendheaders 消息格式:
+  <Callout type="info" title="與 sendcmpct 共存">
+    <p>
+      <code>sendcmpct(1)</code> 的高頻寬模式比 headers 更進一步：只有一個新區塊時直接推送 <code
+        >cmpctblock</code
+      >。兩種偏好可以同時存在，Bitcoin Core 依上圖的順序判斷。
+    </p>
+  </Callout>
 
-┌─────────────────────────────────────────┐
-│ (empty payload - 0 bytes)               │
-└─────────────────────────────────────────┘
+  <p>
+    <code>getpeerinfo</code> 沒有直接顯示「對方是否偏好 headers」，但可以從各訊息類型的流量看出雙方有沒有交換過
+    <code>sendheaders</code>：
+  </p>
+  <pre><code>{`bitcoin-cli getpeerinfo | jq '.[] | {id, version, sent: .bytessent_per_msg.sendheaders, recv: .bytesrecv_per_msg.sendheaders}'`}</code></pre>
 
-完整 P2P 消息:
-┌──────────────────────────────────────────────┐
-│ magic (4 bytes)                              │
-│ command: "sendheaders" (12 bytes, padded)    │
-│ length: 0 (4 bytes)                          │
-│ checksum: 0x5df6e0e2 (4 bytes)               │
-│ payload: (empty)                             │
-└──────────────────────────────────────────────┘
-
-發送時機:
-- 版本握手完成後
-- 通常在 verack 之後立即發送
-- 只需發送一次
-
-// 非常簡單的消息，只是一個標誌</code></pre>
-
-      <h2>協議行為</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Sendheaders 後的行為變化:
-
-發送 sendheaders 前:
-- 新區塊通過 inv 通告
-- 接收方需要請求 headers
-- 傳統的請求-回應模式
-
-發送 sendheaders 後:
-- 新區塊直接發送 headers
-- 無需額外請求
-- 接收方驗證後請求區塊體
-
-發送方邏輯:
-class Peer:
-    prefer_headers = False
-
-    def on_sendheaders(self):
-        self.prefer_headers = True
-
-    def announce_block(self, block):
-        if self.prefer_headers:
-            # 直接發送 header
-            self.send_headers([block.header])
-        else:
-            # 傳統方式
-            self.send_inv(block.hash)
-
-// 雙向獨立：A 發送 sendheaders 只影響 A 收到的通告</code></pre>
-
-      <h2>Headers 通告</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>使用 headers 通告新區塊:
-
-單個區塊通告:
-┌─────────────────────────────────────────┐
-│ count: 1                                │
-│ headers:                                │
-│   block_header (80 bytes)               │
-│   txn_count: 0                          │
-└─────────────────────────────────────────┘
-
-多個區塊（追趕）:
-┌─────────────────────────────────────────┐
-│ count: 8                                │
-│ headers:                                │
-│   block_header_1 (80 bytes)             │
-│   txn_count: 0                          │
-│   block_header_2 (80 bytes)             │
-│   txn_count: 0                          │
-│   ...                                   │
-└─────────────────────────────────────────┘
-
-規則:
-- 最多發送 8 個連續 headers
-- 如果超過 8 個，回退到 inv 模式
-- 確保不會發送過長的消息
-
-何時回退到 inv:
-if blocks_to_announce > 8:
-    send_inv(blocks)
-else:
-    send_headers(blocks)</code></pre>
-
-      <h2>接收方處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>處理 headers 通告:
-
-def process_headers_announcement(headers):
-    for header in headers:
-        # 驗證 header
-        if not validate_header(header):
-            misbehaving(peer)
-            return
-
-        # 檢查是否已有
-        if have_block(header.hash):
-            continue
-
-        # 檢查父區塊
-        if not have_block(header.prev_hash):
-            # 缺少父區塊，需要同步
-            send_getheaders(locator)
-            return
-
-        # 接受 header
-        add_header(header)
-
-    # 請求區塊體
-    for header in headers:
-        if want_block(header.hash):
-            request_block(header.hash)
-
-注意事項:
-- 驗證 PoW
-- 檢查時間戳
-- 確保連接到已知鏈</code></pre>
-
-      <h2>BIP-130 規範</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>BIP-130 詳細規範:
-
-引入版本:
-- 協議版本 70012+
-- Bitcoin Core 0.12.0+
-
-行為定義:
-1. 發送 sendheaders 表示偏好 headers 通告
-2. 接收方應記住此偏好
-3. 新區塊使用 headers 而非 inv 通告
-4. 最多 8 個連續 headers
-5. 超過則使用 inv
-
-與 sendcmpct 的關係:
-- sendheaders: 使用 headers 通告
-- sendcmpct (high bandwidth): 直接發送 cmpctblock
-- 兩者可以共存
-
-優先級:
-if sendcmpct_high_bandwidth:
-    send_cmpctblock()
-elif sendheaders:
-    send_headers()
-else:
-    send_inv()</code></pre>
-
-      <h2>調試與監控</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 監控 sendheaders 狀態
-
-# Bitcoin Core 不直接暴露 sendheaders 狀態
-# 但可以通過日誌觀察
-
-# 日誌設置
-# bitcoin.conf
-debug=net
-
-# 日誌輸出:
-# "Sending sendheaders to peer=5"
-# "peer=3 prefers headers announcements"
-# "Announcing block via headers to peer=5"
-
-# 觀察區塊通告方式
-# 如果看到 "sending headers" 而非 "sending inv"
-# 說明 sendheaders 已啟用
-
-# 檢查節點是否支持
-bitcoin-cli getpeerinfo | jq '.[] | {
-  id: .id,
-  version: .version,
-  subver: .subver
-}'
-
-# version >= 70012 支持 sendheaders</code></pre>
-
-      <h2>實現細節</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Bitcoin Core 中的實現:
-
-// 發送 sendheaders
-void PeerManager::SendSendHeaders(CNode& node) {
-    if (node.GetCommonVersion() >= SENDHEADERS_VERSION) {
-        connman.PushMessage(&node,
-            CNetMsgMaker(node.GetCommonVersion())
-                .Make(NetMsgType::SENDHEADERS));
-    }
-}
-
-// 處理收到的 sendheaders
-void PeerManager::ProcessSendHeaders(CNode& node) {
-    node.fPreferHeaders = true;
-}
-
-// 通告新區塊
-void PeerManager::AnnounceBlock(const CBlockIndex* pindex) {
-    for (auto& node : connman.GetNodes()) {
-        if (node.fPreferHeaders) {
-            // 收集要發送的 headers
-            std::vector&lt;CBlockHeader&gt; vHeaders;
-            // ... 收集連續的 headers ...
-
-            if (vHeaders.size() &lt;= MAX_HEADERS_ANNOUNCE) {
-                // 使用 headers 通告
-                connman.PushMessage(&node,
-                    CNetMsgMaker(node.GetCommonVersion())
-                        .Make(NetMsgType::HEADERS, vHeaders));
-            } else {
-                // 太多了，使用 inv
-                AnnounceBlockViaInv(node, pindex);
-            }
-        } else {
-            AnnounceBlockViaInv(node, pindex);
-        }
-    }
-}
-
-const int SENDHEADERS_VERSION = 70012;
-const size_t MAX_HEADERS_ANNOUNCE = 8;</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Headers Message：</strong>區塊頭消息</li>
-        <li><strong>Getheaders：</strong>區塊頭請求</li>
-        <li><strong>Compact Blocks：</strong>緊湊區塊</li>
-        <li><strong>Inv Message：</strong>庫存通告</li>
-        <li><strong>Headers-First Sync：</strong>頭部優先同步</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/headers-message">headers 訊息</a>：通告時送出的內容與驗證</li>
+    <li><a href="/tech/bitcoin-core/sendcmpct">sendcmpct</a>：高頻寬與低頻寬 compact blocks</li>
+    <li><a href="/tech/bitcoin-core/inv-message">inv 訊息</a>：退回 inv 時的通告方式</li>
+  </ul>
 </ArticleLayout>

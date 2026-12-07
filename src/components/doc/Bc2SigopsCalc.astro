@@ -1,0 +1,153 @@
+---
+/**
+ * Sigop-cost calculator (BIP-141 accounting, as in GetTransactionSigOpCost):
+ *  - legacy sigops (scriptSig + scriptPubKey of this tx's outputs, inaccurate count) × 4
+ *  - P2SH redeemScript sigops (accurate count) × 4
+ *  - witness v0 sigops (accurate) × 1
+ *  - tapscript: not counted here; it has its own per-input validation budget
+ * Compared against MAX_STANDARD_TX_SIGOPS_COST (16,000) and MAX_BLOCK_SIGOPS_COST (80,000).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = 'sigop cost 計算器',
+  label = '互動圖',
+  caption = '計算方式依 BIP-141 與 Bitcoin Core 的 <code>GetTransactionSigOpCost</code>。注意輸出端：建立一個 P2PKH 輸出就會在<strong>這筆</strong>交易被記 4 點，因為傳統計數會掃描 scriptPubKey；花費它時反而不再計算。',
+} = Astro.props;
+
+const rows = [
+  { k: 'in-p2pkh', lab: '輸入：P2PKH', cost: 0, why: 'scriptSig 只有 push，計 0' },
+  { k: 'in-p2sh-ms', lab: '輸入：P2SH 2-of-3 多簽', cost: 12, why: 'redeemScript 精確計 3 × 4' },
+  { k: 'in-p2wpkh', lab: '輸入：P2WPKH', cost: 1, why: '見證計 1 × 1' },
+  { k: 'in-p2wsh-ms', lab: '輸入：P2WSH 2-of-3 多簽', cost: 3, why: 'witnessScript 精確計 3 × 1' },
+  { k: 'in-p2tr', lab: '輸入：P2TR（任一路徑）', cost: 0, why: '改用每個輸入的驗證預算' },
+  { k: 'out-p2pkh', lab: '輸出：P2PKH', cost: 4, why: 'OP_CHECKSIG 計 1 × 4' },
+  { k: 'out-bare-ms', lab: '輸出：裸多簽', cost: 80, why: 'CHECKMULTISIG 粗估為 20 × 4' },
+  {
+    k: 'out-modern',
+    lab: '輸出：P2SH / P2WPKH / P2WSH / P2TR',
+    cost: 0,
+    why: '沒有簽名操作碼，計 0',
+  },
+];
+const start: Record<string, number> = { 'in-p2wpkh': 2, 'out-p2pkh': 1, 'out-modern': 1 };
+---
+
+<VizFrame label={label} title={title} hint="改數量" caption={caption} tone="bitcoin">
+  <div data-bc2-sigops>
+    <ul class="space-y-1.5">
+      {
+        rows.map((r) => (
+          <li
+            class="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 py-2"
+            data-row
+            data-cost={r.cost}
+          >
+            <span class="min-w-0">
+              <span class="block text-[13px] text-[var(--text-primary)]">{r.lab}</span>
+              <span class="block text-[12px] text-[var(--text-secondary)]">
+                每個 {r.cost} 點・{r.why}
+              </span>
+            </span>
+            <input
+              type="number"
+              min="0"
+              max="5000"
+              step="1"
+              value={start[r.k] ?? 0}
+              aria-label={`${r.lab} 數量`}
+              inputmode="numeric"
+              class="h-10 w-20 shrink-0 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 text-right font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+            />
+          </li>
+        ))
+      }
+    </ul>
+
+    <div class="mt-4 rounded-xl border border-[var(--border-default)] p-4" aria-live="polite">
+      <p class="flex flex-wrap items-baseline justify-between gap-2">
+        <span class="text-[12px] text-[var(--text-secondary)]">這筆交易的 sigop cost</span>
+        <span class="v-stat text-xl font-semibold text-[var(--text-primary)]" data-o-total>0</span>
+      </p>
+      {
+        [
+          { k: 'tx', lab: '單筆交易標準上限 16,000', max: 16000 },
+          { k: 'block', lab: '區塊共識上限 80,000', max: 80000 },
+        ].map((b) => (
+          <div class="mt-3">
+            <p class="flex justify-between text-[12px] text-[var(--text-secondary)]">
+              <span>{b.lab}</span>
+              <span class="v-stat" data-o-pct={b.k}>
+                0%
+              </span>
+            </p>
+            <div class="mt-1 h-2.5 overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
+              <span class="sg-bar block h-full" data-bar={b.k} data-max={b.max} style="width:0%" />
+            </div>
+          </div>
+        ))
+      }
+      <p class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]" data-o-note></p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc2-sigops] .sg-bar {
+    background: var(--accent);
+    transition: width 200ms var(--ease-out);
+  }
+  [data-bc2-sigops] .sg-bar.is-over {
+    background: var(--danger);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-bc2-sigops] .sg-bar {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')];
+    const inputs = rows.map((r) => r.querySelector<HTMLInputElement>('input')!);
+    const render = () => {
+      let total = 0;
+      rows.forEach((r, i) => {
+        const n = Math.max(0, Math.min(5000, Math.floor(Number(inputs[i].value) || 0)));
+        total += n * Number(r.dataset.cost);
+      });
+      root.querySelector('[data-o-total]')!.textContent = total.toLocaleString('en-US');
+      root.querySelectorAll<HTMLElement>('[data-bar]').forEach((bar) => {
+        const max = Number(bar.dataset.max);
+        const pct = (total / max) * 100;
+        bar.style.width = `${Math.min(100, pct)}%`;
+        bar.classList.toggle('is-over', total > max);
+        root.querySelector(`[data-o-pct="${bar.dataset.bar}"]`)!.textContent =
+          `${pct.toFixed(pct < 10 ? 2 : 1)}%`;
+      });
+      // policy: vsize is max(weight, sigop cost × 20) / 4
+      const sigVsize = Math.ceil((total * 20) / 4);
+      root.querySelector('[data-o-note]')!.textContent =
+        total > 16000
+          ? '超過 16,000：Bitcoin Core 預設不會中繼這筆交易（不過它仍可能是共識有效的）。'
+          : `中繼政策會把 vsize 取 max(weight, sigop cost × 20) ÷ 4：這筆交易的「sigop 等效大小」是 ${sigVsize.toLocaleString('en-US')} vB，只有超過真實 vsize 時才會影響費率計算。`;
+    };
+    inputs.forEach((el) => el.addEventListener('input', render));
+    onTeardown(() => inputs.forEach((el) => el.removeEventListener('input', render)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc2-sigops]').forEach(mount)
+  );
+</script>

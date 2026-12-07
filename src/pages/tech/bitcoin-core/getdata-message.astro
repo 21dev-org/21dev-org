@@ -1,335 +1,199 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
   title="Getdata Message"
-  description="了解 P2P 協議中的 getdata 消息，用於請求交易、區塊等具體資料。"
+  description="getdata 依類型代碼索取交易或區塊；Bitcoin Core 如何排程與回應，何時回 notfound 或斷線。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Getdata Message' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="9 分鐘"
+  tags={['BIP144', 'BIP152']}
   prevPage={{ title: 'Inv Message', href: '/tech/bitcoin-core/inv-message' }}
-  nextPage={{ title: 'Notfound Message', href: '/tech/bitcoin-core/message-types' }}
+  nextPage={{ title: 'Notfound Message', href: '/tech/bitcoin-core/notfound' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Getdata 消息是比特幣 P2P 協議中用於請求具體資料的消息類型。 當節點收到 inv 通告後，使用
-        getdata 請求感興趣的交易或區塊的完整資料。
-      </p>
-
-      <h2>Getdata 消息概述</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Getdata 在資料獲取中的角色:
-
-標準流程:
-┌─────────┐    inv(items)    ┌─────────┐
-│ Node A  │ ──────────────→  │ Node B  │
-│         │  getdata(items)  │         │
-│         │ ←──────────────  │         │
-│         │   tx / block     │         │
-│         │ ──────────────→  │         │
-└─────────┘                  └─────────┘
-
-特點:
-1. 格式與 inv 相同
-2. 用於請求具體資料
-3. 回應是對應的資料消息
-
-可請求的資料類型:
-- 交易 (tx)
-- 區塊 (block)
-- 緊湊區塊 (cmpctblock)
-- Merkle 區塊 (merkleblock)
-- 見證交易 (witnesstx)</code></pre>
-
-      <h2>消息格式</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Getdata 消息結構:
-
-┌─────────────────────────────────────────┐
-│ count (varint)                          │
-│ inventory:                              │
-│   ┌─────────────────────────────────┐   │
-│   │ type (4 bytes, uint32)          │   │
-│   │ hash (32 bytes)                 │   │
-│   └─────────────────────────────────┘   │
-│   × count                               │
-└─────────────────────────────────────────┘
-
-與 inv 格式完全相同！
-
-庫存類型 (type):
-MSG_TX            = 1
-MSG_BLOCK         = 2
-MSG_FILTERED_BLOCK = 3  // merkleblock
-MSG_CMPCT_BLOCK   = 4
-MSG_WTX           = 5
-MSG_WITNESS_TX    = 0x40000001
-MSG_WITNESS_BLOCK = 0x40000002
-
-範例（請求一個交易）:
-01                              // count = 1
-01 00 00 00                     // type = MSG_TX
-abc123...                       // txid (32 bytes)</code></pre>
-
-      <h2>請求處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>節點如何回應 getdata:
-
-對於交易請求 (MSG_TX / MSG_WTX):
-1. 檢查 mempool
-2. 如果找到，發送 tx 消息
-3. 如果沒找到，發送 notfound
-
-對於區塊請求 (MSG_BLOCK):
-1. 檢查本地區塊資料
-2. 如果找到，發送 block 消息
-3. 如果沒找到，發送 notfound
-
-對於緊湊區塊請求 (MSG_CMPCT_BLOCK):
-1. 檢查是否支持緊湊區塊
-2. 發送 cmpctblock 消息
-
-對於 Merkle 區塊請求 (MSG_FILTERED_BLOCK):
-1. 檢查是否有 bloom filter
-2. 發送 merkleblock + 匹配的交易
-
-代碼邏輯:
-switch (inv.type) {
-    case MSG_TX:
-        tx = mempool.get(inv.hash);
-        if (tx) send_tx(tx);
-        else send_notfound(inv);
-        break;
-    case MSG_BLOCK:
-        block = ReadBlockFromDisk(inv.hash);
-        if (block) send_block(block);
-        else send_notfound(inv);
-        break;
-}</code></pre>
-
-      <h2>見證資料請求</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>請求帶見證資料的內容:
-
-MSG_WITNESS_TX (0x40000001):
-- 請求帶見證的交易
-- 回應包含完整 SegWit 資料
-- 用於 SegWit 節點之間
-
-MSG_WITNESS_BLOCK (0x40000002):
-- 請求帶見證的區塊
-- 區塊內所有交易包含見證
-- 完整的 SegWit 區塊
-
-服務標誌:
-- NODE_WITNESS (1 &lt;&lt; 3) 表示支持見證資料
-- 檢查對方服務標誌再請求
-
-請求邏輯:
-if (peer.services & NODE_WITNESS) {
-    // 可以請求見證資料
-    getdata(MSG_WITNESS_BLOCK, hash);
-} else {
-    // 只能請求剝離的資料
-    getdata(MSG_BLOCK, hash);
-}
-
-// 見證請求類型 = 基本類型 | MSG_WITNESS_FLAG
-// MSG_WITNESS_FLAG = 1 &lt;&lt; 30</code></pre>
-
-      <h2>請求排隊與超時</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>管理待處理的請求:
-
-請求隊列:
-class Peer {
-    std::map&lt;uint256, int64_t&gt; in_flight;  // hash → 請求時間
-    std::deque&lt;CInv&gt; request_queue;        // 待請求
-};
-
-超時處理:
-GETDATA_TX_TIMEOUT = 60s      // 交易請求超時
-GETDATA_BLOCK_TIMEOUT = 120s  // 區塊請求超時
-
-超時後:
-1. 從 in_flight 移除
-2. 可能向其他節點請求
-3. 可能增加對方的 misbehavior 分數
-
-並發限制:
-MAX_BLOCKS_IN_FLIGHT = 16     // 每個節點最多待處理區塊
-MAX_TX_IN_FLIGHT = 100        // 每個節點最多待處理交易
-
-防止:
-- 單個節點壟斷下載
-- 資源耗盡攻擊
-- 長時間等待</code></pre>
-
-      <h2>Notfound 回應</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>當資料不可用時:
-
-Notfound 消息:
-┌─────────────────────────────────────────┐
-│ count (varint)                          │
-│ inventory: (same as inv/getdata)        │
-└─────────────────────────────────────────┘
-
-觸發條件:
-1. 請求的交易不在 mempool
-2. 請求的區塊未存儲
-3. 資料已被修剪
-
-處理 notfound:
-1. 從 in_flight 移除
-2. 可能向其他節點請求
-3. 不增加 misbehavior（正常情況）
-
-範例場景:
-- 交易已確認，不再在 mempool
-- 請求了修剪節點沒有的舊區塊
-- 競態條件導致資料消失
-
-// notfound 是正常的協議行為，不是錯誤</code></pre>
-
-      <h2>最佳化策略</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Getdata 的最佳化:
-
-1. 批量請求
-   - 累積多個請求
-   - 一次發送減少往返
-   - 單個 getdata 最多 50000 項
-
-2. 來源選擇
-   - 從多個節點請求不同區塊
-   - 並行下載加速同步
-   - 避免單點瓶頸
-
-3. 優先級
-   - 區塊優先於交易
-   - 鏈頂區塊優先於舊區塊
-   - 緊急資料立即請求
-
-4. 重試策略
-   - 超時後換節點請求
-   - 保持請求歷史
-   - 避免重複請求失敗節點
-
-代碼:
-void ScheduleRequests() {
-    // 按優先級排序
-    sort(requests, by_priority);
-
-    // 分配給不同節點
-    for (auto& req : requests) {
-        auto peer = SelectBestPeer(req);
-        peer.send_getdata(req);
-    }
-}</code></pre>
-
-      <h2>調試與監控</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 監控 getdata 活動
-
-# 查看節點下載狀態
-bitcoin-cli getpeerinfo | jq '.[] | {
-  id: .id,
-  addr: .addr,
-  inflight: .inflight
-}'
-
-# inflight 顯示正在請求的區塊
-
-# 日誌設置
-# bitcoin.conf
-debug=net
-
-# 日誌輸出:
-# "sending getdata (37 bytes) peer=5"
-# "received getdata with 3 items from peer=3"
-# "sending notfound for txid=abc123"
-
-# 查看區塊下載進度
-bitcoin-cli getblockchaininfo | jq '{
-  blocks: .blocks,
-  headers: .headers,
-  verificationprogress: .verificationprogress
-}'</code></pre>
-
-      <h2>實現細節</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Bitcoin Core 中的實現:
-
-// 發送 getdata
-void PeerManager::SendGetData(CNode& node, std::vector&lt;CInv&gt;& vInv) {
-    if (vInv.empty()) return;
-
-    // 記錄 in_flight
-    for (const auto& inv : vInv) {
-        node.m_tx_relay->m_in_flight.emplace(inv.hash, GetTime());
-    }
-
-    connman.PushMessage(&node,
-        CNetMsgMaker(node.GetCommonVersion())
-            .Make(NetMsgType::GETDATA, vInv));
-}
-
-// 處理收到的 getdata
-void PeerManager::ProcessGetData(CNode& node, std::vector&lt;CInv&gt;& vInv) {
-    std::vector&lt;CInv&gt; vNotFound;
-
-    for (const CInv& inv : vInv) {
-        bool found = false;
-
-        if (inv.type == MSG_TX || inv.type == MSG_WTX) {
-            auto tx = mempool.get(GetTxIdFromInv(inv));
-            if (tx) {
-                connman.PushMessage(&node,
-                    CNetMsgMaker(node.GetCommonVersion())
-                        .Make(NetMsgType::TX, *tx));
-                found = true;
-            }
-        } else if (inv.type == MSG_BLOCK) {
-            // 讀取區塊...
-        }
-
-        if (!found) {
-            vNotFound.push_back(inv);
-        }
-    }
-
-    if (!vNotFound.empty()) {
-        connman.PushMessage(&node,
-            CNetMsgMaker(node.GetCommonVersion())
-                .Make(NetMsgType::NOTFOUND, vNotFound));
-    }
-}</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Inv Message：</strong>庫存通告消息</li>
-        <li><strong>Message Types：</strong>P2P 消息類型</li>
-        <li><strong>Block Download：</strong>區塊下載策略</li>
-        <li><strong>Transaction Broadcast：</strong>交易廣播</li>
-        <li><strong>Compact Blocks：</strong>緊湊區塊</li>
-      </ul>
-    </div>
-  </section>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>getdata</code> 的格式和 <code>inv</code> 完全相同：一串「類型＋雜湊」，表示「這些請給我」。
+    </p>
+    <p>
+      ② 類型代碼決定回應：<code>tx</code>、<code>block</code>、<code>cmpctblock</code> 或 <code
+        >merkleblock</code
+      >。
+    </p>
+    <p>③ 交易找不到就回 <code>notfound</code>；區塊要不到不會有 notfound，只會沒回應或被斷線。</p>
+  </TLDR>
+
+  <h2>一次請求、多種回應</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="同一則 getdata 裡混了交易與區塊"
+    actors={['請求方 B', '節點 A']}
+    messages={[
+      {
+        from: '請求方 B',
+        to: '節點 A',
+        label: 'getdata(tx1, tx2, blk)',
+        note: 'B 一次索取兩筆交易與一個區塊（以 MSG_WITNESS_BLOCK 要含見證資料的版本）。',
+      },
+      {
+        from: '節點 A',
+        to: '請求方 B',
+        label: 'tx(tx1)',
+        note: 'A 先批次處理佇列前端的交易項目：tx1 還在 mempool，而且是在上次通告給 B 之前就在，所以送出。',
+      },
+      {
+        from: '節點 A',
+        to: '節點 A',
+        label: 'tx2 不在了',
+        note: 'tx2 已經不在 mempool，也不在最新區塊裡，記進 notfound 清單。',
+        kind: 'fail',
+      },
+      {
+        from: '節點 A',
+        to: '請求方 B',
+        label: 'block',
+        note: '區塊項目成本高，每輪只處理一個。A 從磁碟讀出區塊送回。',
+      },
+      {
+        from: '節點 A',
+        to: '請求方 B',
+        label: 'notfound(tx2)',
+        note: '這一輪結束時，把找不到的交易一次告訴 B，讓它不用空等、可以改向別的通告者要。',
+        kind: 'fail',
+      },
+    ]}
+    caption="順序依 Bitcoin Core <code>ProcessGetData()</code>：交易批次處理、區塊每輪一個，notfound 在該輪最後送出。"
+  />
+
+  <h2>訊息格式</h2>
+  <ByteLayout
+    label="Fig. 2"
+    title="以 MSG_WITNESS_BLOCK 索取創世區塊"
+    fields={[
+      { name: 'count', bytes: 'var', desc: 'CompactSize 項目數。', hex: '01' },
+      {
+        name: 'type',
+        bytes: 4,
+        desc: '<code>MSG_WITNESS_BLOCK</code> = <code>MSG_BLOCK | (1 &lt;&lt; 30)</code> = 0x40000002，小端序寫出。',
+        hex: '02 00 00 40',
+      },
+      {
+        name: 'hash',
+        bytes: 32,
+        desc: '創世區塊雜湊，內部位元組順序（瀏覽器上顯示的 <code>000000000019d6…</code> 倒過來）。',
+        hex: '6f e2 8c 0a b6 f1 b3 72 c1 a6 a2 46 ae 63 f7 4f 93 1e 83 65 e1 5a 08 9c 68 d6 19 00 00 00 00 00',
+      },
+    ]}
+    total="1 + 36 × n bytes"
+  />
+
+  <h2>Bitcoin Core 怎麼回應</h2>
+  <table>
+    <thead>
+      <tr><th scope="col">請求類型</th><th scope="col">回應</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>MSG_TX</code> / <code>MSG_WTX</code> / <code>MSG_WITNESS_TX</code></td>
+        <td
+          >交易若在「上次通告給對方之前」就已在 mempool，或在最新區塊裡，就送 <code>tx</code>（<code
+            >MSG_TX</code
+          >
+          不含見證資料）；否則回 <code>notfound</code>。block-relay-only
+          等不轉發交易的連線，交易請求直接忽略。</td
+        >
+      </tr>
+      <tr>
+        <td><code>MSG_BLOCK</code> / <code>MSG_WITNESS_BLOCK</code></td>
+        <td
+          >送 <code>block</code>（<code>MSG_BLOCK</code> 拿掉見證資料）。不在主鏈上的舊區塊不回應；自己是修剪節點而對方要
+          288 個區塊之前的，直接斷線。</td
+        >
+      </tr>
+      <tr>
+        <td><code>MSG_CMPCT_BLOCK</code></td>
+        <td
+          >區塊在鏈尖 5 個以內才送 <code>cmpctblock</code>；更舊的直接送完整 <code>block</code
+          >。</td
+        >
+      </tr>
+      <tr>
+        <td><code>MSG_FILTERED_BLOCK</code></td>
+        <td
+          >自己有開 bloom 服務才回 <code>merkleblock</code> 加上符合過濾器的交易；沒開（預設）就斷線。</td
+        >
+      </tr>
+    </tbody>
+  </table>
+
+  <Callout type="info" title="為什麼不是「mempool 有就給」">
+    <p>
+      若任何人都能用 <code>getdata</code> 查詢你的 mempool，就能在你通告之前探測你手上有哪些交易，推測交易的來源。只服務「已經通告過」的交易，堵住了這個探測管道。
+    </p>
+  </Callout>
+
+  <h2>請求方的排程與上限</h2>
+  <KeyFacts
+    facts={[
+      { label: '每則送出上限', value: '1,000 項', note: 'MAX_GETDATA_SZ' },
+      { label: '每則接收上限', value: '50,000 項', note: '超過視為違規' },
+      { label: '每個對等節點同時下載', value: '16 個區塊', note: 'MAX_BLOCKS_IN_TRANSIT_PER_PEER' },
+      { label: '交易請求逾時', value: '60 秒', note: '之後改向下一個通告者要' },
+    ]}
+  />
+
+  <Steps
+    steps={[
+      {
+        title: '收集通告',
+        body: '同一筆交易可能有好幾個對等節點通告，全部記下，但同時只向其中一個索取。',
+      },
+      {
+        title: '決定先問誰',
+        body: '自己連出的（preferred）對等節點可以馬上問；inbound 對等節點、在有 wtxid 對等節點時仍用 txid 通告的、或同時已有 100 個以上請求在途的，各延後 2 秒。',
+      },
+      {
+        title: '送出 getdata',
+        body: '請求出去後開始計時；收到 <code>tx</code> 就完成。',
+      },
+      {
+        title: '失敗就換人',
+        body: '60 秒內沒回，或收到 <code>notfound</code>，立刻改向下一個通告者索取，同一個對等節點不會被問第二次。',
+      },
+    ]}
+  />
+
+  <p>
+    區塊下載另有一套邏輯：Bitcoin Core 依已驗證的區塊頭，把要下載的區塊分散給多個對等節點，每個最多
+    16 個在途；某個對等節點拖住整個下載窗口時會被斷開，細節見 <a
+      href="/tech/bitcoin-core/headers-first">Headers-First 同步</a
+    >。
+  </p>
+
+  <pre><code>{`# 每個對等節點正在下載的區塊高度
+bitcoin-cli getpeerinfo | jq '.[] | {id, addr, inflight}'
+
+# 區塊頭與區塊的進度差：headers > blocks 表示還在下載區塊
+bitcoin-cli getblockchaininfo | jq '{blocks, headers, verificationprogress}'`}</code></pre>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/inv-message">inv 訊息</a>：getdata 之前的通告</li>
+    <li><a href="/tech/bitcoin-core/notfound">notfound 訊息</a>：要不到交易時的回應</li>
+    <li>
+      <a href="/tech/bitcoin-core/compact-blocks">Compact Blocks</a>：MSG_CMPCT_BLOCK 的另一半
+    </li>
+    <li><a href="/tech/bitcoin-core/block-download">區塊下載</a>：初始同步時的區塊排程</li>
+  </ul>
 </ArticleLayout>

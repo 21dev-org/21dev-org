@@ -1,0 +1,165 @@
+---
+/**
+ * assumevalid decision walker, mirroring the checks in Chainstate::ConnectBlock
+ * (validation.cpp). Script/signature checks are skipped only if every check
+ * passes; the first failing one is reported with Bitcoin Core's own reason string.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '這個區塊會跳過簽名檢查嗎？',
+  caption = '條件與順序取自 Bitcoin Core <code>ConnectBlock</code>；引號內是原始碼裡的原因字串（較新的版本會在 <code>debug.log</code> 以「Enabling script verification at block …」印出）。高度為示意：assumevalid 區塊設在 900,000、最佳區塊頭在 901,000；「兩週」實際是以工作量換算的時間，這裡用約 2016 塊近似。',
+} = Astro.props;
+const toggles = [
+  { k: 'off', name: '-assumevalid=0', on: false },
+  { k: 'known', name: 'AV 區塊已在區塊頭樹中', on: true },
+  { k: 'samechain', name: '區塊與 AV 區塊在同一條鏈', on: true },
+  { k: 'best', name: '區塊在最佳區塊頭鏈上', on: true },
+  { k: 'work', name: '最佳區塊頭工作量 ≥ minimumchainwork', on: true },
+];
+---
+
+<VizFrame label={label} title={title} hint="切換條件、拖曳高度" caption={caption} tone="bitcoin">
+  <div data-bc1-av>
+    <div class="flex flex-wrap gap-2">
+      {
+        toggles.map((t) => (
+          <button type="button" class="v-btn" data-t={t.k} aria-pressed={t.on ? 'true' : 'false'}>
+            {t.name}
+          </button>
+        ))
+      }
+    </div>
+    <label class="mt-5 block">
+      <span class="flex items-baseline justify-between text-sm text-[var(--text-secondary)]">
+        <span>正在連接的區塊高度</span>
+        <span class="v-stat text-[var(--text-primary)]" data-h-label></span>
+      </span>
+      <input
+        data-h
+        type="range"
+        min="880000"
+        max="901000"
+        step="100"
+        value="890000"
+        class="mt-3"
+        aria-label="正在連接的區塊高度"
+      />
+    </label>
+
+    <ol class="mt-5 list-none space-y-2 !pl-0" data-checks aria-live="polite"></ol>
+    <div class="mt-4 rounded-xl p-4" data-verdict-box>
+      <p class="text-sm font-semibold text-[var(--text-primary)]" data-verdict></p>
+      <p class="mt-1 text-sm text-[var(--text-secondary)]">
+        不論結果如何，工作量證明、Merkle 根、區塊大小與重量、UTXO 是否存在、金額、coinbase
+        成熟度與時間鎖等規則都照常檢查。
+      </p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc1-av] :global(.av-row) {
+    display: flex;
+    gap: 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border-default);
+    padding: 8px 12px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+  [data-bc1-av] :global(.av-row b) {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  [data-bc1-av] :global(.av-skip) {
+    border-style: dashed;
+  }
+  [data-bc1-av] :global(.av-skip b) {
+    font-weight: 400;
+    color: var(--text-secondary);
+  }
+</style>
+
+<script>
+  const AV = 900_000;
+  const BEST = 901_000;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const st: Record<string, boolean> = {};
+    root
+      .querySelectorAll<HTMLButtonElement>('[data-t]')
+      .forEach((b) => (st[b.dataset.t!] = b.getAttribute('aria-pressed') === 'true'));
+    const h = root.querySelector<HTMLInputElement>('[data-h]')!;
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+
+    function render() {
+      const height = Number(h.value);
+      $('[data-h-label]').textContent = height.toLocaleString('en-US');
+      const checks: { name: string; pass: boolean; why: string }[] = [
+        { name: '有設定 assumevalid', pass: !st.off, why: 'assumevalid=0 (always verify)' },
+        { name: 'AV 區塊的區塊頭已下載', pass: st.known, why: 'assumevalid hash not in headers' },
+        {
+          name: `區塊是 AV 區塊（高度 ${AV.toLocaleString('en-US')}）的祖先`,
+          pass: st.samechain && height <= AV,
+          why:
+            height > AV
+              ? 'block height above assumevalid height'
+              : 'block not in assumevalid chain',
+        },
+        { name: '區塊在最佳區塊頭鏈上', pass: st.best, why: 'block not in best header chain' },
+        {
+          name: '最佳區塊頭累積工作量 ≥ nMinimumChainWork',
+          pass: st.work,
+          why: 'best header chainwork below minimumchainwork',
+        },
+        {
+          name: `區塊被埋在最佳區塊頭（${BEST.toLocaleString('en-US')}）之下超過約兩週的工作量`,
+          pass: BEST - height > 2016,
+          why: 'block too recent relative to best header',
+        },
+      ];
+      const fail = checks.findIndex((c) => !c.pass);
+      $('[data-checks]').innerHTML = checks
+        .map((c, i) => {
+          const skipped = fail >= 0 && i > fail;
+          const mark = skipped ? '–' : c.pass ? '✓' : '✗';
+          const color = skipped ? 'var(--text-secondary)' : c.pass ? 'var(--ok)' : 'var(--danger)';
+          return `<li class="av-row${skipped ? ' av-skip' : ''}"><span class="font-mono font-bold" style="color:${color}">${mark}</span><span><b>${c.name}</b>${!skipped && !c.pass ? `<br><code>"${c.why}"</code>` : ''}</span></li>`;
+        })
+        .join('');
+      const skip = fail < 0;
+      const v = $('[data-verdict]');
+      v.textContent = skip
+        ? '結果：跳過這個區塊的腳本與簽名驗證'
+        : '結果：完整驗證每個輸入的腳本與簽名';
+      const box = $('[data-verdict-box]');
+      box.style.border = `1px solid ${skip ? 'var(--accent)' : 'var(--ok)'}`;
+      box.style.boxShadow = `inset 4px 0 0 ${skip ? 'var(--accent)' : 'var(--ok)'}`;
+      root
+        .querySelectorAll<HTMLButtonElement>('[data-t]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(st[b.dataset.t!])));
+    }
+    root.querySelectorAll<HTMLButtonElement>('[data-t]').forEach((b) =>
+      b.addEventListener('click', () => {
+        st[b.dataset.t!] = !st[b.dataset.t!];
+        render();
+      })
+    );
+    h.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc1-av]').forEach(mount)
+  );
+</script>

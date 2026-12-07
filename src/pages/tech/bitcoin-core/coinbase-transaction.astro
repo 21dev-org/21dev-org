@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
   title="Coinbase Transaction"
-  description="深入了解比特幣 Coinbase 交易的結構、規則和特殊屬性。"
+  description="每個區塊的第一筆交易：沒有真正的輸入、領取補貼與手續費，還要放區塊高度與見證承諾；逐位元組拆解它。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -12,383 +17,199 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BIP 30', 'BIP 34', 'BIP 141']}
   prevPage={{ title: 'Genesis Block', href: '/tech/bitcoin-core/genesis-block' }}
   nextPage={{ title: 'Transaction', href: '/tech/bitcoin-core/transaction' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      Coinbase 交易概覽
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      Coinbase 交易是每個區塊的第一筆交易，由礦工創建用於領取區塊獎勵和交易手續費。
-      它是比特幣發行的唯一方式，也是新幣進入流通的途徑。
-    </p>
+  <TLDR tone="bitcoin">
+    <p>① coinbase 是區塊的<strong>第一筆、也是唯一一筆</strong>沒有花費既有 UTXO 的交易。</p>
+    <p>② 它的輸出總額不得超過<strong>補貼 + 手續費</strong>，而且要等 100 個區塊才能花。</p>
+    <p>③ 輸入腳本必須以區塊高度開頭（BIP 34），其餘空間給礦工放 extraNonce 與標記。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">特殊性質</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">與普通交易的區別</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>沒有真正的輸入</li>
-            <li>輸入的 txid 為全零</li>
-            <li>可以包含任意資料</li>
-            <li>輸出需要 100 個確認</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">包含內容</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>區塊獎勵</li>
-            <li>所有交易手續費</li>
-            <li>區塊高度（BIP-34）</li>
-            <li>礦工自定義資料</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
+  <h2>和一般交易差在哪</h2>
+  <Compare
+    options={[
+      {
+        title: '一般交易',
+        points: [
+          '每個輸入都指向一個既有的 UTXO',
+          'scriptSig / witness 用來解鎖那個 UTXO',
+          '輸入總額 ≥ 輸出總額，差額是手續費',
+          '確認後即可花費',
+        ],
+      },
+      {
+        title: 'coinbase 交易',
+        tag: 'vtx[0]',
+        points: [
+          '只有一個輸入，prevout 為「空」（全 0 雜湊 + 索引 0xffffffff）',
+          'scriptSig 不解鎖任何東西，長度 2～100 bytes，可放任意資料',
+          '輸出總額 ≤ 補貼 + 區塊內所有手續費',
+          '要等 100 個區塊才能花',
+        ],
+      },
+    ]}
+  />
 
-  <section class="space-y-6">
-    <h2 id="structure" class="text-2xl font-bold text-[var(--text-primary)]">交易結構</h2>
+  <h2>輸入長什麼樣子</h2>
+  <p>
+    下面以高度 840,000（第四次減半）為例。輸入的 prevout 被設成「空值」，Bitcoin Core 用 <code
+      >vin.size() == 1 &amp;&amp; vin[0].prevout.IsNull()</code
+    > 判斷一筆交易是不是 coinbase：
+  </p>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Coinbase 交易結構：
+  <ByteLayout
+    label="Fig. 1"
+    title="coinbase 的唯一輸入"
+    fields={[
+      {
+        name: 'prev_txid',
+        bytes: 32,
+        desc: '全為 0：不引用任何前一筆交易。',
+        hex: '0000000000000000000000000000000000000000000000000000000000000000',
+      },
+      {
+        name: 'prev_index',
+        bytes: 4,
+        desc: '<code>0xffffffff</code>。和全 0 的 txid 一起構成「null prevout」。',
+        hex: 'ffffffff',
+      },
+      {
+        name: 'script_len',
+        bytes: 'var',
+        desc: 'CompactSize 長度。共識規則要求 coinbase 的 scriptSig 為 2～100 bytes（<code>bad-cb-length</code>）。',
+      },
+      {
+        name: 'scriptSig',
+        bytes: 'var',
+        desc: '開頭必須是區塊高度的 push（BIP 34）。高度 840,000 = <code>0x0cd140</code>，以 little-endian 寫成 3 bytes，前面加上 push 長度 <code>03</code>。後面接礦工自訂的資料。',
+        hex: '03 40d10c …（extraNonce、礦池標記等）',
+      },
+      {
+        name: 'sequence',
+        bytes: 4,
+        desc: '沒有特別意義，通常是 <code>0xffffffff</code>。',
+        hex: 'ffffffff',
+      },
+    ]}
+    caption="SegWit 之後，如果區塊有見證承諾，coinbase 輸入還會帶一個 witness：剛好一個 32 bytes 的項目（witness reserved value，通常全 0）。"
+  />
 
-┌─────────────────────────────────────────────────────────────┐
-│ 輸入（只有一個）                                             │
-├─────────────────────────────────────────────────────────────┤
-│ txid        │ 0000...0000（32 bytes 全零）                  │
-│ vout        │ 0xFFFFFFFF（-1，特殊標記）                     │
-│ scriptSig   │ coinbase 資料（2-100 bytes）                  │
-│ sequence    │ 0xFFFFFFFF 或其他值                           │
-└─────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────┐
-│ 輸出（一個或多個）                                           │
-├─────────────────────────────────────────────────────────────┤
-│ value       │ 獎勵 + 手續費 ≤ 允許的最大值                   │
-│ scriptPubKey│ 礦工的收款地址腳本                            │
-└─────────────────────────────────────────────────────────────┘
-
-輸入的特殊性：
-├── txid 全零：沒有引用任何前一個交易
-├── vout = -1：標記這是 coinbase
-└── scriptSig：可以是任意資料（coinbase data）</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="coinbase-data" class="text-2xl font-bold text-[var(--text-primary)]">Coinbase 資料</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>ScriptSig（Coinbase Data）結構：
-
-必須包含（BIP-34，高度 227,931+）：
-├── 區塊高度（壓縮格式）
-└── 1-8 bytes 的高度編碼
-
-可選包含：
-├── Extra Nonce（額外隨機數）
-├── 礦池標識
-├── 礦工自定義消息
-└── Witness commitment（SegWit）
-
-長度限制：
-├── 最小：2 bytes
-└── 最大：100 bytes
-
-示例解析：
-┌─────────────────────────────────────────────────────────────┐
-│ 03 | 80380c | 04... | 2f... | 00000000...                  │
-│ │    │        │       │       │                             │
-│ │    │        │       │       └── Extra Nonce              │
-│ │    │        │       └────────── 礦池標識（如 /Foundry/）  │
-│ │    │        └────────────────── 其他資料                  │
-│ │    └─────────────────────────── 區塊高度（803968）        │
-│ └──────────────────────────────── 長度（3 bytes）          │
-└─────────────────────────────────────────────────────────────┘</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看最新區塊的 Coinbase
+  <h2>scriptSig 裡放了什麼</h2>
+  <ByteLayout
+    label="Fig. 2"
+    title="coinbase scriptSig 的常見組成"
+    total="合計 2～100 bytes"
+    fields={[
+      {
+        name: '高度 push',
+        bytes: 4,
+        desc: 'BIP 34：以最小編碼的 CScriptNum 推入區塊高度。目前的高度需要 3 bytes，加上 1 byte 的 push 長度共 4 bytes。BIP 34 在高度 227,931 生效。',
+        hex: '03 40d10c  → 0x0cd140 = 840000',
+      },
+      {
+        name: 'extraNonce',
+        bytes: 8,
+        desc: '礦工（或礦池與礦機）輪換的額外隨機數。改動它會改變 coinbase 的 txid、進而改變 Merkle 根，等於拿到一組全新的 2³² 個 nonce。長度由礦池協定決定，這裡以 8 bytes 示意。',
+      },
+      {
+        name: '標記 / 訊息',
+        bytes: 'var',
+        desc: '礦池常放一段 ASCII 標記（例如 <code>/…Pool/</code>）讓外界辨識是誰挖到的；也有人放紀念文字。共識不檢查內容。',
+      },
+    ]}
+  />
+  <pre><code>{`# 取最新區塊的 coinbase，解出 scriptSig 開頭的高度
 HASH=$(bitcoin-cli getbestblockhash)
-BLOCK=$(bitcoin-cli getblock $HASH 2)
-echo $BLOCK | jq '.tx[0]'
+CB=$(bitcoin-cli getblock $HASH 2 | jq -r '.tx[0].vin[0].coinbase')
+echo $CB | cut -c1-8          # 例如 0340d10c
+python3 -c "import sys; b=bytes.fromhex(sys.argv[1]); print(int.from_bytes(b[1:1+b[0]], 'little'))" $CB
 
-# 解碼 Coinbase 資料
-COINBASE_HEX=$(echo $BLOCK | jq -r '.tx[0].vin[0].coinbase')
-echo $COINBASE_HEX | xxd -r -p
+# 把可讀的部分印出來（礦池標記等）
+echo $CB | xxd -r -p | strings`}</code></pre>
 
-# 提取區塊高度
-# 假設 coinbase 開頭是 03 XX XX XX（3 bytes 高度）
-HEIGHT_HEX=$(echo $COINBASE_HEX | cut -c3-8)
-echo $((16#$(echo $HEIGHT_HEX | fold -w2 | tac | tr -d '\n')))</code></pre>
-    </div>
-  </section>
+  <h2>extraNonce：區塊頭的 nonce 不夠用</h2>
+  <p>
+    區塊頭的 <code>nonce</code> 只有 32 bits，約 43 億種值；以現代礦機每秒數百 TH 的速度，不到一毫秒就試完。於是礦工會：
+  </p>
+  <Steps
+    steps={[
+      { title: '改 coinbase 的 extraNonce', body: 'coinbase 交易的 txid 隨之改變。' },
+      { title: 'Merkle 根改變', body: 'coinbase 是 Merkle 樹最左邊的葉子，只需重算左側一條路徑。' },
+      {
+        title: '區塊頭改變',
+        body: '新的 <code>merkle_root</code> 讓 80 bytes 的區塊頭變成全新的輸入。',
+      },
+      {
+        title: '再試一輪 nonce',
+        body: '同時也可以在允許範圍內調整時間戳或 version rolling 位元。',
+      },
+    ]}
+  />
+  <p>
+    礦池協定（如 Stratum）通常把 extraNonce
+    分成兩段：一段由礦池指派給每個連線，另一段讓礦機自己輪換。
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="block-reward" class="text-2xl font-bold text-[var(--text-primary)]">區塊獎勵</h2>
+  <h2>共識規則</h2>
+  <table>
+    <thead>
+      <tr><th>規則</th><th>違反時</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>第一筆交易必須是 coinbase，其他交易都不能是</td><td
+          ><code>bad-cb-missing</code> / <code>bad-cb-multiple</code></td
+        ></tr
+      >
+      <tr><td>scriptSig 長度 2～100 bytes</td><td><code>bad-cb-length</code></td></tr>
+      <tr><td>scriptSig 以區塊高度開頭（BIP 34 之後）</td><td><code>bad-cb-height</code></td></tr>
+      <tr><td>輸出總額 ≤ 補貼 + 手續費</td><td><code>bad-cb-amount</code></td></tr>
+      <tr>
+        <td>有見證資料的區塊必須有見證承諾，且 coinbase witness 為單一 32-byte 項目</td>
+        <td
+          ><code>bad-witness-nonce-size</code> / <code>bad-witness-merkle-match</code> / <code
+            >unexpected-witness</code
+          ></td
+        >
+      </tr>
+      <tr
+        ><td>花費 coinbase 輸出前必須經過 100 個區塊</td><td
+          ><code>bad-txns-premature-spend-of-coinbase</code></td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <Callout type="info" title="為什麼要放高度">
+    <p>
+      早期 coinbase 內容完全自由，2010 年就出現過兩對 txid 完全相同的
+      coinbase，後者覆蓋了前者的輸出。BIP 30 禁止建立與未花費輸出同 txid 的交易，BIP 34
+      則要求寫入高度，讓之後的 coinbase 幾乎不可能重複。
+    </p>
+  </Callout>
+  <Callout type="warning" title="100 塊成熟期">
+    <p>
+      高度 N 的 coinbase 最早只能被高度 N + 100 的區塊中的交易花費。如果區塊 N
+      在重組中消失，coinbase 也跟著消失，等待 100
+      塊能避免一長串依賴它的交易一起失效。錢包會把未成熟的金額列在 <code>immature</code>。
+    </p>
+  </Callout>
+  <pre><code>{`bitcoin-cli getbalances
+# { "mine": { "trusted": …, "untrusted_pending": …, "immature": … } }
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>區塊獎勵減半歷史：
+# 列出包含未成熟 coinbase 的 UTXO
+bitcoin-cli listunspent 0 9999999 '[]' true '{"include_immature_coinbase": true}'`}</code></pre>
 
-┌──────────────────────────────────────────────────────────────┐
-│ 高度範圍           │ 獎勵      │ 時間                        │
-├──────────────────────────────────────────────────────────────┤
-│ 0 - 209,999        │ 50 BTC    │ 2009-01 至 2012-11         │
-│ 210,000 - 419,999  │ 25 BTC    │ 2012-11 至 2016-07         │
-│ 420,000 - 629,999  │ 12.5 BTC  │ 2016-07 至 2020-05         │
-│ 630,000 - 839,999  │ 6.25 BTC  │ 2020-05 至 2024-04         │
-│ 840,000 - 1,049,999│ 3.125 BTC │ 2024-04 至 ~2028           │
-│ ...                │ ...       │ 持續減半                    │
-└──────────────────────────────────────────────────────────────┘
-
-計算公式：
-reward = 50 * 10^8 / (2 ^ (height / 210000)) satoshis
-
-最終發行量：
-├── 總計約 2100 萬 BTC
-├── 預計 2140 年左右挖完
-└── 實際略少（舍入損失 + 銷毀）</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw>def get_block_subsidy(height: int) -> int:
-    """計算區塊獎勵（satoshis）"""
-    INITIAL_REWARD = 50 * 100_000_000  # 50 BTC
-    HALVING_INTERVAL = 210_000
-
-    halvings = height // HALVING_INTERVAL
-    if halvings >= 64:
-        return 0
-
-    return INITIAL_REWARD >> halvings
-
-# 示例
-print(f"高度 0: {get_block_subsidy(0) / 1e8} BTC")      # 50.0
-print(f"高度 210000: {get_block_subsidy(210000) / 1e8} BTC")  # 25.0
-print(f"高度 840000: {get_block_subsidy(840000) / 1e8} BTC")  # 3.125</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="maturity" class="text-2xl font-bold text-[var(--text-primary)]">成熟度要求</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Coinbase 成熟度規則：
-
-100 個區塊確認要求：
-├── Coinbase 輸出需要 100 個確認才能花費
-├── 防止重組造成的雙花問題
-└── COINBASE_MATURITY = 100
-
-為什麼需要 100 確認？
-┌─────────────────────────────────────────────────────────────┐
-│ 區塊 N（包含 Coinbase）                                     │
-│     ↓                                                       │
-│ 區塊 N+1                                                    │
-│     ↓                                                       │
-│   ...                                                       │
-│     ↓                                                       │
-│ 區塊 N+100 ← 此時 Coinbase 可以花費                         │
-│                                                             │
-│ 如果發生重組：                                              │
-│ ├── 區塊 N 可能被孤立                                       │
-│ ├── Coinbase 交易消失                                       │
-│ └── 花費該 Coinbase 的交易變成無效                          │
-└─────────────────────────────────────────────────────────────┘</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 檢查 Coinbase 是否成熟
-bitcoin-cli listunspent 0 9999999 '[]' true '{"include_immature_coinbase": true}'
-
-# 查看錢包的不成熟餘額
-bitcoin-cli getbalances
-# {
-#   "mine": {
-#     "trusted": 1.0,
-#     "untrusted_pending": 0,
-#     "immature": 6.25  ← 未成熟的 Coinbase
-#   }
-# }
-
-# 嘗試花費未成熟 Coinbase 會失敗
-# Error: bad-txns-premature-spend-of-coinbase</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="witness-commitment" class="text-2xl font-bold text-[var(--text-primary)]">
-      Witness Commitment
-    </h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>SegWit Witness Commitment：
-
-位置：Coinbase 交易的一個輸出
-格式：OP_RETURN + 0x24 + 0xaa21a9ed + commitment
-
-┌─────────────────────────────────────────────────────────────┐
-│ 6a24aa21a9ed + 32-byte-commitment                           │
-│ │ │  │                                                      │
-│ │ │  └── Witness commitment 標記                            │
-│ │ └───── 長度（36 bytes）                                   │
-│ └─────── OP_RETURN                                          │
-└─────────────────────────────────────────────────────────────┘
-
-Commitment 計算：
-├── wtxid_commitment = SHA256(SHA256(witness_root || witness_nonce))
-├── witness_root = 區塊中所有 wtxid 的 Merkle 根
-└── witness_nonce = Coinbase witness 中的 32 bytes
-
-為什麼需要？
-├── SegWit 的 witness 資料不在 Merkle 根中
-├── 需要額外承諾來驗證 witness 資料
-└── 確保 witness 資料完整性</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="pool-identification" class="text-2xl font-bold text-[var(--text-primary)]">礦池標識</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>常見礦池標識：
-
-┌─────────────────────────────────────────────────────────────┐
-│ 礦池            │ Coinbase 標識                             │
-├─────────────────────────────────────────────────────────────┤
-│ F2Pool          │ /F2Pool/                                  │
-│ AntPool         │ /AntPool/                                 │
-│ ViaBTC          │ /ViaBTC/                                  │
-│ Foundry USA     │ /Foundry USA Pool/                        │
-│ Binance Pool    │ /Binance/                                 │
-│ Poolin          │ /poolin.com/                              │
-│ SlushPool       │ /slush/                                   │
-│ BTC.com         │ /BTC.COM/                                 │
-└─────────────────────────────────────────────────────────────┘
-
-標識用途：
-├── 識別區塊礦工
-├── 礦池市場份額分析
-└── 網路去中心化監測</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 提取最近區塊的礦池標識
-for i in {0..9}; do
-  HASH=$(bitcoin-cli getblockhash $(($(bitcoin-cli getblockcount) - i)))
-  COINBASE=$(bitcoin-cli getblock $HASH 2 | jq -r '.tx[0].vin[0].coinbase')
-  echo "Block $i: $(echo $COINBASE | xxd -r -p | strings)"
-done</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="extra-nonce" class="text-2xl font-bold text-[var(--text-primary)]">Extra Nonce</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Extra Nonce 的作用：
-
-區塊頭中的 Nonce 只有 32 位：
-├── 最多 4,294,967,296 種組合
-├── 現代礦機每秒數百 TH/s
-└── 幾秒內就會耗盡
-
-解決方案：Extra Nonce
-┌─────────────────────────────────────────────────────────────┐
-│ 區塊頭 Nonce（4 bytes）+ Coinbase Extra Nonce（8+ bytes）  │
-│                                                             │
-│ 修改 Extra Nonce：                                          │
-│ 1. Coinbase 交易改變                                        │
-│ 2. Merkle Root 改變                                         │
-│ 3. 區塊頭改變                                               │
-│ 4. 區塊哈希改變                                             │
-└─────────────────────────────────────────────────────────────┘
-
-典型 Extra Nonce：
-├── Extra Nonce 1：4 bytes（礦池分配）
-└── Extra Nonce 2：4+ bytes（礦工本地）</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="validation" class="text-2xl font-bold text-[var(--text-primary)]">驗證規則</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Coinbase 交易驗證規則：
-
-1. 結構檢查
-   ├── 必須是區塊的第一筆交易
-   ├── 只能有一個輸入
-   ├── 輸入 txid 必須為全零
-   └── 輸入 vout 必須為 0xFFFFFFFF
-
-2. ScriptSig 檢查
-   ├── 長度 2-100 bytes
-   └── 必須以區塊高度開頭（BIP-34）
-
-3. 金額檢查
-   ├── 總輸出 ≤ 區塊獎勵 + 交易手續費
-   └── 不能超過允許的最大值
-
-4. SegWit 檢查（如適用）
-   ├── 必須有 witness commitment 輸出
-   └── Coinbase witness 格式正確
-
-5. 其他
-   ├── 版本號有效
-   └── 輸出腳本標準（策略規則）</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">新幣發行：</strong
-            >唯一的比特幣發行方式</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">獎勵減半：</strong>每 210,000 區塊減半</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">成熟度：</strong>需要 100 個確認才能花費</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">資料：</strong
-            >可包含礦池標識和任意消息</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/block-subsidy">區塊補貼</a>：coinbase 能領多少</li>
+    <li>
+      <a href="/tech/bitcoin-core/witness-commitment">見證承諾</a>：coinbase 裡的 <code
+        >aa21a9ed</code
+      > 輸出
+    </li>
+    <li><a href="/tech/bitcoin-core/merkle-tree">Merkle Tree</a>：extraNonce 如何改變 Merkle 根</li>
+    <li><a href="/tech/bitcoin-core/genesis-block">創世區塊</a>：最早的 coinbase 與報紙標題</li>
+  </ul>
 </ArticleLayout>

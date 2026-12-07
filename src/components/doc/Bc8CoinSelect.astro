@@ -1,0 +1,427 @@
+---
+/**
+ * Coin-selection playground.
+ *  mode="auto":   slide target / feerate, compare BnB, Knapsack and SRD results
+ *                 and their waste; "Core" picks the lowest-waste one.
+ *  mode="manual": click UTXOs yourself (coin control) and see fee, change and
+ *                 privacy warnings.
+ * Sizes assume P2WPKH everywhere (input 68 vB, output 31 vB, overhead 10.5 vB).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  mode?: 'auto' | 'manual';
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  mode = 'auto',
+  title = mode === 'auto' ? '同一包 UTXO，三種演算法各挑一次' : '自己挑輸入（Coin Control）',
+  label = '互動圖',
+  caption = mode === 'auto'
+    ? '簡化模型：全部為 P2WPKH，長期費率取 10 sat/vB（<code>-consolidatefeerate</code> 的預設值），Knapsack 與 SRD 以至少 50,000 sat 的找零為目標、並以固定亂數種子示意。Bitcoin Core 對每個結果算 waste，選最低者。'
+    : '簡化模型：全部為 P2WPKH，找零低於 294 sat（P2WPKH 的 dust 門檻）時併入手續費。標籤是錢包裡的 label，鏈上看不到，但同一筆交易的輸入在鏈上會被視為同一人所有。',
+} = Astro.props;
+
+const coins = [
+  { v: 7000, tag: '小額找零' },
+  { v: 12000, tag: '找零' },
+  { v: 31000, tag: '交易所提款' },
+  { v: 58000, tag: '薪水' },
+  { v: 104000, tag: '薪水' },
+  { v: 230000, tag: '交易所提款' },
+  { v: 495000, tag: 'CoinJoin 輸出' },
+  { v: 1200000, tag: '冷錢包' },
+];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint={mode === 'auto' ? '拖曳調整' : '點選 UTXO'}
+  caption={caption}
+  tone="bitcoin"
+>
+  <div data-bc8-cs data-mode={mode} data-coins={JSON.stringify(coins)}>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >付款金額 <span class="v-stat text-[var(--text-primary)]" data-tv></span></span
+        >
+        <input
+          type="range"
+          min="20000"
+          max="1500000"
+          step="1000"
+          value="150000"
+          class="mt-3"
+          data-target
+        />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >費率 <span class="v-stat text-[var(--text-primary)]" data-fv></span></span
+        >
+        <input type="range" min="1" max="80" step="1" value="12" class="mt-3" data-fee />
+      </label>
+    </div>
+
+    {
+      mode === 'auto' && (
+        <div class="mt-4 flex flex-wrap gap-2" role="group" aria-label="演算法">
+          <button type="button" class="v-btn" data-algo="core" aria-pressed="true">
+            Core 的選擇
+          </button>
+          <button type="button" class="v-btn" data-algo="bnb" aria-pressed="false">
+            BnB
+          </button>
+          <button type="button" class="v-btn" data-algo="knap" aria-pressed="false">
+            Knapsack
+          </button>
+          <button type="button" class="v-btn" data-algo="srd" aria-pressed="false">
+            SRD
+          </button>
+          <button type="button" class="v-btn" data-reseed>
+            重抽亂數
+          </button>
+        </div>
+      )
+    }
+
+    <ul class="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="錢包裡的 UTXO">
+      {
+        coins.map((c, i) => (
+          <li>
+            {mode === 'manual' ? (
+              <button type="button" class="coin" data-coin={i} aria-pressed="false">
+                <span class="font-mono text-sm tabular-nums">{c.v.toLocaleString('en-US')}</span>
+                <span class="text-[11px] text-[var(--text-secondary)]">{c.tag}</span>
+              </button>
+            ) : (
+              <div class="coin" data-coin={i}>
+                <span class="font-mono text-sm tabular-nums">{c.v.toLocaleString('en-US')}</span>
+                <span class="text-[11px] text-[var(--text-secondary)]">{c.tag}</span>
+              </div>
+            )}
+          </li>
+        ))
+      }
+    </ul>
+    <p class="mt-1 text-right font-mono text-[11px] text-[var(--text-secondary)]">單位：sat</p>
+
+    <div
+      class="mt-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-sum
+    >
+    </div>
+    {mode === 'auto' && <div class="mt-3 overflow-x-auto" data-table />}
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc8-cs] :global(.coin) {
+    display: flex;
+    width: 100%;
+    min-height: 3.25rem;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.1rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    padding: 0.4rem 0.7rem;
+    text-align: left;
+    color: var(--text-primary);
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast);
+  }
+  [data-bc8-cs] :global(.coin.is-on),
+  [data-bc8-cs] :global(.coin[aria-pressed='true']) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  [data-bc8-cs] :global(.coin.is-neg) {
+    border-style: dashed;
+  }
+  [data-bc8-cs] :global(table) {
+    width: 100%;
+    font-size: 0.8rem;
+    border-collapse: collapse;
+  }
+  [data-bc8-cs] :global(th),
+  [data-bc8-cs] :global(td) {
+    padding: 0.35rem 0.5rem;
+    border-bottom: 1px solid var(--border-default);
+    text-align: right;
+    white-space: nowrap;
+    color: var(--text-secondary);
+  }
+  [data-bc8-cs] :global(th:first-child),
+  [data-bc8-cs] :global(td:first-child) {
+    text-align: left;
+  }
+  [data-bc8-cs] :global(tr.best td) {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  [data-bc8-cs] :global(.warn) {
+    color: var(--danger);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  interface Coin {
+    v: number;
+    tag: string;
+  }
+  interface Pick {
+    set: number[];
+    change: number;
+    fee: number;
+    waste: number;
+  }
+  const IN = 68;
+  const OUT = 31;
+  const BASE = 10.5;
+  const LT = 10;
+  const DUST = 294;
+  const MIN_CHANGE = 50000; // Core 的 SRD / Knapsack 以至少 CHANGE_LOWER 的找零為目標
+  const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+
+  function rng(seed: number) {
+    return () => {
+      seed |= 0;
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const coins: Coin[] = JSON.parse(root.dataset.coins || '[]');
+    const manual = root.dataset.mode === 'manual';
+    const tIn = root.querySelector<HTMLInputElement>('[data-target]')!;
+    const fIn = root.querySelector<HTMLInputElement>('[data-fee]')!;
+    const tv = root.querySelector<HTMLElement>('[data-tv]')!;
+    const fv = root.querySelector<HTMLElement>('[data-fv]')!;
+    const sum = root.querySelector<HTMLElement>('[data-sum]')!;
+    const table = root.querySelector<HTMLElement>('[data-table]');
+    const coinEls = [...root.querySelectorAll<HTMLElement>('[data-coin]')];
+    const algoBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-algo]')];
+    const reseed = root.querySelector<HTMLButtonElement>('[data-reseed]');
+    let algo = 'core';
+    let seed = 7;
+    const chosen = new Set<number>();
+
+    /** Finish a selection: decide whether a change output is worth making. */
+    function settle(set: number[], target: number, fr: number): Pick {
+      const total = set.reduce((a, i) => a + coins[i].v, 0);
+      const feeNoChange = (BASE + OUT + set.length * IN) * fr;
+      const feeChange = feeNoChange + OUT * fr;
+      const change = total - target - feeChange;
+      const inputWaste = set.length * IN * (fr - LT);
+      if (change >= DUST) {
+        const costOfChange = OUT * fr + IN * LT;
+        return { set, change, fee: feeChange, waste: inputWaste + costOfChange };
+      }
+      const excess = total - target - feeNoChange;
+      return { set, change: 0, fee: feeNoChange + excess, waste: inputWaste + excess };
+    }
+
+    function solve(target: number, fr: number) {
+      const n = coins.length;
+      const eff = coins.map((c) => c.v - IN * fr);
+      const T = target + (BASE + OUT) * fr;
+      const coc = OUT * fr + IN * LT;
+      const usable = coins.map((_, i) => i).filter((i) => eff[i] > 0);
+      // BnB: exact-match window [T, T + cost_of_change], no change output
+      let bnb: Pick | null = null;
+      for (let m = 1; m < 1 << n; m++) {
+        const set = usable.filter((i) => m & (1 << i));
+        if (set.length !== [...Array(n).keys()].filter((i) => m & (1 << i)).length) continue;
+        const s = set.reduce((a, i) => a + eff[i], 0);
+        if (s >= T && s <= T + coc) {
+          const total = set.reduce((a, i) => a + coins[i].v, 0);
+          const nc: Pick = {
+            set,
+            change: 0,
+            fee: total - target,
+            waste: set.length * IN * (fr - LT) + (s - T),
+          };
+          if (!bnb || nc.waste < bnb.waste) bnb = nc;
+        }
+      }
+      const need = T + OUT * fr + MIN_CHANGE;
+      // Knapsack (simplified): many random subsets, keep the one with the least excess
+      const r1 = rng(seed);
+      let knap: number[] | null = null;
+      let best = Infinity;
+      for (let it = 0; it < 1000; it++) {
+        const set: number[] = [];
+        let s = 0;
+        for (const i of usable) {
+          if (r1() < 0.5) {
+            set.push(i);
+            s += eff[i];
+          }
+        }
+        if (s >= need && s - need < best) {
+          best = s - need;
+          knap = set;
+        }
+      }
+      // SRD: shuffle, add until the change can be paid for
+      const r2 = rng(seed * 31 + 3);
+      const order = [...usable].sort(() => r2() - 0.5);
+      let srd: number[] | null = null;
+      {
+        const set: number[] = [];
+        let s = 0;
+        for (const i of order) {
+          set.push(i);
+          s += eff[i];
+          if (s >= need) {
+            srd = set;
+            break;
+          }
+        }
+      }
+      const res: Record<string, Pick | null> = {
+        bnb,
+        knap: knap ? settle(knap, target, fr) : null,
+        srd: srd ? settle(srd, target, fr) : null,
+      };
+      const ok = (['bnb', 'knap', 'srd'] as const).filter((k) => res[k]);
+      const coreKey = ok.sort((a, b) => res[a]!.waste - res[b]!.waste)[0] ?? null;
+      return { res, coreKey };
+    }
+
+    const names: Record<string, string> = { bnb: 'BnB', knap: 'Knapsack', srd: 'SRD' };
+
+    function renderAuto(target: number, fr: number) {
+      const { res, coreKey } = solve(target, fr);
+      const key = algo === 'core' ? coreKey : algo;
+      const p = key ? res[key] : null;
+      coinEls.forEach((el, i) => {
+        el.classList.toggle('is-on', !!p && p.set.includes(i));
+        el.classList.toggle('is-neg', coins[i].v - IN * fr <= 0);
+      });
+      const label =
+        algo === 'core' ? `Core 的選擇（${coreKey ? names[coreKey] : '無'}）` : names[algo];
+      if (!p) {
+        sum.innerHTML = `<strong class="text-[var(--text-primary)]">${label}</strong>：${
+          algo === 'bnb'
+            ? '找不到落在「不需找零」區間內的組合——BnB 失敗很常見，這時就靠其他演算法。'
+            : '餘額不足以支付這筆金額與手續費。'
+        }`;
+      } else {
+        sum.innerHTML = `<strong class="text-[var(--text-primary)]">${label}</strong>：用 ${p.set.length} 個輸入，手續費 <span class="v-stat text-[var(--text-primary)]">${fmt(p.fee)}</span> sat，${
+          p.change
+            ? `找零 <span class="v-stat text-[var(--text-primary)]">${fmt(p.change)}</span> sat`
+            : '<strong class="text-[var(--text-primary)]">沒有找零</strong>'
+        }，waste <span class="v-stat text-[var(--text-primary)]">${fmt(p.waste)}</span>。`;
+      }
+      if (table) {
+        table.innerHTML = `<table><thead><tr><th>演算法</th><th>輸入數</th><th>手續費</th><th>找零</th><th>waste</th></tr></thead><tbody>${(
+          ['bnb', 'knap', 'srd'] as const
+        )
+          .map((k) => {
+            const q = res[k];
+            return `<tr class="${k === coreKey ? 'best' : ''}"><td>${names[k]}${k === coreKey ? ' ✓' : ''}</td>${
+              q
+                ? `<td>${q.set.length}</td><td>${fmt(q.fee)}</td><td>${q.change ? fmt(q.change) : '—'}</td><td>${fmt(q.waste)}</td>`
+                : '<td colspan="4">無解</td>'
+            }</tr>`;
+          })
+          .join('')}</tbody></table>`;
+      }
+    }
+
+    function renderManual(target: number, fr: number) {
+      const set = [...chosen].sort((a, b) => a - b);
+      coinEls.forEach((el, i) => el.setAttribute('aria-pressed', String(chosen.has(i))));
+      if (!set.length) {
+        sum.innerHTML = '點選上面的 UTXO 當作這筆交易的輸入。';
+        return;
+      }
+      const total = set.reduce((a, i) => a + coins[i].v, 0);
+      const p = settle(set, target, fr);
+      const tags = new Set(set.map((i) => coins[i].tag));
+      const warns: string[] = [];
+      if (total - target - (BASE + OUT + set.length * IN) * fr < 0)
+        warns.push(
+          `金額不足：還差 ${fmt(target + (BASE + OUT + set.length * IN) * fr - total)} sat`
+        );
+      if (tags.has('CoinJoin 輸出') && tags.size > 1)
+        warns.push('把 CoinJoin 輸出與其他來源一起花，等於把混幣前後重新連起來');
+      else if (tags.has('交易所提款') && tags.size > 1)
+        warns.push('交易所提款（已綁定身分）與其他來源合併，會讓對方把它們視為同一人');
+      const negs = set.filter((i) => coins[i].v - IN * fr <= 0);
+      if (negs.length) warns.push(`有 ${negs.length} 個輸入在這個費率下價值低於花費它的成本`);
+      const ok = !warns.length || !warns[0].startsWith('金額不足');
+      sum.innerHTML = `輸入合計 <span class="v-stat text-[var(--text-primary)]">${fmt(total)}</span> sat · 交易約 <span class="v-stat text-[var(--text-primary)]">${(
+        BASE +
+        OUT +
+        set.length * IN +
+        (p.change ? OUT : 0)
+      ).toFixed(1)}</span> vB${
+        ok
+          ? ` · 手續費 <span class="v-stat text-[var(--text-primary)]">${fmt(p.fee)}</span> sat · ${
+              p.change
+                ? `找零 <span class="v-stat text-[var(--text-primary)]">${fmt(p.change)}</span> sat`
+                : '<strong class="text-[var(--text-primary)]">無找零</strong>'
+            }`
+          : ''
+      }${warns.map((w) => `<br /><span class="warn">⚠ ${w}</span>`).join('')}`;
+    }
+
+    const render = () => {
+      const target = Number(tIn.value);
+      const fr = Number(fIn.value);
+      tv.textContent = `${fmt(target)} sat`;
+      fv.textContent = `${fr} sat/vB`;
+      algoBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.algo === algo)));
+      if (manual) renderManual(target, fr);
+      else renderAuto(target, fr);
+    };
+
+    const offs: (() => void)[] = [];
+    const on = (el: Element, ev: string, fn: () => void) => {
+      el.addEventListener(ev, fn);
+      offs.push(() => el.removeEventListener(ev, fn));
+    };
+    on(tIn, 'input', render);
+    on(fIn, 'input', render);
+    algoBtns.forEach((b) => on(b, 'click', () => ((algo = b.dataset.algo ?? 'core'), render())));
+    if (reseed) on(reseed, 'click', () => ((seed = (seed * 48271 + 11) % 2147483647), render()));
+    if (manual)
+      coinEls.forEach((el, i) =>
+        on(el, 'click', () => {
+          if (chosen.has(i)) chosen.delete(i);
+          else chosen.add(i);
+          render();
+        })
+      );
+    if (manual) {
+      tIn.value = '300000';
+      chosen.add(5);
+      chosen.add(4);
+    }
+    onTeardown(() => offs.forEach((f) => f()));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc8-cs]').forEach(mount)
+  );
+</script>

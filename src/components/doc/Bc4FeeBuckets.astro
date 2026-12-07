@@ -1,0 +1,202 @@
+---
+/**
+ * How estimatesmartfee picks a feerate (simplified).
+ * Past transactions are bucketed by feerate; for each bucket the estimator
+ * tracks what fraction confirmed within N blocks. It answers with the lowest
+ * bucket from which every higher bucket also meets the success threshold.
+ * Success curves here are synthetic.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '費率桶與成功率門檻',
+  label = '互動圖',
+  caption = '示意資料：每根長條是一個費率區間（真實的桶以 1.05 倍遞增、數量更多），高度是「過去落在這個區間的交易中，有多少比例在目標區塊數內確認」。數據經指數衰減加權，越近的區塊權重越大。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="調目標區塊數" caption={caption} tone="bitcoin">
+  <div data-bc4-feebk>
+    <svg
+      viewBox="0 0 640 260"
+      class="block h-auto w-full"
+      role="img"
+      aria-label="各費率桶的確認成功率長條圖"
+      data-fb-svg></svg>
+    <div class="mt-4 grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >目標：<span class="v-stat text-[var(--text-primary)]" data-fb-tv>6</span> 個區塊內確認</span
+        >
+        <input
+          type="range"
+          min="1"
+          max="48"
+          step="1"
+          value="6"
+          data-fb-t
+          class="mt-2"
+          aria-label="確認目標（區塊數）"
+        />
+      </label>
+      <div>
+        <span class="v-label">成功率門檻</span>
+        <div class="mt-1 flex flex-wrap gap-2" role="group" aria-label="成功率門檻">
+          <button type="button" class="v-btn" data-fb-th="0.6" aria-pressed="false">60%</button>
+          <button type="button" class="v-btn" data-fb-th="0.85" aria-pressed="true">85%</button>
+          <button type="button" class="v-btn" data-fb-th="0.95" aria-pressed="false">95%</button>
+        </div>
+      </div>
+    </div>
+    <p
+      class="mt-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-fb-msg
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const NS = 'http://www.w3.org/2000/svg';
+  // bucket lower bounds in sat/vB (coarse for display)
+  const BUCKETS = [1, 1.5, 2, 3, 4, 5, 7, 10, 14, 20, 28, 40, 56, 80];
+
+  function success(rate: number, target: number) {
+    const mid = 22 / Math.pow(target, 0.55); // feerate that confirms ~50% within target
+    const s = 1 / (1 + Math.exp(-2.6 * (Math.log(rate) - Math.log(mid))));
+    return Math.min(0.99, s);
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const svg = root.querySelector<SVGSVGElement>('[data-fb-svg]')!;
+    const t = root.querySelector<HTMLInputElement>('[data-fb-t]')!;
+    const tv = root.querySelector<HTMLElement>('[data-fb-tv]')!;
+    const msg = root.querySelector<HTMLElement>('[data-fb-msg]')!;
+    const thBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-fb-th]')];
+    let th = 0.85;
+
+    const mk = (tag: string, a: Record<string, string | number>, text?: string) => {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(a)) el.setAttribute(k, String(v));
+      if (text !== undefined) el.textContent = text;
+      svg.appendChild(el);
+      return el;
+    };
+
+    const render = () => {
+      const target = Number(t.value);
+      tv.textContent = String(target);
+      const rates = BUCKETS.map((b) => success(b * 1.15, target));
+      // lowest bucket such that it and every higher bucket pass
+      let pick = -1;
+      for (let i = BUCKETS.length - 1; i >= 0; i--) {
+        if (rates[i] >= th) pick = i;
+        else break;
+      }
+      svg.replaceChildren();
+      const L = 66,
+        R = 632,
+        T = 12,
+        B = 200;
+      const bw = (R - L) / BUCKETS.length;
+      const y = (v: number) => B - v * (B - T);
+      for (const v of [0, 0.5, 1]) {
+        mk('line', {
+          x1: L,
+          x2: R,
+          y1: y(v),
+          y2: y(v),
+          stroke: 'var(--border-default)',
+          'stroke-dasharray': '2 4',
+        });
+        mk(
+          'text',
+          {
+            x: L - 6,
+            y: y(v) + 5,
+            'text-anchor': 'end',
+            'font-size': 22,
+            fill: 'var(--text-secondary)',
+          },
+          `${v * 100}%`
+        );
+      }
+      BUCKETS.forEach((b, i) => {
+        const ok = pick >= 0 && i >= pick;
+        mk('rect', {
+          x: L + i * bw + 3,
+          y: y(rates[i]),
+          width: bw - 6,
+          height: B - y(rates[i]),
+          fill:
+            i === pick
+              ? 'var(--accent)'
+              : ok
+                ? 'color-mix(in srgb, var(--accent) 45%, transparent)'
+                : 'var(--border-strong)',
+        });
+        if (i % 2 === 0)
+          mk(
+            'text',
+            {
+              x: L + i * bw + bw / 2,
+              y: B + 20,
+              'text-anchor': 'middle',
+              'font-size': 22,
+              fill: 'var(--text-secondary)',
+              'font-family': 'var(--font-mono)',
+            },
+            String(b)
+          );
+      });
+      mk(
+        'text',
+        { x: R, y: B + 50, 'text-anchor': 'end', 'font-size': 20, fill: 'var(--text-secondary)' },
+        '費率桶（sat/vB）'
+      );
+      mk('line', {
+        x1: L,
+        x2: R,
+        y1: y(th),
+        y2: y(th),
+        stroke: 'var(--danger)',
+        'stroke-width': 1.5,
+      });
+      mk(
+        'text',
+        { x: L + 4, y: y(th) - 5, 'font-size': 22, fill: 'var(--danger)' },
+        `門檻 ${Math.round(th * 100)}%`
+      );
+      thBtns.forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.fbTh) === th)));
+      msg.textContent =
+        pick < 0
+          ? `沒有任何桶在 ${target} 個區塊內達到 ${Math.round(th * 100)}% 成功率：估算器會回報錯誤或改用較長的目標。`
+          : `從 ${BUCKETS[pick]} sat/vB 這一桶起，往上每一桶都有 ≥ ${Math.round(th * 100)}% 在 ${target} 個區塊內確認 → 建議費率約落在這一桶。目標越短、門檻越高，答案就越貴。`;
+    };
+    const onTh = (e: Event) => {
+      th = Number((e.currentTarget as HTMLElement).dataset.fbTh);
+      render();
+    };
+    t.addEventListener('input', render);
+    thBtns.forEach((b) => b.addEventListener('click', onTh));
+    onTeardown(() => {
+      t.removeEventListener('input', render);
+      thBtns.forEach((b) => b.removeEventListener('click', onTh));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc4-feebk]').forEach(mount)
+  );
+</script>

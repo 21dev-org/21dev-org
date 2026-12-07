@@ -1,0 +1,170 @@
+---
+/**
+ * Median Time Past window: the 11 previous block timestamps, their median,
+ * and whether a candidate timestamp for the next block is acceptable
+ * (> MTP and ≤ node clock + 2 h). Times are minutes relative to the node clock.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = 'Median Time Past：前 11 塊時間戳的中位數',
+  caption = '時間以「相對於節點時鐘的分鐘數」表示。區塊時間戳不必遞增，礦工可以把它寫得稍早或稍晚；中位數讓單一礦工很難把 MTP 推動太多。新區塊時間戳必須 &gt; MTP，且不能超過節點時鐘 2 小時以上；時間型 <code>nLockTime</code> 也拿同一個 MTP 比較（BIP 113）。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="點區塊調整時間" caption={caption} tone="bitcoin">
+  <div data-bc1-mtp>
+    <p class="v-label">前 11 個區塊（由舊到新），點選後可以調整它的時間戳</p>
+    <div class="mt-2 flex flex-wrap gap-1.5" data-chips></div>
+    <div class="mt-3 flex flex-wrap items-center gap-2">
+      <button type="button" class="v-btn" data-nudge="-15">早 15 分</button>
+      <button type="button" class="v-btn" data-nudge="15">晚 15 分</button>
+      <span class="text-sm text-[var(--text-secondary)]" data-sel-label></span>
+    </div>
+
+    <p class="v-label mt-5">排序後（中位數 = 第 6 個）</p>
+    <div class="mt-2 flex flex-wrap gap-1.5" data-sorted aria-live="polite"></div>
+
+    <label class="mt-5 block">
+      <span class="flex items-baseline justify-between gap-3 text-sm text-[var(--text-secondary)]">
+        <span>新區塊的時間戳</span>
+        <span class="v-stat text-[var(--text-primary)]" data-new-label></span>
+      </span>
+      <input
+        data-new
+        type="range"
+        min="-180"
+        max="180"
+        step="5"
+        value="0"
+        class="mt-3"
+        aria-label="新區塊時間戳（相對節點時鐘的分鐘數）"
+      />
+    </label>
+    <div class="mt-4 grid gap-3 sm:grid-cols-2">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">MTP</p>
+        <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-mtp></p>
+      </div>
+      <div class="rounded-xl p-3" data-verdict-box>
+        <p class="v-label">這個時間戳</p>
+        <p class="mt-1 text-sm font-medium text-[var(--text-primary)]" data-verdict></p>
+      </div>
+    </div>
+    <p class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]" data-lock></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc1-mtp] :global(button:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  [data-bc1-mtp] :global(.mtp-chip) {
+    min-height: 2.5rem;
+    min-width: 3.4rem;
+    padding: 0 0.5rem;
+    border-radius: 10px;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+  [data-bc1-mtp] :global(.mtp-chip[aria-pressed='true']) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc1-mtp] :global(.mtp-med) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  const START = [-118, -96, -104, -83, -61, -72, -47, -39, -52, -21, -8];
+  const fmt = (m: number) => (m === 0 ? '0 分' : `${m > 0 ? '+' : '−'}${Math.abs(m)} 分`);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const times = [...START];
+    let sel = 10;
+    const chips = root.querySelector<HTMLElement>('[data-chips]')!;
+    const sorted = root.querySelector<HTMLElement>('[data-sorted]')!;
+    const nw = root.querySelector<HTMLInputElement>('[data-new]')!;
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+
+    times.forEach((_, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mtp-chip';
+      b.dataset.i = String(i);
+      b.addEventListener('click', () => {
+        sel = i;
+        render();
+      });
+      chips.appendChild(b);
+    });
+
+    function render() {
+      [...chips.children].forEach((c, i) => {
+        c.textContent = fmt(times[i]);
+        c.setAttribute('aria-pressed', String(i === sel));
+        c.setAttribute('aria-label', `倒數第 ${11 - i} 塊，${fmt(times[i])}`);
+      });
+      $('[data-sel-label]').textContent = `已選：倒數第 ${11 - sel} 塊`;
+      const s = [...times].sort((a, b) => a - b);
+      const mtp = s[5];
+      sorted.innerHTML = s
+        .map(
+          (t, i) =>
+            `<span class="mtp-chip inline-flex items-center justify-center${i === 5 ? ' mtp-med' : ''}">${fmt(t)}</span>`
+        )
+        .join('');
+      const t = Number(nw.value);
+      $('[data-new-label]').textContent = fmt(t);
+      $('[data-mtp]').textContent = `${fmt(mtp)}（比節點時鐘早 ${Math.abs(mtp)} 分鐘）`;
+      let ok = true;
+      let msg = '有效：大於 MTP，且沒有超過節點時鐘 2 小時。';
+      if (t <= mtp) {
+        ok = false;
+        msg = '無效：不大於 MTP（time-too-old）。';
+      } else if (t > 120) {
+        ok = false;
+        msg = '暫不接受：超過節點時鐘 2 小時（time-too-new），等時間到了才可能被接受。';
+      }
+      const v = $('[data-verdict]');
+      v.textContent = msg;
+      const box = $('[data-verdict-box]');
+      box.style.border = `1px solid ${ok ? 'var(--ok)' : 'var(--danger)'}`;
+      box.style.boxShadow = `inset 4px 0 0 ${ok ? 'var(--ok)' : 'var(--danger)'}`;
+      root.querySelectorAll<HTMLButtonElement>('[data-nudge]').forEach((b) => {
+        const d = Number(b.dataset.nudge);
+        b.disabled = d < 0 ? times[sel] + d < -240 : times[sel] + d > 115;
+      });
+      $('[data-lock]').textContent =
+        `下一個區塊能收錄的時間型 nLockTime 必須 < MTP，也就是要比節點時鐘早 ${Math.abs(mtp)} 分鐘以上——時間鎖實際生效會比牆上時鐘晚大約這麼久。`;
+    }
+    root.querySelectorAll<HTMLButtonElement>('[data-nudge]').forEach((b) =>
+      b.addEventListener('click', () => {
+        times[sel] = Math.max(-240, Math.min(115, times[sel] + Number(b.dataset.nudge)));
+        render();
+      })
+    );
+    nw.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc1-mtp]').forEach(mount)
+  );
+</script>

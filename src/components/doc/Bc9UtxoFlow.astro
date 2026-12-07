@@ -1,0 +1,227 @@
+---
+/**
+ * Step-through of how transactions change the UTXO set: each step spends some
+ * outpoints and creates new ones. States are computed at build time; the
+ * script only switches which state is visible.
+ *
+ *  initial: { id, owner, sats }[]
+ *  steps:   { title, note?, spend: id[], create: { id, owner, sats }[], showFee? }[]
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Coin {
+  id: string;
+  owner: string;
+  sats: number;
+}
+interface Step {
+  title: string;
+  note?: string;
+  spend: string[];
+  create: Coin[];
+  /** set false for block-level steps where in − out is not a fee */
+  showFee?: boolean;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+  initial?: Coin[];
+  steps?: Step[];
+}
+const {
+  title = 'UTXO 集合隨交易變化',
+  label = '互動圖',
+  caption = '金額單位為 sats，數字為示意。每筆交易必須把輸入「整顆」花掉，多出來的部分以找零輸出回到自己手上；輸入總額減輸出總額就是手續費。',
+  initial = [
+    { id: 'a1c4…:0', owner: 'Alice', sats: 50_000 },
+    { id: '7be0…:1', owner: 'Alice', sats: 30_000 },
+    { id: 'f93d…:0', owner: 'Bob', sats: 20_000 },
+  ],
+  steps = [
+    {
+      title: 'Alice 付給 Bob 60,000 sats',
+      note: '單一 UTXO 不夠，錢包選了兩顆當輸入；19,000 sats 找零回到 Alice 的新地址，差額 1,000 sats 是手續費。',
+      spend: ['a1c4…:0', '7be0…:1'],
+      create: [
+        { id: '2d8a…:0', owner: 'Bob', sats: 60_000 },
+        { id: '2d8a…:1', owner: 'Alice', sats: 19_000 },
+      ],
+    },
+    {
+      title: 'Bob 合併兩顆 UTXO',
+      note: '兩個輸入、一個輸出：UTXO 數量減少，以後花費時要簽的輸入也變少。手續費 800 sats。',
+      spend: ['f93d…:0', '2d8a…:0'],
+      create: [{ id: '5c17…:0', owner: 'Bob', sats: 79_200 }],
+    },
+    {
+      title: '礦工的 coinbase 交易',
+      note: 'coinbase 沒有可花的輸入，憑空產生「補貼＋區塊內手續費」。這顆 UTXO 要等 100 個區塊後才能花。',
+      spend: [],
+      create: [{ id: 'cb09…:0', owner: '礦工', sats: 312_501_800 }],
+    },
+  ],
+} = Astro.props;
+
+type Shown = Coin & { state: 'new' | 'spent' | 'live' };
+const states: { shown: Shown[]; step?: Step; fee?: number }[] = [];
+let live: Coin[] = [...initial];
+states.push({ shown: live.map((c) => ({ ...c, state: 'live' as const })) });
+for (const s of steps) {
+  const spent = live.filter((c) => s.spend.includes(c.id));
+  const rest = live.filter((c) => !s.spend.includes(c.id));
+  const inSum = spent.reduce((a, c) => a + c.sats, 0);
+  const outSum = s.create.reduce((a, c) => a + c.sats, 0);
+  states.push({
+    step: s,
+    fee: spent.length && s.showFee !== false ? inSum - outSum : undefined,
+    shown: [
+      ...rest.map((c) => ({ ...c, state: 'live' as const })),
+      ...spent.map((c) => ({ ...c, state: 'spent' as const })),
+      ...s.create.map((c) => ({ ...c, state: 'new' as const })),
+    ],
+  });
+  live = [...rest, ...s.create];
+}
+const fmt = (n: number) => n.toLocaleString('en-US');
+const n = states.length;
+---
+
+<VizFrame label={label} title={title} hint="逐步播放" caption={caption} tone="bitcoin">
+  <div data-bc9-utxo data-count={n}>
+    {
+      states.map((st, k) => {
+        const liveCoins = st.shown.filter((c) => c.state !== 'spent');
+        return (
+          <div class:list={['uf-state', k !== 0 && 'hidden']} data-uf-state={k}>
+            <p class="text-sm font-semibold text-[var(--text-primary)]">
+              {k === 0 ? '起始狀態' : `第 ${k} 步：${st.step!.title}`}
+            </p>
+            <ul class="mt-3 grid list-none gap-2 !pl-0 sm:grid-cols-2 lg:grid-cols-3">
+              {st.shown.map((c) => (
+                <li
+                  class:list={[
+                    'uf-coin rounded-xl border p-3',
+                    c.state === 'new' && 'is-new',
+                    c.state === 'spent' && 'is-spent',
+                  ]}
+                >
+                  <span class="flex items-center justify-between gap-2">
+                    <span class="text-sm font-medium text-[var(--text-primary)]">{c.owner}</span>
+                    <span class="uf-tag font-mono text-[11px]">
+                      {c.state === 'new' ? '新建立' : c.state === 'spent' ? '被花費' : '未花費'}
+                    </span>
+                  </span>
+                  <span class="uf-amt mt-1 block font-mono text-base tabular-nums text-[var(--text-primary)]">
+                    {fmt(c.sats)} sats
+                  </span>
+                  <span class="block font-mono text-xs text-[var(--text-secondary)]">{c.id}</span>
+                </li>
+              ))}
+            </ul>
+            <div class="mt-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]">
+              <p class="font-mono text-xs text-[var(--text-secondary)]">
+                UTXO 集合：{liveCoins.length} 筆・合計{' '}
+                {fmt(liveCoins.reduce((a, c) => a + c.sats, 0))} sats
+                {st.fee !== undefined && `・手續費 ${fmt(st.fee)} sats`}
+              </p>
+              <p class="mt-1.5">
+                {k === 0
+                  ? '每一筆 UTXO 由「交易 ID : 輸出編號」唯一標識。按「下一步」看交易如何改變這個集合。'
+                  : st.step!.note}
+              </p>
+            </div>
+          </div>
+        );
+      })
+    }
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="v-btn" data-uf="prev" disabled aria-disabled="true">
+          ← 上一步
+        </button>
+        <button type="button" class="v-btn v-btn-primary" data-uf="next">下一步 →</button>
+      </div>
+      <span class="v-stat text-xs text-[var(--text-secondary)]" aria-live="polite" data-uf-pos>
+        1 / {n}
+      </span>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc9-utxo] .uf-coin {
+    border-color: var(--border-default);
+    background: var(--surface-elevated);
+  }
+  [data-bc9-utxo] .uf-coin .uf-tag {
+    color: var(--text-secondary);
+  }
+  [data-bc9-utxo] .uf-coin.is-new {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc9-utxo] .uf-coin.is-new .uf-tag {
+    color: var(--accent-ink);
+  }
+  [data-bc9-utxo] .uf-coin.is-spent {
+    border-style: dashed;
+    border-color: var(--danger);
+    background: var(--bg-secondary);
+  }
+  [data-bc9-utxo] .uf-coin.is-spent .uf-amt {
+    text-decoration: line-through;
+  }
+  [data-bc9-utxo] .uf-coin.is-spent .uf-tag {
+    color: var(--danger);
+  }
+  [data-bc9-utxo] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const n = Number(root.dataset.count);
+    const states = [...root.querySelectorAll<HTMLElement>('[data-uf-state]')];
+    const prev = root.querySelector<HTMLButtonElement>('[data-uf="prev"]')!;
+    const next = root.querySelector<HTMLButtonElement>('[data-uf="next"]')!;
+    const pos = root.querySelector<HTMLElement>('[data-uf-pos]')!;
+    let cur = 0;
+    const render = () => {
+      states.forEach((s, i) => s.classList.toggle('hidden', i !== cur));
+      pos.textContent = `${cur + 1} / ${n}`;
+      prev.disabled = cur === 0;
+      prev.setAttribute('aria-disabled', String(cur === 0));
+      next.disabled = cur === n - 1;
+      next.setAttribute('aria-disabled', String(cur === n - 1));
+    };
+    const onPrev = () => {
+      cur = Math.max(0, cur - 1);
+      render();
+    };
+    const onNext = () => {
+      cur = Math.min(n - 1, cur + 1);
+      render();
+    };
+    prev.addEventListener('click', onPrev);
+    next.addEventListener('click', onNext);
+    onTeardown(() => {
+      prev.removeEventListener('click', onPrev);
+      next.removeEventListener('click', onNext);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc9-utxo]').forEach(mount)
+  );
+</script>

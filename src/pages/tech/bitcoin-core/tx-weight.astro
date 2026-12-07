@@ -1,319 +1,136 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Bc2WeightCalc from '@/components/doc/Bc2WeightCalc.astro';
+import Bc2HashScope from '@/components/doc/Bc2HashScope.astro';
 ---
 
 <ArticleLayout
   title="Transaction Weight"
-  description="了解 SegWit 引入的交易權重計算方式，以及對手續費和區塊空間的影響。"
+  description="SegWit 以重量取代位元組數：非見證資料每 byte 算 4 WU、見證算 1 WU，動手組交易算重量。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'TX Weight' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
+  tags={['BIP 141']}
   prevPage={{ title: 'Virtual Bytes', href: '/tech/bitcoin-core/vbytes' }}
   nextPage={{ title: 'Block Weight', href: '/tech/bitcoin-core/block-weight' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        交易權重（Transaction Weight）是 SegWit 引入的新計量單位， 取代了傳統的字節大小。見證資料按
-        1/4 的權重計算， 這為 SegWit 交易提供了手續費優惠。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>① <strong>weight = 非見證位元組 × 4 + 見證位元組 × 1</strong>，單位是 weight unit（WU）。</p>
+    <p>② 區塊上限是 4,000,000 WU；舊節點看到的非見證部分因此仍不超過 1 MB。</p>
+    <p>③ 手續費以 vsize = weight ÷ 4（無條件進位）計算，見證越多的交易折扣越大。</p>
+  </TLDR>
 
-      <h2>權重計算公式</h2>
+  <h2>公式</h2>
+  <p>BIP-141 定義了兩種序列化大小，交易重量由它們組合而成：</p>
+  <pre><code>{`base_size  = 不含見證的序列化大小（舊節點看到的樣子）
+total_size = 含 marker、flag 與見證的完整大小
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>交易權重計算:
+weight = base_size × 3 + total_size
+       = base_size × 4 + (total_size − base_size)
+       = 非見證 × 4 + 見證 × 1
 
-weight = (base_size × 4) + witness_size
-       = (非見證資料 × 4) + 見證資料
+vsize  = ceil(weight / 4)`}</code></pre>
+  <KeyFacts
+    facts={[
+      { label: '區塊重量上限', value: '4,000,000 WU', note: 'MAX_BLOCK_WEIGHT，共識規則' },
+      { label: '非見證資料', value: '4 WU / byte' },
+      { label: '見證資料', value: '1 WU / byte', note: 'marker、flag 也算見證' },
+      { label: '單筆標準交易上限', value: '400,000 WU', note: 'MAX_STANDARD_TX_WEIGHT，中繼政策' },
+    ]}
+  />
+  <p>自己組一筆交易試試。預設是最常見的「1 個 P2WPKH 輸入、2 個 P2WPKH 輸出」：</p>
 
-或等效地:
-weight = (total_size × 3) + (base_size × 1)
+  <Bc2WeightCalc label="Fig. 1" />
 
-其中:
-- base_size: 交易序列化大小（不含見證）
-- witness_size: 見證資料大小
-- total_size: 完整序列化大小（含見證）
+  <table>
+    <thead>
+      <tr><th>1 輸入 → 2 輸出（同類型）</th><th>size</th><th>weight</th><th>vsize</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>P2PKH</td><td>226 B</td><td>904 WU</td><td>226 vB</td></tr>
+      <tr><td>P2SH-P2WPKH</td><td>248 B</td><td>662 WU</td><td>166 vB</td></tr>
+      <tr><td>P2WPKH</td><td>223 B</td><td>562 WU</td><td>141 vB</td></tr>
+      <tr><td>P2TR（key path）</td><td>205 B</td><td>616 WU</td><td>154 vB</td></tr>
+      <tr><td>P2WSH 2-of-3</td><td>393 B</td><td>804 WU</td><td>201 vB</td></tr>
+    </tbody>
+  </table>
+  <p>
+    同樣以 72 bytes 的 ECDSA 簽名估算。P2TR 的輸入最小，但它的輸出（43 bytes）比 P2WPKH（31
+    bytes）大，所以這個「1 進 2 出」的例子反而比 P2WPKH 重一些。
+  </p>
 
-單位:
-- Weight Units (WU)
-- 1 vByte = 4 WU
+  <h2>拆解一筆真實交易</h2>
+  <p>BIP-143 的範例交易混合了傳統輸入與 SegWit 輸入。切到「重量」看每個欄位乘以 4 還是乘以 1：</p>
 
-區塊限制:
-MAX_BLOCK_WEIGHT = 4,000,000 WU
-= 1,000,000 vBytes</code></pre>
+  <Bc2HashScope label="Fig. 2" mode="weight" title="哪些位元組 × 4、哪些 × 1" />
 
-      <h2>計算示例</h2>
+  <h2>為什麼見證打折</h2>
+  <Compare
+    options={[
+      {
+        title: '非見證資料',
+        tag: '× 4',
+        points: [
+          '輸出會進入 UTXO 集，每個全節點都要長期保存、隨時查詢',
+          '舊節點也要下載與驗證，必須維持在原本的 1 MB 以內',
+          '花費時的 outpoint、nSequence 等也屬於這一類',
+        ],
+      },
+      {
+        title: '見證資料',
+        tag: '× 1',
+        points: [
+          '主要是簽名與公鑰，驗證一次之後不再影響 UTXO 集',
+          '舊節點根本不會收到它，提高上限不會破壞相容性',
+          '讓「花掉 UTXO」比「製造 UTXO」便宜，鼓勵整理零錢',
+        ],
+      },
+    ]}
+  />
+  <Callout type="info" title="4 MB 是理論值">
+    <p>
+      4,000,000 WU 只有在區塊幾乎全是見證資料時才接近 4 MB；一般區塊的實際大小約落在 1.5–2 MB
+      之間，視見證比例而定。區塊層面的計算見
+      <a href="/tech/bitcoin-core/block-weight">區塊重量</a>。
+    </p>
+  </Callout>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>範例 1: 傳統 P2PKH 交易（無 SegWit）
+  <h2>用 RPC 與程式計算</h2>
+  <pre><code>{`# 單筆交易：size / vsize / weight
+bitcoin-cli decoderawtransaction <hex>
+#   "size": 343, "vsize": 261, "weight": 1042   ← BIP-143 範例交易
 
-結構:
-- 版本: 4 bytes
-- 輸入數量: 1 byte
-- 輸入 (1個):
-  - prevout: 36 bytes
-  - scriptSig: ~107 bytes
-  - sequence: 4 bytes
-- 輸出數量: 1 byte
-- 輸出 (2個): ~68 bytes
-- locktime: 4 bytes
+# 區塊：size、strippedsize（不含見證）、weight
+bitcoin-cli getblock <blockhash>
 
-總大小: ~225 bytes
-見證: 0 bytes
-
-weight = 225 × 4 + 0 = 900 WU
-vsize = 900 / 4 = 225 vB
-
-// 傳統交易: vsize = size</code></pre>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>範例 2: Native SegWit P2WPKH 交易
-
-結構:
-- 版本: 4 bytes
-- marker: 1 byte (0x00)
-- flag: 1 byte (0x01)
-- 輸入數量: 1 byte
-- 輸入 (1個):
-  - prevout: 36 bytes
-  - scriptSig: 1 byte (空)
-  - sequence: 4 bytes
-- 輸出數量: 1 byte
-- 輸出 (2個): ~62 bytes
-- 見證:
-  - 簽名: ~72 bytes
-  - 公鑰: 33 bytes
-- locktime: 4 bytes
-
-base_size = 110 bytes (不含 marker, flag, 見證)
-witness_size = 107 bytes
-total_size = 219 bytes
-
-weight = 110 × 4 + 107 = 547 WU
-vsize = ceil(547 / 4) = 137 vB
-
-// SegWit 交易更小: 137 vB vs 225 vB
-// 節省約 39%</code></pre>
-
-      <h2>不同交易類型比較</h2>
-
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">交易類型</th>
-                <th class="text-left py-2">典型大小</th>
-                <th class="text-left py-2">權重 (WU)</th>
-                <th class="text-left py-2">vBytes</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">P2PKH (1-in, 2-out)</td>
-                <td class="py-2">225 B</td>
-                <td class="py-2">900</td>
-                <td class="py-2">225</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">P2SH-P2WPKH</td>
-                <td class="py-2">~166 B</td>
-                <td class="py-2">~561</td>
-                <td class="py-2">~141</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">P2WPKH (native)</td>
-                <td class="py-2">~141 B</td>
-                <td class="py-2">~437</td>
-                <td class="py-2">~110</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">P2TR (key path)</td>
-                <td class="py-2">~153 B</td>
-                <td class="py-2">~445</td>
-                <td class="py-2">~112</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">2-of-3 P2WSH</td>
-                <td class="py-2">~265 B</td>
-                <td class="py-2">~574</td>
-                <td class="py-2">~144</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <h2>為什麼見證資料有折扣？</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>見證折扣的理由:
-
-1. UTXO 集合影響
-   - 非見證資料影響 UTXO 集合
-   - UTXO 集合是長期存儲
-   - 見證資料只需驗證一次
-
-2. 驗證成本
-   - 見證資料主要是簽名
-   - 驗證後可以丟棄
-   - 對節點存儲負擔較小
-
-3. 經濟激勵
-   - 鼓勵使用 SegWit
-   - 減少 UTXO 膨脹
-   - 更高效的區塊空間使用
-
-4. 向後兼容
-   - 舊節點看到較小的「區塊」
-   - 維持 1 MB 非見證限制
-   - 新節點可處理更多交易</code></pre>
-
-      <h2>手續費計算</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>手續費基於 vBytes 計算:
-
-fee = fee_rate × vsize
-    = fee_rate × ceil(weight / 4)
-
-範例:
-fee_rate = 10 sat/vB
-weight = 547 WU
-vsize = ceil(547 / 4) = 137 vB
-fee = 10 × 137 = 1370 satoshis
-
-比較同樣費率下的費用:
-P2PKH:  10 × 225 = 2250 sat
-P2WPKH: 10 × 110 = 1100 sat
-
-// SegWit 節省約 51% 手續費
-
-估算費用:
-bitcoin-cli estimatesmartfee 6
-# 返回 BTC/kvB，乘以 vsize 得到費用</code></pre>
-
-      <h2>查詢交易權重</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># RPC 命令
-
-# 解碼交易查看權重
-bitcoin-cli decoderawtransaction &lt;hex&gt;
-{
-  ...
-  "size": 219,      # 總大小（含見證）
-  "vsize": 137,     # 虛擬大小
-  "weight": 546,    # 權重單位
-  ...
-}
-
-# 或從已確認交易
-bitcoin-cli getrawtransaction &lt;txid&gt; true
-{
-  ...
-  "size": 219,
-  "vsize": 137,
-  "weight": 546,
-  ...
-}
-
-# 計算交易權重
-bitcoin-cli testmempoolaccept '["&lt;hex&gt;"]'
-# 返回 vsize 和 fees</code></pre>
-
-      <h2>程式計算</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// Python 計算交易權重
-
-def calculate_weight(tx_hex):
-    tx_bytes = bytes.fromhex(tx_hex)
-
-    # 檢查是否有見證標記
-    has_witness = (tx_bytes[4] == 0x00 and tx_bytes[5] == 0x01)
-
+# 每個區塊的統計：total_weight、swtotal_weight 等
+bitcoin-cli getblockstats <height>`}</code></pre>
+  <pre><code is:raw>def tx_weight(raw: bytes) -&gt; tuple[int, int]:
+    """回傳 (weight, vsize)；raw 為完整序列化交易"""
+    has_witness = raw[4] == 0x00 and raw[5] == 0x01
     if not has_witness:
-        # 傳統交易
-        base_size = len(tx_bytes)
-        witness_size = 0
-    else:
-        # SegWit 交易
-        # 需要解析交易結構
-        base_size = get_base_size(tx_bytes)
-        witness_size = len(tx_bytes) - base_size - 2  # 減去 marker 和 flag
+        return len(raw) * 4, len(raw)
+    base = len(strip_witness(raw))   # 移除 marker、flag 與 witness 後重新序列化
+    weight = base * 3 + len(raw)
+    return weight, (weight + 3) // 4</code></pre>
+  <p>
+    中繼政策計算費率時，還會把 sigop 成本換成等效大小：vsize 取 <code
+      >max(weight, sigop_cost × 20) ÷ 4</code
+    >，詳見 <a href="/tech/bitcoin-core/sigops">SigOps</a>。
+  </p>
 
-    weight = base_size * 4 + witness_size
-    vsize = (weight + 3) // 4  # 向上取整
-
-    return {
-        'size': len(tx_bytes),
-        'base_size': base_size,
-        'witness_size': witness_size,
-        'weight': weight,
-        'vsize': vsize
-    }
-
-# 使用
-result = calculate_weight("0200000001...")
-print(f"Weight: {result['weight']} WU")
-print(f"vSize: {result['vsize']} vB")</code></pre>
-
-      <h2>區塊權重分析</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 查看區塊權重使用
-
-bitcoin-cli getblock &lt;hash&gt;
-{
-  ...
-  "size": 1500000,       # 總大小
-  "weight": 3998000,     # 總權重
-  "strippedsize": 998000 # 剝離見證的大小
-  ...
-}
-
-# 計算 SegWit 使用率
-segwit_ratio = 1 - (strippedsize / size)
-
-# 分析區塊空間使用
-bitcoin-cli getblockstats &lt;height&gt;
-{
-  "total_weight": 3998456,
-  "total_size": 1456789,
-  "avgfeerate": 25,
-  "medianfee": 3500,
-  ...
-}
-
-# 區塊已使用容量
-used_percent = (total_weight / 4000000) × 100</code></pre>
-
-      <h2>最佳化建議</h2>
-
-      <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg my-6">
-        <ul class="text-blue-800 dark:text-blue-200 space-y-2 mb-0">
-          <li><strong>使用 SegWit：</strong>P2WPKH 或 P2TR 最節省費用</li>
-          <li><strong>合併 UTXO：</strong>多輸入增加權重，選擇性合併</li>
-          <li><strong>減少輸出：</strong>每個輸出約 31-43 字節</li>
-          <li><strong>使用 Taproot：</strong>複雜腳本用 key path 更省</li>
-          <li><strong>批量發送：</strong>一次多輸出比多次單輸出省</li>
-        </ul>
-      </div>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Virtual Bytes：</strong>虛擬字節詳解</li>
-        <li><strong>Block Weight：</strong>區塊權重限制</li>
-        <li><strong>SegWit：</strong>隔離見證</li>
-        <li><strong>Transaction Fees：</strong>手續費計算</li>
-        <li><strong>Fee Estimation：</strong>費用估算</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/vbytes">虛擬位元組</a>：vsize 與費率</li>
+    <li><a href="/tech/bitcoin-core/block-weight">區塊重量</a>：4M WU 的區塊上限</li>
+    <li><a href="/tech/bitcoin-core/segwit">SegWit</a>：見證分離的來龍去脈</li>
+  </ul>
 </ArticleLayout>

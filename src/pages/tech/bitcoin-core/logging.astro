@@ -1,10 +1,13 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Bc9LogFilter from '@/components/doc/Bc9LogFilter.astro';
 ---
 
 <ArticleLayout
   title="Debug Logging"
-  description="深入了解 Bitcoin Core 的日誌系統，配置和分析 debug.log 文件。"
+  description="debug.log 平常只記重要事件，開啟類別與等級才看得到細節；動手切換 -debug 與 -loglevel，看哪些行會出現。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,347 +18,149 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'Test Networks', href: '/tech/bitcoin-core/test-networks' }}
   nextPage={{ title: 'Contribute', href: '/tech/bitcoin-core/contribute' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">日誌系統概覽</h2>
-    <p class="text-[var(--text-secondary)]">
-      Bitcoin Core 的日誌系統提供詳細的運行時資訊，幫助開發者和節點運營者
-      診斷問題、監控性能和理解節點行為。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 預設只寫 info、warning、error 等級；<strong
+        >debug 細節要用 <code>-debug=&lt;類別&gt;</code> 開啟</strong
+      >。
     </p>
+    <p>② 不必重啟：<code>bitcoin-cli logging</code> 可以在執行中開關類別。</p>
+    <p>③ 日誌不會自動輪替，只在啟動時截短；長期運作請搭配 logrotate。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">日誌文件位置</h3>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw># 預設位置
-~/.bitcoin/debug.log           # Linux/macOS
-%APPDATA%\Bitcoin\debug.log    # Windows
+  <h2>在哪裡</h2>
+  <p>
+    日誌寫在資料目錄（依網路而定）裡的 <code>debug.log</code>：主網是 <code
+      >~/.bitcoin/debug.log</code
+    >，signet 是 <code>~/.bitcoin/signet/debug.log</code>，其餘網路類推。用
+    <code>-debuglogfile=&lt;路徑&gt;</code> 改位置，<code>-printtoconsole</code> 同時輸出到終端機（例如交給
+    systemd journal），<code>-nodebuglogfile</code> 則完全不寫檔。
+  </p>
 
-# 自定義資料目錄
-~/.bitcoin-testnet/debug.log   # testnet
-~/.bitcoin-signet/debug.log    # signet
+  <h2>類別與等級</h2>
+  <p>
+    每一行日誌有一個等級；debug 與 trace 等級的訊息還屬於某個類別。只有開啟的類別才會寫出 debug
+    行，trace 行還要再把等級調到 trace。切換看看：
+  </p>
+  <Bc9LogFilter label="Fig. 1" />
+  <table>
+    <thead>
+      <tr><th>類別</th><th>內容</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>net</code></td><td>P2P 連線與訊息收送</td></tr>
+      <tr
+        ><td><code>mempool</code>、<code>mempoolrej</code></td><td>交易進出交易池、被拒絕的原因</td
+        ></tr
+      >
+      <tr><td><code>validation</code></td><td>區塊與交易驗證的事件</td></tr>
+      <tr><td><code>bench</code></td><td>區塊連接各階段的耗時</td></tr>
+      <tr
+        ><td
+          ><code>coindb</code>、<code>leveldb</code>、<code>blockstorage</code>、<code>prune</code
+          ></td
+        ><td>UTXO 資料庫、LevelDB、區塊檔與修剪</td></tr
+      >
+      <tr><td><code>rpc</code>、<code>http</code>、<code>zmq</code></td><td>對外介面</td></tr>
+      <tr
+        ><td><code>addrman</code>、<code>tor</code>、<code>i2p</code>、<code>proxy</code></td><td
+          >地址簿與匿名網路</td
+        ></tr
+      >
+      <tr
+        ><td><code>estimatefee</code>、<code>selectcoins</code>、<code>walletdb</code></td><td
+          >手續費估算、錢包選幣與資料庫</td
+        ></tr
+      >
+      <tr
+        ><td><code>cmpctblock</code>、<code>txreconciliation</code>、<code>txpackages</code></td><td
+          >緊湊區塊、交易協調、套件中繼</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    完整清單依版本不同，以 <code>bitcoin-cli logging</code> 的輸出或 <code>bitcoind -help</code> 為準。
+  </p>
 
-# 日誌文件大小
-# 預設最大 10 MB，超過後會輪換為 debug.log.1</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="categories" class="text-2xl font-bold text-[var(--text-primary)]">日誌類別</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看所有可用的日誌類別
-bitcoin-cli logging
-
-# 輸出示例
-{
-  "net": false,
-  "tor": false,
-  "mempool": false,
-  "http": false,
-  "bench": false,
-  "zmq": false,
-  "walletdb": false,
-  "rpc": false,
-  "estimatefee": false,
-  "addrman": false,
-  "selectcoins": false,
-  "reindex": false,
-  "cmpctblock": false,
-  "rand": false,
-  "prune": false,
-  "proxy": false,
-  "mempoolrej": false,
-  "libevent": false,
-  "coindb": false,
-  "qt": false,
-  "leveldb": false,
-  "validation": false,
-  "i2p": false,
-  "ipc": false,
-  ...
-}</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">類別</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">描述</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">net</td>
-              <td class="py-2">網路連接和消息</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">mempool</td>
-              <td class="py-2">交易池操作</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">validation</td>
-              <td class="py-2">區塊和交易驗證</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">mempoolrej</td>
-              <td class="py-2">被拒絕的交易</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">selectcoins</td>
-              <td class="py-2">幣選擇算法</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">estimatefee</td>
-              <td class="py-2">手續費估算</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">tor</td>
-              <td class="py-2">Tor 連接</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">bench</td>
-              <td class="py-2">性能基準測試</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="configuration" class="text-2xl font-bold text-[var(--text-primary)]">配置日誌</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf
-
-# 啟用特定類別
+  <h2>設定方式</h2>
+  <pre><code>{`# bitcoin.conf
 debug=net
 debug=mempool
-debug=validation
+#debug=1              # 全部類別：量非常大，只在短時間除錯時用
+debugexclude=leveldb  # 搭配 debug=1 排除特定類別
+loglevel=net:trace    # 只把 net 類別調到 trace；loglevel=trace 則全部
 
-# 啟用所有類別（產生大量日誌！）
-debug=1
+logtimestamps=1       # 預設開啟
+logtimemicros=1       # 時間戳精確到微秒
+logthreadnames=1      # 加上執行緒名稱
+logsourcelocations=1  # 加上原始碼檔名與行號
+#logips=1             # 記錄對方 IP（預設關閉，顧及隱私）`}</code></pre>
+  <pre><code>{`# 執行中調整（不需重啟）
+bitcoin-cli logging                               # 列出每個類別目前是否開啟
+bitcoin-cli logging '["net","mempool"]'           # 開啟
+bitcoin-cli logging '[]' '["net"]'                # 關閉
+bitcoin-cli logging '["all"]'                     # 全開
+bitcoin-cli logging '[]' '["all"]'                # 全關`}</code></pre>
 
-# 禁用日誌文件（只輸出到控制台）
-# nodebuglogfile=1
+  <h2>常用的 grep</h2>
+  <pre><code>{`tail -f ~/.bitcoin/debug.log | grep UpdateTip          # 每個新鏈頂：高度、進度、快取用量
+grep -E "\\[warning\\]|\\[error\\]" ~/.bitcoin/debug.log   # 警告與錯誤
+grep "\\[mempoolrej\\]" ~/.bitcoin/debug.log | tail      # 為什麼交易被拒（需開啟 mempoolrej）
+grep <txid> ~/.bitcoin/debug.log                         # 追某一筆交易`}</code></pre>
+  <table>
+    <thead>
+      <tr><th>要查的問題</th><th>開哪些類別</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>連不上節點、連線一直斷</td><td
+          ><code>net</code>、<code>addrman</code>、<code>proxy</code></td
+        ></tr
+      >
+      <tr
+        ><td>交易送不出去</td><td
+          ><code>mempool</code>、<code>mempoolrej</code>、<code>net</code></td
+        ></tr
+      >
+      <tr
+        ><td>同步很慢</td><td><code>bench</code>、<code>validation</code>、<code>coindb</code></td
+        ></tr
+      >
+      <tr><td>錢包選幣結果奇怪</td><td><code>selectcoins</code></td></tr>
+    </tbody>
+  </table>
 
-# 日誌時間戳
-logtimestamps=1
-
-# 微秒級時間戳
-logtimemicros=1
-
-# 包含線程名稱
-logthreadnames=1
-
-# 包含源文件位置
-logsourcelocations=1
-
-# 縮短日誌（無時間戳和類別）
-# logips=1  # 記錄 IP 地址</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 運行時啟用/禁用日誌類別
-bitcoin-cli logging '["net", "mempool"]'      # 啟用
-bitcoin-cli logging '[]' '["net", "mempool"]' # 禁用
-
-# 啟用所有
-bitcoin-cli logging '["all"]'
-
-# 禁用所有
-bitcoin-cli logging '[]' '["all"]'
-
-# 查看當前設置
-bitcoin-cli logging</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="reading" class="text-2xl font-bold text-[var(--text-primary)]">閱讀日誌</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 實時監控日誌
-tail -f ~/.bitcoin/debug.log
-
-# 過濾特定類別
-tail -f ~/.bitcoin/debug.log | grep "\[net\]"
-
-# 過濾新區塊
-tail -f ~/.bitcoin/debug.log | grep "UpdateTip"
-
-# 過濾連接事件
-tail -f ~/.bitcoin/debug.log | grep -E "(Added|Removed) connection"
-
-# 過濾錯誤
-tail -f ~/.bitcoin/debug.log | grep -i error
-
-# 查看最近的驗證錯誤
-grep "ERROR" ~/.bitcoin/debug.log | tail -20
-
-# 統計連接類型
-grep "connection type" ~/.bitcoin/debug.log | sort | uniq -c</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="log-examples" class="text-2xl font-bold text-[var(--text-primary)]">日誌示例</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw># 新區塊
-2024-01-15T12:00:00Z UpdateTip: new best=000000000000000000028ed...
-  height=800000 version=0x20000000 log2_work=94.123456
-  tx=876543210 date='2024-01-15T12:00:00Z' progress=0.999999
-  cache=450.0MiB(3456789txo)
-
-# 節點連接
-2024-01-15T12:00:01Z [net] Added connection peer=123 connection type=outbound-full-relay
-
-# 交易進入 mempool
-2024-01-15T12:00:02Z [mempool] AcceptToMemoryPool: peer=45:
-  accepted abc123... (poolsz 5432 txn, 3456 kB)
-
-# 交易被拒絕
-2024-01-15T12:00:03Z [mempoolrej] def456... from peer=67 was not accepted:
-  min relay fee not met, 100 < 1000
-
-# 區塊驗證
-2024-01-15T12:00:04Z [validation] Validating block 000000000000000000028ed...
-2024-01-15T12:00:05Z [validation] - Connect postprocess: 12.34ms [0.12s]
-
-# 幣選擇
-2024-01-15T12:00:06Z [selectcoins] Fee rate: 10.00 sat/vB
-2024-01-15T12:00:06Z [selectcoins] Target: 50000000 sats
-2024-01-15T12:00:06Z [selectcoins] Algo: Branch and Bound</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="debugging" class="text-2xl font-bold text-[var(--text-primary)]">調試技巧</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 調試網路問題
-bitcoin-cli logging '["net", "addrman"]'
-# 然後查看：
-grep -E "\[net\]|\[addrman\]" ~/.bitcoin/debug.log | tail -100
-
-# 調試交易廣播
-bitcoin-cli logging '["mempool", "mempoolrej", "net"]'
-# 發送交易後查看：
-grep "abc123" ~/.bitcoin/debug.log  # 替換為 txid
-
-# 調試同步問題
-bitcoin-cli logging '["validation", "net", "prune"]'
-grep "UpdateTip\|progress" ~/.bitcoin/debug.log | tail -50
-
-# 調試幣選擇
-bitcoin-cli logging '["selectcoins"]'
-# 創建交易後查看選擇過程
-
-# 性能分析
-bitcoin-cli logging '["bench"]'
-grep "\[bench\]" ~/.bitcoin/debug.log | tail -50</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="log-rotation" class="text-2xl font-bold text-[var(--text-primary)]">日誌輪換</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># Bitcoin Core 自動輪換日誌
-# 當 debug.log 達到 10 MB 時，重命名為 debug.log.1
-
-# 使用 logrotate（Linux）配置更精細的輪換
-# /etc/logrotate.d/bitcoin
-
+  <h2>檔案大小與輪替</h2>
+  <p>
+    Bitcoin Core 本身不做輪替。啟動時若 <code>debug.log</code> 超過約 11 MB，會截短成只保留最後約 10 MB（<code
+      >-shrinkdebugfile</code
+    >，未開 <code>-debug</code> 時預設啟用）。長期執行的節點建議交給 logrotate，並在輪替後送 SIGHUP 讓
+    bitcoind 重新開啟檔案：
+  </p>
+  <pre><code>{`# /etc/logrotate.d/bitcoind
 /home/bitcoin/.bitcoin/debug.log {
-    daily
-    rotate 7
+    weekly
+    rotate 8
     compress
     delaycompress
     missingok
     notifempty
-    create 0640 bitcoin bitcoin
     postrotate
-        # 通知 bitcoind 重新打開日誌文件
-        kill -HUP $(cat /var/run/bitcoind.pid 2>/dev/null) 2>/dev/null || true
+        kill -HUP "$(pidof bitcoind)" 2>/dev/null || true
     endscript
-}
+}`}</code></pre>
+  <Callout type="warning" title="日誌可能洩露隱私">
+    <p>
+      日誌記錄了你的交易 ID、錢包活動時間，開啟 <code>logips</code> 後還有對方 IP。分享 debug.log 協助除錯前，先刪掉與錢包、地址有關的行。
+    </p>
+  </Callout>
 
-# 手動清理舊日誌
-rm ~/.bitcoin/debug.log.1
-# 或截斷當前日誌
-> ~/.bitcoin/debug.log</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="rpc" class="text-2xl font-bold text-[var(--text-primary)]">相關 RPC 命令</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看/設置日誌類別
-bitcoin-cli logging
-bitcoin-cli logging '["net"]'
-
-# 獲取記憶體資訊（包含日誌緩衝區）
-bitcoin-cli getmemoryinfo
-
-# 查看 RPC 伺服器資訊
-bitcoin-cli getrpcinfo
-
-# 上次處理的區塊時間
-bitcoin-cli getblockchaininfo | jq '.time, .mediantime'
-
-# 節點運行時間
-bitcoin-cli uptime</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">日誌類別：</strong
-            >可選擇性啟用特定類型的日誌</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">運行時配置：</strong
-            >無需重啟即可調整日誌級別</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">調試利器：</strong
-            >診斷網路、驗證和錢包問題</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">注意：</strong>debug=1
-            會產生大量日誌，影響性能</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/bitcoin-cli">Bitcoin CLI</a>：<code>logging</code> 等指令</li>
+    <li><a href="/tech/bitcoin-core/dbcache">DbCache</a>：讀懂 UpdateTip 裡的 cache 數字</li>
+    <li><a href="/tech/bitcoin-core/data-directory">Data Directory</a></li>
+    <li><a href="/tech/bitcoin-core/node-security">節點安全</a></li>
+  </ul>
 </ArticleLayout>

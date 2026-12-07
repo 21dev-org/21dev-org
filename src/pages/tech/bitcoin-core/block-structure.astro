@@ -1,340 +1,185 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
   title="區塊結構"
-  description="了解比特幣區塊的內部結構，包括區塊頭、Merkle 樹和 Coinbase 交易。"
+  description="區塊就是 80 bytes 的區塊頭加一串交易；點選序列化格式的每一段，看 coinbase 與見證資料怎麼拼進去。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: '區塊結構' },
   ]}
   difficulty="intermediate"
-  readingTime="18 分鐘"
+  readingTime="10 分鐘"
+  tags={['BIP 141', 'BIP 144']}
   prevPage={{ title: '共識機制', href: '/tech/bitcoin-core/consensus' }}
   nextPage={{ title: '交易結構', href: '/tech/bitcoin-core/transaction' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">區塊概覽</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    比特幣區塊是交易的容器，大約每 10 分鐘產生一個。 每個區塊包含兩個主要部分：區塊頭（Block
-    Header）和交易列表（Transactions）。
+  <TLDR tone="bitcoin">
+    <p>① 區塊 = <strong>80 bytes 區塊頭</strong> + 交易數（CompactSize）+ 交易列表。</p>
+    <p>② 第一筆交易一定是 <strong>coinbase</strong>，負責領取補貼與手續費。</p>
+    <p>③ 區塊大小以 <strong>weight</strong> 限制在 4,000,000 WU，見證資料只算 1/4。</p>
+  </TLDR>
+
+  <h2>區塊的序列化格式</h2>
+  <p>在 P2P 網路與 <code>blk*.dat</code> 檔案裡，一個區塊就是下面四段依序串接。點選每一段：</p>
+
+  <ByteLayout
+    label="Fig. 1"
+    title="一個區塊的位元組"
+    fields={[
+      {
+        name: 'header',
+        bytes: 80,
+        desc: 'version、prev_block、merkle_root、time、bits、nonce 六個欄位。區塊雜湊只對這 80 bytes 計算，所以「區塊雜湊」其實是「區塊頭雜湊」。',
+      },
+      {
+        name: 'tx_count',
+        bytes: 'var',
+        desc: 'CompactSize 整數：小於 0xfd 用 1 byte，否則以 <code>fd</code> / <code>fe</code> / <code>ff</code> 開頭接 2 / 4 / 8 bytes。',
+        hex: '例：0x0b2f 筆 → fd 2f 0b',
+      },
+      {
+        name: 'coinbase',
+        bytes: 'var',
+        desc: '第一筆交易必須是 coinbase：唯一的輸入不花任何 UTXO，輸出領取補貼與手續費；SegWit 區塊還在這裡放見證承諾。',
+      },
+      {
+        name: 'transactions',
+        bytes: 'var',
+        desc: '其餘交易依序排列。後面的交易可以花前面交易的輸出，反過來不行。順序由礦工決定，但會影響 Merkle 根。',
+      },
+    ]}
+    caption="區塊本身沒有「區塊高度」欄位：高度由它在鏈上的位置決定，BIP 34 之後另外寫在 coinbase 的 scriptSig 裡。"
+  />
+
+  <h2>區塊頭與 Merkle 根</h2>
+  <table>
+    <thead>
+      <tr><th>欄位</th><th>大小</th><th>作用</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>version</code></td><td>4</td><td>版本與 BIP 9 軟分叉信號位元</td></tr>
+      <tr><td><code>prev_block</code></td><td>32</td><td>前一個區塊的雜湊，把區塊串成鏈</td></tr>
+      <tr><td><code>merkle_root</code></td><td>32</td><td>所有 txid 的 Merkle 根</td></tr>
+      <tr><td><code>time</code></td><td>4</td><td>Unix 時間戳，需大於前 11 塊的中位數</td></tr>
+      <tr><td><code>bits</code></td><td>4</td><td>壓縮格式的目標值</td></tr>
+      <tr><td><code>nonce</code></td><td>4</td><td>挖礦時調整的數字</td></tr>
+    </tbody>
+  </table>
+  <p>
+    <code>bits</code> 用「指數 + 係數」表示 256-bit 的目標值。以 <code>0x1903a30c</code> 為例：
   </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`┌─────────────────────────────────────┐
-│           Block Header              │
-│         (固定 80 bytes)              │
-├─────────────────────────────────────┤
-│          Transaction Count          │
-│         (1-9 bytes, VarInt)         │
-├─────────────────────────────────────┤
-│           Transactions              │
-│    ┌─────────────────────────┐      │
-│    │  Coinbase Transaction   │      │
-│    └─────────────────────────┘      │
-│    ┌─────────────────────────┐      │
-│    │    Transaction 1        │      │
-│    └─────────────────────────┘      │
-│    ┌─────────────────────────┐      │
-│    │    Transaction 2        │      │
-│    └─────────────────────────┘      │
-│              ...                    │
-└─────────────────────────────────────┘`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">區塊頭 (Block Header)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    區塊頭固定為 80 bytes，包含 6 個欄位。這 80 bytes 經過雙重 SHA-256 雜湊後，
-    就是我們常說的「區塊雜湊」（Block Hash）。
-  </p>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="比特幣區塊頭欄位說明"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">欄位</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">大小</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">說明</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">version</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">4 bytes</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">區塊版本號，用於軟分叉信號</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">prev_block</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">32 bytes</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">前一區塊的雜湊值</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">merkle_root</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">32 bytes</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">所有交易的 Merkle 樹根</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">timestamp</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">4 bytes</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">Unix 時間戳（秒）</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">bits</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">4 bytes</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">難度目標的壓縮表示</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">nonce</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">4 bytes</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">礦工用於 PoW 的隨機數</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">版本號 (Version)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    版本號不僅表示區塊格式版本，在 BIP-9 之後還用作軟分叉的信號機制。
-    礦工可以在版本號的特定位元表示對提案的支持。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">難度目標 (Bits)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    <code>bits</code> 欄位是難度目標的壓縮表示，採用「指數-係數」格式。 完整的 256 位目標值從這 4 bytes
-    計算得出：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# bits = 0x1903a30c 為例
-指數 = 0x19 = 25
+  <pre><code>{`指數 = 0x19 = 25
 係數 = 0x03a30c
-
-目標 = 係數 × 2^(8×(指數-3))
-     = 0x03a30c × 2^(8×22)
-     = 0x0000000000000003a30c00000000000000000000000000000000000000000000`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Merkle 樹</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Merkle 樹是一種二元雜湊樹，用於高效地彙總區塊中的所有交易。 只需 32 bytes 的 Merkle
-    根，就能代表數千筆交易。
+target = 係數 × 256^(指數 − 3) = 0x03a30c × 2^176
+       = 0x0000000000000003a30c00000000000000000000000000000000000000000000`}</code></pre>
+  <p>
+    交易透過 Merkle 樹彙整成 32 bytes
+    的根：改動任何一筆交易（甚至只改順序），根就會改變，區塊頭的工作量證明也跟著失效。逐欄細節見 <a
+      href="/tech/bitcoin-core/block-header">Block Header</a
+    >，樹的算法與證明見 <a href="/tech/bitcoin-core/merkle-tree">Merkle Tree</a>。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`                    Merkle Root
-                         │
-            ┌────────────┴────────────┐
-            │                         │
-         Hash AB                   Hash CD
-            │                         │
-      ┌─────┴─────┐             ┌─────┴─────┐
-      │           │             │           │
-   Hash A      Hash B        Hash C      Hash D
-      │           │             │           │
-    Tx A        Tx B          Tx C        Tx D`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    Merkle 證明 (SPV Proof)
-  </h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Merkle 樹允許輕節點驗證交易是否包含在區塊中，而無需下載完整區塊。
-    只需提供交易雜湊和「兄弟節點」路徑，即可重建到 Merkle 根。
+  <h2>SegWit 交易在區塊裡的樣子</h2>
+  <p>
+    BIP 144 定義了帶見證的序列化：在 version 之後插入 <code>marker = 0x00</code>、<code
+      >flag = 0x01</code
+    >，並把每個輸入的見證放在輸出之後。txid 仍以不含這些部分的舊格式計算，wtxid 則包含它們。
   </p>
+  <ByteLayout
+    label="Fig. 2"
+    title="帶見證的交易序列化（BIP 144）"
+    fields={[
+      { name: 'version', bytes: 4, desc: '交易版本（int32，little-endian）。', hex: '02000000' },
+      {
+        name: 'marker+flag',
+        bytes: 2,
+        desc: '<code>00 01</code>。舊格式中這個位置是輸入數量，0 個輸入的交易本來就不合法，所以不會混淆。只算進 wtxid 與 witness 重量。',
+        hex: '0001',
+      },
+      {
+        name: 'inputs',
+        bytes: 'var',
+        desc: '輸入數量 + 每個輸入（outpoint 36 bytes、scriptSig、sequence 4 bytes）。',
+      },
+      {
+        name: 'outputs',
+        bytes: 'var',
+        desc: '輸出數量 + 每個輸出（金額 8 bytes、scriptPubKey）。',
+      },
+      {
+        name: 'witness',
+        bytes: 'var',
+        desc: '每個輸入一個見證堆疊：項目數 + 每個項目的長度與內容。不帶見證的輸入寫 <code>00</code>。這部分在 weight 中每 byte 只算 1。',
+      },
+      { name: 'locktime', bytes: 4, desc: 'nLockTime。', hex: '00000000' },
+    ]}
+  />
 
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">優點</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>高效的交易存在證明</li>
-        <li>證明大小 O(log n)</li>
-        <li>適合輕錢包</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">限制</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>無法證明交易不存在</li>
-        <li>依賴節點誠實提供證明</li>
-        <li>需要區塊頭鏈驗證</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Coinbase 交易</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    每個區塊的第一筆交易稱為 Coinbase 交易，它有特殊的結構和用途：
+  <h2>coinbase 與區塊獎勵</h2>
+  <Compare
+    options={[
+      {
+        title: 'coinbase 能做的事',
+        points: [
+          '唯一能憑空產生新比特幣的交易',
+          '輸出總額上限 = 補貼 + 區塊內所有手續費',
+          'scriptSig 可放 2～100 bytes 的任意資料（開頭須為高度）',
+        ],
+      },
+      {
+        title: 'coinbase 的限制',
+        points: [
+          '每個區塊恰好一筆，必須是第一筆',
+          '輸出要等 100 個區塊才能花費',
+          '創世區塊的 coinbase 永遠無法花費',
+        ],
+      },
+    ]}
+  />
+  <p>
+    補貼每 210,000 塊減半：50 → 25 → 12.5 → 6.25 → 3.125 BTC（第四次減半在高度 840,000，2024 年 4
+    月），詳見 <a href="/tech/bitcoin-core/block-subsidy">區塊補貼</a>。創世區塊的 coinbase
+    嵌入了一段報紙標題：
   </p>
+  <pre><code>{`The Times 03/Jan/2009 Chancellor on brink of second bailout for banks`}</code></pre>
 
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">創造新幣</strong
-        >：這是唯一能憑空創造比特幣的交易</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">收取手續費</strong
-        >：區塊中所有交易的手續費歸礦工</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">無輸入</strong
-        >：輸入欄位為特殊的「null」輸入</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">100 區塊成熟期</strong>：需等待 100
-        個確認才能花費</span
-      >
-    </li>
-  </ul>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">區塊獎勵</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    區塊獎勵每 210,000 個區塊（約 4 年）減半：
-  </p>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="比特幣區塊獎勵減半歷史"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">時期</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">區塊範圍</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">獎勵</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">年份</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">第 1 期</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">0 - 209,999</td>
-          <td class="px-4 py-3 text-bitcoin-500 font-semibold">50 BTC</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">2009-2012</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">第 2 期</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">210,000 - 419,999</td>
-          <td class="px-4 py-3 text-bitcoin-500 font-semibold">25 BTC</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">2012-2016</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">第 3 期</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">420,000 - 629,999</td>
-          <td class="px-4 py-3 text-bitcoin-500 font-semibold">12.5 BTC</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">2016-2020</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">第 4 期</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">630,000 - 839,999</td>
-          <td class="px-4 py-3 text-bitcoin-500 font-semibold">6.25 BTC</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">2020-2024</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">第 5 期</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">840,000 - ...</td>
-          <td class="px-4 py-3 text-bitcoin-500 font-semibold">3.125 BTC</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">2024-2028</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Coinbase 任意資料</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Coinbase 交易的輸入可以包含最多 100 bytes 的任意資料。著名例子：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 創世區塊 (Block 0) 的 Coinbase 資料
-"The Times 03/Jan/2009 Chancellor on brink of second bailout for banks"
-
-# 這是中本聰留下的時間戳證明，
-# 引用了當天《泰晤士報》的頭條新聞`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">區塊大小限制</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">傳統限制 (1 MB)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    2010 年，中本聰加入了 1 MB 區塊大小限制，以防止垃圾交易攻擊。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">SegWit 後 (4 MWU)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    SegWit 引入了「區塊重量」概念，取代簡單的字節限制：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`區塊重量 = (非見證資料 × 4) + (見證資料 × 1)
-
-最大重量 = 4,000,000 weight units (4 MWU)
-
-# 實際效果
-# - 純傳統交易：最大 ~1 MB
-# - 純 SegWit 交易：最大 ~2.3 MB
-# - 混合交易：介於兩者之間`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">查看區塊資訊</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    使用 Bitcoin Core RPC 查看區塊詳情：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 獲取最新區塊雜湊
+  <h2>區塊大小限制</h2>
+  <KeyFacts
+    facts={[
+      { label: '2010 年加入', value: '1,000,000 bytes', note: '當時為防範垃圾區塊而設' },
+      { label: 'SegWit（2017）之後', value: '4,000,000 WU', note: 'weight = base × 4 + witness' },
+      { label: '全 legacy 交易', value: '≈ 1 MB', note: '見證比例越高，位元組上限越接近 4 MB' },
+    ]}
+  />
+  <Callout type="info" title="為什麼是軟分叉">
+    <p>
+      舊節點收到的區塊不含見證資料，在它們眼中 base 部分仍不超過 1,000,000
+      bytes，所以舊規則依然滿足。各種交易的重量怎麼算，見 <a href="/tech/bitcoin-core/block-weight"
+        >Block Weight</a
+      >。
+    </p>
+  </Callout>
+  <pre><code>{`# 最新區塊
 bitcoin-cli getbestblockhash
-
-# 獲取區塊詳情
-bitcoin-cli getblock <blockhash>
-
-# 獲取區塊頭
+bitcoin-cli getblock <blockhash>        # 1 = JSON（預設），0 = 原始 hex，2 = 含完整交易
 bitcoin-cli getblockheader <blockhash>
 
-# 獲取特定高度的區塊
-bitcoin-cli getblockhash <height>
-bitcoin-cli getblock $(bitcoin-cli getblockhash 0)  # 創世區塊`}</pre>
-  </div>
+# 依高度取得區塊
+bitcoin-cli getblock $(bitcoin-cli getblockhash 0)   # 創世區塊`}</code></pre>
 
-  <div class="mt-8 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>相關文件：</strong>
-      查看 <a href="/tech/bitcoin-core/rpc-blockchain" class="underline hover:no-underline"
-        >區塊鏈 RPC</a
-      >
-      了解更多區塊查詢命令。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/block-header">Block Header</a>：80 bytes 逐欄解析</li>
+    <li><a href="/tech/bitcoin-core/coinbase-transaction">Coinbase 交易</a>：區塊的第一筆交易</li>
+    <li><a href="/tech/bitcoin-core/block-weight">Block Weight</a>：weight 與 vsize 的計算</li>
+    <li><a href="/tech/bitcoin-core/rpc-blockchain">區塊鏈 RPC</a>：查詢區塊的指令</li>
+  </ul>
 </ArticleLayout>

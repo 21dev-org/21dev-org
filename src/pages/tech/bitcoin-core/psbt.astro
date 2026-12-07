@@ -1,606 +1,313 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
 ---
 
 <ArticleLayout
   title="PSBT"
-  description="部分簽名比特幣交易：多方協作簽名、硬體錢包整合和離線交易"
+  description="把「組交易」和「簽交易」拆開的標準格式：六個角色、key-value 二進位結構、Core 的 RPC 流程與 PSBT v2 的差異。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'PSBT' },
   ]}
   difficulty="advanced"
-  readingTime="22 分鐘"
+  readingTime="16 分鐘"
+  tags={['BIP-174', 'BIP-370', 'BIP-371']}
   prevPage={{ title: 'Mempool', href: '/tech/bitcoin-core/mempool' }}
   nextPage={{ title: 'Mining', href: '/tech/bitcoin-core/mining' }}
 >
-  <h2 id="overview">概述</h2>
-  <p>
-    PSBT（Partially Signed Bitcoin Transaction，部分簽名比特幣交易）是 BIP-174 定義的標準格式，
-    允許在多個參與者之間傳遞未完成簽名的交易。這對於硬體錢包、多簽錢包和複雜的簽名流程至關重要。
-  </p>
-
-  <div class="not-prose my-6 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>核心價值：</strong>
-      PSBT 讓交易的「構建」和「簽名」完全分離。冷錢包可以離線簽名， 多簽參與者可以分別簽名，而無需暴露私鑰。
+  <TLDR tone="bitcoin">
+    <p>
+      ①
+      PSBT（BIP-174）是一個「還沒簽完的交易」加上簽名所需的所有資料，可以在不同軟體、裝置之間傳遞。
     </p>
-  </div>
+    <p>
+      ②
+      流程分成六個角色：Creator、Updater、Signer、Combiner、Finalizer、Extractor，可以由不同的人擔任。
+    </p>
+    <p>③ 格式是 magic bytes 加上一連串 key-value map：一個全域 map、每個輸入一個、每個輸出一個。</p>
+  </TLDR>
 
-  <h2 id="use-cases">使用場景</h2>
+  <h2>為什麼需要 PSBT</h2>
+  <p>
+    要簽一個輸入，簽名者除了交易本身，還需要知道被花費的 UTXO 金額與腳本、腳本的 redeemScript /
+    witnessScript、自己是用哪條路徑的金鑰。PSBT
+    把這些資料跟交易包在一起，讓「組交易的機器」和「持有私鑰的裝置」可以分開：
+  </p>
   <ul>
-    <li><strong>硬體錢包</strong>：構建交易 → 傳送到硬體錢包 → 簽名 → 廣播</li>
-    <li><strong>多簽錢包</strong>：參與者依序簽名同一個 PSBT</li>
-    <li><strong>CoinJoin</strong>：多方構建共同交易</li>
-    <li><strong>離線簽名</strong>：氣隙電腦安全簽名</li>
-    <li><strong>交易協調</strong>：原子交換、閃電網路通道開啟</li>
+    <li><strong>硬體錢包</strong>：電腦組交易，裝置只負責顯示與簽名</li>
+    <li><strong>多簽</strong>：每位簽名者各自簽同一份 PSBT，最後合併</li>
+    <li><strong>離線簽名</strong>：用 SD 卡或 QR 碼在氣隙電腦之間傳遞</li>
+    <li><strong>多方交易</strong>：CoinJoin、PayJoin、閃電網路的雙向注資都靠它交換部分簽名</li>
   </ul>
 
-  <h2 id="workflow">工作流程</h2>
-  <pre><code class="language-text" is:raw>PSBT 生命週期:
+  <h2>六個角色</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="一份 2-of-3 多簽 PSBT 的旅程"
+    actors={['協調電腦', '簽名者 A', '簽名者 B']}
+    messages={[
+      {
+        from: '協調電腦',
+        to: '協調電腦',
+        label: 'Creator：建立未簽名交易',
+        note: '決定輸入與輸出，產生空白的 PSBT。對應 <code>createpsbt</code> 或 <code>walletcreatefundedpsbt</code>。',
+      },
+      {
+        from: '協調電腦',
+        to: '協調電腦',
+        label: 'Updater：補上 UTXO、腳本、路徑',
+        note: '加入 <code>WITNESS_UTXO</code>、<code>WITNESS_SCRIPT</code>、<code>BIP32_DERIVATION</code> 等欄位。對應 <code>utxoupdatepsbt</code> 或 <code>walletprocesspsbt</code>。',
+      },
+      {
+        from: '協調電腦',
+        to: '簽名者 A',
+        label: 'PSBT（base64）',
+        note: '透過 USB、SD 卡或 QR 碼送出。PSBT 裡沒有私鑰，但有金額與地址，仍應妥善處理。',
+      },
+      {
+        from: '簽名者 A',
+        to: '協調電腦',
+        label: 'Signer：加入 PARTIAL_SIG',
+        note: '簽名者依 <code>BIP32_DERIVATION</code> 找到自己的金鑰，檢查金額與找零後簽名，回傳多了一個部分簽名的 PSBT。',
+        kind: 'secret',
+      },
+      {
+        from: '協調電腦',
+        to: '簽名者 B',
+        label: 'PSBT（base64）',
+        note: '同一份未簽名 PSBT 也可以同時送給 B，兩人平行簽名。',
+      },
+      {
+        from: '簽名者 B',
+        to: '協調電腦',
+        label: 'Signer：加入 PARTIAL_SIG',
+        note: '第二個部分簽名。',
+        kind: 'secret',
+      },
+      {
+        from: '協調電腦',
+        to: '協調電腦',
+        label: 'Combiner → Finalizer → Extractor',
+        note: '<code>combinepsbt</code> 合併兩份；<code>finalizepsbt</code> 組出最終的 witness 並移除不再需要的欄位；最後提取出可廣播的原始交易。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="單簽硬體錢包時，Combiner 這一步可以省略：簽名者回傳的 PSBT 直接交給 Finalizer。"
+  />
 
-1. Creator (創建者)
-   └─→ 創建未簽名交易，添加輸入輸出
-
-2. Updater (更新者)
-   └─→ 添加簽名所需的元資料（UTXO、腳本、派生路徑）
-
-3. Signer (簽名者)
-   └─→ 使用私鑰簽名各個輸入
-
-4. Combiner (合併者)
-   └─→ 合併來自不同簽名者的部分簽名
-
-5. Finalizer (完成者)
-   └─→ 構建最終的 scriptSig/witness
-
-6. Extractor (提取者)
-   └─→ 提取完整交易，準備廣播</code></pre>
-
-  <h2 id="structure">PSBT 結構</h2>
-
-  <h3>全局字段</h3>
+  <h2>二進位格式</h2>
+  <ByteLayout
+    label="Fig. 2"
+    title="PSBT 的整體結構"
+    fields={[
+      {
+        name: 'magic',
+        bytes: 5,
+        desc: '固定為 <code>psbt</code> 的 ASCII 加上 <code>0xff</code>。Base64 編碼後一律以 <code>cHNidP8</code> 開頭。',
+        hex: '70 73 62 74 ff',
+      },
+      {
+        name: 'global map',
+        bytes: 'var',
+        desc: '全域欄位。v0 必須有 <code>PSBT_GLOBAL_UNSIGNED_TX</code>（key type <code>0x00</code>），可選 <code>PSBT_GLOBAL_XPUB</code>、<code>PSBT_GLOBAL_VERSION</code> 等。以一個 <code>0x00</code> 結束。',
+        hex: '01 00 <len> <unsigned tx> … 00',
+      },
+      {
+        name: 'input maps',
+        bytes: 'var',
+        desc: '每個輸入一個 map，順序與交易輸入相同：UTXO、sighash、腳本、推導路徑、部分簽名、最終 scriptSig / witness 等。每個以 <code>0x00</code> 結束。',
+      },
+      {
+        name: 'output maps',
+        bytes: 'var',
+        desc: '每個輸出一個 map：找零的 redeemScript / witnessScript、推導路徑、Taproot 內部金鑰與腳本樹。簽名者靠它辨認哪個輸出是自己的找零。',
+      },
+    ]}
+    caption="每一筆 key-value 的格式是 <code><keylen> <keytype> <keydata> <valuelen> <value></code>，長度皆為 compact size。未知的 key type 必須原樣保留，讓新欄位能在舊軟體間傳遞。"
+  />
   <table>
     <thead>
-      <tr>
-        <th>Key</th>
-        <th>說明</th>
-        <th>必須</th>
-      </tr>
+      <tr><th>輸入欄位</th><th>內容</th></tr>
     </thead>
     <tbody>
-      <tr>
-        <td><code>PSBT_GLOBAL_UNSIGNED_TX</code></td>
-        <td>未簽名交易</td>
-        <td>是</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_GLOBAL_XPUB</code></td>
-        <td>擴展公鑰（BIP-32）</td>
-        <td>否</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_GLOBAL_TX_VERSION</code></td>
-        <td>交易版本</td>
-        <td>否</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_GLOBAL_FALLBACK_LOCKTIME</code></td>
-        <td>備用 locktime</td>
-        <td>否</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_GLOBAL_INPUT_COUNT</code></td>
-        <td>輸入數量</td>
-        <td>否</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_GLOBAL_OUTPUT_COUNT</code></td>
-        <td>輸出數量</td>
-        <td>否</td>
-      </tr>
+      <tr
+        ><td><code>PSBT_IN_NON_WITNESS_UTXO</code></td><td
+          >被花費的完整前一筆交易（非 SegWit 必需；SegWit v0 也建議附上，用來防範金額造假）</td
+        ></tr
+      >
+      <tr><td><code>PSBT_IN_WITNESS_UTXO</code></td><td>被花費輸出的金額與 scriptPubKey</td></tr>
+      <tr><td><code>PSBT_IN_PARTIAL_SIG</code></td><td>公鑰 → 簽名</td></tr>
+      <tr><td><code>PSBT_IN_SIGHASH_TYPE</code></td><td>要求的 sighash 類型</td></tr>
+      <tr
+        ><td><code>PSBT_IN_REDEEM_SCRIPT</code> / <code>WITNESS_SCRIPT</code></td><td
+          >P2SH / P2WSH 的腳本</td
+        ></tr
+      >
+      <tr><td><code>PSBT_IN_BIP32_DERIVATION</code></td><td>公鑰 → 主金鑰指紋 + 推導路徑</td></tr>
+      <tr
+        ><td><code>PSBT_IN_FINAL_SCRIPTSIG</code> / <code>FINAL_SCRIPTWITNESS</code></td><td
+          >Finalizer 組好的最終資料</td
+        ></tr
+      >
+      <tr
+        ><td><code>PSBT_IN_TAP_KEY_SIG</code> / <code>TAP_SCRIPT_SIG</code></td><td
+          >Taproot key path / script path 簽名（BIP-371）</td
+        ></tr
+      >
+      <tr
+        ><td><code>PSBT_IN_TAP_INTERNAL_KEY</code>、<code>TAP_BIP32_DERIVATION</code></td><td
+          >Taproot 內部金鑰與 x-only 公鑰的推導路徑</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <table>
+    <thead>
+      <tr><th>輸出欄位</th><th>內容</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>PSBT_OUT_REDEEM_SCRIPT</code> / <code>WITNESS_SCRIPT</code></td><td
+          >輸出的腳本</td
+        ></tr
+      >
+      <tr
+        ><td><code>PSBT_OUT_BIP32_DERIVATION</code></td><td>輸出公鑰的推導路徑（用來辨認找零）</td
+        ></tr
+      >
+      <tr
+        ><td><code>PSBT_OUT_TAP_INTERNAL_KEY</code> / <code>TAP_TREE</code></td><td
+          >Taproot 輸出的內部金鑰與腳本樹</td
+        ></tr
+      >
     </tbody>
   </table>
 
-  <h3>輸入字段</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>Key</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>PSBT_IN_NON_WITNESS_UTXO</code></td>
-        <td>完整的前置交易（非 SegWit）</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_WITNESS_UTXO</code></td>
-        <td>UTXO 的金額和 scriptPubKey</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_PARTIAL_SIG</code></td>
-        <td>部分簽名（pubkey → signature）</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_SIGHASH_TYPE</code></td>
-        <td>簽名雜湊類型</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_REDEEM_SCRIPT</code></td>
-        <td>P2SH 的 redeemScript</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_WITNESS_SCRIPT</code></td>
-        <td>P2WSH 的 witnessScript</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_BIP32_DERIVATION</code></td>
-        <td>公鑰的 BIP-32 派生路徑</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_FINAL_SCRIPTSIG</code></td>
-        <td>最終的 scriptSig</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_FINAL_SCRIPTWITNESS</code></td>
-        <td>最終的 witness</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_TAP_KEY_SIG</code></td>
-        <td>Taproot key path 簽名</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_IN_TAP_SCRIPT_SIG</code></td>
-        <td>Taproot script path 簽名</td>
-      </tr>
-    </tbody>
-  </table>
+  <h2>在 Bitcoin Core 裡操作</h2>
+  <pre><code>{`# Creator：自己指定輸入輸出
+bitcoin-cli createpsbt '[{"txid":"abc...","vout":0}]' '[{"bc1q...":0.001},{"bc1q...":0.0005}]'
 
-  <h3>輸出字段</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>Key</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>PSBT_OUT_REDEEM_SCRIPT</code></td>
-        <td>輸出的 redeemScript</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_OUT_WITNESS_SCRIPT</code></td>
-        <td>輸出的 witnessScript</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_OUT_BIP32_DERIVATION</code></td>
-        <td>輸出地址的派生路徑</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_OUT_TAP_INTERNAL_KEY</code></td>
-        <td>Taproot 內部公鑰</td>
-      </tr>
-      <tr>
-        <td><code>PSBT_OUT_TAP_TREE</code></td>
-        <td>Taproot 腳本樹</td>
-      </tr>
-    </tbody>
-  </table>
+# Creator + Updater：讓錢包選幣、加找零、補齊資料
+bitcoin-cli -rpcwallet=w walletcreatefundedpsbt '[]' '[{"bc1q...":0.001}]' 0 '{"changeAddress":"bc1q..."}'
 
-  <h2 id="bitcoin-cli">Bitcoin CLI 操作</h2>
-
-  <h3>創建 PSBT</h3>
-  <pre><code class="language-bash" is:raw># 創建未簽名 PSBT
-bitcoin-cli createpsbt \
-  '[{"txid":"abc...", "vout":0}]' \
-  '[{"bc1q...": 0.001}, {"bc1q...": 0.0005}]'
-
-# 從錢包創建（自動選擇輸入）
-bitcoin-cli walletcreatefundedpsbt \
-  '[]' \
-  '[{"bc1q...": 0.001}]' \
-  0 \
-  '{"changeAddress": "bc1q..."}'</code></pre>
-
-  <h3>更新 PSBT</h3>
-  <pre><code class="language-bash" is:raw># 添加 UTXO 和派生資訊
+# Updater：從 UTXO 集補 witness UTXO（不需要錢包）
 bitcoin-cli utxoupdatepsbt "cHNidP8..."
 
-# 從錢包添加資訊
-bitcoin-cli walletprocesspsbt "cHNidP8..." true</code></pre>
+# Updater 但不簽名（第二個參數 sign=false）
+bitcoin-cli -rpcwallet=w walletprocesspsbt "cHNidP8..." false
 
-  <h3>簽名 PSBT</h3>
-  <pre><code class="language-bash" is:raw># 用錢包簽名
-bitcoin-cli walletprocesspsbt "cHNidP8..."
+# Signer：用錢包裡的金鑰簽名
+bitcoin-cli -rpcwallet=w walletprocesspsbt "cHNidP8..."
+# { "psbt": "cHNidP8...", "complete": false }    ← 還需要其他人的簽名
 
-# 結果
-{
-  "psbt": "cHNidP8...",
-  "complete": false  # 如果需要更多簽名
-}</code></pre>
+# Combiner
+bitcoin-cli combinepsbt '["cHNidP8...A", "cHNidP8...B"]'
 
-  <h3>合併和完成</h3>
-  <pre><code class="language-bash" is:raw># 合併多個 PSBT
-bitcoin-cli combinepsbt '["cHNidP8...", "cHNidP8..."]'
-
-# 完成 PSBT
+# Finalizer + Extractor
 bitcoin-cli finalizepsbt "cHNidP8..."
+# { "hex": "0200000001...", "complete": true }
 
-# 結果
-{
-  "hex": "0200000001...",  # 可廣播的交易
-  "complete": true
-}
-
-# 廣播
-bitcoin-cli sendrawtransaction "0200000001..."</code></pre>
-
-  <h3>分析 PSBT</h3>
-  <pre><code class="language-bash" is:raw># 解碼 PSBT
+bitcoin-cli sendrawtransaction "0200000001..."`}</code></pre>
+  <pre><code>{`# 隨時檢查一份 PSBT 的內容與狀態
 bitcoin-cli decodepsbt "cHNidP8..."
-
-# 分析狀態
 bitcoin-cli analyzepsbt "cHNidP8..."
+# {
+#   "inputs": [
+#     { "has_utxo": true, "is_final": false, "next": "signer",
+#       "missing": { "signatures": ["<pubkey hash>"] } }
+#   ],
+#   "estimated_vsize": 141,
+#   "estimated_feerate": 0.00001000,
+#   "fee": 0.00000141,
+#   "next": "signer"
+# }`}</code></pre>
+  <Callout type="warning" title="簽名前要檢查什麼">
+    <p>
+      簽名者不能盲簽：確認每個輸入都有 UTXO 資料、算出的手續費合理、找零輸出確實屬於自己（靠 <code
+        >BIP32_DERIVATION</code
+      >
+      驗證）、沒有重複簽同一個輸入。PSBT 本身不含私鑰，但含有完整的金額與地址，也不該隨意外流。
+    </p>
+  </Callout>
 
-# 結果
-{
-  "inputs": [
-    {
-      "has_utxo": true,
-      "is_final": false,
-      "next": "signer",
-      "missing": {
-        "signatures": ["02abc..."]
-      }
-    }
-  ],
-  "estimated_vsize": 141,
-  "estimated_feerate": 0.00001000,
-  "fee": 0.00000141,
-  "next": "signer"
-}</code></pre>
+  <h3>在程式裡使用</h3>
+  <pre><code>{`import * as bitcoin from 'bitcoinjs-lib';
 
-  <h2 id="implementation">TypeScript 實作</h2>
+// 2-of-3 P2WSH 多簽
+const witnessScript = bitcoin.script.compile([
+  bitcoin.opcodes.OP_2, pubKey1, pubKey2, pubKey3, bitcoin.opcodes.OP_3, bitcoin.opcodes.OP_CHECKMULTISIG,
+]);
+const psbt = new bitcoin.Psbt({ network: bitcoin.networks.bitcoin });
+psbt.addInput({
+  hash: 'txid...',
+  index: 0,
+  witnessUtxo: { script: bitcoin.payments.p2wsh({ redeem: { output: witnessScript } }).output!, value: 100000 },
+  witnessScript,
+  bip32Derivation: [{ pubkey: pubKey1, masterFingerprint: fp1, path: "m/48'/0'/0'/2'/0/0" }],
+});
+psbt.addOutput({ address: 'bc1q...', value: 99000 });
 
-  <h3>使用 bitcoinjs-lib</h3>
-  <pre><code class="language-typescript" is:raw>import * as bitcoin from 'bitcoinjs-lib';
-import { ECPairFactory } from 'ecpair';
-import * as ecc from 'tiny-secp256k1';
+// 兩位簽名者各自簽，再合併
+const a = bitcoin.Psbt.fromBase64(psbt.toBase64()).signInput(0, keyPair1);
+const b = bitcoin.Psbt.fromBase64(psbt.toBase64()).signInput(0, keyPair2);
+a.combine(b);
+a.finalizeAllInputs();
+const txHex = a.extractTransaction().toHex();
 
-const ECPair = ECPairFactory(ecc);
-
-// 創建 PSBT
-function createPsbt(
-  inputs: Array&lt;{
-    txid: string;
-    vout: number;
-    witnessUtxo: { script: Buffer; value: number };
-  }&gt;,
-  outputs: Array&lt;{ address: string; value: number }&gt;
-): bitcoin.Psbt {
-  const psbt = new bitcoin.Psbt({ network: bitcoin.networks.bitcoin });
-
-  // 添加輸入
-  for (const input of inputs) {
-    psbt.addInput({
-      hash: input.txid,
-      index: input.vout,
-      witnessUtxo: input.witnessUtxo,
-    });
-  }
-
-  // 添加輸出
-  for (const output of outputs) {
-    psbt.addOutput({
-      address: output.address,
-      value: output.value,
-    });
-  }
-
-  return psbt;
-}
-
-// 簽名 PSBT
-function signPsbt(psbt: bitcoin.Psbt, privateKey: Buffer): bitcoin.Psbt {
-  const keyPair = ECPair.fromPrivateKey(privateKey);
-
-  // 簽名所有可以簽名的輸入
-  for (let i = 0; i &lt; psbt.inputCount; i++) {
-    try {
-      psbt.signInput(i, keyPair);
-    } catch (e) {
-      // 此輸入不需要這個私鑰
-    }
-  }
-
-  return psbt;
-}
-
-// 完成和提取
-function finalizePsbt(psbt: bitcoin.Psbt): string {
-  psbt.finalizeAllInputs();
-  return psbt.extractTransaction().toHex();
-}</code></pre>
-
-  <h3>多簽 PSBT 流程</h3>
-  <pre><code class="language-typescript" is:raw>// 2-of-3 多簽範例
-async function multisigPsbtWorkflow() {
-  // 創建者：構建 PSBT
-  const psbt = new bitcoin.Psbt({ network: bitcoin.networks.bitcoin });
-
-  // 添加多簽輸入
-  const redeemScript = bitcoin.script.compile([
-    bitcoin.opcodes.OP_2,
-    pubKey1,
-    pubKey2,
-    pubKey3,
-    bitcoin.opcodes.OP_3,
-    bitcoin.opcodes.OP_CHECKMULTISIG,
-  ]);
-
-  psbt.addInput({
-    hash: 'txid...',
-    index: 0,
-    witnessUtxo: {
-      script: bitcoin.payments.p2wsh({
-        redeem: { output: redeemScript },
-      }).output!,
-      value: 100000,
-    },
-    witnessScript: redeemScript,
+// Taproot key path：提供 x-only 內部金鑰，簽名為 Schnorr
+psbt.addInput({ hash: 'txid...', index: 1, witnessUtxo: { script: p2trOutput, value: 50000 }, tapInternalKey: xOnlyPubkey });`}</code></pre>
+  <pre><code>{`// 簽名前的基本檢查
+function checkPsbt(psbt: bitcoin.Psbt) {
+  let inValue = 0;
+  psbt.data.inputs.forEach((input, i) => {
+    if (!input.witnessUtxo && !input.nonWitnessUtxo) throw new Error(\`Input \${i}: missing UTXO data\`);
+    if (input.witnessUtxo) inValue += input.witnessUtxo.value;
   });
+  const outValue = psbt.txOutputs.reduce((s, o) => s + o.value, 0);
+  const fee = inValue - outValue;
+  if (fee < 0) throw new Error('Outputs exceed inputs');
+  if (fee > inValue * 0.1) console.warn('Fee > 10% of inputs');
+  return fee;
+}`}</code></pre>
 
-  psbt.addOutput({
-    address: 'bc1q...',
-    value: 99000,
-  });
-
-  // 簽名者 1
-  const psbtBase64 = psbt.toBase64();
-  const psbt1 = bitcoin.Psbt.fromBase64(psbtBase64);
-  psbt1.signInput(0, keyPair1);
-
-  // 簽名者 2
-  const psbt2 = bitcoin.Psbt.fromBase64(psbt1.toBase64());
-  psbt2.signInput(0, keyPair2);
-
-  // 合併（如果分開簽名）
-  // psbt.combine(psbt1, psbt2);
-
-  // 完成
-  psbt2.finalizeAllInputs();
-  const txHex = psbt2.extractTransaction().toHex();
-
-  return txHex;
-}</code></pre>
-
-  <h3>Taproot PSBT</h3>
-  <pre><code class="language-typescript" is:raw>import { toXOnly } from 'bitcoinjs-lib/src/psbt/bip371';
-
-function createTaprootPsbt(
-  internalPubKey: Buffer,
-  privateKey: Buffer
-): bitcoin.Psbt {
-  const psbt = new bitcoin.Psbt({ network: bitcoin.networks.bitcoin });
-
-  // Taproot 輸出 (P2TR)
-  const { output, address } = bitcoin.payments.p2tr({
-    internalPubkey: toXOnly(internalPubKey),
-    network: bitcoin.networks.bitcoin,
-  });
-
-  // 添加 Taproot 輸入
-  psbt.addInput({
-    hash: 'txid...',
-    index: 0,
-    witnessUtxo: {
-      script: output!,
-      value: 100000,
-    },
-    tapInternalKey: toXOnly(internalPubKey),
-  });
-
-  psbt.addOutput({
-    address: 'bc1p...',
-    value: 99000,
-  });
-
-  // 簽名（使用 Schnorr）
-  const keyPair = ECPair.fromPrivateKey(privateKey);
-  psbt.signInput(0, keyPair);
-
-  psbt.finalizeAllInputs();
-  return psbt;
-}</code></pre>
-
-  <h3>PSBT 驗證</h3>
-  <pre><code class="language-typescript" is:raw>interface PsbtValidation {
-  isValid: boolean;
-  errors: string[];
-  warnings: string[];
-  signedInputs: number;
-  totalInputs: number;
-  estimatedFee: number;
-}
-
-function validatePsbt(psbtBase64: string): PsbtValidation {
-  const errors: string[] = [];
-  const warnings: string[] = [];
-
-  try {
-    const psbt = bitcoin.Psbt.fromBase64(psbtBase64);
-    let signedInputs = 0;
-    let totalValue = 0;
-    let outputValue = 0;
-
-    // 檢查輸入
-    for (let i = 0; i &lt; psbt.inputCount; i++) {
-      const input = psbt.data.inputs[i];
-
-      if (!input.witnessUtxo &amp;&amp; !input.nonWitnessUtxo) {
-        errors.push(`Input ${i}: Missing UTXO data`);
-      }
-
-      if (input.witnessUtxo) {
-        totalValue += input.witnessUtxo.value;
-      }
-
-      if (input.partialSig &amp;&amp; input.partialSig.length &gt; 0) {
-        signedInputs++;
-      }
-
-      if (input.finalScriptSig || input.finalScriptWitness) {
-        signedInputs++;
-      }
-    }
-
-    // 檢查輸出
-    for (const output of psbt.txOutputs) {
-      outputValue += output.value;
-    }
-
-    // 計算手續費
-    const estimatedFee = totalValue - outputValue;
-
-    if (estimatedFee &lt; 0) {
-      errors.push('Outputs exceed inputs (negative fee)');
-    }
-
-    if (estimatedFee &gt; totalValue * 0.1) {
-      warnings.push('Fee seems unusually high (&gt; 10% of inputs)');
-    }
-
-    return {
-      isValid: errors.length === 0,
-      errors,
-      warnings,
-      signedInputs,
-      totalInputs: psbt.inputCount,
-      estimatedFee: Math.max(0, estimatedFee),
-    };
-  } catch (e) {
-    return {
-      isValid: false,
-      errors: [`Invalid PSBT: ${e}`],
-      warnings: [],
-      signedInputs: 0,
-      totalInputs: 0,
-      estimatedFee: 0,
-    };
-  }
-}</code></pre>
-
-  <h2 id="hardware-wallet">硬體錢包整合</h2>
-
-  <h3>工作流程</h3>
-  <pre><code class="language-text" is:raw>1. 軟體錢包創建 PSBT
-   - 選擇 UTXO
-   - 構建交易
-   - 添加派生路徑資訊
-
-2. 傳輸到硬體錢包
-   - Base64 編碼
-   - QR 碼、USB、SD 卡
-
-3. 硬體錢包驗證和簽名
-   - 顯示交易詳情
-   - 用戶確認
-   - 離線簽名
-
-4. 返回簽名後的 PSBT
-   - 包含部分簽名
-   - 可能需要更多簽名
-
-5. 軟體錢包完成和廣播
-   - 合併簽名
-   - 最終化
-   - 廣播交易</code></pre>
-
-  <h3>派生路徑</h3>
-  <pre><code class="language-typescript" is:raw>// 添加 BIP-32 派生資訊
-function addDerivationInfo(
-  psbt: bitcoin.Psbt,
-  inputIndex: number,
-  pubKey: Buffer,
-  masterFingerprint: Buffer,
-  path: string
-) {
-  const bip32Derivation = [{
-    pubkey: pubKey,
-    masterFingerprint,
-    path,  // 例如 "m/84'/0'/0'/0/0"
-  }];
-
-  psbt.updateInput(inputIndex, { bip32Derivation });
-}</code></pre>
-
-  <h2 id="encoding">編碼格式</h2>
-
-  <h3>Base64</h3>
-  <pre><code class="language-typescript" is:raw>// 標準 PSBT Base64
-const base64 = psbt.toBase64();
-// "cHNidP8BAH0CAAAAAbi..."
-
-const decoded = bitcoin.Psbt.fromBase64(base64);</code></pre>
-
-  <h3>Hex</h3>
-  <pre><code class="language-typescript" is:raw>// 十六進位格式
-const hex = psbt.toHex();
-// "70736274ff01..."
-
-const decoded = bitcoin.Psbt.fromHex(hex);</code></pre>
-
-  <h3>Magic Bytes</h3>
-  <pre><code class="language-text" is:raw>PSBT 開頭始終是:
-0x70736274ff = "psbt" + 0xff
-
-這讓工具可以識別 PSBT 格式</code></pre>
-
-  <h2 id="psbt-v2">PSBT v2 (BIP-370)</h2>
-  <p>PSBT v2 引入了改進，主要用於多方協議：</p>
-
+  <h2>PSBT v2</h2>
+  <p>
+    BIP-370 的 PSBT v2
+    不再放一整筆未簽名交易，而是把交易的各個部分拆進欄位裡，讓多方可以在建構過程中持續增加輸入與輸出：
+  </p>
   <ul>
-    <li><strong>Constructor 角色</strong>：分離交易構建和更新</li>
-    <li><strong>輸入/輸出計數</strong>：明確的計數字段</li>
-    <li><strong>Modifiable 標誌</strong>：指示 PSBT 是否可以添加輸入/輸出</li>
-    <li><strong>更好的 Locktime 處理</strong>：支援相對和絕對時間鎖</li>
+    <li>
+      移除 <code>PSBT_GLOBAL_UNSIGNED_TX</code>，改為必填的 <code>PSBT_GLOBAL_TX_VERSION</code
+      >、<code>INPUT_COUNT</code>、<code>OUTPUT_COUNT</code>
+    </li>
+    <li>
+      每個輸入自帶 <code>PREVIOUS_TXID</code>、<code>OUTPUT_INDEX</code>、<code>SEQUENCE</code
+      >；每個輸出自帶金額與腳本
+    </li>
+    <li>
+      新增 <strong>Constructor</strong> 角色，以及 <code>PSBT_GLOBAL_TX_MODIFIABLE</code> 旗標標示還能不能加輸入／輸出
+    </li>
+    <li>
+      locktime 由 <code>FALLBACK_LOCKTIME</code> 與各輸入要求的 <code>REQUIRED_TIME_LOCKTIME</code> /
+      <code>REQUIRED_HEIGHT_LOCKTIME</code> 共同決定
+    </li>
   </ul>
+  <p>各錢包對 v2 的支援程度不一，交換前先確認對方支援的版本。</p>
 
-  <h2 id="best-practices">最佳實踐</h2>
-  <ul>
-    <li><strong>驗證輸入</strong>：確保 UTXO 存在且金額正確</li>
-    <li><strong>檢查手續費</strong>：防止意外的高額手續費</li>
-    <li><strong>包含派生路徑</strong>：幫助硬體錢包找到正確的密鑰</li>
-    <li><strong>不重複簽名</strong>：檢查輸入是否已簽名</li>
-    <li><strong>保護 PSBT</strong>：未簽名的 PSBT 不要洩露</li>
-  </ul>
-
-  <h2 id="resources">相關資源</h2>
+  <h2>延伸閱讀</h2>
   <ul>
     <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0174.md"
-        target="_blank"
-        rel="noopener noreferrer">BIP-174 PSBT</a
-      >
+      <a href="/tech/bitcoin-core/hardware-wallet">Hardware Wallet</a>：用 HWI 讓硬體錢包簽 PSBT
     </li>
     <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0370.md"
-        target="_blank"
-        rel="noopener noreferrer">BIP-370 PSBT v2</a
-      >
+      <a href="/tech/bitcoin-core/watchonly">Watch-Only Wallets</a>：只能建 PSBT、不能簽的錢包
     </li>
-    <li>
-      <a href="https://github.com/bitcoinjs/bitcoinjs-lib" target="_blank" rel="noopener noreferrer"
-        >bitcoinjs-lib</a
-      >
-    </li>
-    <li><a href="/tech/bitcoin-core/transaction">交易結構</a></li>
-    <li><a href="/tech/bitcoin-core/rpc-wallet">錢包 RPC</a></li>
+    <li><a href="/tech/bitcoin-core/multisig">Multisig</a>：多簽的腳本與描述符</li>
+    <li><a href="/tech/bitcoin-core/transaction">交易結構</a>：PSBT 最後提取出的東西</li>
   </ul>
 </ArticleLayout>

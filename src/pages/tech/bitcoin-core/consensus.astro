@@ -1,267 +1,172 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc1ForkChoice from '@/components/doc/Bc1ForkChoice.astro';
 ---
 
 <ArticleLayout
   title="共識機制"
-  description="深入理解比特幣的工作量證明共識機制、難度調整算法和分叉處理。"
+  description="沒有中央機構，節點如何對同一份帳本達成一致？從工作量證明、最多工作量鏈到軟硬分叉，並親手觸發一次重組。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: '共識機制' },
   ]}
   difficulty="intermediate"
-  readingTime="20 分鐘"
+  readingTime="14 分鐘"
   nextPage={{ title: '區塊結構', href: '/tech/bitcoin-core/block-structure' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是共識？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    在分散式系統中，共識是指所有參與者對某個狀態達成一致的過程。
-    比特幣網路沒有中央權威，卻能讓全球數萬個節點對「誰擁有多少比特幣」達成一致。
-    這是通過工作量證明（Proof of Work, PoW）機制實現的。
+  <TLDR tone="bitcoin">
+    <p>① 每個節點<strong>獨立驗證</strong>所有區塊與交易，只接受符合共識規則的資料。</p>
+    <p>② 在合法的分支之間，節點跟隨<strong>累積工作量最多</strong>的那一條，交易順序因此一致。</p>
+    <p>③ 規則可以透過軟分叉收緊；放寬規則的硬分叉會讓未升級的節點分道揚鑣。</p>
+  </TLDR>
+
+  <h2>共識要解決什麼</h2>
+  <p>
+    比特幣網路沒有中央權威，卻要讓全球的節點對「哪些幣屬於誰」達成一致。核心難題是<strong
+      >雙重支付</strong
+    >：同一筆錢不能被花兩次。只要所有人同意同一個交易順序，先出現的花費有效、後面衝突的無效，問題就解決了。工作量證明提供了一個不需要信任任何人、就能決定順序的方式。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>核心問題：</strong> 在沒有中央機構的情況下，如何防止同一筆比特幣被花費兩次（雙重支付）？
-      答案是：讓所有人同意一個統一的交易順序。
+  <h2>工作量證明</h2>
+  <p>礦工要找到一個區塊頭，使它的雙重 SHA-256 雜湊（當成整數）不大於目標值：</p>
+  <Steps
+    steps={[
+      { title: '收集交易', body: '從 mempool 挑選交易，連同 coinbase 組成候選區塊。' },
+      {
+        title: '組區塊頭',
+        body: '填入前一塊雜湊、Merkle 根、時間戳與目標值（<code>bits</code>）。',
+      },
+      {
+        title: '嘗試 nonce',
+        body: '不斷改變 <code>nonce</code>（用完就改 extraNonce 或時間戳），重算區塊頭雜湊。',
+      },
+      {
+        title: '檢查結果',
+        body: '雜湊 ≤ 目標值就找到有效區塊；否則繼續。每次嘗試成功的機率都一樣，沒有捷徑。',
+      },
+      { title: '廣播', body: '立刻把區塊傳給對等節點；每個節點各自完整驗證後才接受與轉發。' },
+    ]}
+  />
+  <p>
+    SHA-256
+    的特性讓這個過程無法取巧：輸出無法反推輸入（單向）、輸入改一個位元輸出就面目全非（雪崩效應）、同樣的輸入永遠得到同樣的輸出（確定性），也找不到兩個雜湊相同的輸入（抗碰撞）。驗證只需算一次雜湊，找到答案卻要大量嘗試——這種不對稱就是「工作量」的來源。
+  </p>
+
+  <h3>難度與 10 分鐘</h3>
+  <p>
+    每 2016 個區塊，節點依實際耗時調整目標值：<code>新 target = 舊 target × 實際耗時 ÷ 14 天</code
+    >（耗時先夾在 3.5～56 天之間，單次最多 4 倍）。出塊太快，target
+    變小、難度變高；太慢則反之。細節與計算器見 <a href="/tech/bitcoin-core/difficulty">難度調整</a
+    >。
+  </p>
+  <p>
+    10 分鐘是一個取捨：間隔要遠長於區塊傳遍全網的時間，否則兩個礦工同時出塊、產生過時區塊（stale
+    block）的機率會升高，算力也被浪費；過時率高時，大礦工因為自己的區塊不會跟自己競爭而佔便宜。另一方面，間隔太長又讓使用者等待確認太久。
+  </p>
+
+  <h2>累積工作量最多的鏈</h2>
+  <p>
+    當網路上出現兩條都合法的分支，節點選擇<strong>累積工作量（<code>nChainWork</code>）最多</strong
+    >的那一條，而不是單純比區塊數。工作量相同時，先收到的優先。試著讓兩個礦工輪流出塊：
+  </p>
+
+  <Bc1ForkChoice label="Fig. 1" />
+
+  <table>
+    <thead>
+      <tr><th>收到的分支</th><th>節點的反應</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>累積工作量比目前的鏈多</td><td>切換過去（重組：先斷開、再連接）</td></tr>
+      <tr><td>工作量相同</td><td>留在先收到的那一條，等下一個區塊分出勝負</td></tr>
+      <tr><td>工作量較少</td><td>先保存，不切換</td></tr>
+      <tr><td>含有無效區塊</td><td>不論工作量多少都拒絕，連同它的後代</td></tr>
+    </tbody>
+  </table>
+  <Callout type="info" title="工作量不能取代驗證">
+    <p>
+      最後一列是關鍵：礦工再多的算力也無法讓節點接受違反規則的區塊（例如憑空增發）。算力決定的是「合法交易的順序」，規則由每個節點自己執行。
     </p>
-  </div>
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作量證明 (PoW)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    工作量證明是一種讓礦工證明他們付出了計算資源的機制。
-    礦工需要找到一個特殊的數字（nonce），使得區塊頭的雜湊值小於目標值。
+  <h2>分叉的種類</h2>
+  <p>
+    兩個礦工幾乎同時出塊時，網路會短暫分裂成兩條分支，通常一兩個區塊內就會分出勝負，這是正常現象（見 <a
+      href="/tech/bitcoin-core/orphan-blocks">孤塊與過時區塊</a
+    >）。規則改變造成的分叉則分成兩種：
+  </p>
+  <Compare
+    options={[
+      {
+        title: '軟分叉',
+        tag: '收緊規則',
+        tone: 'good',
+        points: [
+          '新規則下有效的區塊，在舊規則下也有效',
+          '未升級的節點仍跟得上同一條鏈，只是沒驗證新規則',
+          '多數算力執行新規則時，鏈不會分裂',
+          '例：P2SH、CLTV、CSV、SegWit、Taproot',
+        ],
+      },
+      {
+        title: '硬分叉',
+        tag: '放寬規則',
+        tone: 'bad',
+        points: [
+          '新規則允許舊規則拒絕的區塊',
+          '未升級的節點會拒絕新區塊，留在舊鏈',
+          '若有人繼續延伸舊鏈，就會永久分裂成兩條鏈',
+          '例：2017 年分裂出的 Bitcoin Cash',
+        ],
+      },
+    ]}
+  />
+  <p>
+    比特幣的升級幾乎都以軟分叉進行，啟用方式（BIP 9 版本位、Speedy Trial、BIP 8）見 <a
+      href="/tech/bitcoin-core/softforks">軟分叉啟用</a
+    >。
   </p>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">挖礦過程</h3>
-  <div class="not-prose mb-6 space-y-3">
-    {
-      [
-        { step: '1', title: '收集交易', desc: '從 mempool 選擇交易，構建候選區塊' },
-        { step: '2', title: '構建區塊頭', desc: '包含前區塊雜湊、Merkle 根、時間戳等' },
-        { step: '3', title: '嘗試 nonce', desc: '不斷改變 nonce 值，計算區塊頭雜湊' },
-        { step: '4', title: '檢查結果', desc: '如果雜湊 < 目標值，找到有效區塊；否則繼續' },
-        { step: '5', title: '廣播區塊', desc: '找到有效區塊後，立即廣播到網路' },
-      ].map((item) => (
-        <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border-default)]">
-          <div class="flex-shrink-0 w-8 h-8 rounded-full bg-bitcoin-500 text-white flex items-center justify-center font-bold text-sm">
-            {item.step}
-          </div>
-          <div>
-            <h4 class="font-semibold text-[var(--text-primary)]">{item.title}</h4>
-            <p class="text-sm text-[var(--text-secondary)]">{item.desc}</p>
-          </div>
-        </div>
-      ))
-    }
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">雜湊函數特性</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    比特幣使用 SHA-256 雜湊函數。它有以下關鍵特性：
+  <h2>共識規則有哪些</h2>
+  <Compare
+    options={[
+      {
+        title: '區塊層級',
+        points: [
+          '區塊頭雜湊 ≤ target，且 <code>bits</code> 符合難度調整規則',
+          '時間戳 &gt; 前 11 塊中位數，且不超前節點時鐘 2 小時',
+          'Merkle 根與交易相符；weight ≤ 4,000,000、sigops 未超限',
+          '第一筆是 coinbase，輸出 ≤ 補貼 + 手續費',
+        ],
+      },
+      {
+        title: '交易層級',
+        points: [
+          '每個輸入都花費一個存在且未花費的 UTXO',
+          '同一個 UTXO 不會在區塊內被花兩次',
+          '輸入總額 ≥ 輸出總額，金額不超過 2100 萬 BTC',
+          '腳本與簽名驗證通過，時間鎖已滿足，coinbase 已成熟',
+        ],
+      },
+    ]}
+  />
+  <p>
+    Bitcoin Core 怎麼依序檢查這些規則，見 <a href="/tech/bitcoin-core/block-validation">區塊驗證</a
+    >。軟分叉的啟用機制可參考 <a href="/bips/bip-0009">BIP 9</a> 與 <a href="/bips/bip-0008"
+      >BIP 8</a
+    >；更完整的介紹見 <a href="/books/mastering-bitcoin">《精通比特幣》</a>挖礦與共識一章。
   </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">•</span>
-      <span><strong class="text-[var(--text-primary)]">單向性</strong>：從輸出無法反推輸入</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">雪崩效應</strong
-        >：輸入微小變化導致輸出完全不同</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">確定性</strong>：相同輸入永遠產生相同輸出</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">抗碰撞</strong
-        >：找到兩個相同雜湊的輸入極其困難</span
-      >
-    </li>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/block-validation">區塊驗證</a>：規則在程式裡的檢查順序</li>
+    <li><a href="/tech/bitcoin-core/difficulty">難度調整</a>：目標值如何隨算力改變</li>
+    <li><a href="/tech/bitcoin-core/orphan-blocks">孤塊與過時區塊</a>：分叉競賽與重組</li>
+    <li><a href="/tech/bitcoin-core/softforks">軟分叉啟用</a>：規則如何安全地升級</li>
   </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">難度調整</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    比特幣設計為平均每 10 分鐘產生一個區塊。為了維持這個節奏， 網路每 2016
-    個區塊（約兩週）自動調整一次難度。
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 難度調整公式
-新難度 = 舊難度 × (實際時間 / 目標時間)
-
-# 目標時間
-目標時間 = 2016 區塊 × 10 分鐘 = 20160 分鐘 ≈ 2 週
-
-# 調整限制：最多 4 倍，最少 1/4 倍
-if 調整係數 > 4: 調整係數 = 4
-if 調整係數 < 0.25: 調整係數 = 0.25`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">為什麼是 10 分鐘？</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    10 分鐘是安全性和使用便利性之間的平衡：
-  </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>足夠長，讓新區塊有時間傳播到全網</li>
-    <li>減少「孤塊」（orphan blocks）的產生</li>
-    <li>防止礦池過度中心化</li>
-    <li>同時不會讓用戶等待太久</li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">最長鏈規則</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    當網路中出現多個有效區塊時，節點遵循「最長鏈規則」（實際上是累計工作量最大的鏈）：
-  </p>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="比特幣最長鏈規則處理方式"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">情況</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">處理方式</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">收到更長的鏈</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">切換到新鏈（重組）</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">收到相同長度的鏈</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">保留先收到的，等待下一個區塊</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">收到較短的鏈</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">忽略</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">分叉類型</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">臨時分叉</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    當兩個礦工幾乎同時找到有效區塊時，網路會暫時分裂。 這是正常現象，通常在 1-2 個區塊後自動解決。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">軟分叉 (Soft Fork)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    軟分叉是向後相容的升級。舊節點仍能驗證新規則產生的區塊，
-    但可能無法使用新功能。例如：SegWit、Taproot。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">硬分叉 (Hard Fork)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    硬分叉是不向後相容的變更。未升級的節點會拒絕新規則的區塊，
-    可能導致永久性網路分裂。比特幣社群通常避免硬分叉。
-  </p>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="比特幣軟分叉與硬分叉比較"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">軟分叉</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">硬分叉</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">向後相容</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">是</td>
-          <td class="px-4 py-3 text-red-600 dark:text-red-400">否</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">升級強制性</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">可選</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">必須</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">分裂風險</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">低</td>
-          <td class="px-4 py-3 text-red-600 dark:text-red-400">高</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">範例</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">SegWit, Taproot</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">BCH 分裂</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">共識規則類型</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">Bitcoin Core 實現了多層共識規則：</p>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h3 class="font-semibold text-[var(--text-primary)] mb-2">區塊級規則</h3>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>區塊大小 ≤ 4MB (weight)</li>
-        <li>時間戳在合理範圍內</li>
-        <li>難度值正確</li>
-        <li>Merkle 根正確</li>
-        <li>Coinbase 獎勵正確</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h3 class="font-semibold text-[var(--text-primary)] mb-2">交易級規則</h3>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>輸入 UTXO 存在且未花費</li>
-        <li>簽名有效</li>
-        <li>輸出 ≤ 輸入</li>
-        <li>不是雙重支付</li>
-        <li>腳本執行成功</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/bips/bip-0009"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >BIP-9</a
-      >： Version bits 軟分叉激活機制
-    </li>
-    <li>
-      <a
-        href="/bips/bip-0008"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >BIP-8</a
-      >： 帶強制激活的軟分叉部署
-    </li>
-  </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">延伸閱讀：</strong>
-      <a
-        href="/books/mastering-bitcoin"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >《精通比特幣》</a
-      >
-      第 10 章深入講解了挖礦和共識機制。
-    </p>
-  </div>
 </ArticleLayout>

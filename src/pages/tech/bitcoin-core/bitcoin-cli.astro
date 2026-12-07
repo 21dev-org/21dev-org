@@ -1,10 +1,14 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
   title="Bitcoin CLI"
-  description="學習使用 bitcoin-cli 命令行工具與 Bitcoin Core 節點進行交互。"
+  description="bitcoin-cli 把指令包成 JSON-RPC 送給 bitcoind；看它怎麼認證、怎麼傳參數，以及錯誤碼代表什麼。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -12,291 +16,261 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="beginner"
   readingTime="10 分鐘"
+  tags={['JSON-RPC']}
   prevPage={{ title: 'RPC Guide', href: '/tech/bitcoin-core/rpc-guide' }}
   nextPage={{ title: 'RPC Wallet', href: '/tech/bitcoin-core/rpc-wallet' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        bitcoin-cli 是 Bitcoin Core 提供的命令行界面工具，用於與 bitcoind 節點進行 RPC 通訊。
-        它是開發者和節點運營者最常用的交互方式。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>bitcoin-cli</code> 本身不做任何區塊鏈運算，它只是把指令轉成 <strong
+        >JSON-RPC 請求</strong
+      >送給 <code>bitcoind</code>。
+    </p>
+    <p>② 同一台機器上預設用資料目錄裡的 <code>.cookie</code> 認證，不必把密碼寫進設定檔。</p>
+    <p>③ 參數多的指令用 <code>-named</code> 指名傳遞，比按位置數參數安全得多。</p>
+  </TLDR>
 
-      <h2>基本用法</h2>
+  <h2>一條指令走過的路</h2>
+  <p>
+    <code>bitcoin-cli getblockcount</code> 看起來像是在本機執行，其實是一次 HTTP 請求。下圖逐步看它從讀設定到印出結果的過程：
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 基本語法
-bitcoin-cli [選項] &lt;命令&gt; [參數...]
+  <SeqFlow
+    label="Fig. 1"
+    title="bitcoin-cli 呼叫 bitcoind 的流程"
+    actors={['bitcoin-cli', 'bitcoind']}
+    messages={[
+      {
+        from: 'bitcoin-cli',
+        to: 'bitcoin-cli',
+        label: '讀設定',
+        note: '依 <code>-datadir</code>、<code>-conf</code> 與網路選項（<code>-testnet4</code>、<code>-signet</code>、<code>-regtest</code>）決定連線埠與要讀哪個 <code>.cookie</code>。',
+      },
+      {
+        from: 'bitcoin-cli',
+        to: 'bitcoind',
+        label: 'HTTP POST /',
+        note: '請求本體是 JSON：<code>{"method":"getblockcount","params":[]}</code>，認證放在 HTTP Basic Auth 標頭。指定錢包時路徑改為 <code>/wallet/&lt;名稱&gt;</code>。',
+      },
+      {
+        from: 'bitcoind',
+        to: 'bitcoind',
+        label: '驗證 + 執行',
+        note: '比對 cookie 或 <code>rpcauth</code>／<code>rpcpassword</code>，再把請求交給 RPC 工作佇列執行。節點仍在啟動時會回 <code>-28</code>（warming up）。',
+      },
+      {
+        from: 'bitcoind',
+        to: 'bitcoin-cli',
+        label: 'JSON 回應',
+        note: '成功時 <code>result</code> 有值；失敗時 <code>error</code> 帶 <code>code</code> 與 <code>message</code>。',
+      },
+      {
+        from: 'bitcoin-cli',
+        to: 'bitcoin-cli',
+        label: '印出 + 離開碼',
+        note: '字串結果直接印出、物件印成 JSON；出錯時印出 <code>error code</code> 與訊息，並以非 0 的離開碼結束，方便腳本判斷。',
+        kind: 'fail',
+      },
+    ]}
+    caption="加上 <code>-rpcwait</code> 時，bitcoin-cli 會在節點尚未就緒時等待，而不是直接失敗。"
+  />
 
-# 獲取幫助
-bitcoin-cli help
-bitcoin-cli help &lt;命令&gt;
+  <pre><code>{`# 基本語法
+bitcoin-cli [選項] <指令> [參數...]
+bitcoin-cli help                 # 列出所有指令（依類別分組）
+bitcoin-cli help getblock        # 單一指令的完整說明
 
-# 示例
+# 選網路、指定資料目錄
+bitcoin-cli -signet getblockchaininfo
+bitcoin-cli -datadir=/srv/bitcoin getblockcount
+
+# 連到其他機器（需在 bitcoind 端開放，見 RPC 指南）
+bitcoin-cli -rpcconnect=192.168.1.100 -rpcport=8332 -rpcuser=alice -stdinrpcpass getblockcount`}</code></pre>
+
+  <h3>常用選項</h3>
+  <table>
+    <thead>
+      <tr><th>選項</th><th>作用</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>-conf=&lt;檔案&gt;</code>、<code>-datadir=&lt;目錄&gt;</code></td><td
+          >指定設定檔與資料目錄（也決定 cookie 位置）</td
+        ></tr
+      >
+      <tr
+        ><td><code>-testnet4</code>／<code>-signet</code>／<code>-regtest</code></td><td
+          >選擇網路；<code>-chain=&lt;名稱&gt;</code> 為等價寫法</td
+        ></tr
+      >
+      <tr><td><code>-rpcwallet=&lt;名稱&gt;</code></td><td>載入多個錢包時指定要操作哪一個</td></tr>
+      <tr><td><code>-named</code></td><td>用 <code>名稱=值</code> 傳參數</td></tr>
+      <tr><td><code>-stdin</code></td><td>從標準輸入逐行讀額外參數（適合很長的 hex）</td></tr>
+      <tr><td><code>-stdinrpcpass</code></td><td>從標準輸入讀 RPC 密碼，避免留在 shell 歷史</td></tr
+      >
+      <tr><td><code>-rpcwait</code></td><td>等待節點啟動完成再送出</td></tr>
+      <tr
+        ><td><code>-getinfo</code>、<code>-netinfo</code></td><td
+          >bitcoin-cli 端彙整的摘要：節點概況、連線節點總覽</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    <code>-getinfo</code> 是 bitcoin-cli 自己組合多個 RPC 的結果；舊的 <code>getinfo</code> RPC 早已移除，不要再用。
+  </p>
+
+  <h2>位置參數 vs 命名參數</h2>
+  <p>
+    <code>sendtoaddress</code> 有十多個參數，只想設手續費率時，用位置參數必須把前面每個參數都填上：
+  </p>
+  <Compare
+    options={[
+      {
+        title: '位置參數',
+        tag: '易錯',
+        tone: 'bad',
+        points: [
+          '<code>sendtoaddress "bc1q…" 0.1 "" "" false true null "unset" null 10</code>',
+          '第 10 個位置才是 <code>fee_rate</code>（sat/vB），數錯一格就變成別的意思',
+          '新版本若插入參數，舊腳本可能悄悄改變行為',
+        ],
+      },
+      {
+        title: '命名參數',
+        tag: '建議',
+        tone: 'good',
+        points: [
+          '<code>-named sendtoaddress address="bc1q…" amount=0.1 fee_rate=10</code>',
+          '只寫需要的參數，其餘用預設值',
+          '參數名稱拼錯會直接報錯，而不是默默套用',
+        ],
+      },
+    ]}
+  />
+
+  <h2>指令分類速覽</h2>
+  <pre><code>{`# 區塊鏈
 bitcoin-cli getblockchaininfo
-bitcoin-cli getblockcount
-bitcoin-cli getbestblockhash</code></pre>
+bitcoin-cli getblockhash 840000
+bitcoin-cli getblock <blockhash> 2          # verbosity 2：含解碼後的交易
 
-      <h2>連接配置</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 使用配置文件（預設）
-# 自動讀取 ~/.bitcoin/bitcoin.conf
-
-# 指定資料目錄
-bitcoin-cli -datadir=/path/to/data getblockcount
-
-# 指定網路
-bitcoin-cli -testnet getblockcount
-bitcoin-cli -signet getblockcount
-bitcoin-cli -regtest getblockcount
-
-# 指定 RPC 連接
-bitcoin-cli -rpcconnect=192.168.1.100 -rpcport=8332 \
-            -rpcuser=user -rpcpassword=pass getblockcount
-
-# 使用 cookie 認證（推薦）
-bitcoin-cli -rpccookiefile=/path/to/.cookie getblockcount</code></pre>
-
-      <h2>常用命令分類</h2>
-
-      <h3>區塊鏈資訊</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 區塊鏈狀態
-bitcoin-cli getblockchaininfo
-
-# 當前區塊數
-bitcoin-cli getblockcount
-
-# 最佳區塊雜湊
-bitcoin-cli getbestblockhash
-
-# 獲取區塊
-bitcoin-cli getblock &lt;blockhash&gt;
-bitcoin-cli getblock &lt;blockhash&gt; 2  # 詳細資訊
-
-# 獲取區塊頭
-bitcoin-cli getblockheader &lt;blockhash&gt;
-
-# 按高度獲取區塊雜湊
-bitcoin-cli getblockhash 840000</code></pre>
-
-      <h3>交易相關</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 獲取原始交易
-bitcoin-cli getrawtransaction &lt;txid&gt;
-bitcoin-cli getrawtransaction &lt;txid&gt; true  # 解碼
-
-# 解碼原始交易
-bitcoin-cli decoderawtransaction &lt;hex&gt;
-
-# 發送原始交易
-bitcoin-cli sendrawtransaction &lt;hex&gt;
-
-# 測試交易是否會被接受
-bitcoin-cli testmempoolaccept '["&lt;hex&gt;"]'</code></pre>
-
-      <h3>Mempool</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># Mempool 資訊
+# 交易與 mempool
+bitcoin-cli getrawtransaction <txid> 1      # 只查 mempool；已確認交易需 -txindex 或給 blockhash
+bitcoin-cli testmempoolaccept '["<hex>"]'
+bitcoin-cli sendrawtransaction <hex>
 bitcoin-cli getmempoolinfo
 
-# 獲取 mempool 中所有交易
-bitcoin-cli getrawmempool
-bitcoin-cli getrawmempool true  # 詳細
-
-# 獲取特定交易在 mempool 中的資訊
-bitcoin-cli getmempoolentry &lt;txid&gt;
-
-# 獲取交易的祖先/後代
-bitcoin-cli getmempoolancestors &lt;txid&gt;
-bitcoin-cli getmempooldescendants &lt;txid&gt;</code></pre>
-
-      <h3>網路</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 網路資訊
-bitcoin-cli getnetworkinfo
-
-# 節點連接
+# 網路
 bitcoin-cli getpeerinfo
-bitcoin-cli getconnectioncount
-
-# 添加/移除節點
-bitcoin-cli addnode "192.168.1.100:8333" "add"
-bitcoin-cli disconnectnode "192.168.1.100:8333"
-
-# 封禁節點
+bitcoin-cli addnode "192.168.1.100:8333" "onetry"
 bitcoin-cli setban "192.168.1.100" "add" 86400
-bitcoin-cli listbanned</code></pre>
 
-      <h3>錢包</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 創建/載入錢包
+# 錢包（多錢包時加 -rpcwallet）
 bitcoin-cli createwallet "mywallet"
-bitcoin-cli loadwallet "mywallet"
-bitcoin-cli unloadwallet "mywallet"
+bitcoin-cli -rpcwallet=mywallet getnewaddress "" bech32m
+bitcoin-cli -rpcwallet=mywallet getbalances
 
-# 指定錢包執行命令
-bitcoin-cli -rpcwallet=mywallet getbalance
-
-# 獲取新地址
-bitcoin-cli getnewaddress
-bitcoin-cli getnewaddress "" "bech32m"  # Taproot
-
-# 發送比特幣
-bitcoin-cli sendtoaddress &lt;address&gt; &lt;amount&gt;
-
-# 列出交易
-bitcoin-cli listtransactions
-bitcoin-cli listunspent</code></pre>
-
-      <h2>輸出格式化</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 使用 jq 處理 JSON 輸出
-bitcoin-cli getblockchaininfo | jq '.blocks'
-bitcoin-cli getpeerinfo | jq '.[].addr'
-
-# 只獲取特定欄位
-bitcoin-cli getblockchaininfo | jq '{height: .blocks, chain: .chain}'
-
-# 格式化輸出
-bitcoin-cli getblock $(bitcoin-cli getbestblockhash) | jq '.'
-
-# 獲取 mempool 中費率最高的交易
-bitcoin-cli getrawmempool true | jq 'to_entries | sort_by(-.value.fees.ancestor) | .[0:5]'</code></pre>
-
-      <h2>批量命令</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 使用 -stdin 讀取參數
-echo '["&lt;txhex&gt;"]' | bitcoin-cli -stdin testmempoolaccept
-
-# 批量 RPC 調用
-bitcoin-cli &lt;&lt;EOF
-[
-  {"method": "getblockcount", "params": []},
-  {"method": "getbestblockhash", "params": []}
-]
-EOF
-
-# 腳本中使用
-for height in {0..10}; do
-  hash=$(bitcoin-cli getblockhash $height)
-  echo "Block $height: $hash"
-done</code></pre>
-
-      <h2>調試和診斷</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 節點狀態
-bitcoin-cli getinfo  # 已棄用，使用下面的命令
-bitcoin-cli -getinfo  # 組合資訊
-
-# 日誌控制
-bitcoin-cli logging '["net", "mempool"]'
-bitcoin-cli logging '[]' '["net"]'  # 禁用 net 日誌
-
-# 手續費估算
+# 診斷
+bitcoin-cli logging '["net","mempool"]'     # 開啟日誌類別
 bitcoin-cli estimatesmartfee 6
-bitcoin-cli estimatesmartfee 1 "ECONOMICAL"
+bitcoin-cli uptime`}</code></pre>
+  <p>
+    各類指令的細節分別見 <a href="/tech/bitcoin-core/rpc-blockchain">區塊鏈 RPC</a>、<a
+      href="/tech/bitcoin-core/rpc-network">網路 RPC</a
+    > 與 <a href="/tech/bitcoin-core/rpc-wallet">錢包 RPC</a>。
+  </p>
 
-# 驗證區塊鏈
-bitcoin-cli verifychain 4 1000  # 驗證最近 1000 個區塊</code></pre>
+  <h2>在腳本裡使用</h2>
+  <pre><code>{`# 搭配 jq 取欄位
+bitcoin-cli getblockchaininfo | jq '{chain, blocks, headers}'
+bitcoin-cli getpeerinfo | jq -r '.[].addr'
 
-      <h2>常用選項</h2>
+# 很長的參數從 stdin 讀
+echo "<txhex>" | bitcoin-cli -stdin decoderawtransaction
 
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">選項</th>
-                <th class="text-left py-2">說明</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-conf=&lt;file&gt;</td>
-                <td class="py-2">指定配置文件</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-datadir=&lt;dir&gt;</td>
-                <td class="py-2">指定資料目錄</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-testnet/-signet/-regtest</td>
-                <td class="py-2">選擇網路</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-rpcwallet=&lt;name&gt;</td>
-                <td class="py-2">指定錢包</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-named</td>
-                <td class="py-2">使用命名參數</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-stdin</td>
-                <td class="py-2">從標準輸入讀取參數</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-stdinrpcpass</td>
-                <td class="py-2">從標準輸入讀取密碼</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+# 逐一取得前 10 個區塊的雜湊
+for h in $(seq 0 9); do
+  echo "$h $(bitcoin-cli getblockhash "$h")"
+done
 
-      <h2>命名參數</h2>
+# 用離開碼判斷成敗
+if ! out=$(bitcoin-cli getblockcount 2>&1); then
+  echo "RPC 失敗：$out" >&2
+fi`}</code></pre>
+  <Callout type="info" title="批次呼叫">
+    <p>
+      bitcoin-cli 一次只送一個指令。要一次送多個請求，請直接對 RPC 埠送 JSON 陣列（batch
+      request），寫法見 <a href="/tech/bitcoin-core/rpc-guide">RPC 介面指南</a>。
+    </p>
+  </Callout>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 使用 -named 選項可以明確指定參數名
-bitcoin-cli -named sendtoaddress \
-  address="bc1q..." \
-  amount=0.1 \
-  fee_rate=10 \
-  replaceable=true
+  <h2>錯誤碼</h2>
+  <table>
+    <thead>
+      <tr><th>代碼</th><th>名稱</th><th>常見情境</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>-1</code></td><td>RPC_MISC_ERROR</td><td>一般錯誤</td></tr>
+      <tr
+        ><td><code>-3</code></td><td>RPC_TYPE_ERROR</td><td>參數型別錯誤（例如數字給成字串）</td
+        ></tr
+      >
+      <tr><td><code>-4</code></td><td>RPC_WALLET_ERROR</td><td>錢包一般錯誤</td></tr>
+      <tr
+        ><td><code>-5</code></td><td>RPC_INVALID_ADDRESS_OR_KEY</td><td
+          >地址、金鑰或 txid 無效／查無此交易</td
+        ></tr
+      >
+      <tr><td><code>-6</code></td><td>RPC_WALLET_INSUFFICIENT_FUNDS</td><td>餘額不足</td></tr>
+      <tr><td><code>-8</code></td><td>RPC_INVALID_PARAMETER</td><td>參數值不合法</td></tr>
+      <tr
+        ><td><code>-13</code></td><td>RPC_WALLET_UNLOCK_NEEDED</td><td
+          >加密錢包需先 <code>walletpassphrase</code></td
+        ></tr
+      >
+      <tr
+        ><td><code>-18</code>／<code>-19</code></td><td>WALLET_NOT_FOUND／NOT_SPECIFIED</td><td
+          >錢包不存在，或載入多個錢包卻沒指定</td
+        ></tr
+      >
+      <tr
+        ><td><code>-25</code></td><td>RPC_VERIFY_ERROR</td><td
+          >送出交易或區塊時的一般驗證錯誤（如輸入不存在）</td
+        ></tr
+      >
+      <tr
+        ><td><code>-26</code></td><td>RPC_VERIFY_REJECTED</td><td
+          >交易被 mempool 規則拒絕（費用太低、非標準…）</td
+        ></tr
+      >
+      <tr><td><code>-27</code></td><td>RPC_VERIFY_ALREADY_IN_UTXO_SET</td><td>交易已在鏈上</td></tr>
+      <tr><td><code>-28</code></td><td>RPC_IN_WARMUP</td><td>節點仍在啟動、載入區塊索引</td></tr>
+      <tr
+        ><td><code>-32601</code></td><td>Method not found</td><td
+          >指令拼錯，或該功能未編譯／未啟用（如錢包）</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <Callout type="warning" title="安全習慣">
+    <ul>
+      <li>
+        本機使用 cookie 認證；遠端連線用 <code>-stdinrpcpass</code>，別把密碼寫在指令列（會進 shell
+        歷史與 <code>ps</code> 輸出）。
+      </li>
+      <li>RPC 只綁定 localhost；需要遠端存取時走 SSH 通道或 VPN。</li>
+      <li>腳本中把外部輸入當參數傳遞前先驗證格式，避免被注入額外參數。</li>
+    </ul>
+  </Callout>
 
-# 對比位置參數
-bitcoin-cli sendtoaddress "bc1q..." 0.1 "" "" false true 10</code></pre>
-
-      <h2>錯誤處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 檢查退出碼
-bitcoin-cli getblockcount
-if [ $? -eq 0 ]; then
-  echo "Success"
-else
-  echo "Failed"
-fi
-
-# 常見錯誤碼
-# -1: 一般錯誤
-# -3: 錢包錯誤
-# -5: 無效地址或密鑰
-# -6: 資金不足
-# -8: 無效參數
-# -25: 交易已在鏈上
-# -26: 交易被拒絕</code></pre>
-
-      <h2>安全建議</h2>
-
-      <div class="bg-orange-50 dark:bg-orange-900/20 p-4 rounded-lg my-6">
-        <ul class="text-orange-800 dark:text-orange-200 space-y-2 mb-0">
-          <li><strong>使用 cookie 認證：</strong>避免在命令行中暴露密碼</li>
-          <li><strong>限制 RPC 訪問：</strong>只綁定到 localhost</li>
-          <li><strong>保護歷史記錄：</strong>敏感命令可能被記錄在 shell 歷史中</li>
-          <li><strong>驗證輸入：</strong>腳本中驗證用戶輸入避免注入</li>
-        </ul>
-      </div>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/rpc-guide">RPC 介面指南</a>：設定、認證與 HTTP 呼叫</li>
+    <li><a href="/tech/bitcoin-core/rpc-wallet">錢包 RPC</a>：建立錢包、發送與 PSBT</li>
+    <li>
+      <a href="/tech/bitcoin-core/logging">Debug Logging</a>：用 <code>logging</code> 動態調整日誌
+    </li>
+    <li><a href="/tech/bitcoin-core/node-security">節點安全</a>：RPC 暴露面的防護</li>
+  </ul>
 </ArticleLayout>

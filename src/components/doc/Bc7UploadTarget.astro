@@ -1,0 +1,167 @@
+---
+/**
+ * -maxuploadtarget simulator. Mirrors CConnman::OutboundTargetReached():
+ * historical blocks stop being served once
+ *   sent >= target - buffer,  buffer = (time left in 24h cycle / 10 min) × 4,000,000 bytes
+ * (enough to still relay one max-size block every 10 minutes). Recent traffic is
+ * never cut by this check in the model.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="-maxuploadtarget 一天內怎麼運作"
+  hint="拖動滑桿"
+  caption="依 Bitcoin Core 的 <code>OutboundTargetReached()</code>：服務歷史區塊（一週以前）前，會先替剩下的時間保留「每 10 分鐘一個 4 MB 區塊」的額度；已送量超過「上限 − 保留額度」就停止服務歷史區塊。上限是目標而非硬上限，擁有 <code>download</code> 權限的對等節點也不受影響。流量數字為假設值。"
+  tone="bitcoin"
+>
+  <div data-bc7-upload>
+    <div class="grid gap-4 sm:grid-cols-3">
+      <label class="block">
+        <span class="v-label">maxuploadtarget：<span class="v-stat" data-t-out></span></span>
+        <input type="range" min="0" max="20000" step="250" value="5000" data-t class="mt-3" />
+      </label>
+      <label class="block">
+        <span class="v-label">新節點索取歷史區塊：<span class="v-stat" data-h-out></span></span>
+        <input type="range" min="0" max="2000" step="50" value="600" data-h class="mt-3" />
+      </label>
+      <label class="block">
+        <span class="v-label">轉發新區塊與交易：<span class="v-stat" data-r-out></span></span>
+        <input type="range" min="0" max="400" step="10" value="60" data-r class="mt-3" />
+      </label>
+    </div>
+
+    <div
+      class="mt-5 flex h-40 items-end gap-[2px]"
+      data-bars
+      role="img"
+      aria-label="24 小時每小時上傳量"
+    >
+      {
+        Array.from({ length: 24 }, (_, i) => (
+          <div class="flex h-full min-w-0 flex-1 flex-col justify-end" data-bar={i}>
+            <span class="ut-hist block" />
+            <span class="ut-recent block" />
+          </div>
+        ))
+      }
+    </div>
+    <p class="mt-1 flex justify-between font-mono text-[11px] text-[var(--text-secondary)]">
+      <span>0h</span><span>週期開始後的小時</span><span>24h</span>
+    </p>
+    <p class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+      <span class="flex items-center gap-1.5"
+        ><span class="ut-key ut-hist"></span>歷史區塊（給同步中的新節點）</span
+      >
+      <span class="flex items-center gap-1.5"
+        ><span class="ut-key ut-recent"></span>新區塊與交易轉發</span
+      >
+    </p>
+
+    <p
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-note
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc7-upload] :global(span.v-label) {
+    color: var(--text-secondary);
+  }
+  [data-bc7-upload] :global(.ut-hist) {
+    background: var(--accent);
+    border-radius: 3px 3px 0 0;
+  }
+  [data-bc7-upload] :global(.ut-recent) {
+    background: var(--quantum);
+  }
+  .ut-key {
+    display: inline-block;
+    width: 0.8rem;
+    height: 0.8rem;
+    border-radius: 3px;
+  }
+</style>
+
+<script>
+  const MB = 1_000_000;
+  const MiB = 1_048_576;
+  const MAX_BLOCK = 4_000_000;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const tI = root.querySelector<HTMLInputElement>('[data-t]')!;
+    const hI = root.querySelector<HTMLInputElement>('[data-h]')!;
+    const rI = root.querySelector<HTMLInputElement>('[data-r]')!;
+    const bars = [...root.querySelectorAll<HTMLElement>('[data-bar]')];
+    const gb = (b: number) =>
+      b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / MB)} MB`;
+
+    const render = () => {
+      const targetMiB = Number(tI.value);
+      const limit = targetMiB * MiB;
+      const histPerTick = (Number(hI.value) * MB) / 6;
+      const recentPerTick = (Number(rI.value) * MB) / 6;
+      root.querySelector('[data-t-out]')!.textContent =
+        targetMiB === 0 ? '0（不限）' : `${targetMiB.toLocaleString('en-US')} MiB/天`;
+      root.querySelector('[data-h-out]')!.textContent = `${hI.value} MB/小時`;
+      root.querySelector('[data-r-out]')!.textContent = `${rI.value} MB/小時`;
+
+      let sent = 0;
+      let histTotal = 0;
+      let stopTick = -1;
+      const hourly = Array.from({ length: 24 }, () => ({ h: 0, r: 0 }));
+      for (let t = 0; t < 144; t++) {
+        const hour = Math.floor(t / 6);
+        sent += recentPerTick;
+        hourly[hour].r += recentPerTick;
+        let allowed = true;
+        if (limit > 0) {
+          const buffer = (144 - t) * MAX_BLOCK;
+          if (buffer >= limit || sent >= limit - buffer) allowed = false;
+        }
+        if (allowed && histPerTick > 0) {
+          sent += histPerTick;
+          histTotal += histPerTick;
+          hourly[hour].h += histPerTick;
+        } else if (!allowed && stopTick < 0) stopTick = t;
+      }
+      const peak = Math.max(1, ...hourly.map((x) => x.h + x.r));
+      bars.forEach((b, i) => {
+        const [hEl, rEl] = b.children as unknown as HTMLElement[];
+        hEl.style.height = `${(hourly[i].h / peak) * 100}%`;
+        rEl.style.height = `${(hourly[i].r / peak) * 100}%`;
+      });
+
+      let note: string;
+      if (limit === 0) {
+        note = `未設上限：一天上傳約 ${gb(sent)}，其中 ${gb(histTotal)} 是歷史區塊。`;
+      } else if (limit <= 144 * MAX_BLOCK) {
+        note = `上限 ${targetMiB} MiB 還不到一天份的保留額度（144 × 4 MB = 576 MB），所以從頭到尾都不服務歷史區塊，只做新區塊與交易轉發。`;
+      } else if (stopTick < 0) {
+        note = `一整天都沒碰到門檻：上傳約 ${gb(sent)}，其中歷史區塊 ${gb(histTotal)}。`;
+      } else {
+        const hh = Math.floor(stopTick / 6);
+        const mm = (stopTick % 6) * 10;
+        note = `在週期第 ${hh} 小時 ${mm} 分左右，已送量逼近「上限 − 保留額度」，節點開始拒絕服務一週以前的區塊（索取者會被斷線）；之後只剩新區塊與交易轉發。全天上傳約 ${gb(sent)}，歷史區塊 ${gb(histTotal)}。`;
+      }
+      root.querySelector('[data-note]')!.innerHTML = note;
+    };
+    [tI, hI, rI].forEach((el) => el.addEventListener('input', render));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc7-upload]').forEach(mount)
+  );
+</script>

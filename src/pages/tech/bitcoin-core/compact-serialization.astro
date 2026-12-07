@@ -1,10 +1,14 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Bc2CompactSize from '@/components/doc/Bc2CompactSize.astro';
 ---
 
 <ArticleLayout
   title="Compact Serialization"
-  description="深入了解比特幣的緊湊序列化格式，包括 CompactSize、VarInt 和其他編碼方式。"
+  description="CompactSize、Core 內部 VARINT、腳本數字與 nBits：比特幣如何用最少位元組寫下長度與數值。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -12,289 +16,145 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BIP 152', 'BIP 174']}
   prevPage={{ title: 'Transaction', href: '/tech/bitcoin-core/transaction' }}
   nextPage={{ title: 'Block Structure', href: '/tech/bitcoin-core/block-structure' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        比特幣使用多種緊湊序列化格式來減少資料大小。理解這些格式對於解析原始交易
-        和區塊資料至關重要。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <strong>CompactSize</strong> 是交易與 P2P 訊息裡所有「數量」與「長度」的前綴：小於 253 只要 1
+      byte。
+    </p>
+    <p>② 多位元組整數一律<strong>小端序</strong>；雜湊值顯示時則反過來，這是最常見的解析錯誤。</p>
+    <p>③ Core 內部資料庫用另一種 VARINT，腳本裡的數字又是第三種格式——三者不能混用。</p>
+  </TLDR>
 
-      <h2>CompactSize (VarInt)</h2>
-      <p>
-        CompactSize 是比特幣中最常見的可變長度整數編碼。它用於表示交易中的
-        輸入/輸出數量、腳本長度等。
-      </p>
+  <h2>CompactSize</h2>
+  <table>
+    <thead>
+      <tr><th>數值範圍</th><th>編碼</th><th>長度</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0 – 252</td><td><code>[value]</code></td><td>1</td></tr>
+      <tr><td>253 – 0xFFFF</td><td><code>FD</code> + 2 bytes 小端序</td><td>3</td></tr>
+      <tr><td>0x10000 – 0xFFFFFFFF</td><td><code>FE</code> + 4 bytes 小端序</td><td>5</td></tr>
+      <tr><td>更大</td><td><code>FF</code> + 8 bytes 小端序</td><td>9</td></tr>
+    </tbody>
+  </table>
 
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <h4 class="text-lg font-semibold mb-4">編碼規則</h4>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">值範圍</th>
-                <th class="text-left py-2">格式</th>
-                <th class="text-left py-2">位元組數</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">0 - 252</td>
-                <td class="py-2">[value]</td>
-                <td class="py-2">1</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">253 - 0xFFFF</td>
-                <td class="py-2">[0xFD][value LE16]</td>
-                <td class="py-2">3</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">0x10000 - 0xFFFFFFFF</td>
-                <td class="py-2">[0xFE][value LE32]</td>
-                <td class="py-2">5</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">0x100000000 - 0xFFFFFFFFFFFFFFFF</td>
-                <td class="py-2">[0xFF][value LE64]</td>
-                <td class="py-2">9</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+  <Bc2CompactSize label="Fig. 1" />
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 編碼示例
-100      -> [0x64]                           // 1 byte
-255      -> [0xFD][0xFF][0x00]               // 3 bytes
-65535    -> [0xFD][0xFF][0xFF]               // 3 bytes
-70000    -> [0xFE][0x70][0x11][0x01][0x00]   // 5 bytes
-
-// C++ 實現
-void WriteCompactSize(std::vector<unsigned char>& data, uint64_t nSize)
-{
-    if (nSize < 253) {
-        data.push_back(nSize);
-    } else if (nSize <= 0xFFFF) {
-        data.push_back(0xFD);
-        WriteLE16(data, nSize);
-    } else if (nSize <= 0xFFFFFFFF) {
-        data.push_back(0xFE);
-        WriteLE32(data, nSize);
-    } else {
-        data.push_back(0xFF);
-        WriteLE64(data, nSize);
-    }
-}</code></pre>
-
-      <h2>Python 解碼範例</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>def read_compact_size(stream):
-    """從位元組流讀取 CompactSize"""
-    first = stream.read(1)[0]
-
-    if first < 253:
+  <p>
+    解碼時 Bitcoin Core 要求<strong>最短編碼</strong>：例如用 <code>FD 10 00</code> 表示 16 會被拒絕（「non-canonical
+    ReadCompactSize()」）；一般讀取時還會檢查數值不超過 <code>MAX_SIZE</code
+    >（0x02000000），避免惡意的超大長度。
+  </p>
+  <pre><code is:raw>def read_compact_size(s) -&gt; int:
+    first = s.read(1)[0]
+    if first &lt; 253:
         return first
-    elif first == 253:
-        return int.from_bytes(stream.read(2), 'little')
-    elif first == 254:
-        return int.from_bytes(stream.read(4), 'little')
-    else:  # 255
-        return int.from_bytes(stream.read(8), 'little')
+    n = {253: 2, 254: 4, 255: 8}[first]
+    v = int.from_bytes(s.read(n), 'little')
+    if v &lt; {253: 253, 254: 0x10000, 255: 0x100000000}[first]:
+        raise ValueError('non-canonical CompactSize')
+    return v
 
-def write_compact_size(value):
-    """將整數編碼為 CompactSize"""
-    if value < 253:
-        return bytes([value])
-    elif value <= 0xFFFF:
-        return bytes([0xFD]) + value.to_bytes(2, 'little')
-    elif value <= 0xFFFFFFFF:
-        return bytes([0xFE]) + value.to_bytes(4, 'little')
-    else:
-        return bytes([0xFF]) + value.to_bytes(8, 'little')</code></pre>
+def write_compact_size(v: int) -&gt; bytes:
+    if v &lt; 253:        return bytes([v])
+    if v &lt;= 0xFFFF:     return b'\xfd' + v.to_bytes(2, 'little')
+    if v &lt;= 0xFFFFFFFF: return b'\xfe' + v.to_bytes(4, 'little')
+    return b'\xff' + v.to_bytes(8, 'little')</code></pre>
 
-      <h2>交易序列化</h2>
-      <p>交易使用 CompactSize 來表示可變長度欄位：</p>
+  <h2>交易裡的可變長度欄位</h2>
+  <p>交易中每個「接下來有幾個」或「接下來有多長」都是一個 CompactSize：</p>
+  <ByteLayout
+    label="Fig. 2"
+    title="交易中的 CompactSize 位置"
+    fields={[
+      { name: 'version', bytes: 4, desc: '固定 4 bytes，小端序。' },
+      {
+        name: 'n_in',
+        bytes: 'var',
+        desc: '輸入數量（CompactSize）。SegWit 交易在它前面先放 marker <code>00</code> 與 flag <code>01</code>。',
+      },
+      {
+        name: 'script len',
+        bytes: 'var',
+        desc: '每個輸入的 scriptSig 長度、每個輸出的 scriptPubKey 長度，都是 CompactSize。',
+      },
+      { name: 'n_out', bytes: 'var', desc: '輸出數量（CompactSize）。' },
+      {
+        name: 'witness',
+        bytes: 'var',
+        desc: '每個輸入：項目數（CompactSize），接著每個項目的長度（CompactSize）與內容。',
+      },
+      { name: 'locktime', bytes: 4, desc: '固定 4 bytes，小端序。' },
+    ]}
+    total="固定欄位 8 bytes，其餘長度都由 CompactSize 決定"
+  />
+  <Callout type="warning" title="位元組序">
+    <p>
+      txid、區塊雜湊在序列化資料裡是「內部順序」，RPC 與區塊瀏覽器顯示時把 32 bytes
+      整個反過來。手動組交易時，把瀏覽器上的 txid 直接貼進 outpoint 是最常見的錯誤。
+    </p>
+  </Callout>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Transaction 序列化:
-├── version (4 bytes, LE)
-├── [marker=0x00, flag=0x01]  // SegWit only
-├── input_count (CompactSize)
-├── inputs[]
-│   ├── prev_txid (32 bytes)
-│   ├── prev_vout (4 bytes, LE)
-│   ├── script_length (CompactSize)
-│   ├── scriptSig (variable)
-│   └── sequence (4 bytes, LE)
-├── output_count (CompactSize)
-├── outputs[]
-│   ├── value (8 bytes, LE)
-│   ├── script_length (CompactSize)
-│   └── scriptPubKey (variable)
-├── witness[] (SegWit only)
-│   └── per input:
-│       ├── item_count (CompactSize)
-│       └── items[]
-│           ├── item_length (CompactSize)
-│           └── item_data (variable)
-└── locktime (4 bytes, LE)</code></pre>
+  <h2>腳本數字</h2>
+  <p>
+    腳本裡的整數是<strong>小端序、符號—量值</strong>表示：最高位元組的最高位元是正負號。0
+    是空字串，最短編碼（MINIMALDATA 與共識的 <code>CScriptNum</code> 規則）要求不能有多餘的 0 位元組；0–16
+    與 −1 另有專用操作碼。
+  </p>
+  <table>
+    <thead>
+      <tr><th>數值</th><th>編碼</th><th>說明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0</td><td><code>OP_0</code>（空）</td><td></td></tr>
+      <tr><td>1 – 16</td><td><code>OP_1</code> – <code>OP_16</code></td><td>0x51 – 0x60</td></tr>
+      <tr><td>−1</td><td><code>OP_1NEGATE</code></td><td>0x4f</td></tr>
+      <tr><td>127</td><td><code>7f</code></td><td></td></tr>
+      <tr><td>128</td><td><code>80 00</code></td><td>補一個 00，否則會被讀成負數</td></tr>
+      <tr><td>−128</td><td><code>80 80</code></td><td></td></tr>
+      <tr><td>256</td><td><code>00 01</code></td><td></td></tr>
+    </tbody>
+  </table>
+  <p>
+    算術運算碼只接受最多 4 bytes 的運算元；<code>OP_CHECKLOCKTIMEVERIFY</code> 與 <code
+      >OP_CHECKSEQUENCEVERIFY</code
+    > 例外，允許 5 bytes，才能表示到 2³² 以上的值。
+  </p>
 
-      <h2>nBits (Compact Target)</h2>
-      <p>區塊頭中的難度目標使用特殊的緊湊格式：</p>
+  <h2>其他緊湊格式</h2>
+  <h3>nBits：難度目標</h3>
+  <pre><code>{`target = 係數（低 3 bytes） × 256^(指數 − 3)       # 指數 = 最高 1 byte
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// nBits 格式
-// [exponent (1 byte)][coefficient (3 bytes)]
+例：創世區塊 nBits = 0x1d00ffff
+  指數 0x1d = 29，係數 0x00ffff
+  target = 0x00000000ffff0000000000000000000000000000000000000000000000000000
+# 係數的 0x00800000 位元是符號位；有效的目標不可為負`}</code></pre>
+  <h3>Compact block 短 ID（BIP-152）</h3>
+  <pre><code>{`key    = SHA256(區塊頭 || nonce(8 bytes, 小端序))
+k0, k1 = key 的前兩個 64 位元小端序整數
+shortid = SipHash-2-4(k0, k1, wtxid) 的低 6 bytes     # 版本 2 用 wtxid
 
-// 轉換公式
-target = coefficient × 256^(exponent - 3)
+6 bytes 取代 32 bytes 的雜湊；偶爾碰撞時，接收方改用 getblocktxn 補齊`}</code></pre>
+  <h3>Bech32 的 5 位元分組</h3>
+  <p>
+    見證地址把 8 位元的程式重新切成 5 位元一組（每 5 bytes 變 8 組），每組對應一個字元，再加上版本與
+    6 個字元的檢查碼。詳見 <a href="/tech/bitcoin-core/bech32">Bech32</a>。
+  </p>
+  <h3>PSBT 鍵值對（BIP-174）</h3>
+  <pre><code>{`magic: 70 73 62 74 ff  ("psbt" + 0xff)
+每個 map 由多組 <keylen><keytype><keydata> <valuelen><valuedata> 組成，
+長度都是 CompactSize；遇到單一 0x00 代表這個 map 結束。
+順序：global map → 每個輸入一個 map → 每個輸出一個 map`}</code></pre>
 
-// 示例: nBits = 0x1d00ffff (創世區塊)
-exponent = 0x1d = 29
-coefficient = 0x00ffff
-target = 0x00ffff × 256^(29-3)
-       = 0x00000000ffff0000000000000000000000000000000000000000000000000000
-
-// Python 實現
-def nbits_to_target(nbits):
-    exponent = nbits >> 24
-    coefficient = nbits & 0x007fffff
-
-    if exponent <= 3:
-        target = coefficient >> (8 * (3 - exponent))
-    else:
-        target = coefficient << (8 * (exponent - 3))
-
-    # 處理負數標誌
-    if nbits & 0x00800000:
-        target = -target
-
-    return target</code></pre>
-
-      <h2>Compact Block Short IDs</h2>
-      <p>BIP-152 使用 6 位元組的短 ID 來表示交易：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 短 ID 計算
-short_id = SipHash-2-4(k0, k1, wtxid) & 0xffffffffffff
-
-// k0, k1 來自區塊頭和 nonce
-key = SHA256(block_header || nonce)
-k0 = key[0:8]
-k1 = key[8:16]
-
-// 這允許用 6 bytes 代替 32 bytes 的 txid
-// 在大多數情況下不會發生碰撞</code></pre>
-
-      <h2>Script 數字編碼</h2>
-      <p>比特幣腳本使用特殊的數字表示法：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 小整數最佳化
-OP_0         -> 0
-OP_1..OP_16  -> 1..16
-OP_1NEGATE   -> -1
-
-// 一般整數 (Script Number)
-// 最小編碼，小端序，符號位在最高位
-
-0      -> []            // 空
-1      -> [0x01]
-127    -> [0x7f]
-128    -> [0x80, 0x00]  // 需要額外字節避免負數解釋
-255    -> [0xff, 0x00]
-256    -> [0x00, 0x01]
--1     -> [0x81]
--127   -> [0xff]
--128   -> [0x80, 0x80]
-
-// Python 實現
-def encode_script_number(n):
-    if n == 0:
-        return b''
-
-    negative = n < 0
-    n = abs(n)
-    result = []
-
-    while n:
-        result.append(n & 0xff)
-        n >>= 8
-
-    if result[-1] & 0x80:
-        result.append(0x80 if negative else 0x00)
-    elif negative:
-        result[-1] |= 0x80
-
-    return bytes(result)</code></pre>
-
-      <h2>Bech32 五位元編碼</h2>
-      <p>Bech32 地址使用 5-bit 分組：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 8-bit 到 5-bit 轉換
-// 每 8 個 bytes 變成 13 個 5-bit 值
-
-def convertbits(data, frombits, tobits):
-    acc = 0
-    bits = 0
-    result = []
-    maxv = (1 << tobits) - 1
-
-    for value in data:
-        acc = (acc << frombits) | value
-        bits += frombits
-        while bits >= tobits:
-            bits -= tobits
-            result.append((acc >> bits) & maxv)
-
-    if bits:
-        result.append((acc << (tobits - bits)) & maxv)
-
-    return result
-
-// 示例
-witness_program = bytes.fromhex("751e76e8...")
-five_bit = convertbits(witness_program, 8, 5)</code></pre>
-
-      <h2>PSBT 鍵值編碼</h2>
-      <p>PSBT（BIP-174）使用鍵值對格式：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>PSBT 結構:
-├── magic: "psbt" + 0xff
-├── global_map
-│   └── key-value pairs
-├── per_input_maps[]
-│   └── key-value pairs
-└── per_output_maps[]
-    └── key-value pairs
-
-每個 key-value pair:
-├── key_length (CompactSize)
-├── key_type (1 byte)
-├── key_data (variable)
-├── value_length (CompactSize)
-└── value_data (variable)
-
-map 結束符: 0x00</code></pre>
-
-      <h2>常見陷阱</h2>
-
-      <div class="bg-orange-50 dark:bg-orange-900/20 p-4 rounded-lg my-6">
-        <ul class="text-orange-800 dark:text-orange-200 space-y-2 mb-0">
-          <li>
-            <strong>位元組序：</strong>大多數值是小端序（Little Endian），但雜湊值顯示為大端序
-          </li>
-          <li><strong>非規範編碼：</strong>CompactSize 應使用最小編碼，否則可能被拒絕</li>
-          <li><strong>符號處理：</strong>Script 數字使用符號-量值表示法</li>
-          <li><strong>長度限制：</strong>某些欄位有最大長度限制（如腳本 10,000 bytes）</li>
-        </ul>
-      </div>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/transaction">交易結構</a>：逐欄位看一筆真實交易</li>
+    <li><a href="/tech/bitcoin-core/compact-blocks">Compact Blocks</a>：短 ID 怎麼用</li>
+    <li><a href="/tech/bitcoin-core/psbt">PSBT</a>：部分簽名交易格式</li>
+    <li><a href="/tech/bitcoin-core/difficulty">難度調整</a>：nBits 的來源</li>
+  </ul>
 </ArticleLayout>

@@ -1,0 +1,209 @@
+---
+/**
+ * Mempool acceptance simulator.
+ * Toggle what is wrong with a candidate transaction; the checks run in roughly
+ * the order Bitcoin Core's AcceptToMemoryPool runs them, stop at the first
+ * failure and print a testmempoolaccept-style result with its reject-reason.
+ *
+ *  only: subset of check keys to show (default: all)
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  only?: string[];
+  caption?: string;
+}
+const ALL = [
+  { k: 'version', stage: '標準性', q: '交易版本不是 1、2、3', reason: 'version' },
+  { k: 'tx-size', stage: '標準性', q: '重量超過 400,000 WU', reason: 'tx-size' },
+  {
+    k: 'scriptsig-size',
+    stage: '標準性',
+    q: '某個 scriptSig 超過 1,650 bytes',
+    reason: 'scriptsig-size',
+  },
+  {
+    k: 'pushonly',
+    stage: '標準性',
+    q: 'scriptSig 裡有非 push 的操作碼',
+    reason: 'scriptsig-not-pushonly',
+  },
+  {
+    k: 'scriptpubkey',
+    stage: '標準性',
+    q: '輸出用了非標準腳本（例如裸 OP_TRUE）',
+    reason: 'scriptpubkey',
+  },
+  {
+    k: 'datacarrier',
+    stage: '標準性',
+    q: 'OP_RETURN 資料總量超過 -datacarriersize',
+    reason: 'datacarrier',
+  },
+  { k: 'dust2', stage: '標準性', q: '兩個以上的粉塵輸出', reason: 'dust' },
+  { k: 'small', stage: '標準性', q: '去掉見證後小於 65 bytes', reason: 'tx-size-small' },
+  { k: 'nonfinal', stage: '前置檢查', q: 'nLockTime / nSequence 尚未到期', reason: 'non-final' },
+  { k: 'known', stage: '前置檢查', q: '同一筆交易已在 mempool', reason: 'txn-already-in-mempool' },
+  {
+    k: 'missing',
+    stage: '輸入',
+    q: '花費的 UTXO 不存在（或父交易還沒到）',
+    reason: 'missing-inputs',
+  },
+  {
+    k: 'nonstd-in',
+    stage: '輸入',
+    q: '花費的輸入腳本不標準（例如 P2SH sigops 過多）',
+    reason: 'bad-txns-nonstandard-inputs',
+  },
+  { k: 'sigops', stage: '輸入', q: 'sigops 成本超過單筆上限', reason: 'bad-txns-too-many-sigops' },
+  { k: 'dust1fee', stage: '費用', q: '有一個粉塵輸出，但手續費不是 0', reason: 'dust' },
+  { k: 'minrelay', stage: '費用', q: '費率低於 -minrelaytxfee', reason: 'min relay fee not met' },
+  {
+    k: 'minfee',
+    stage: '費用',
+    q: '費率低於目前的 mempoolminfee',
+    reason: 'mempool min fee not met',
+  },
+  { k: 'rbf', stage: '衝突', q: '與池內交易衝突，且手續費不足以替換', reason: 'insufficient fee' },
+  {
+    k: 'cluster',
+    stage: 'Cluster',
+    q: '加入後 cluster 超過 64 筆或 101 kvB',
+    reason: 'too-large-cluster',
+  },
+  {
+    k: 'script',
+    stage: '腳本',
+    q: '簽名或腳本在標準旗標下驗證失敗',
+    reason: 'mempool-script-verify-flag-failed (…)',
+  },
+  {
+    k: 'maxfee',
+    stage: 'RPC 保護',
+    q: '費率高於 RPC 的 maxfeerate（預設 0.10 BTC/kvB）',
+    reason: 'max-fee-exceeded',
+  },
+];
+const {
+  title = '這筆交易進得了 mempool 嗎？',
+  label = '互動圖',
+  only,
+  caption = '檢查依 Bitcoin Core 的大致執行順序排列，遇到第一個失敗就停。reject-reason 字串取自 Bitcoin Core 原始碼；實際訊息可能附帶更多細節（<code>reject-details</code>）。',
+} = Astro.props;
+const checks = only ? ALL.filter((c) => only.includes(c.k)) : ALL;
+---
+
+<VizFrame label={label} title={title} hint="勾選問題" caption={caption} tone="bitcoin">
+  <div data-bc4-policy data-checks={JSON.stringify(checks)}>
+    <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+      <ol class="space-y-1.5" style="padding-left:0;margin:0;list-style:none">
+        {
+          checks.map((c, i) => (
+            <li>
+              <label
+                class="flex min-h-[40px] cursor-pointer items-center gap-3 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-sm text-[var(--text-primary)]"
+                data-pc-row={i}
+              >
+                <input
+                  type="checkbox"
+                  class="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                  data-pc={i}
+                />
+                <span class="min-w-0 flex-1">{c.q}</span>
+                <span class="shrink-0 font-mono text-[11px] text-[var(--text-secondary)]">
+                  {c.stage}
+                </span>
+              </label>
+            </li>
+          ))
+        }
+      </ol>
+      <div class="min-w-0">
+        <p class="v-label">testmempoolaccept 的回應（示意）</p>
+        <pre
+          class="mt-2 overflow-x-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]"
+          data-pc-out
+          style="margin:0.5rem 0 0">
+        </pre>
+        <p
+          class="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]"
+          aria-live="polite"
+          data-pc-msg
+        >
+        </p>
+        <button type="button" class="v-btn mt-2" data-pc-clear>全部取消</button>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc4-policy] :global(.pc-hit) {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+  }
+  [data-bc4-policy] :global(.pc-skip) {
+    color: var(--text-secondary);
+  }
+  [data-bc4-policy] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type C = { k: string; stage: string; q: string; reason: string };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const checks = JSON.parse(root.dataset.checks || '[]') as C[];
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('[data-pc]')];
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-pc-row]')];
+    const out = root.querySelector<HTMLElement>('[data-pc-out]')!;
+    const msg = root.querySelector<HTMLElement>('[data-pc-msg]')!;
+    const clear = root.querySelector<HTMLButtonElement>('[data-pc-clear]')!;
+
+    const render = () => {
+      const hit = boxes.findIndex((b) => b.checked);
+      rows.forEach((r, i) => {
+        r.classList.toggle('pc-hit', i === hit);
+        r.classList.toggle('pc-skip', hit >= 0 && i > hit);
+      });
+      clear.disabled = !boxes.some((b) => b.checked);
+      const base = '  "txid": "…",\n  "wtxid": "…",\n';
+      if (hit < 0) {
+        out.textContent = `[{\n${base}  "allowed": true,\n  "vsize": 141,\n  "fees": { "base": 0.00000705, … }\n}]`;
+        msg.textContent =
+          '每一關都通過：交易會被接受（testmempoolaccept 只測試，不會真的放進 mempool 或廣播）。';
+      } else {
+        const c = checks[hit];
+        out.textContent = `[{\n${base}  "allowed": false,\n  "reject-reason": "${c.reason}"\n}]`;
+        const later = boxes.slice(hit + 1).filter((b) => b.checked).length;
+        msg.textContent = `在「${c.stage}」這一關被擋下。${later ? `後面勾選的 ${later} 個問題不會被檢查到——修好這一個之後才會冒出來。` : ''}`;
+      }
+    };
+    const onClear = () => {
+      boxes.forEach((b) => (b.checked = false));
+      render();
+    };
+    boxes.forEach((b) => b.addEventListener('change', render));
+    clear.addEventListener('click', onClear);
+    onTeardown(() => {
+      boxes.forEach((b) => b.removeEventListener('change', render));
+      clear.removeEventListener('click', onClear);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc4-policy]').forEach(mount)
+  );
+</script>

@@ -1,0 +1,147 @@
+---
+/**
+ * Golomb-Rice coding of a sorted set, the core of a BIP 158 GCS filter:
+ * sort the hashed values, take differences, then write each difference as
+ * quotient (delta >> P) in unary followed by the low P bits.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  values?: number[];
+  p?: number;
+}
+const { label = '互動圖', values = [37, 5, 61, 22, 90, 47], p = 4 } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="Golomb-Rice 編碼器"
+  hint="改數值或 P"
+  caption="BIP 158 的 basic filter 用 P = 19、M = 784,931：元素雜湊後映射到 [0, N·M)，排序取差值再編碼。差值平均約為 M，因此每個元素約占 P + 2 位元上下。這裡用小數字示意編碼本身。"
+  tone="bitcoin"
+>
+  <div data-bc7-gr data-values={values.join(', ')} data-p={p}>
+    <div class="grid gap-4 sm:grid-cols-[1fr_auto]">
+      <label class="block min-w-0">
+        <span class="v-label">集合中的值（已雜湊映射後，逗號分隔，最多 12 個）</span>
+        <input
+          type="text"
+          data-vals
+          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          aria-label="集合中的值"
+        />
+      </label>
+      <label class="block sm:w-48">
+        <span class="v-label">Rice 參數 P：<span class="v-stat" data-p-out></span></span>
+        <input type="range" min="1" max="8" step="1" data-p-in class="mt-4" />
+      </label>
+    </div>
+
+    <div class="mt-4 overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-left text-xs text-[var(--text-secondary)]">
+            <th class="py-2 pr-3 font-medium">排序後</th>
+            <th class="py-2 pr-3 font-medium">差值</th>
+            <th class="py-2 pr-3 font-medium">q = 差值 ≫ P</th>
+            <th class="py-2 pr-3 font-medium">r（低 P 位）</th>
+            <th class="py-2 font-medium">編碼</th>
+          </tr>
+        </thead>
+        <tbody data-rows class="font-mono text-[13px] text-[var(--text-primary)]"></tbody>
+      </table>
+    </div>
+
+    <p class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+      <span><span class="gr-q font-mono">1110</span> 商（一元編碼：q 個 1 加一個 0）</span>
+      <span><span class="gr-r font-mono">0101</span> 餘數（固定 P 位元）</span>
+    </p>
+
+    <p
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-sum
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc7-gr] :global(span.v-label) {
+    color: var(--text-secondary);
+  }
+  [data-bc7-gr] :global(.gr-q) {
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  [data-bc7-gr] :global(.gr-r) {
+    color: var(--quantum-ink);
+  }
+  [data-bc7-gr] :global(td) {
+    padding: 0.35rem 0.75rem 0.35rem 0;
+    border-top: 1px solid var(--border-default);
+    white-space: nowrap;
+  }
+</style>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const valsI = root.querySelector<HTMLInputElement>('[data-vals]')!;
+    const pI = root.querySelector<HTMLInputElement>('[data-p-in]')!;
+    const rows = root.querySelector<HTMLElement>('[data-rows]')!;
+    const sum = root.querySelector<HTMLElement>('[data-sum]')!;
+    valsI.value = root.dataset.values ?? '';
+    pI.value = root.dataset.p ?? '4';
+
+    const render = () => {
+      const P = Number(pI.value);
+      root.querySelector('[data-p-out]')!.textContent = String(P);
+      const vals = [
+        ...new Set(
+          valsI.value
+            .split(/[,，\s]+/)
+            .map((s) => Math.floor(Number(s)))
+            .filter((n) => Number.isFinite(n) && n >= 0 && n <= 100000)
+        ),
+      ]
+        .slice(0, 12)
+        .sort((a, b) => a - b);
+      let prev = 0;
+      let bits = 0;
+      rows.innerHTML = '';
+      for (const v of vals) {
+        const d = v - prev;
+        prev = v;
+        const q = d >> P;
+        const r = d & ((1 << P) - 1);
+        const qs = q > 24 ? `1×${q}…0` : '1'.repeat(q) + '0';
+        const rs = r.toString(2).padStart(P, '0');
+        bits += q + 1 + P;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${v}</td><td>${d}</td><td>${q}</td><td>${r}</td><td><span class="gr-q">${qs}</span> <span class="gr-r">${rs}</span></td>`;
+        rows.appendChild(tr);
+      }
+      if (!vals.length) {
+        sum.textContent = '請輸入至少一個 0–100000 之間的整數。';
+        return;
+      }
+      const max = vals[vals.length - 1];
+      const fixed = Math.max(1, Math.ceil(Math.log2(max + 1)));
+      const avgD = max / vals.length;
+      const best = Math.max(1, Math.round(Math.log2(avgD * Math.LN2)));
+      sum.innerHTML =
+        `共 <strong class="text-[var(--text-primary)]">${bits} 位元</strong>（平均每個 ${(bits / vals.length).toFixed(1)} 位元）；若每個值都用固定 ${fixed} 位元直接存，要 ${fixed * vals.length} 位元。` +
+        ` P 太小，商的一元編碼會變長；P 太大，每個餘數都浪費位元。以這組平均差值約 ${avgD.toFixed(0)} 來看，P ≈ ${best} 附近最省。`;
+    };
+    valsI.addEventListener('input', render);
+    pI.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc7-gr]').forEach(mount)
+  );
+</script>

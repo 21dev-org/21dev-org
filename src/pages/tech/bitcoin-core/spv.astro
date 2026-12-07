@@ -1,490 +1,181 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Bc7MerkleProof from '@/components/doc/Bc7MerkleProof.astro';
 ---
 
 <ArticleLayout
   title="SPV"
-  description="深入了解簡化支付驗證（SPV）的原理、實現和安全性考慮。"
+  description="簡化支付驗證只下載區塊頭，用 Merkle 證明確認交易被打包；看證明怎麼算、能驗證什麼，以及取得資料的三種方式。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'SPV' },
   ]}
   difficulty="intermediate"
-  readingTime="12 分鐘"
+  readingTime="11 分鐘"
   prevPage={{ title: 'Merkle Tree', href: '/tech/bitcoin-core/merkle-tree' }}
   nextPage={{ title: 'Compact Block Filters', href: '/tech/bitcoin-core/compact-block-filters' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">什麼是 SPV？</h2>
-    <p class="text-[var(--text-secondary)]">
-      簡化支付驗證（Simplified Payment Verification）是中本聰在比特幣白皮書中描述的輕量級驗證方法。
-      SPV 客戶端只需下載區塊頭（約 60 MB）而非完整區塊鏈（600+ GB），即可驗證交易是否被確認。
+  <TLDR tone="bitcoin">
+    <p>
+      ① SPV 客戶端只保存<strong>區塊頭</strong>（每個 80 bytes），自己檢查工作量證明與鏈的連續性。
     </p>
+    <p>② 要確認某筆交易被打包，只需要一條 <strong>Merkle 證明</strong>：約 log₂(交易數) 個雜湊。</p>
+    <p>
+      ③ 它證明「交易在某個區塊裡」，卻<strong>不能</strong
+      >證明交易有效；安全性建立在多數算力誠實的假設上。
+    </p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">全節點 vs SPV</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">全節點</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>下載所有區塊（600+ GB）</li>
-            <li>驗證所有交易和區塊</li>
-            <li>維護完整 UTXO 集</li>
-            <li>最高安全性</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">SPV 客戶端</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>只下載區塊頭（~60 MB）</li>
-            <li>驗證區塊頭和 Merkle 證明</li>
-            <li>依賴全節點提供交易資料</li>
-            <li>適合移動設備</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
+  <h2>只下載區塊頭</h2>
+  <p>
+    中本聰白皮書第 8 節描述了 SPV（Simplified Payment
+    Verification）：使用者只要保存最長工作量鏈的區塊頭，就能確認一筆交易被某個區塊收錄、上面又疊了多少工作量。區塊頭的結構：
+  </p>
+  <ByteLayout
+    label="Fig. 1"
+    title="區塊頭（80 bytes）"
+    fields={[
+      { name: 'version', bytes: 4, desc: '區塊版本，也用來發出軟分叉訊號（BIP 9）。' },
+      {
+        name: 'prev_block',
+        bytes: 32,
+        desc: '前一個區塊頭的雜湊，把區塊頭串成鏈。SPV 客戶端靠它檢查連續性。',
+      },
+      {
+        name: 'merkle_root',
+        bytes: 32,
+        desc: '區塊內所有交易 txid 的 Merkle 根。<strong>Merkle 證明最後就是要算出這個值</strong>。',
+      },
+      { name: 'time', bytes: 4, desc: '礦工填的時間戳，需大於前 11 塊的中位數時間。' },
+      { name: 'bits', bytes: 4, desc: '壓縮表示的難度目標。客戶端要自己驗證難度調整是否正確。' },
+      { name: 'nonce', bytes: 4, desc: '礦工調整以使區塊頭雜湊低於目標的數字。' },
+    ]}
+  />
+  <p>
+    整條鏈的區塊頭只有數十 MB，手機也存得下。客戶端可以驗證：每個區塊頭的雜湊低於 <code>bits</code> 代表的目標、<code
+      >prev_block</code
+    > 正確相連、難度每 2,016 塊依規則調整，以及哪條鏈的累積工作量最多。
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="how-it-works" class="text-2xl font-bold text-[var(--text-primary)]">工作原理</h2>
+  <h2>Merkle 證明</h2>
+  <p>點選任一筆交易，看全節點要提供哪些雜湊，客戶端又要自己算哪些：</p>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>SPV 驗證流程：
+  <Bc7MerkleProof label="Fig. 2" />
 
-1. 同步區塊頭
-   ┌─────────────────────────────────────────────────────────────┐
-   │ 區塊頭（80 bytes）                                          │
-   │ ├── version (4 bytes)                                       │
-   │ ├── prev_block_hash (32 bytes)                              │
-   │ ├── merkle_root (32 bytes)    ← 用於驗證交易                 │
-   │ ├── timestamp (4 bytes)                                     │
-   │ ├── bits (4 bytes)                                          │
-   │ └── nonce (4 bytes)                                         │
-   └─────────────────────────────────────────────────────────────┘
+  <p>驗證邏輯（Python，雜湊都以區塊內部的位元組順序表示）：</p>
+  <pre><code is:raw>import hashlib
 
-2. 驗證區塊頭鏈
-   ├── 檢查 PoW（hash < target）
-   ├── 驗證區塊連接（prev_hash）
-   └── 選擇最長有效鏈
+def sha256d(b: bytes) -> bytes:
+    return hashlib.sha256(hashlib.sha256(b).digest()).digest()
 
-3. 請求交易的 Merkle 證明
-   ├── 從全節點獲取
-   └── 包含必要的兄弟節點哈希
-
-4. 驗證 Merkle 證明
-   ├── 計算路徑上的哈希
-   └── 比對區塊頭中的 merkle_root</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="merkle-proof" class="text-2xl font-bold text-[var(--text-primary)]">Merkle 證明</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Merkle 證明示例：
-
-假設區塊包含 8 筆交易，驗證 Tx2：
-
-              Root（在區塊頭中）
-             /              \
-          H01                H23
-         /    \            /    \
-       H0      H1        H2      H3
-       |       |         |       |
-      Tx0    Tx1       Tx2*    Tx3
-
-驗證 Tx2 需要的證明：
-├── Tx2 本身
-├── H3 = Hash(Tx3)        ← 兄弟節點
-├── H01 = Hash(H0 || H1)  ← 兄弟節點
-└── 計算：
-    H2 = Hash(Tx2)
-    H23 = Hash(H2 || H3)
-    Root = Hash(H01 || H23)
-    比對區塊頭的 merkle_root
-
-證明大小：O(log n)
-├── 8 筆交易 → 3 個哈希
-├── 1024 筆交易 → 10 個哈希
-└── 每個哈希 32 bytes</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw>import hashlib
-
-def double_sha256(data: bytes) -> bytes:
-    """Bitcoin 使用的雙重 SHA256"""
-    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
-
-def verify_merkle_proof(tx_hash: bytes, proof: list,
-                        merkle_root: bytes, index: int) -> bool:
-    """
-    驗證 Merkle 證明
-
-    tx_hash: 交易哈希
-    proof: 兄弟節點哈希列表
-    merkle_root: 區塊頭中的 merkle root
-    index: 交易在區塊中的位置
-    """
-    current = tx_hash
-
-    for sibling in proof:
-        if index % 2 == 0:
-            # 當前節點在左邊
-            current = double_sha256(current + sibling)
-        else:
-            # 當前節點在右邊
-            current = double_sha256(sibling + current)
+def verify_merkle_proof(txid: bytes, siblings: list[bytes], index: int, merkle_root: bytes) -> bool:
+    """txid、siblings、merkle_root 都是 32 bytes（內部位元組順序）；index 是交易在區塊中的位置"""
+    h = txid
+    for sib in siblings:
+        h = sha256d(h + sib) if index % 2 == 0 else sha256d(sib + h)
         index //= 2
+    return h == merkle_root</code></pre>
+  <Callout type="warning" title="64-byte 交易的陷阱">
+    <p>
+      Merkle 樹的內部節點是 64 bytes 的兩個雜湊相接。若某筆交易剛好 64
+      bytes，它可能被偽裝成內部節點，讓 SPV
+      客戶端誤以為某筆不存在的「交易」在區塊裡。嚴謹的實作會一併檢查證明深度與 coinbase 交易；這也是
+      BIP 54（Consensus Cleanup）提議讓 64-byte 交易無效的原因之一。
+    </p>
+  </Callout>
 
-    return current == merkle_root
+  <h2>能驗證什麼、不能驗證什麼</h2>
+  <Compare
+    options={[
+      {
+        title: '可以自己確認',
+        tag: '有密碼學保證',
+        tone: 'good',
+        points: [
+          '區塊頭的工作量證明與難度調整',
+          '區塊頭正確相連，以及哪條鏈工作量最多',
+          '某筆交易確實在某個區塊裡（Merkle 證明）',
+          '交易上面疊了幾個確認',
+        ],
+      },
+      {
+        title: '只能相信別人',
+        tag: '信任假設',
+        tone: 'bad',
+        points: [
+          '交易本身是否有效：簽名、腳本、有沒有重複花費',
+          '區塊是否違反共識規則（例如超發）',
+          '節點有沒有隱瞞跟你相關的交易',
+          '你看到的是不是真正的最長鏈（可能被日蝕）',
+        ],
+      },
+    ]}
+  />
+  <p>
+    白皮書也承認這一點：只要誠實節點掌握網路，SPV
+    就可靠；但若攻擊者壓過網路算力，它就可能被偽造的交易騙過。實務上的風險多半更直接：連到的伺服器說謊、隱瞞交易，或洩漏你的地址。
+  </p>
 
-# 使用示例
-is_valid = verify_merkle_proof(
-    tx_hash=bytes.fromhex("abc123..."),
-    proof=[bytes.fromhex("..."), bytes.fromhex("...")],
-    merkle_root=bytes.fromhex("merkle_root_from_header"),
-    index=2
-)</code></pre>
-    </div>
-  </section>
+  <h2>客戶端怎麼拿到資料</h2>
+  <table>
+    <thead>
+      <tr><th>方式</th><th>伺服器知道什麼</th><th>可驗證性</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><a href="/tech/bitcoin-core/bloom-filters">BIP 37 布隆過濾器</a></td>
+        <td>幾乎是你所有的地址（bitcoinj 系錢包，如 Android 的 Bitcoin Wallet）</td>
+        <td>有 Merkle 證明，但伺服器可漏報；Bitcoin Core 預設不提供</td>
+      </tr>
+      <tr>
+        <td>Electrum 協議</td>
+        <td>你查詢的每個地址（以 scripthash 表示）與你的 IP（Electrum、Phoenix 等）</td>
+        <td>可要求 Merkle 證明；常見伺服器有 electrs、Fulcrum、ElectrumX，最好自己架</td>
+      </tr>
+      <tr>
+        <td><a href="/tech/bitcoin-core/compact-block-filters">BIP 157/158 區塊過濾器</a></td>
+        <td>只知道你下載了哪些過濾器與區塊（LND 的 Neutrino 模式等）</td>
+        <td>過濾器可跨節點比對過濾器頭鏈；漏報較難</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Electrum 協議的查詢長這樣（JSON-RPC，每行一個請求）：</p>
+  <pre><code is:raw>import json, socket, ssl
 
-  <section class="space-y-6">
-    <h2 id="bloom-filters" class="text-2xl font-bold text-[var(--text-primary)]">
-      Bloom Filters（BIP-37）
-    </h2>
+def electrum_call(host: str, port: int, method: str, params: list):
+    ctx = ssl.create_default_context()
+    with socket.create_connection((host, port)) as raw, ctx.wrap_socket(raw, server_hostname=host) as s:
+        s.sendall((json.dumps({"id": 1, "method": method, "params": params}) + "\n").encode())
+        return json.loads(s.makefile().readline())
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>BIP-37 Bloom Filter SPV（已棄用）：
+# scripthash = SHA256(scriptPubKey) 的位元組反轉後的十六進位
+# electrum_call("your-electrum-server.example", 50002, "blockchain.scripthash.get_balance", [scripthash])
+# electrum_call("your-electrum-server.example", 50002, "blockchain.transaction.get_merkle", [txid, height])</code></pre>
 
-工作流程：
-1. SPV 客戶端創建 Bloom Filter
-   ├── 包含關注的地址/交易
-   └── 有一定的誤報率
+  <h2>怎麼用才安全</h2>
+  <ul>
+    <li><strong>金額越大，確認數越多</strong>，或改用自己的全節點驗證。</li>
+    <li><strong>多個來源</strong>：連多個不相關的伺服器，降低被單一來源欺騙或日蝕的機會。</li>
+    <li>
+      <strong>連自己的節點</strong>：把錢包指向自己跑的 Bitcoin Core 加 Electrum
+      伺服器，兼得輕量與完整驗證。
+    </li>
+    <li><strong>經 Tor 連線</strong>：避免伺服器把查詢的地址和你的 IP 連起來。</li>
+  </ul>
 
-2. 發送 filterload 消息給節點
-   └── 節點存儲 filter
-
-3. 節點發送匹配的交易
-   ├── 通過 merkleblock 消息
-   └── 包含交易和 Merkle 證明
-
-問題：
-├── 隱私洩露（節點知道你關注什麼）
-├── DoS 風險（節點需要為每個客戶端過濾）
-└── 誤報可能被利用來追蹤
-
-狀態：
-├── Bitcoin Core 已禁用（-peerbloomfilters=0）
-└── 被 BIP-157/158 取代</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">警告：</strong>
-        BIP-37 Bloom Filters 存在嚴重隱私問題，已被棄用。請使用 BIP-157/158 Compact Block Filters。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="neutrino" class="text-2xl font-bold text-[var(--text-primary)]">
-      Neutrino（BIP-157/158）
-    </h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>BIP-157/158 Compact Block Filters：
-
-改進的 SPV 方法：
-
-1. 伺服器生成區塊過濾器
-   ├── 每個區塊一個固定過濾器
-   ├── 包含區塊中所有 scriptPubKeys
-   └── 使用 Golomb-Rice 編碼壓縮
-
-2. 客戶端下載過濾器
-   ├── 過濾器承諾在區塊頭中（可驗證）
-   └── 按需下載相關區塊
-
-3. 客戶端本地匹配
-   ├── 不向伺服器透露興趣
-   └── 保護隱私
-
-優勢：
-├── 隱私：伺服器不知道客戶端關注什麼
-├── 效率：伺服器只需一次計算
-├── 可驗證：過濾器承諾可驗證
-└── 輕量：每個過濾器約 20 KB</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># Bitcoin Core 啟用區塊過濾器服務
-# bitcoin.conf
-blockfilterindex=basic
-peerblockfilters=1
-
-# 獲取過濾器頭
-bitcoin-cli getblockfilter "blockhash" "basic"
-
-# 輸出
-{
-  "filter": "0187a5...",
-  "header": "7a3dfc..."
-}
-
-# 使用 Neutrino 客戶端（如 btcd 的 neutrino）
-# 客戶端會：
-# 1. 下載所有過濾器頭
-# 2. 下載需要的過濾器
-# 3. 本地匹配
-# 4. 下載匹配的完整區塊</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="security" class="text-2xl font-bold text-[var(--text-primary)]">安全性考慮</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>SPV 安全模型：
-
-假設：
-├── 最長鏈代表最多工作量
-├── 多數礦工是誠實的
-└── 至少連接到一個誠實節點
-
-可驗證：
-├── 區塊頭的 PoW
-├── 區塊連接正確
-├── 交易包含在區塊中（Merkle 證明）
-└── 交易有足夠確認數
-
-無法驗證：
-├── 交易本身是否有效
-├── 輸入是否未被花費
-├── 區塊中的其他交易
-└── 共識規則
-
-攻擊向量：
-1. 隱藏攻擊
-   └── 礦工不向 SPV 客戶端發送交易
-
-2. 雙花攻擊
-   └── 礦工創建沖突區塊
-
-3. 無效區塊攻擊
-   └── 區塊 PoW 有效但內容無效
-
-4. Eclipse 攻擊
-   └── 隔離客戶端只連接惡意節點</code></pre>
-    </div>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-        <h4 class="font-semibold text-green-400 mb-2">SPV 優勢</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>極低資源需求</li>
-          <li>快速同步</li>
-          <li>適合移動設備</li>
-          <li>基本交易驗證</li>
-        </ul>
-      </div>
-      <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-        <h4 class="font-semibold text-yellow-400 mb-2">SPV 風險</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>信任假設更多</li>
-          <li>無法驗證交易有效性</li>
-          <li>可能被欺騙</li>
-          <li>隱私較差（取決於實現）</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="implementations" class="text-2xl font-bold text-[var(--text-primary)]">SPV 實現</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">錢包</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">方法</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">隱私</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">Electrum</td>
-              <td class="py-2">Electrum Server</td>
-              <td class="py-2">伺服器知道地址</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">Bitcoin Wallet (Android)</td>
-              <td class="py-2">BIP-37 Bloom</td>
-              <td class="py-2">較差</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">Breez</td>
-              <td class="py-2">Neutrino</td>
-              <td class="py-2">較好</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">Phoenix</td>
-              <td class="py-2">Electrum</td>
-              <td class="py-2">伺服器知道地址</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">Wasabi</td>
-              <td class="py-2">BIP-157/158</td>
-              <td class="py-2">較好</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="electrum" class="text-2xl font-bold text-[var(--text-primary)]">Electrum 協議</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Electrum 架構：
-
-┌─────────────────────────────────────────────────────────────┐
-│  Electrum Client  ←→  Electrum Server  ←→  Bitcoin Core    │
-└─────────────────────────────────────────────────────────────┘
-
-特點：
-├── 伺服器維護地址索引
-├── 客戶端通過 JSON-RPC 查詢
-├── 支持訂閱地址更新
-└── 快速交易廣播
-
-隱私考慮：
-├── 伺服器知道你的所有地址
-├── 可以關聯地址到 IP
-└── 建議運行自己的伺服器
-
-運行自己的 Electrum Server：
-├── electrs（Rust）
-├── ElectrumX（Python）
-└── Fulcrum（C++）</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw># Electrum 協議示例
-
-import socket
-import json
-
-def electrum_request(method, params=[]):
-    """發送 Electrum 請求"""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.connect(("electrum.blockstream.info", 50002))
-
-    # 使用 SSL 包裝
-    import ssl
-    sock = ssl.wrap_socket(sock)
-
-    request = {
-        "id": 1,
-        "method": method,
-        "params": params
-    }
-
-    sock.send((json.dumps(request) + "\n").encode())
-    response = sock.recv(4096).decode()
-    sock.close()
-
-    return json.loads(response)
-
-# 獲取地址餘額
-result = electrum_request(
-    "blockchain.scripthash.get_balance",
-    ["scripthash_of_address"]
-)
-
-# 獲取交易歷史
-history = electrum_request(
-    "blockchain.scripthash.get_history",
-    ["scripthash_of_address"]
-)</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="recommendations" class="text-2xl font-bold text-[var(--text-primary)]">建議</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>SPV 使用建議：
-
-1. 小額交易
-   ├── SPV 足夠安全
-   └── 等待更多確認
-
-2. 大額交易
-   ├── 使用全節點驗證
-   └── 或等待 6+ 確認
-
-3. 隱私敏感
-   ├── 使用 BIP-157/158（Neutrino）
-   ├── 運行自己的後端伺服器
-   └── 通過 Tor 連接
-
-4. 最佳實踐
-   ├── 連接多個節點
-   ├── 驗證區塊頭鏈
-   ├── 等待足夠確認
-   └── 考慮運行全節點</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">輕量級：</strong>只需區塊頭和 Merkle 證明</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">Neutrino：</strong>BIP-157/158 改進隱私</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">適用：</strong>移動設備和資源受限環境</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">權衡：</strong
-            >安全性低於全節點，大額交易建議全節點</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/merkle-tree">Merkle Tree</a>：樹怎麼建、奇數節點怎麼處理</li>
+    <li>
+      <a href="/tech/bitcoin-core/compact-block-filters">Compact Block Filters</a
+      >：較隱私的輕客戶端方案
+    </li>
+    <li><a href="/tech/bitcoin-core/bloom-filters">Bloom Filters</a>：BIP 37 與它的問題</li>
+    <li><a href="/tech/bitcoin-core/block-header">Block Header</a>：80 bytes 的每個欄位</li>
+  </ul>
 </ArticleLayout>

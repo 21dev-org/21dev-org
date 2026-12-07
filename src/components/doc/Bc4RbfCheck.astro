@@ -1,0 +1,247 @@
+---
+/**
+ * Replace-by-fee checker (Bitcoin Core 31.0 rules).
+ * Rule 3: replacement fee ≥ sum of fees of everything it evicts.
+ * Rule 4: the extra fee pays for the replacement's own size at incrementalrelayfee.
+ * Rule 6 (simplified): the new feerate must beat the feerate of what it replaces,
+ *   which for a singleton is just "higher feerate than the original".
+ *
+ *  presets: named starting values; set `pinning` to include a descendant.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Preset {
+  name: string;
+  origFee: number;
+  origVsize: number;
+  descFee: number;
+  descVsize: number;
+  newFee: number;
+  newVsize: number;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  presets?: Preset[];
+  caption?: string;
+}
+const {
+  title = 'RBF 替換檢查器',
+  label = '互動圖',
+  presets = [
+    {
+      name: '一般加速',
+      origFee: 282,
+      origVsize: 141,
+      descFee: 0,
+      descVsize: 0,
+      newFee: 1410,
+      newVsize: 141,
+    },
+    {
+      name: '後面掛了子交易',
+      origFee: 282,
+      origVsize: 141,
+      descFee: 600,
+      descVsize: 110,
+      newFee: 1410,
+      newVsize: 141,
+    },
+    {
+      name: '被釘住（pinning）',
+      origFee: 282,
+      origVsize: 141,
+      descFee: 50000,
+      descVsize: 99000,
+      newFee: 7000,
+      newVsize: 141,
+    },
+  ],
+  caption = '規則 3、4 是精確計算；規則 6（feerate diagram 必須嚴格改善）在這裡簡化成「新交易費率要高於被替換那一包的整體費率」，真實節點會比較整個 cluster 的費率圖。另有規則 5：牽涉的 cluster 不得超過 100 個。',
+} = Astro.props;
+const field = (k: string, lab: string, unit: string) => ({ k, lab, unit });
+const origFields = [
+  field('origFee', '原交易手續費', 'sat'),
+  field('origVsize', '原交易大小', 'vB'),
+];
+const descFields = [
+  field('descFee', '它的子孫手續費合計', 'sat'),
+  field('descVsize', '子孫大小合計', 'vB'),
+];
+const newFields = [
+  field('newFee', '替換交易手續費', 'sat'),
+  field('newVsize', '替換交易大小', 'vB'),
+];
+---
+
+<VizFrame label={label} title={title} hint="改數字或選情境" caption={caption} tone="bitcoin">
+  <div data-bc4-rbf data-presets={JSON.stringify(presets)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="情境">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-rbf-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-3">
+      {
+        [
+          { t: '被替換的交易', f: origFields },
+          { t: '被一起踢掉的子孫', f: descFields },
+          { t: '替換交易', f: newFields },
+        ].map((g) => (
+          <fieldset class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+            <legend class="px-1 text-xs font-semibold text-[var(--text-primary)]">{g.t}</legend>
+            <div class="grid grid-cols-2 gap-2 sm:grid-cols-1">
+              {g.f.map((f) => (
+                <label class="mt-1 block min-w-0">
+                  <span class="v-label">
+                    {f.lab}（{f.unit}）
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputmode="numeric"
+                    data-rbf-in={f.k}
+                    class="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)]"
+                  />
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ))
+      }
+    </div>
+
+    <label class="mt-3 flex flex-wrap items-center gap-2 text-sm text-[var(--text-secondary)]">
+      incrementalrelayfee
+      <select
+        data-rbf-incr
+        class="min-h-[40px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 font-mono text-sm text-[var(--text-primary)]"
+      >
+        <option value="0.1" selected>0.1 sat/vB（30.0 起預設）</option>
+        <option value="1">1 sat/vB（舊版預設）</option>
+      </select>
+    </label>
+
+    <div role="list" class="mt-4 space-y-2" data-rbf-out aria-live="polite"></div>
+    <p
+      class="mt-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 text-sm text-[var(--text-secondary)]"
+      data-rbf-need
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type P = Record<string, number>;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets || '[]') as (P & { name: string })[];
+    const ins = [...root.querySelectorAll<HTMLInputElement>('[data-rbf-in]')];
+    const incrSel = root.querySelector<HTMLSelectElement>('[data-rbf-incr]')!;
+    const out = root.querySelector<HTMLElement>('[data-rbf-out]')!;
+    const need = root.querySelector<HTMLElement>('[data-rbf-need]')!;
+    const pbtns = [...root.querySelectorAll<HTMLButtonElement>('[data-rbf-preset]')];
+
+    const val = (k: string) => {
+      const el = ins.find((i) => i.dataset.rbfIn === k)!;
+      return Math.max(0, Number(el.value) || 0);
+    };
+    const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+    const row = (ok: boolean, title: string, detail: string) => {
+      const li = document.createElement('div');
+      li.setAttribute('role', 'listitem');
+      li.className =
+        'flex gap-3 rounded-xl border p-3 text-sm leading-relaxed ' +
+        (ok ? 'border-[var(--ok)]' : 'border-[var(--danger)]');
+      const badge = document.createElement('span');
+      badge.className = 'mt-0.5 shrink-0 font-mono text-xs font-semibold';
+      badge.style.color = ok ? 'var(--ok)' : 'var(--danger)';
+      badge.textContent = ok ? '通過' : '不通過';
+      const body = document.createElement('span');
+      body.className = 'min-w-0 text-[var(--text-secondary)]';
+      const strong = document.createElement('strong');
+      strong.className = 'text-[var(--text-primary)]';
+      strong.textContent = title;
+      body.append(strong, document.createElement('br'), detail);
+      li.append(badge, body);
+      return li;
+    };
+
+    const render = () => {
+      const of = val('origFee'),
+        ov = Math.max(1, val('origVsize')),
+        df = val('descFee'),
+        dv = val('descVsize'),
+        nf = val('newFee'),
+        nv = Math.max(1, val('newVsize'));
+      const incr = Number(incrSel.value);
+      const sumFee = of + df;
+      const sumV = ov + dv;
+      const oldRate = sumFee / sumV;
+      const newRate = nf / nv;
+      const r3 = nf >= sumFee;
+      const r4min = Math.ceil(incr * nv);
+      const r4 = nf - sumFee >= r4min;
+      const r6 = newRate > Math.max(of / ov, oldRate);
+      out.replaceChildren(
+        row(
+          r3,
+          '規則 3：總手續費不能變少',
+          `替換 ${fmt(nf)} sat，被替換者合計 ${fmt(sumFee)} sat。`
+        ),
+        row(
+          r4,
+          '規則 4：多付的部分要付得起自己的頻寬',
+          `多付 ${fmt(nf - sumFee)} sat，至少需要 ${incr} × ${fmt(nv)} vB = ${fmt(r4min)} sat。`
+        ),
+        row(
+          r6,
+          '規則 6（簡化）：費率要更好',
+          `新費率 ${fmt(newRate)} sat/vB，原交易 ${fmt(of / ov)}、連同子孫整體 ${fmt(oldRate)} sat/vB。`
+        )
+      );
+      const minFee = Math.max(sumFee + r4min, Math.floor(Math.max(of / ov, oldRate) * nv) + 1);
+      const ok = r3 && r4 && r6;
+      need.textContent = ok
+        ? `可以替換。在這組條件下，替換交易至少要付 ${fmt(minFee)} sat（≈ ${fmt(minFee / nv)} sat/vB）。`
+        : `會被拒絕（reject-reason：${!(r3 && r4) ? 'insufficient fee' : 'replacement-failed'}）。這組條件下至少要付 ${fmt(minFee)} sat（≈ ${fmt(minFee / nv)} sat/vB）。`;
+    };
+
+    const load = (i: number) => {
+      const p = presets[i];
+      ins.forEach((el) => (el.value = String(p[el.dataset.rbfIn!] ?? 0)));
+      pbtns.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+      render();
+    };
+    const onPreset = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.rbfPreset));
+    pbtns.forEach((b) => b.addEventListener('click', onPreset));
+    ins.forEach((el) => el.addEventListener('input', render));
+    incrSel.addEventListener('change', render);
+    onTeardown(() => {
+      pbtns.forEach((b) => b.removeEventListener('click', onPreset));
+      ins.forEach((el) => el.removeEventListener('input', render));
+      incrSel.removeEventListener('change', render);
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc4-rbf]').forEach(mount)
+  );
+</script>

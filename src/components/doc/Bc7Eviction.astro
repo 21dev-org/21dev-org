@@ -1,0 +1,339 @@
+---
+/**
+ * Step-through of Bitcoin Core's inbound eviction (SelectNodeToEvict in
+ * src/node/eviction.cpp) on a synthetic set of 36 inbound peers. Each step
+ * removes a protected subset from the candidate list; the last step picks the
+ * netgroup with the most remaining candidates and evicts its youngest peer.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="入站槽位滿了：要踢掉誰？"
+  hint="逐步播放"
+  caption="順序與數量依 Bitcoin Core <code>SelectNodeToEvict()</code>（略去 noban 與出站連線，它們一開始就不在候選名單）。36 個對等節點是示意資料，字母是網路群組；其中群組 S 的 8 個連線又慢、又不送交易或區塊、都是最近才連上，像是同一個攻擊者的 Sybil 節點。"
+  tone="bitcoin"
+>
+  <div data-bc7-evict>
+    <div class="grid grid-cols-6 gap-1.5 sm:grid-cols-9" data-chips></div>
+    <p class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+      <span class="flex items-center gap-1.5"><span class="ev-key"></span>仍是候選</span>
+      <span class="flex items-center gap-1.5"><span class="ev-key is-now"></span>本步受保護</span>
+      <span class="flex items-center gap-1.5"><span class="ev-key is-safe"></span>先前已受保護</span
+      >
+      <span class="flex items-center gap-1.5"><span class="ev-key is-out"></span>被驅逐</span>
+    </p>
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="v-btn" data-ev="prev">← 上一步</button>
+        <button type="button" class="v-btn v-btn-primary" data-ev="next">下一步 →</button>
+      </div>
+      <span class="v-stat text-xs text-[var(--text-secondary)]" data-ev-pos></span>
+    </div>
+    <div
+      class="mt-4 min-h-[4.5rem] rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-ev-note
+    >
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc7-evict] :global(.ev-chip) {
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.3rem 0.2rem;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.2;
+    color: var(--text-primary);
+    transition: all 200ms var(--ease-out);
+  }
+  [data-bc7-evict] :global(.ev-chip small) {
+    display: block;
+    font-size: 10px;
+    color: var(--text-secondary);
+  }
+  [data-bc7-evict] :global(.is-now) {
+    border: 2px solid var(--ok);
+    background: color-mix(in srgb, var(--ok) 16%, var(--bg-secondary));
+  }
+  [data-bc7-evict] :global(.ev-chip.is-safe) {
+    background: var(--bg-tertiary);
+    border-style: dashed;
+    color: var(--text-secondary);
+  }
+  [data-bc7-evict] :global(.is-safe) {
+    border-style: dashed;
+  }
+  [data-bc7-evict] :global(.is-out) {
+    border: 2px solid var(--danger);
+    background: color-mix(in srgb, var(--danger) 18%, var(--bg-secondary));
+  }
+  [data-bc7-evict] :global(.ev-key) {
+    display: inline-block;
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: 3px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+  }
+  [data-bc7-evict] :global(button:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Peer = {
+    id: number;
+    grp: string;
+    keyed: number;
+    ping: number;
+    tx: number; // last novel tx time (0 = never)
+    blk: number; // last novel block time (0 = never)
+    bro: boolean; // block-relay-only
+    net: 'ipv4' | 'onion' | 'i2p';
+    conn: number; // connect time (larger = younger)
+  };
+  type Step = { title: string; note: string; protect: number[]; evict?: number };
+
+  function rng(seed: number) {
+    let x = seed >>> 0;
+    return () => {
+      x ^= x << 13;
+      x >>>= 0;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      x >>>= 0;
+      return x / 4294967296;
+    };
+  }
+
+  function makePeers(): Peer[] {
+    const r = rng(20240611);
+    const peers: Peer[] = [];
+    // 28 ordinary peers in 14 netgroups (two each)
+    const groups = 'ABDEFGHIJKLMNP';
+    for (let i = 0; i < 28; i++) {
+      const bro = i === 5 || i === 13 || i === 22;
+      peers.push({
+        id: peers.length + 1,
+        grp: groups[i >> 1],
+        keyed: 100 + (((i >> 1) * 677) % 900),
+        ping: bro ? 300 + Math.floor(r() * 80) : Math.floor(20 + r() * 320),
+        tx: bro ? 0 : r() < 0.6 ? 1 + Math.floor(r() * 1000) : 0,
+        blk: bro ? 500 + Math.floor(r() * 400) : r() < 0.35 ? 1 + Math.floor(r() * 1000) : 0,
+        bro,
+        net: i % 7 === 3 ? 'onion' : i % 11 === 9 ? 'i2p' : 'ipv4',
+        conn: Math.floor(r() * 8000),
+      });
+    }
+    // 8 look-alike peers crowded into one netgroup: slow, useless, recently connected
+    for (let i = 0; i < 8; i++) {
+      peers.push({
+        id: peers.length + 1,
+        grp: 'S',
+        keyed: 1,
+        ping: 320 + Math.floor(r() * 70),
+        tx: 0,
+        blk: 0,
+        bro: false,
+        net: 'ipv4',
+        conn: 8500 + Math.floor(r() * 1400),
+      });
+    }
+    // interleave so the crowded group is not one visual block
+    return peers
+      .sort((a, b) => ((a.id * 11) % 37) - ((b.id * 11) % 37))
+      .map((p, i) => ({ ...p, id: i + 1 }));
+  }
+
+  /** Sort ascending by key (ties: longer-connected last, as in eviction.cpp), then protect up to k from the end that match pred. */
+  function eraseLastK(c: Peer[], key: (p: Peer) => number, k: number, pred = (_: Peer) => true) {
+    const sorted = [...c].sort((a, b) => key(a) - key(b) || b.conn - a.conn);
+    const taken: number[] = [];
+    for (let i = sorted.length - 1; i >= 0 && taken.length < k; i--) {
+      if (pred(sorted[i])) taken.push(sorted[i].id);
+    }
+    return taken;
+  }
+
+  function simulate(peers: Peer[]): Step[] {
+    let c = [...peers];
+    const steps: Step[] = [
+      {
+        title: '起點',
+        note: '有新的入站連線要進來，但入站槽位已滿。這 36 個入站對等節點全是候選人，接下來一步步把「值得留下」的移出名單。',
+        protect: [],
+      },
+    ];
+    const apply = (title: string, note: string, ids: number[]) => {
+      c = c.filter((p) => !ids.includes(p.id));
+      steps.push({
+        title,
+        note: `${note}（本步保護 ${ids.length} 個，剩 ${c.length} 個候選）`,
+        protect: ids,
+      });
+    };
+    apply(
+      '依網路群組保護 4 個',
+      '用帶本機秘密鍵的雜湊為各網路群組排序，保護排在最後的 4 個節點。攻擊者無法預先知道哪些群組會被選中。',
+      eraseLastK(c, (p) => p.keyed, 4)
+    );
+    apply(
+      '最低延遲的 8 個',
+      '保護最小 ping 最低的 8 個。攻擊者除非真的把機器搬到你附近，否則很難偽造低延遲。',
+      eraseLastK(c, (p) => -p.ping, 8)
+    );
+    apply(
+      '最近送來新交易的 4 個',
+      '保護最近送來「被 mempool 接受的新交易」的 4 個節點——要偽造這項，得先付出做有用事的成本。',
+      eraseLastK(c, (p) => p.tx, 4)
+    );
+    apply(
+      'block-relay-only 送區塊者，最多 8 個',
+      '不轉發交易、但最近送來新區塊的入站節點，最多保護 8 個。',
+      eraseLastK(
+        c,
+        (p) => p.blk,
+        8,
+        (p) => p.bro && p.blk > 0
+      )
+    );
+    apply(
+      '最近送來新區塊的 4 個',
+      '保護最近送來新區塊的 4 個節點。新區塊需要真實工作量，攻擊者難以灌水。',
+      eraseLastK(c, (p) => p.blk, 4)
+    );
+    // ratio protection
+    const total = Math.floor(c.length / 2);
+    const maxNet = Math.floor(total / 2);
+    const nets: { id: 'onion' | 'i2p'; count: number }[] = (['i2p', 'onion'] as const).map(
+      (id) => ({
+        id,
+        count: c.filter((p) => p.net === id).length,
+      })
+    );
+    nets.sort((a, b) => a.count - b.count);
+    const byNet: number[] = [];
+    let pool = [...c];
+    for (;;) {
+      if (byNet.length >= maxNet) break;
+      const live = nets.filter((n) => n.count > 0);
+      if (!live.length) break;
+      const per = Math.max(Math.floor((maxNet - byNet.length) / live.length), 1);
+      let any = false;
+      for (const n of nets) {
+        if (!n.count) continue;
+        const ids = eraseLastK(
+          pool,
+          (p) => -p.conn,
+          per,
+          (p) => p.net === n.id
+        );
+        if (ids.length) {
+          any = true;
+          const room = maxNet - byNet.length;
+          const take = ids.slice(0, room);
+          byNet.push(...take);
+          pool = pool.filter((p) => !take.includes(p.id));
+          n.count -= take.length;
+          if (byNet.length >= maxNet) break;
+        }
+      }
+      if (!any) break;
+    }
+    const byUptime = eraseLastK(pool, (p) => -p.conn, total - byNet.length);
+    apply(
+      '剩下的一半：連線最久者',
+      `剩餘候選的一半（${total} 個）依連線時間保護，其中最多一半（${maxNet} 個）優先留給 Tor、I2P、CJDNS 與本機連線——這些網路延遲高，在前面的比賽裡吃虧。本例保護了 ${byNet.length} 個匿名網路節點與 ${byUptime.length} 個最老的連線。`,
+      [...byNet, ...byUptime]
+    );
+    // pick the netgroup with most candidates, tie → group whose youngest member is younger
+    const groups = new Map<string, Peer[]>();
+    [...c]
+      .sort((a, b) => b.conn - a.conn)
+      .forEach((p) => groups.set(p.grp, [...(groups.get(p.grp) ?? []), p]));
+    let best: Peer[] = [];
+    groups.forEach((g) => {
+      if (g.length > best.length || (g.length === best.length && g[0].conn > best[0].conn))
+        best = g;
+    });
+    const victim = best[0];
+    steps.push({
+      title: '驅逐',
+      note: `剩下 ${c.length} 個候選。找出成員最多的網路群組（群組 ${victim.grp}，${best.length} 個），踢掉其中最晚連上的節點 #${victim.id}。同一群組擠進很多連線，正是 Sybil 攻擊的特徵。`,
+      protect: [],
+      evict: victim.id,
+    });
+    return steps;
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const peers = makePeers();
+    const steps = simulate(peers);
+    const box = root.querySelector<HTMLElement>('[data-chips]')!;
+    const note = root.querySelector<HTMLElement>('[data-ev-note]')!;
+    const pos = root.querySelector<HTMLElement>('[data-ev-pos]')!;
+    const prev = root.querySelector<HTMLButtonElement>('[data-ev="prev"]')!;
+    const next = root.querySelector<HTMLButtonElement>('[data-ev="next"]')!;
+    const netTag = { ipv4: 'ip', onion: 'tor', i2p: 'i2p' };
+    const chips = new Map<number, HTMLElement>();
+    peers.forEach((p) => {
+      const el = document.createElement('div');
+      el.className = 'ev-chip';
+      el.innerHTML = `${p.grp}<small>${netTag[p.net]}${p.bro ? '·br' : ''}</small>`;
+      el.title = `#${p.id} 群組 ${p.grp}｜ping ${p.ping} ms｜${p.net}${p.bro ? '｜block-relay-only' : ''}`;
+      box.appendChild(el);
+      chips.set(p.id, el);
+    });
+    let cur = 0;
+
+    const render = () => {
+      const safe = new Set<number>();
+      for (let i = 1; i < cur; i++) steps[i].protect.forEach((id) => safe.add(id));
+      const st = steps[cur];
+      chips.forEach((el, id) => {
+        el.classList.toggle('is-safe', safe.has(id));
+        el.classList.toggle('is-now', st.protect.includes(id));
+        el.classList.toggle('is-out', st.evict === id);
+      });
+      note.innerHTML = `<strong class="text-[var(--text-primary)]">${st.title}</strong>  ${st.note}`;
+      pos.textContent = `步驟 ${cur + 1} / ${steps.length}`;
+      prev.disabled = cur === 0;
+      next.disabled = cur === steps.length - 1;
+    };
+    const go = (d: number) => {
+      cur = Math.max(0, Math.min(steps.length - 1, cur + d));
+      render();
+    };
+    const onPrev = () => go(-1);
+    const onNext = () => go(1);
+    prev.addEventListener('click', onPrev);
+    next.addEventListener('click', onNext);
+    onTeardown(() => {
+      prev.removeEventListener('click', onPrev);
+      next.removeEventListener('click', onNext);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc7-evict]').forEach(mount)
+  );
+</script>

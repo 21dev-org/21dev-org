@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Bc4RbfCheck from '@/components/doc/Bc4RbfCheck.astro';
 ---
 
 <ArticleLayout
   title="Bumpfee"
-  description="學習使用 bumpfee RPC 命令提高卡住交易的手續費，加速確認。"
+  description="錢包的 bumpfee 與 psbtbumpfee 會重簽一筆手續費更高的替換交易；參數、流程與常見錯誤一次看。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,277 +20,209 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'RBF', href: '/tech/bitcoin-core/rbf' }}
   nextPage={{ title: 'CPFP', href: '/tech/bitcoin-core/cpfp' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        bumpfee 是 Bitcoin Core 提供的 RPC 命令，用於提高未確認交易的手續費。
-        當交易因手續費過低而卡在 mempool 中時，這是最簡單的加速方法。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>bumpfee</code> 用原交易的輸入重建一筆手續費更高的交易，簽好後廣播，以 RBF 取代原交易。
+    </p>
+    <p>② 加的手續費優先從<strong>找零</strong>扣；找零不夠時再加入新的輸入。</p>
+    <p>③ 30.0 起不需要原交易帶 BIP 125 信號；但原交易若已有後代，就只能改用 CPFP。</p>
+  </TLDR>
 
-      <h2>基本用法</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 基本語法
-bitcoin-cli bumpfee &lt;txid&gt;
-
-# 返回結果
+  <h2>基本用法</h2>
+  <pre><code>{`bitcoin-cli bumpfee <txid>
 {
-  "txid": "new_txid...",      # 新交易的 TXID
-  "origfee": 0.00001000,      # 原始手續費
-  "fee": 0.00002500,          # 新手續費
-  "errors": []
-}
-
-# 指定目標確認塊數
-bitcoin-cli bumpfee &lt;txid&gt; '{"conf_target": 6}'
-
-# 指定費率
-bitcoin-cli bumpfee &lt;txid&gt; '{"fee_rate": 25}'  # 25 sat/vB</code></pre>
-
-      <h2>參數選項</h2>
-
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">參數</th>
-                <th class="text-left py-2">類型</th>
-                <th class="text-left py-2">說明</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">conf_target</td>
-                <td class="py-2">number</td>
-                <td class="py-2">目標確認區塊數</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">fee_rate</td>
-                <td class="py-2">number</td>
-                <td class="py-2">指定費率 (sat/vB)</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">replaceable</td>
-                <td class="py-2">boolean</td>
-                <td class="py-2">新交易是否可再次替換</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">estimate_mode</td>
-                <td class="py-2">string</td>
-                <td class="py-2">ECONOMICAL 或 CONSERVATIVE</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <h2>前提條件</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>交易必須滿足:
-1. 是錢包創建的交易
-2. 仍在 mempool 中（未確認）
-3. 標記為可替換 (RBF)
-   - nSequence &lt; 0xfffffffe
-   - 或通過 -walletrbf=1 創建
-
-# 檢查交易是否可 bump
-bitcoin-cli gettransaction &lt;txid&gt;
-{
-  ...
-  "bip125-replaceable": "yes",  # 必須是 "yes"
-  "confirmations": 0,            # 必須是 0
-  ...
-}</code></pre>
-
-      <h2>工作原理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>bumpfee 內部流程:
-
-1. 驗證原交易可替換
-2. 計算需要的新費率
-3. 創建替換交易:
-   - 相同的輸入
-   - 調整找零輸出（減少以增加費用）
-   - 或添加新輸入（如果找零不夠）
-4. 簽名新交易
-5. 廣播新交易
-
-// 費用來源優先級
-1. 減少找零輸出
-2. 如果找零不夠，添加額外輸入
-3. 如果仍不夠，失敗</code></pre>
-
-      <h2>實際示例</h2>
-
-      <h3>場景：加速卡住的交易</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 1. 發送交易（低費率）
-bitcoin-cli sendtoaddress "bc1q..." 0.1
-
-# 返回: abc123... (txid)
-
-# 2. 交易卡住了，檢查狀態
-bitcoin-cli gettransaction abc123...
-# confirmations: 0, fee: -0.00000141
-
-# 3. 提高手續費
-bitcoin-cli bumpfee abc123... '{"fee_rate": 50}'
-
-# 返回:
-{
-  "txid": "def456...",
+  "txid": "<new_txid>",
   "origfee": 0.00000141,
   "fee": 0.00005600,
   "errors": []
 }
 
-# 4. 新交易 def456... 替換了原交易
-# 原交易 abc123... 從 mempool 中移除</code></pre>
+# 指定費率（sat/vB）或確認目標
+bitcoin-cli -named bumpfee <txid> fee_rate=25
+bitcoin-cli -named bumpfee <txid> conf_target=6 estimate_mode=economical`}</code></pre>
+  <table>
+    <thead>
+      <tr><th>選項</th><th>說明</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>conf_target</code></td><td
+          >目標確認區塊數，預設為錢包的 <code>-txconfirmtarget</code></td
+        ></tr
+      >
+      <tr
+        ><td><code>fee_rate</code></td><td>直接指定費率（sat/vB）；未指定時用錢包的手續費估算</td
+        ></tr
+      >
+      <tr><td><code>replaceable</code></td><td>新交易是否帶 BIP 125 信號，預設 true</td></tr>
+      <tr
+        ><td><code>estimate_mode</code></td><td
+          ><code>economical</code> 或 <code>conservative</code></td
+        ></tr
+      >
+      <tr><td><code>outputs</code></td><td>以一組新的輸出取代原本的輸出</td></tr>
+      <tr
+        ><td><code>original_change_index</code></td><td
+          >指明原交易哪個輸出是找零（不能與 <code>outputs</code> 同用）</td
+        ></tr
+      >
+    </tbody>
+  </table>
 
-      <h3>場景：多次 bump</h3>
+  <h2>它做了什麼</h2>
+  <Steps
+    steps={[
+      {
+        title: '檢查能不能替換',
+        body: '交易必須屬於這個錢包、所有輸入都是自己的、尚未確認、沒有被替換過，且在錢包與 mempool 裡都沒有後代。',
+      },
+      {
+        title: '決定新的手續費',
+        body: '依 <code>fee_rate</code> 或估算決定費率；總手續費至少要等於原手續費 + incrementalrelayfee × 新大小。',
+      },
+      { title: '從找零扣', body: '減少找零輸出來補手續費；找零不夠（或會變粉塵）時加入新的輸入。' },
+      { title: '簽名並廣播', body: '新交易取代原交易，錢包把原交易標記為 replaced_by_txid。' },
+    ]}
+  />
+  <p>新交易能不能被網路接受，取決於節點的替換規則。改改看手續費與大小：</p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 第一次 bump
-bitcoin-cli bumpfee abc123... '{"fee_rate": 20}'
-# 新 txid: def456...
+  <Bc4RbfCheck
+    label="Fig. 1"
+    title="這次 bumpfee 會被接受嗎？"
+    presets={[
+      {
+        name: '加到 10 sat/vB',
+        origFee: 141,
+        origVsize: 141,
+        descFee: 0,
+        descVsize: 0,
+        newFee: 1410,
+        newVsize: 141,
+      },
+      {
+        name: '只多加 1 sat',
+        origFee: 141,
+        origVsize: 141,
+        descFee: 0,
+        descVsize: 0,
+        newFee: 142,
+        newVsize: 141,
+      },
+      {
+        name: '找零不夠、多加一個輸入',
+        origFee: 141,
+        origVsize: 141,
+        descFee: 0,
+        descVsize: 0,
+        newFee: 2090,
+        newVsize: 209,
+      },
+    ]}
+  />
 
-# 費率還是不夠，再次 bump
-bitcoin-cli bumpfee def456... '{"fee_rate": 50}'
-# 新 txid: ghi789...
+  <h2>外部簽名：psbtbumpfee</h2>
+  <p>私鑰不在 Bitcoin Core 裡（硬體錢包、多簽）時，用 <code>psbtbumpfee</code> 產生待簽的 PSBT：</p>
 
-# 注意：每次 bump 都是新交易
-# 舊交易會被替換</code></pre>
+  <SeqFlow
+    label="Fig. 2"
+    title="用硬體錢包加速交易"
+    actors={['使用者', 'Bitcoin Core', '硬體錢包']}
+    messages={[
+      {
+        from: '使用者',
+        to: 'Bitcoin Core',
+        label: 'psbtbumpfee',
+        note: '指定 txid 與 <code>fee_rate</code>。錢包組出替換交易，但不簽名。',
+      },
+      {
+        from: 'Bitcoin Core',
+        to: '使用者',
+        label: 'PSBT',
+        note: '回傳 <code>{"psbt": "cHNidP8B…", "origfee": …, "fee": …}</code>。',
+      },
+      {
+        from: '使用者',
+        to: '硬體錢包',
+        label: '簽名',
+        note: '在裝置上核對金額與手續費後簽署。',
+        kind: 'secret',
+      },
+      {
+        from: '硬體錢包',
+        to: '使用者',
+        label: '已簽 PSBT',
+        note: '帶回簽名後的 PSBT。',
+        kind: 'secret',
+      },
+      {
+        from: '使用者',
+        to: 'Bitcoin Core',
+        label: 'finalizepsbt → sendrawtransaction',
+        note: '完成 PSBT、取出原始交易並廣播，取代原交易。',
+        kind: 'onchain',
+      },
+    ]}
+  />
 
-      <h2>psbtbumpfee</h2>
-      <p>對於需要外部簽名的錢包，使用 psbtbumpfee：</p>
+  <h2>常見錯誤</h2>
+  <table>
+    <thead>
+      <tr><th>錯誤訊息（節錄）</th><th>原因與處理</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>Transaction has descendants in the wallet / in the mempool</td><td
+          >已有子交易，替換會連帶刪除它們；改用 <a href="/tech/bitcoin-core/cpfp">CPFP</a></td
+        ></tr
+      >
+      <tr
+        ><td>Transaction has been mined, or is conflicted with a mined transaction</td><td
+          >已確認或已被取代，不需處理</td
+        ></tr
+      >
+      <tr
+        ><td>Cannot bump transaction … which was already bumped by transaction …</td><td
+          >請對最新的那筆替換交易執行 bumpfee</td
+        ></tr
+      >
+      <tr
+        ><td>Transaction contains inputs that don't belong to this wallet</td><td
+          >多方交易；需要其他簽署者配合，或改用 CPFP</td
+        ></tr
+      >
+      <tr
+        ><td>Insufficient total fee … must be at least …</td><td
+          >新費率太低，不滿足替換規則；提高 <code>fee_rate</code></td
+        ></tr
+      >
+      <tr
+        ><td>Specified or calculated fee … is too high (cannot be higher than -maxtxfee …)</td><td
+          >超過錢包的手續費上限</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    30.0 之前，原交易必須帶 BIP 125 信號，否則回報不可替換。28.0 起，指定 <code>fee_rate</code> 時不再受錢包
+    5 sat/vB 增量的限制，只需滿足節點的替換規則。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 生成 PSBT 而不是直接廣播
-bitcoin-cli psbtbumpfee &lt;txid&gt; '{"fee_rate": 30}'
+  <h2>GUI 與習慣</h2>
+  <p>
+    在 Bitcoin Core GUI
+    的「交易」分頁，對未確認的交易按右鍵，選「增加交易手續費」即可。可多次加速，每次都會產生新的
+    txid。
+  </p>
+  <Callout type="tip" title="好習慣">
+    <p>
+      保留找零輸出，加速時才有地方扣；先用 <code>estimatesmartfee</code> 確認合理的費率，再決定加多少；別在短時間內反覆小幅加價，每次都要多付增量費。
+    </p>
+  </Callout>
 
-{
-  "psbt": "cHNidP8B...",
-  "origfee": 0.00001000,
-  "fee": 0.00003000,
-  "errors": []
-}
-
-# 然後用外部設備簽名
-# 最後用 finalizepsbt 和 sendrawtransaction 廣播</code></pre>
-
-      <h2>錯誤處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 常見錯誤
-
-# 1. 交易不可替換
-bitcoin-cli bumpfee &lt;txid&gt;
-# error: Transaction is not BIP 125 replaceable
-
-# 解決: 只能使用 CPFP
-
-# 2. 交易已確認
-bitcoin-cli bumpfee &lt;txid&gt;
-# error: Transaction has been mined, or is conflicted
-
-# 解決: 無需操作，交易已完成
-
-# 3. 費用不足
-bitcoin-cli bumpfee &lt;txid&gt; '{"fee_rate": 5}'
-# error: Insufficient fee
-
-# 解決: 使用更高的費率
-
-# 4. 資金不足
-bitcoin-cli bumpfee &lt;txid&gt; '{"fee_rate": 1000}'
-# error: Unable to create transaction
-
-# 解決: 降低費率或添加更多資金到錢包</code></pre>
-
-      <h2>費率估算</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 在 bump 前先估算合適的費率
-bitcoin-cli estimatesmartfee 6
-{
-  "feerate": 0.00025000,  # BTC/kvB
-  "blocks": 6
-}
-
-# 轉換為 sat/vB
-# 0.00025 BTC/kvB = 25 sat/vB
-
-# 然後使用這個費率
-bitcoin-cli bumpfee &lt;txid&gt; '{"fee_rate": 25}'
-
-# 或直接使用 conf_target
-bitcoin-cli bumpfee &lt;txid&gt; '{"conf_target": 6}'</code></pre>
-
-      <h2>GUI 操作</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>在 Bitcoin Core GUI 中:
-
-1. 打開「交易」標籤
-2. 找到卡住的交易（0 確認）
-3. 右鍵點擊交易
-4. 選擇「增加交易費用」(Increase transaction fee)
-5. 確認新費用
-6. 錢包自動創建並廣播替換交易</code></pre>
-
-      <h2>最佳實踐</h2>
-
-      <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg my-6">
-        <ul class="text-blue-800 dark:text-blue-200 space-y-2 mb-0">
-          <li><strong>啟用 RBF：</strong>在 bitcoin.conf 中設置 walletrbf=1</li>
-          <li><strong>預留找零：</strong>確保交易有找零輸出以便 bump</li>
-          <li><strong>監控 mempool：</strong>及時發現卡住的交易</li>
-          <li><strong>合理估算：</strong>使用 estimatesmartfee 確定費率</li>
-          <li><strong>不要過度 bump：</strong>避免浪費手續費</li>
-        </ul>
-      </div>
-
-      <h2>與 CPFP 的比較</h2>
-
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">特性</th>
-                <th class="text-left py-2">bumpfee (RBF)</th>
-                <th class="text-left py-2">CPFP</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">前提</td>
-                <td class="py-2">交易標記 RBF</td>
-                <td class="py-2">有可花費輸出</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">執行者</td>
-                <td class="py-2">發送者</td>
-                <td class="py-2">接收者或發送者</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">效率</td>
-                <td class="py-2">更高</td>
-                <td class="py-2">需要額外交易</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">TXID 變化</td>
-                <td class="py-2">是</td>
-                <td class="py-2">否</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/rbf">RBF</a>：替換規則</li>
+    <li><a href="/tech/bitcoin-core/cpfp">CPFP</a>：無法 bumpfee 時的替代方案</li>
+    <li><a href="/tech/bitcoin-core/psbt">PSBT</a>：部分簽名交易格式</li>
+  </ul>
 </ArticleLayout>

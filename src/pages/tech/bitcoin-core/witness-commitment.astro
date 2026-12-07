@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Bc1Merkle from '@/components/doc/Bc1Merkle.astro';
 ---
 
 <ArticleLayout
   title="Witness Commitment"
-  description="了解 SegWit 見證承諾如何嵌入 Coinbase 交易，確保見證資料的完整性。"
+  description="SegWit 把所有 wtxid 的 Merkle 根放進 coinbase 的一個輸出，讓見證資料也受工作量保護；逐位元組拆解這個承諾。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -12,359 +17,160 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="10 分鐘"
+  tags={['BIP 141']}
   prevPage={{ title: 'OP_CLTV', href: '/tech/bitcoin-core/op-cltv' }}
   nextPage={{ title: 'Network Magic', href: '/tech/bitcoin-core/network-magic' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        見證承諾（Witness Commitment）是 SegWit 升級的關鍵組件，將區塊中所有交易的 見證資料摘要嵌入
-        Coinbase 交易的輸出中，確保見證資料的完整性和可驗證性。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>① 區塊頭的 Merkle 根只涵蓋 txid，<strong>見證資料需要另一棵以 wtxid 為葉子的樹</strong>。</p>
+    <p>
+      ② 承諾 = <code>SHA256d(witness_root || witness_reserved_value)</code>，放在 coinbase 的 <code
+        >6a24aa21a9ed…</code
+      > 輸出。
+    </p>
+    <p>③ 舊節點只把它當成普通 OP_RETURN，所以這是軟分叉；新節點則要求它與見證資料完全相符。</p>
+  </TLDR>
 
-      <h2>為什麼需要見證承諾？</h2>
+  <h2>為什麼要另外承諾</h2>
+  <p>
+    SegWit 讓 txid 不再包含見證資料，這修好了第三方延展性，也讓舊節點能照常驗證區塊頭與 Merkle
+    根。但如果見證資料沒有被任何東西承諾，任何人都能在傳輸中替換簽名而不改變區塊雜湊。解法是把「所有
+    wtxid 的 Merkle 根」塞進一個舊節點會忽略、但受工作量保護的位置：coinbase 的輸出。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>SegWit 的向後兼容設計:
+  <h2>第二棵 Merkle 樹</h2>
+  <p>
+    見證樹的葉子是 wtxid（含見證資料的交易雜湊），只有 coinbase 例外：它的 wtxid 固定以 32 bytes 的
+    0 代替，因為 coinbase 自己就裝著承諾，不可能把自己的雜湊再放進去。點選葉子看證明路徑：
+  </p>
 
-舊節點視角:
-- 區塊頭的 Merkle Root 只包含交易（不含見證）
-- 舊節點可以驗證區塊頭
-- 不需要下載見證資料
+  <Bc1Merkle
+    label="Fig. 1"
+    title="見證 Merkle 樹（葉子為 wtxid）"
+    mode="wtxid"
+    initialCount={4}
+    caption="規則與一般 Merkle 樹相同（SHA256d、奇數層複製最後一個節點），只是葉子換成 wtxid，且第一片葉子固定為 0。沒有見證的交易，wtxid 等於 txid。"
+  />
 
-問題:
-- 如果見證資料不被承諾，可能被篡改
-- 完整節點需要驗證見證資料完整性
+  <pre><code>{`witness_root = merkle_root([0x00…00, wtxid_1, wtxid_2, …, wtxid_n])
+commitment   = SHA256d(witness_root || witness_reserved_value)   # 32 + 32 bytes
 
-解決方案:
-- 在 Coinbase 輸出中嵌入見證承諾
-- 全節點可以驗證見證資料
-- 舊節點忽略此承諾（軟分叉兼容）</code></pre>
+# witness_reserved_value：coinbase 輸入的見證，必須剛好一個 32-byte 項目（通常全 0）`}</code></pre>
 
-      <h2>承諾結構</h2>
+  <h2>commitment 輸出的位元組</h2>
+  <ByteLayout
+    label="Fig. 2"
+    title="coinbase 中的見證承諾輸出"
+    fields={[
+      { name: 'value', bytes: 8, desc: '金額通常是 0。', hex: '0000000000000000' },
+      {
+        name: 'script_len',
+        bytes: 1,
+        desc: 'scriptPubKey 長度，最短 38 bytes（<code>0x26</code>）；後面可以再接其他資料。',
+        hex: '26',
+      },
+      {
+        name: 'OP_RETURN',
+        bytes: 1,
+        desc: '<code>0x6a</code>：輸出可證明無法花費，不進入 UTXO 集合。',
+        hex: '6a',
+      },
+      { name: 'push 36', bytes: 1, desc: '<code>0x24</code>：推入 36 bytes。', hex: '24' },
+      {
+        name: 'header',
+        bytes: 4,
+        desc: '固定標頭 <code>aa21a9ed</code>，用來辨認這是見證承諾。',
+        hex: 'aa21a9ed',
+      },
+      {
+        name: 'commitment',
+        bytes: 32,
+        desc: '<code>SHA256d(witness_root || witness_reserved_value)</code>。',
+      },
+    ]}
+    caption="如果 coinbase 有多個符合格式的輸出，以索引最大（最後）的那一個為準。"
+  />
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>見證承諾位於 Coinbase 交易的一個 OP_RETURN 輸出:
-
-輸出腳本格式:
-OP_RETURN &lt;commitment&gt;
-
-commitment (38 字節):
-┌──────────────────────────────────────────────────────┐
-│ 0x6a (OP_RETURN)                                     │
-│ 0x24 (36 字節推送)                                   │
-│ 0xaa21a9ed (見證承諾標識符，4 字節)                  │
-│ commitment_hash (32 字節)                            │
-└──────────────────────────────────────────────────────┘
-
-標識符 0xaa21a9ed:
-- 固定前綴，用於識別見證承諾
-- 與普通 OP_RETURN 資料區分</code></pre>
-
-      <h2>承諾計算</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>見證承諾計算過程:
-
-1. 計算見證 Merkle Root
-   - 使用 WTXID 而非 TXID
-   - Coinbase 的 WTXID 設為全零
-   - 計算 Merkle Tree
-
-2. 連接見證保留值
-   witness_reserved_value = Coinbase witness 的第一項
-   通常為 32 字節的 0x00
-
-3. 計算承諾
-   commitment = SHA256(SHA256(
-       witness_merkle_root || witness_reserved_value
-   ))
-
-// 偽代碼
-def calculate_witness_commitment(block):
-    wtxids = []
-    for tx in block.transactions:
-        if tx.is_coinbase:
-            wtxids.append(bytes(32))  # 全零
-        else:
-            wtxids.append(tx.wtxid)
-
-    witness_root = merkle_root(wtxids)
-    reserved = block.coinbase.witness[0]  # 通常 32 字節 0
-
-    return sha256d(witness_root + reserved)</code></pre>
-
-      <h2>雙 Merkle 樹結構</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>SegWit 區塊有兩棵 Merkle 樹:
-
-1. 交易 Merkle 樹 (區塊頭中):
-   - 使用 TXID
-   - 不包含見證資料
-   - 舊節點可驗證
-
-   merkle_root = merkle(txid_1, txid_2, ...)
-                        ↓
-                    區塊頭
-
-2. 見證 Merkle 樹 (Coinbase 中):
-   - 使用 WTXID
-   - 包含見證資料
-   - 只有新節點驗證
-
-   witness_root = merkle(wtxid_0=0, wtxid_1, wtxid_2, ...)
-                        ↓
-   commitment = hash(witness_root || reserved)
-                        ↓
-                    Coinbase OP_RETURN
-
-這種設計實現了軟分叉兼容性</code></pre>
-
-      <h2>Coinbase 見證</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Coinbase 交易的特殊見證:
-
-SegWit 前:
-- Coinbase 沒有真正的輸入
-- 沒有見證資料
-
-SegWit 後:
-- Coinbase 有一個見證項
-- 見證保留值 (witness reserved value)
-- 通常是 32 字節的零
-- 用於未來擴展
-
-結構:
-{
-  "txid": "...",
-  "vin": [{
-    "coinbase": "...",
-    "sequence": 0xffffffff,
-    "txinwitness": [
-      "0000000000000000000000000000000000000000000000000000000000000000"
-    ]
-  }],
-  "vout": [
-    {"value": 6.25, "scriptPubKey": "..."},  // 獎勵
-    {"value": 0, "scriptPubKey": "6a24aa21a9ed..."}  // 見證承諾
-  ]
-}</code></pre>
-
-      <h2>驗證過程</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>完整節點驗證見證承諾:
-
-1. 找到 Coinbase 的見證承諾輸出
-   - 搜索 OP_RETURN 輸出
-   - 檢查 0xaa21a9ed 前綴
-   - 如果有多個，使用最後一個
-
-2. 提取見證保留值
-   - 從 Coinbase witness[0] 獲取
-   - 必須是 32 字節
-
-3. 計算預期承諾
-   - 構建見證 Merkle 樹
-   - 計算承諾雜湊
-
-4. 比較
-   - 預期承諾 == 實際承諾
-   - 不匹配則區塊無效
-
-// 驗證代碼
-def verify_witness_commitment(block):
-    # 找承諾
-    commitment = find_witness_commitment(block.coinbase)
-    if not commitment:
-        # 如果區塊有 SegWit 交易但無承諾，無效
-        if has_witness_tx(block):
-            return False
-        return True
-
-    # 計算預期值
-    expected = calculate_witness_commitment(block)
-
-    return commitment == expected</code></pre>
-
-      <h2>查看實際區塊</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 獲取區塊的 Coinbase 交易
-bitcoin-cli getblock &lt;blockhash&gt; 2 | jq '.tx[0]'
-
-# 查看見證承諾輸出
-{
-  "vout": [
-    {
-      "value": 0.00000000,
-      "n": 1,
-      "scriptPubKey": {
-        "asm": "OP_RETURN aa21a9ed...",
-        "hex": "6a24aa21a9ed...",
-        "type": "nulldata"
-      }
-    }
-  ],
-  "vin": [
-    {
-      "txinwitness": [
-        "0000000000000000000000000000000000000000000000000000000000000000"
-      ]
-    }
-  ]
-}
-
-# 解析承諾
-6a = OP_RETURN
-24 = 36 字節資料
-aa21a9ed = 見證承諾標識符
-後面 32 字節 = 實際承諾雜湊</code></pre>
-
-      <h2>見證保留值的用途</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>見證保留值 (witness reserved value):
-
-當前用途:
-- 通常設為 32 字節的零
-- 不影響承諾計算的有效性
-
-未來擴展:
-- 可以包含額外的承諾
-- 例如: 擴展區塊承諾
-- 軟分叉升級的擴展點
-
-設計考量:
-- 允許礦工包含任意資料
-- 不需要共識改變即可使用
-- 類似 Coinbase scriptSig 的彈性
-
-潛在應用:
-- 側鏈承諾
-- 額外協議資料
-- 礦工消息</code></pre>
-
-      <h2>與 SPV 的關係</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>SPV 節點和見證承諾:
-
-傳統 SPV:
-- 只下載區塊頭
-- 使用 Merkle 證明驗證交易
-- 不需要見證資料
-
-SegWit SPV:
-- 可以選擇下載見證資料
-- 使用見證承諾驗證完整性
-- 需要 Coinbase 交易來獲取承諾
-
-驗證 SegWit 交易:
-1. 獲取區塊頭
-2. 獲取 Coinbase 交易（包含見證承諾）
-3. 獲取目標交易的 Merkle 證明
-4. 如果需要見證，獲取見證 Merkle 證明
-
-// Neutrino (BIP-157/158) 簡化了這個過程</code></pre>
-
-      <h2>程式實現</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>import hashlib
-
-def sha256d(data):
-    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+  <h2>節點怎麼驗證</h2>
+  <Steps
+    steps={[
+      {
+        title: '找承諾',
+        body: '從後往前掃 coinbase 輸出，找第一個 scriptPubKey ≥ 38 bytes、以 <code>6a 24 aa21a9ed</code> 開頭的輸出。',
+      },
+      {
+        title: '沒有承諾時',
+        body: '區塊（包括 coinbase）不能帶任何見證資料，否則 <code>unexpected-witness</code>。',
+      },
+      {
+        title: '檢查保留值',
+        body: 'coinbase 輸入的見證必須剛好一個 32-byte 項目，否則 <code>bad-witness-nonce-size</code>。',
+      },
+      {
+        title: '重算並比對',
+        body: '算出 witness_root 與 commitment，和輸出中的 32 bytes 比較，不符就 <code>bad-witness-merkle-match</code>。',
+      },
+    ]}
+  />
+  <pre><code>{`import hashlib
+sha256d = lambda b: hashlib.sha256(hashlib.sha256(b).digest()).digest()
 
 def merkle_root(hashes):
-    if len(hashes) == 0:
-        return bytes(32)
-    while len(hashes) > 1:
-        if len(hashes) % 2 == 1:
-            hashes.append(hashes[-1])
-        hashes = [sha256d(hashes[i] + hashes[i+1])
-                  for i in range(0, len(hashes), 2)]
-    return hashes[0]
+    level = list(hashes)
+    while len(level) > 1:
+        if len(level) % 2:
+            level.append(level[-1])
+        level = [sha256d(level[i] + level[i + 1]) for i in range(0, len(level), 2)]
+    return level[0]
 
-def calc_witness_commitment(wtxids, reserved_value):
-    """計算見證承諾"""
-    # Coinbase WTXID 設為零
-    wtxids[0] = bytes(32)
+def find_commitment(coinbase_outputs):
+    """回傳最後一個符合格式的承諾（scriptPubKey[6:38]）"""
+    found = None
+    for spk in coinbase_outputs:
+        if len(spk) >= 38 and spk[:6] == bytes.fromhex('6a24aa21a9ed'):
+            found = spk[6:38]
+    return found
 
-    witness_root = merkle_root(wtxids)
-    return sha256d(witness_root + reserved_value)
+def expected_commitment(wtxids, reserved_value):
+    wtxids = [bytes(32)] + wtxids[1:]        # coinbase 的 wtxid 以 0 代替
+    return sha256d(merkle_root(wtxids) + reserved_value)`}</code></pre>
 
-def find_witness_commitment(coinbase_tx):
-    """從 Coinbase 找見證承諾"""
-    MARKER = bytes.fromhex('aa21a9ed')
+  <h3>在實際區塊裡看</h3>
+  <pre><code>{`bitcoin-cli getblock <blockhash> 2 | jq '.tx[0] | {vin: [.vin[0].txinwitness], vout: [.vout[] | .scriptPubKey.hex]}'
+# vin[0].txinwitness: ["0000000000000000000000000000000000000000000000000000000000000000"]
+# 其中一個輸出：      "6a24aa21a9ed<32 bytes 承諾>"
 
-    commitment = None
-    for out in coinbase_tx.vout:
-        script = out.scriptPubKey
-        # OP_RETURN + 36 字節資料
-        if (len(script) >= 38 and
-            script[0] == 0x6a and
-            script[1] == 0x24 and
-            script[2:6] == MARKER):
-            commitment = script[6:38]
+# 礦工不必自己算：getblocktemplate 會直接提供
+bitcoin-cli getblocktemplate '{"rules": ["segwit"]}' | jq -r '.default_witness_commitment'`}</code></pre>
 
-    return commitment  # 返回最後一個匹配的
+  <h2>設計取捨</h2>
+  <ul>
+    <li>
+      <strong>放在 OP_RETURN</strong>：可證明無法花費，不會進入 UTXO 集合，舊節點視為普通輸出。
+    </li>
+    <li>
+      <strong>放在 coinbase</strong>：每個區塊都有、由礦工控制，而且 coinbase 的 txid 已在區塊頭的
+      Merkle 根裡，所以承諾受工作量保護。
+    </li>
+    <li>
+      <strong>保留值</strong>：目前沒有共識意義，通常全為
+      0。它讓未來的軟分叉能把更多承諾（例如另一棵樹的根）綁進同一個 32-byte 欄位，而不必再改
+      coinbase 格式。
+    </li>
+  </ul>
+  <Callout type="info" title="輕客戶端與見證">
+    <p>
+      要證明某筆交易的見證也被收錄，需要 coinbase 交易（含承諾）、coinbase
+      在交易樹裡的證明，以及該交易在見證樹裡的證明。實務上大多數輕客戶端只驗證 txid 層級；BIP
+      157/158 的區塊過濾器則用另一種方式承載區塊內容。
+    </p>
+  </Callout>
 
-def verify_witness_commitment(block):
-    """驗證區塊的見證承諾"""
-    coinbase = block.transactions[0]
-    commitment = find_witness_commitment(coinbase)
-
-    if not commitment:
-        # 檢查是否有 SegWit 交易
-        for tx in block.transactions[1:]:
-            if tx.has_witness:
-                return False  # 無承諾但有見證交易
-        return True
-
-    # 計算預期承諾
-    wtxids = [tx.wtxid for tx in block.transactions]
-    reserved = coinbase.witness[0] if coinbase.witness else bytes(32)
-    expected = calc_witness_commitment(wtxids, reserved)
-
-    return commitment == expected</code></pre>
-
-      <h2>歷史演進</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>見證承諾的發展:
-
-BIP-141 (SegWit):
-- 定義了見證承諾格式
-- 2017 年 8 月啟用
-
-設計選擇:
-1. 為什麼用 OP_RETURN?
-   - 可證明不可花費
-   - 不污染 UTXO 集
-   - 舊節點直接忽略
-
-2. 為什麼在 Coinbase?
-   - 每個區塊必有 Coinbase
-   - 確保承諾被打包
-   - 礦工有控制權
-
-3. 為什麼要見證保留值?
-   - 未來擴展性
-   - 允許額外承諾
-   - 不需要硬分叉</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>SegWit：</strong>隔離見證升級</li>
-        <li><strong>WTXID：</strong>包含見證的交易識別碼</li>
-        <li><strong>Merkle Tree：</strong>交易的樹狀承諾結構</li>
-        <li><strong>Coinbase：</strong>區塊的第一筆交易</li>
-        <li><strong>OP_RETURN：</strong>可證明不可花費的輸出</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/segwit">SegWit</a>：見證資料與 BIP 141</li>
+    <li><a href="/tech/bitcoin-core/wtxid">wtxid</a>：含見證的交易識別碼</li>
+    <li><a href="/tech/bitcoin-core/merkle-tree">Merkle Tree</a>：樹的算法與 CVE-2012-2459</li>
+    <li><a href="/tech/bitcoin-core/coinbase-transaction">Coinbase 交易</a>：承諾輸出所在的位置</li>
+  </ul>
 </ArticleLayout>

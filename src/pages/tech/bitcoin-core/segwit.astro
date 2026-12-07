@@ -1,671 +1,171 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Bc2HashScope from '@/components/doc/Bc2HashScope.astro';
 ---
 
 <ArticleLayout
   title="SegWit"
-  description="隔離見證：BIP-141/143/144 解決交易可塑性並提升區塊容量"
+  description="隔離見證把簽名移出 TXID、以 weight 取代位元組上限並修正二次方雜湊；用真實交易看它改了哪些位元組。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'SegWit' },
   ]}
   difficulty="intermediate"
-  readingTime="18 分鐘"
+  readingTime="12 分鐘"
+  tags={['BIP 141', 'BIP 143', 'BIP 144']}
   prevPage={{ title: 'Script', href: '/tech/bitcoin-core/script' }}
   nextPage={{ title: 'Taproot', href: '/tech/bitcoin-core/taproot' }}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR tone="bitcoin">
+    <p>① SegWit 把解鎖資料搬到每個輸入的<strong>見證（witness）</strong>，TXID 不再包含簽名。</p>
+    <p>② 區塊上限從 1 MB 改成 4,000,000 weight，見證位元組只算 1/4。</p>
+    <p>
+      ③ 它是軟分叉：舊節點看到的是「任何人都能花」的輸出，新規則只在新節點上執行，2017 年 8 月啟用。
+    </p>
+  </TLDR>
+
+  <h2>它解決了什麼</h2>
+  <Compare
+    options={[
+      {
+        title: '第三方可延展性',
+        tag: 'BIP-141',
+        points: [
+          'SegWit 之前，任何人都能改寫 scriptSig 裡的簽名編碼而改掉 TXID',
+          '見證不參與 TXID，先簽好的子交易（例如閃電通道的退款）不會失效',
+          '詳見 <a href="/tech/bitcoin-core/txid-malleability">交易可延展性</a>',
+        ],
+      },
+      {
+        title: '二次方雜湊',
+        tag: 'BIP-143',
+        points: [
+          '傳統簽名雜湊對每個輸入都要重新序列化整筆交易，成本隨輸入數平方成長',
+          'BIP-143 預先算好 hashPrevouts、hashSequence、hashOutputs 共用，變成線性',
+          '簽名也簽入輸入金額，離線裝置能確認手續費',
+        ],
+      },
+      {
+        title: '容量與升級',
+        tag: 'BIP-141',
+        points: [
+          '以 weight 計量，區塊有效容量提高，舊節點仍只看到 1 MB 以內的資料',
+          '見證版本號（v0–v16）讓之後的腳本升級可以用軟分叉完成',
+          'Taproot 就是見證 v1',
+        ],
+      },
+    ]}
+  />
+
+  <h2>交易格式的變化</h2>
   <p>
-    隔離見證（Segregated Witness，簡稱 SegWit）是 2017 年 8 月啟用的軟分叉升級。
-    它將簽名資料（witness）從交易結構中分離出來，解決了交易可塑性問題， 並有效提升了區塊容量。
+    BIP-144 定義新的序列化：在 version 之後插入 <code>marker = 0x00</code>、<code>flag = 0x01</code
+    >，並在 locktime 之前加入每個輸入的見證堆疊。用 BIP-143 的範例交易切換三種計算方式：
   </p>
 
-  <div class="not-prose my-6 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>啟用區塊：</strong>
-      SegWit 在區塊高度 481,824（2017 年 8 月 24 日）啟用。 目前約 80% 的比特幣交易使用 SegWit。
-    </p>
-  </div>
-
-  <h2 id="problems">解決的問題</h2>
-
-  <h3>交易可塑性</h3>
-  <pre><code class="language-text" is:raw>交易可塑性問題:
-
-傳統交易 TXID 計算:
-TXID = SHA256(SHA256(version + inputs + outputs + locktime))
-
-問題: 簽名也在 inputs 中！
-┌─────────────────────────────────────┐
-│ Input:                              │
-│ ├── prev_txid                       │
-│ ├── prev_vout                       │
-│ ├── scriptSig (包含簽名)  ← 問題所在 │
-│ └── sequence                        │
-└─────────────────────────────────────┘
-
-ECDSA 簽名有多種有效表示:
-- (r, s) 和 (r, -s mod n) 都是有效簽名
-- 可以改變簽名格式而不使其無效
-
-結果:
-1. 第三方可以修改 TXID 而不使交易無效
-2. 破壞依賴 TXID 的鏈式交易
-3. 影響 Lightning Network 等二層協議</code></pre>
-
-  <h3>區塊容量限制</h3>
-  <pre><code class="language-text" is:raw>傳統限制:
-- 區塊大小上限: 1 MB (1,000,000 bytes)
-- 簽名資料佔交易約 60%
-- 實際交易吞吐量受限
-
-SegWit 解決方案:
-- 引入「區塊重量」概念
-- 見證資料享有折扣
-- 有效區塊容量提升至 ~4 MB (理論最大值)
-- 實際平均 ~2 MB</code></pre>
-
-  <h2 id="structure">交易結構變化</h2>
-
-  <h3>傳統交易 vs SegWit 交易</h3>
-  <pre><code class="language-text" is:raw>傳統交易結構:
-┌─────────────────────────────────────┐
-│ version (4 bytes)                   │
-├─────────────────────────────────────┤
-│ input count (varint)                │
-├─────────────────────────────────────┤
-│ inputs[] (包含 scriptSig)           │
-├─────────────────────────────────────┤
-│ output count (varint)               │
-├─────────────────────────────────────┤
-│ outputs[]                           │
-├─────────────────────────────────────┤
-│ locktime (4 bytes)                  │
-└─────────────────────────────────────┘
-
-SegWit 交易結構:
-┌─────────────────────────────────────┐
-│ version (4 bytes)                   │
-├─────────────────────────────────────┤
-│ marker (0x00)   ← 新增              │
-├─────────────────────────────────────┤
-│ flag (0x01)     ← 新增              │
-├─────────────────────────────────────┤
-│ input count (varint)                │
-├─────────────────────────────────────┤
-│ inputs[] (scriptSig 為空)           │
-├─────────────────────────────────────┤
-│ output count (varint)               │
-├─────────────────────────────────────┤
-│ outputs[]                           │
-├─────────────────────────────────────┤
-│ witness[] (簽名資料)  ← 新增        │
-├─────────────────────────────────────┤
-│ locktime (4 bytes)                  │
-└─────────────────────────────────────┘</code></pre>
-
-  <h3>TXID 與 WTXID</h3>
-  <pre><code class="language-text" is:raw>TXID (Transaction ID):
-- 計算時排除 witness 資料
-- 向後兼容舊節點
-- 不受簽名修改影響
-
-WTXID (Witness Transaction ID):
-- 包含完整交易（含 witness）
-- 用於區塊 witness 承諾
-
-計算方式:
-TXID = SHA256(SHA256(
-  version + inputs + outputs + locktime
-))
-
-WTXID = SHA256(SHA256(
-  version + marker + flag + inputs + outputs + witness + locktime
-))</code></pre>
-
-  <h2 id="weight">區塊重量</h2>
-
-  <h3>Weight Units (WU)</h3>
-  <pre><code class="language-text" is:raw>區塊重量計算:
-- 非見證資料: 1 byte = 4 WU
-- 見證資料: 1 byte = 1 WU
-- 區塊重量上限: 4,000,000 WU
-
-Virtual Size (vBytes):
-vsize = weight / 4
-
-手續費計算:
-fee = fee_rate (sat/vB) × vsize
-
-範例 (P2WPKH 交易):
-┌───────────────────────────────────────┐
-│ 組成部分           │ Bytes │ Weight  │
-├───────────────────────────────────────┤
-│ version            │   4   │   16    │
-│ marker + flag      │   2   │    2    │
-│ input count        │   1   │    4    │
-│ input (no sig)     │  41   │  164    │
-│ output count       │   1   │    4    │
-│ output             │  34   │  136    │
-│ witness            │ 107   │  107    │
-│ locktime           │   4   │   16    │
-├───────────────────────────────────────┤
-│ Total              │ 194   │  449    │
-│ vsize              │       │  112.25 │
-└───────────────────────────────────────┘</code></pre>
-
-  <h3>容量提升</h3>
-  <pre><code class="language-text" is:raw>實際容量比較:
-
-傳統交易 (P2PKH):
-- 平均大小: ~225 bytes
-- 區塊可容納: ~4,400 筆
-
-SegWit 交易 (P2WPKH):
-- 實際大小: ~194 bytes
-- vsize: ~112 vBytes
-- 區塊可容納: ~8,000 筆 (80% 提升)
-
-理論最大區塊:
-- 全部是 witness 資料: ~4 MB
-- 實際混合: ~2-2.5 MB</code></pre>
-
-  <h2 id="output-types">輸出類型</h2>
-
-  <h3>P2WPKH (Pay-to-Witness-Public-Key-Hash)</h3>
-  <pre><code class="language-text" is:raw>Native SegWit 單簽地址 (bc1q...)
-
-scriptPubKey:
-OP_0 &lt;20-byte-pubkey-hash&gt;
-
-Witness:
-&lt;signature&gt; &lt;pubkey&gt;
-
-結構:
-┌─────────────────────────────────────┐
-│ scriptPubKey (22 bytes):            │
-│ 00 14 &lt;20-byte hash&gt;                │
-└─────────────────────────────────────┘
-
-範例地址:
-bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4</code></pre>
-
-  <h3>P2WSH (Pay-to-Witness-Script-Hash)</h3>
-  <pre><code class="language-text" is:raw>Native SegWit 腳本地址 (bc1q... 更長)
-
-scriptPubKey:
-OP_0 &lt;32-byte-script-hash&gt;
-
-Witness:
-&lt;script inputs...&gt; &lt;witness script&gt;
-
-結構:
-┌─────────────────────────────────────┐
-│ scriptPubKey (34 bytes):            │
-│ 00 20 &lt;32-byte hash&gt;                │
-└─────────────────────────────────────┘
-
-範例 (2-of-3 多簽):
-bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3</code></pre>
-
-  <h3>P2SH-P2WPKH (Wrapped SegWit)</h3>
-  <pre><code class="language-text" is:raw>兼容舊錢包的 SegWit 地址 (3...)
-
-scriptPubKey (P2SH):
-OP_HASH160 &lt;20-byte-script-hash&gt; OP_EQUAL
-
-scriptSig:
-&lt;redeemScript&gt;
-
-redeemScript:
-OP_0 &lt;20-byte-pubkey-hash&gt;
-
-Witness:
-&lt;signature&gt; &lt;pubkey&gt;
-
-優點:
-- 舊錢包可以發送到此地址
-- 享受 SegWit 折扣（部分）
-
-缺點:
-- 比 native SegWit 大 ~11 bytes
-- 手續費略高</code></pre>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>地址生成</h3>
-  <pre><code class="language-typescript" is:raw>import { bech32 } from 'bech32';
-import * as crypto from 'crypto';
-
-// P2WPKH 地址
-function createP2WPKHAddress(
-  publicKey: Uint8Array,
-  network: 'mainnet' | 'testnet' = 'mainnet'
-): string {
-  // 計算 HASH160 (RIPEMD160(SHA256(pubkey)))
-  const sha256Hash = crypto.createHash('sha256').update(publicKey).digest();
-  const hash160 = crypto.createHash('ripemd160').update(sha256Hash).digest();
-
-  const prefix = network === 'mainnet' ? 'bc' : 'tb';
-  const version = 0; // witness version
-
-  const words = bech32.toWords(hash160);
-  words.unshift(version);
-
-  return bech32.encode(prefix, words);
-}
-
-// P2WSH 地址
-function createP2WSHAddress(
-  witnessScript: Uint8Array,
-  network: 'mainnet' | 'testnet' = 'mainnet'
-): string {
-  // 計算 SHA256(script)
-  const scriptHash = crypto.createHash('sha256')
-    .update(witnessScript)
-    .digest();
-
-  const prefix = network === 'mainnet' ? 'bc' : 'tb';
-  const version = 0;
-
-  const words = bech32.toWords(scriptHash);
-  words.unshift(version);
-
-  return bech32.encode(prefix, words);
-}
-
-// 解碼 Bech32 地址
-function decodeSegWitAddress(address: string): {
-  version: number;
-  program: Uint8Array;
-} {
-  const { prefix, words } = bech32.decode(address);
-
-  const version = words[0];
-  const program = new Uint8Array(bech32.fromWords(words.slice(1)));
-
-  return { version, program };
-}</code></pre>
-
-  <h3>交易構建</h3>
-  <pre><code class="language-typescript" is:raw>interface SegWitInput {
-  txid: string;
-  vout: number;
-  sequence: number;
-  witness: Uint8Array[];
-}
-
-interface Output {
-  value: bigint;
-  scriptPubKey: Uint8Array;
-}
-
-interface SegWitTransaction {
-  version: number;
-  inputs: SegWitInput[];
-  outputs: Output[];
-  locktime: number;
-}
-
-function serializeSegWitTx(tx: SegWitTransaction): Uint8Array {
-  const parts: Uint8Array[] = [];
-
-  // Version (4 bytes, little-endian)
-  const versionBuf = new Uint8Array(4);
-  new DataView(versionBuf.buffer).setUint32(0, tx.version, true);
-  parts.push(versionBuf);
-
-  // Marker and flag
-  parts.push(new Uint8Array([0x00, 0x01]));
-
-  // Input count
-  parts.push(encodeVarInt(tx.inputs.length));
-
-  // Inputs (without witness)
-  for (const input of tx.inputs) {
-    // Previous txid (32 bytes, reversed)
-    const txidBytes = hexToBytes(input.txid).reverse();
-    parts.push(new Uint8Array(txidBytes));
-
-    // Previous vout (4 bytes)
-    const voutBuf = new Uint8Array(4);
-    new DataView(voutBuf.buffer).setUint32(0, input.vout, true);
-    parts.push(voutBuf);
-
-    // Empty scriptSig for SegWit
-    parts.push(new Uint8Array([0x00]));
-
-    // Sequence (4 bytes)
-    const seqBuf = new Uint8Array(4);
-    new DataView(seqBuf.buffer).setUint32(0, input.sequence, true);
-    parts.push(seqBuf);
-  }
-
-  // Output count
-  parts.push(encodeVarInt(tx.outputs.length));
-
-  // Outputs
-  for (const output of tx.outputs) {
-    // Value (8 bytes)
-    const valueBuf = new Uint8Array(8);
-    new DataView(valueBuf.buffer).setBigUint64(0, output.value, true);
-    parts.push(valueBuf);
-
-    // scriptPubKey
-    parts.push(encodeVarInt(output.scriptPubKey.length));
-    parts.push(output.scriptPubKey);
-  }
-
-  // Witness data
-  for (const input of tx.inputs) {
-    parts.push(encodeVarInt(input.witness.length));
-    for (const item of input.witness) {
-      parts.push(encodeVarInt(item.length));
-      parts.push(item);
-    }
-  }
-
-  // Locktime (4 bytes)
-  const locktimeBuf = new Uint8Array(4);
-  new DataView(locktimeBuf.buffer).setUint32(0, tx.locktime, true);
-  parts.push(locktimeBuf);
-
-  return concatBytes(parts);
-}
-
-// 計算 TXID（不含 witness）
-function calculateTxid(tx: SegWitTransaction): string {
-  const parts: Uint8Array[] = [];
-
-  // Version
-  const versionBuf = new Uint8Array(4);
-  new DataView(versionBuf.buffer).setUint32(0, tx.version, true);
-  parts.push(versionBuf);
-
-  // Inputs (不含 marker, flag, witness)
-  parts.push(encodeVarInt(tx.inputs.length));
-  for (const input of tx.inputs) {
-    const txidBytes = hexToBytes(input.txid).reverse();
-    parts.push(new Uint8Array(txidBytes));
-
-    const voutBuf = new Uint8Array(4);
-    new DataView(voutBuf.buffer).setUint32(0, input.vout, true);
-    parts.push(voutBuf);
-
-    parts.push(new Uint8Array([0x00])); // empty scriptSig
-
-    const seqBuf = new Uint8Array(4);
-    new DataView(seqBuf.buffer).setUint32(0, input.sequence, true);
-    parts.push(seqBuf);
-  }
-
-  // Outputs
-  parts.push(encodeVarInt(tx.outputs.length));
-  for (const output of tx.outputs) {
-    const valueBuf = new Uint8Array(8);
-    new DataView(valueBuf.buffer).setBigUint64(0, output.value, true);
-    parts.push(valueBuf);
-    parts.push(encodeVarInt(output.scriptPubKey.length));
-    parts.push(output.scriptPubKey);
-  }
-
-  // Locktime
-  const locktimeBuf = new Uint8Array(4);
-  new DataView(locktimeBuf.buffer).setUint32(0, tx.locktime, true);
-  parts.push(locktimeBuf);
-
-  const serialized = concatBytes(parts);
-  const hash1 = crypto.createHash('sha256').update(serialized).digest();
-  const hash2 = crypto.createHash('sha256').update(hash1).digest();
-
-  return Buffer.from(hash2).reverse().toString('hex');
-}</code></pre>
-
-  <h3>BIP-143 簽名雜湊</h3>
-  <pre><code class="language-typescript" is:raw>// BIP-143: SegWit 簽名的新雜湊算法
-interface SignatureHashInput {
-  txid: string;
-  vout: number;
-  scriptCode: Uint8Array;
-  value: bigint;
-  sequence: number;
-}
-
-function bip143SignatureHash(
-  tx: SegWitTransaction,
-  inputIndex: number,
-  input: SignatureHashInput,
-  sigHashType: number
-): Uint8Array {
-  const SIGHASH_ALL = 0x01;
-  const SIGHASH_NONE = 0x02;
-  const SIGHASH_SINGLE = 0x03;
-  const SIGHASH_ANYONECANPAY = 0x80;
-
-  const parts: Uint8Array[] = [];
-
-  // 1. Version
-  const versionBuf = new Uint8Array(4);
-  new DataView(versionBuf.buffer).setUint32(0, tx.version, true);
-  parts.push(versionBuf);
-
-  // 2. hashPrevouts
-  if (!(sigHashType & SIGHASH_ANYONECANPAY)) {
-    const prevouts: Uint8Array[] = [];
-    for (const inp of tx.inputs) {
-      prevouts.push(new Uint8Array(hexToBytes(inp.txid).reverse()));
-      const voutBuf = new Uint8Array(4);
-      new DataView(voutBuf.buffer).setUint32(0, inp.vout, true);
-      prevouts.push(voutBuf);
-    }
-    parts.push(doubleSha256(concatBytes(prevouts)));
-  } else {
-    parts.push(new Uint8Array(32)); // 0x00...00
-  }
-
-  // 3. hashSequence
-  if (!(sigHashType & SIGHASH_ANYONECANPAY) &&
-      (sigHashType & 0x1f) !== SIGHASH_SINGLE &&
-      (sigHashType & 0x1f) !== SIGHASH_NONE) {
-    const sequences: Uint8Array[] = [];
-    for (const inp of tx.inputs) {
-      const seqBuf = new Uint8Array(4);
-      new DataView(seqBuf.buffer).setUint32(0, inp.sequence, true);
-      sequences.push(seqBuf);
-    }
-    parts.push(doubleSha256(concatBytes(sequences)));
-  } else {
-    parts.push(new Uint8Array(32));
-  }
-
-  // 4. outpoint
-  parts.push(new Uint8Array(hexToBytes(input.txid).reverse()));
-  const voutBuf = new Uint8Array(4);
-  new DataView(voutBuf.buffer).setUint32(0, input.vout, true);
-  parts.push(voutBuf);
-
-  // 5. scriptCode
-  parts.push(encodeVarInt(input.scriptCode.length));
-  parts.push(input.scriptCode);
-
-  // 6. value
-  const valueBuf = new Uint8Array(8);
-  new DataView(valueBuf.buffer).setBigUint64(0, input.value, true);
-  parts.push(valueBuf);
-
-  // 7. sequence
-  const seqBuf = new Uint8Array(4);
-  new DataView(seqBuf.buffer).setUint32(0, input.sequence, true);
-  parts.push(seqBuf);
-
-  // 8. hashOutputs
-  if ((sigHashType & 0x1f) !== SIGHASH_SINGLE &&
-      (sigHashType & 0x1f) !== SIGHASH_NONE) {
-    const outputs: Uint8Array[] = [];
-    for (const out of tx.outputs) {
-      const valueBuf = new Uint8Array(8);
-      new DataView(valueBuf.buffer).setBigUint64(0, out.value, true);
-      outputs.push(valueBuf);
-      outputs.push(encodeVarInt(out.scriptPubKey.length));
-      outputs.push(out.scriptPubKey);
-    }
-    parts.push(doubleSha256(concatBytes(outputs)));
-  } else if ((sigHashType & 0x1f) === SIGHASH_SINGLE &&
-             inputIndex &lt; tx.outputs.length) {
-    const out = tx.outputs[inputIndex];
-    const outputParts: Uint8Array[] = [];
-    const valueBuf = new Uint8Array(8);
-    new DataView(valueBuf.buffer).setBigUint64(0, out.value, true);
-    outputParts.push(valueBuf);
-    outputParts.push(encodeVarInt(out.scriptPubKey.length));
-    outputParts.push(out.scriptPubKey);
-    parts.push(doubleSha256(concatBytes(outputParts)));
-  } else {
-    parts.push(new Uint8Array(32));
-  }
-
-  // 9. locktime
-  const locktimeBuf = new Uint8Array(4);
-  new DataView(locktimeBuf.buffer).setUint32(0, tx.locktime, true);
-  parts.push(locktimeBuf);
-
-  // 10. sighash type
-  const sigHashBuf = new Uint8Array(4);
-  new DataView(sigHashBuf.buffer).setUint32(0, sigHashType, true);
-  parts.push(sigHashBuf);
-
-  return doubleSha256(concatBytes(parts));
-}
-
-function doubleSha256(data: Uint8Array): Uint8Array {
-  const hash1 = crypto.createHash('sha256').update(data).digest();
-  return new Uint8Array(crypto.createHash('sha256').update(hash1).digest());
-}</code></pre>
-
-  <h2 id="witness-commitment">Witness 承諾</h2>
-  <pre><code class="language-text" is:raw>區塊中的 Witness 承諾:
-
-Coinbase 交易的 OP_RETURN 輸出:
-┌─────────────────────────────────────┐
-│ 6a (OP_RETURN)                      │
-│ 24 (push 36 bytes)                  │
-│ aa21a9ed (witness commitment prefix)│
-│ &lt;32-byte witness root hash&gt;         │
-└─────────────────────────────────────┘
-
-Witness Root 計算:
-1. 計算所有 WTXID
-2. Coinbase WTXID = 0x00...00
-3. 構建 Merkle 樹
-4. witness_root = Merkle root
-5. commitment = SHA256(SHA256(witness_root || witness_nonce))
-
-Witness Nonce:
-- 存儲在 coinbase 的 witness 中
-- 通常是 0x00...00 (32 bytes)</code></pre>
-
-  <h2 id="activation">啟用歷史</h2>
-  <pre><code class="language-text" is:raw>SegWit 啟用時間線:
-
-2015年12月: BIP-141/142/143/144 提出
-2016年4月: Bitcoin Core 0.12.1 支持
-2016年10月: Bitcoin Core 0.13.1 準備激活
-2017年8月1日: BIP-91 鎖定
-2017年8月24日: SegWit 正式啟用（區塊 481,824）
-
-激活方式: BIP-9 版本位信號
-- 95% 算力支持閾值
-- 經過 UASF (User Activated Soft Fork) 推動
-
-採用率:
-- 2018年: ~35%
-- 2020年: ~65%
-- 2024年: ~80%</code></pre>
-
-  <h2 id="benefits">優勢總結</h2>
+  <Bc2HashScope label="Fig. 1" mode="txid" />
+
+  <p>
+    沒有見證的節點（或不支援見證的對等節點）只會收到去掉見證的版本，看起來就是一筆普通交易；這是
+    SegWit 能以軟分叉部署的關鍵。重量的完整計算見 <a href="/tech/bitcoin-core/tx-weight">交易重量</a
+    >。
+  </p>
+
+  <h2>新的輸出類型</h2>
   <table>
     <thead>
-      <tr>
-        <th>特性</th>
-        <th>傳統交易</th>
-        <th>SegWit</th>
-      </tr>
+      <tr><th>類型</th><th>scriptPubKey</th><th>花費時</th><th>地址</th></tr>
     </thead>
     <tbody>
       <tr>
-        <td>交易可塑性</td>
-        <td>存在</td>
-        <td>已解決</td>
+        <td>P2WPKH</td>
+        <td><code>OP_0 &lt;20B HASH160(pubkey)&gt;</code>，22 bytes</td>
+        <td>scriptSig 空；witness：<code>&lt;sig&gt; &lt;pubkey&gt;</code></td>
+        <td><code>bc1q…</code>（Bech32）</td>
       </tr>
       <tr>
-        <td>區塊容量</td>
-        <td>~1 MB</td>
-        <td>~2-4 MB</td>
+        <td>P2WSH</td>
+        <td><code>OP_0 &lt;32B SHA256(script)&gt;</code>，34 bytes</td>
+        <td>witness：<code>&lt;資料…&gt; &lt;witnessScript&gt;</code></td>
+        <td><code>bc1q…</code>（較長）</td>
       </tr>
       <tr>
-        <td>二層協議</td>
-        <td>不安全</td>
-        <td>安全</td>
+        <td>P2SH-P2WPKH</td>
+        <td><code>OP_HASH160 &lt;20B&gt; OP_EQUAL</code>，23 bytes</td>
+        <td>scriptSig：只有 redeemScript <code>0014&lt;20B&gt;</code>；witness 同 P2WPKH</td>
+        <td><code>3…</code></td>
       </tr>
       <tr>
-        <td>簽名驗證</td>
-        <td>O(n²)</td>
-        <td>O(n)</td>
-      </tr>
-      <tr>
-        <td>腳本升級</td>
-        <td>困難</td>
-        <td>witness version</td>
-      </tr>
-      <tr>
-        <td>手續費</td>
-        <td>基準</td>
-        <td>節省 30-50%</td>
+        <td>P2SH-P2WSH</td>
+        <td><code>OP_HASH160 &lt;20B&gt; OP_EQUAL</code></td>
+        <td>scriptSig：redeemScript <code>0020&lt;32B&gt;</code>；witness 同 P2WSH</td>
+        <td><code>3…</code></td>
       </tr>
     </tbody>
   </table>
+  <p>
+    包在 P2SH 裡的版本讓不認識 Bech32 的舊錢包也能付款，代價是 scriptSig 多出 23 或 35 bytes
+    的非見證資料（P2SH-P2WPKH 約多 23 vB、P2SH-P2WSH 約多 35 vB）。版本號與長度的完整規則見 <a
+      href="/tech/bitcoin-core/witness-program">見證程式</a
+    >。
+  </p>
+  <pre><code>{`import { bech32 } from 'bech32';
 
-  <h2 id="best-practices">最佳實踐</h2>
-  <ul>
-    <li><strong>使用 Native SegWit</strong>：優先使用 bc1q/bc1p 地址</li>
-    <li><strong>避免 P2SH-wrapped</strong>：除非需要兼容舊錢包</li>
-    <li><strong>正確計算手續費</strong>：使用 vsize 而非實際大小</li>
-    <li><strong>使用 BIP-143</strong>：SegWit 輸入必須使用新的簽名雜湊</li>
-    <li><strong>驗證 witness 格式</strong>：確保 witness 結構正確</li>
-  </ul>
+// P2WPKH 地址：見證版本 0 + HASH160(壓縮公鑰)
+function p2wpkhAddress(hash160: Uint8Array, hrp = 'bc'): string {
+  const words = bech32.toWords(hash160);
+  words.unshift(0);            // witness version
+  return bech32.encode(hrp, words);
+}
+// 注意：版本 1 以上（例如 Taproot）必須改用 bech32m（BIP-350）`}</code></pre>
 
-  <h2 id="resources">相關資源</h2>
+  <h2>啟用歷程</h2>
+  <Steps
+    steps={[
+      {
+        title: '2015 年 12 月：提出',
+        body: 'Pieter Wuille 在 Scaling Bitcoin 香港會議介紹以軟分叉實作的隔離見證，之後整理成 BIP-141/143/144。',
+      },
+      {
+        title: '2016 年 10 月：Bitcoin Core 0.13.1',
+        body: '第一個帶有 BIP-9 啟用參數的版本，以版本位元 1 發出信號，需要一個難度週期內 95% 的區塊支持。',
+      },
+      {
+        title: '2017 年夏：僵局與 BIP-91 / BIP-148',
+        body: '礦工信號長期不足；使用者發起的 BIP-148（UASF）與礦工主導的 BIP-91 先後施壓，BIP-91 於 7 月下旬生效，強制礦工發出 SegWit 信號。',
+      },
+      {
+        title: '2017 年 8 月：鎖定與啟用',
+        body: '8 月上旬達到門檻鎖定，一個難度週期後於高度 <strong>481,824</strong>（8 月 24 日）啟用。',
+      },
+    ]}
+  />
+  <KeyFacts
+    facts={[
+      { label: '啟用高度', value: '481,824', note: '2017-08-24' },
+      { label: '區塊重量上限', value: '4,000,000 WU' },
+      { label: '見證版本', value: 'v0 – v16', note: 'v0：SegWit；v1：Taproot' },
+    ]}
+  />
+  <Callout type="tip" title="實務建議">
+    <p>
+      新錢包優先使用原生 SegWit（<code>bc1q</code>）或 Taproot（<code>bc1p</code
+      >）地址；計算手續費一律用 vsize 而不是實際位元組數；離線簽署時務必提供每個輸入的金額（BIP-143
+      需要它）。
+    </p>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
   <ul>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-141: Segregated Witness</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-143: Signature Hash</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0144.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-144: P2P Messages</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki"
-        target="_blank"
-        rel="noopener noreferrer">BIP-173: Bech32</a
-      >
-    </li>
-    <li><a href="/tech/bitcoin-core/taproot">Taproot (SegWit v1)</a></li>
-    <li><a href="/tech/bitcoin-core/addresses">Address Types</a></li>
+    <li><a href="/tech/bitcoin-core/witness-program">見證程式</a>：版本號與程式長度的規則</li>
+    <li><a href="/tech/bitcoin-core/wtxid">WTXID</a>：含見證的交易識別碼與見證承諾</li>
+    <li><a href="/tech/bitcoin-core/sighash">Sighash 類型</a>：BIP-143 簽名雜湊</li>
+    <li><a href="/tech/bitcoin-core/taproot">Taproot</a>：見證 v1</li>
   </ul>
 </ArticleLayout>

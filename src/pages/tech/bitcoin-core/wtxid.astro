@@ -1,223 +1,146 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Bc2HashScope from '@/components/doc/Bc2HashScope.astro';
 ---
 
 <ArticleLayout
   title="WTXID"
-  description="了解 Witness Transaction ID 的概念，以及它如何解決 SegWit 交易的唯一識別問題。"
+  description="WTXID 把見證也算進雜湊：切換 TXID 與 WTXID 看同一筆交易哪些位元組被雜湊，以及它如何承諾進區塊。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'WTXID' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
+  tags={['BIP 141', 'BIP 339']}
   prevPage={{ title: 'Transaction', href: '/tech/bitcoin-core/transaction' }}
   nextPage={{ title: 'TX Malleability', href: '/tech/bitcoin-core/txid-malleability' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        WTXID（Witness Transaction ID）是 SegWit 引入的交易識別碼，它對整個交易
-        （包括見證資料）進行雜湊計算，提供了交易的完整標識。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <strong>TXID</strong> 雜湊不含見證的序列化，<strong>WTXID</strong> 雜湊完整序列化（含 marker、flag、見證）。
+    </p>
+    <p>② 輸入引用前一筆交易用 TXID；區塊的見證 Merkle 樹與 BIP-339 的交易中繼用 WTXID。</p>
+    <p>③ 沒有見證的交易，兩者完全相同。</p>
+  </TLDR>
 
-      <h2>TXID vs WTXID</h2>
-      <p>
-        在 SegWit 之前，交易只有一個識別碼 TXID。SegWit 引入了新的序列化格式，
-        需要兩種不同的識別方式：
-      </p>
+  <h2>兩種雜湊範圍</h2>
+  <p>兩者都是 SHA-256 做兩次（SHA256d），差別只在餵進去的位元組。切換看看：</p>
 
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">特性</th>
-                <th class="text-left py-2">TXID</th>
-                <th class="text-left py-2">WTXID</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">計算範圍</td>
-                <td class="py-2">不含見證資料</td>
-                <td class="py-2">含見證資料</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">用於</td>
-                <td class="py-2">交易引用、outpoint</td>
-                <td class="py-2">區塊 Merkle 樹</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">可延展性</td>
-                <td class="py-2">不可變</td>
-                <td class="py-2">見證可變則變</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">Legacy TX</td>
-                <td class="py-2">TXID = WTXID</td>
-                <td class="py-2">相同</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+  <Bc2HashScope label="Fig. 1" mode="txid" />
 
-      <h2>計算方式</h2>
+  <Compare
+    options={[
+      {
+        title: 'TXID',
+        tag: '不含見證',
+        points: [
+          '輸入的 outpoint（<code>txid:vout</code>）用它',
+          '區塊頭的 <code>merkle_root</code> 由所有 TXID 組成',
+          '第三方改不動：簽名在見證裡，不影響它',
+        ],
+      },
+      {
+        title: 'WTXID',
+        tag: '含見證',
+        points: [
+          '見證 Merkle 樹的葉子，根承諾在 coinbase 裡',
+          'BIP-339 之後，節點之間用它宣告與請求交易',
+          '見證被改動（例如簽名換了編碼）就會改變',
+        ],
+      },
+    ]}
+  />
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// TXID 計算（不含見證資料）
-TXID = SHA256(SHA256(
-    version ||
-    inputs ||
-    outputs ||
-    locktime
-))
+  <h2>見證承諾：WTXID 怎麼進到區塊</h2>
+  <p>
+    區塊頭只有一個 merkle root，而且必須維持舊節點看得懂的 TXID 樹。BIP-141 因此把 WTXID 樹的根放進
+    coinbase 交易的一個 OP_RETURN 輸出：
+  </p>
+  <pre><code>{`見證 Merkle 樹的葉子：
+  coinbase 的 WTXID 固定當成 0x0000…00（它的見證裡有 nonce，無法自我承諾）
+  其餘交易依區塊順序放入各自的 WTXID
 
-// WTXID 計算（含見證資料）
-WTXID = SHA256(SHA256(
-    version ||
-    marker ||
-    flag ||
-    inputs ||
-    outputs ||
-    witness ||
-    locktime
-))</code></pre>
+commitment = SHA256d( witness_root || witness_reserved_value )
+             witness_reserved_value 是 coinbase 輸入見證中唯一的 32-byte 項目`}</code></pre>
 
-      <h2>交易序列化格式</h2>
-      <p>SegWit 交易有兩種序列化格式：</p>
+  <ByteLayout
+    label="Fig. 2"
+    title="coinbase 裡的見證承諾輸出（scriptPubKey）"
+    fields={[
+      { name: 'OP_RETURN', bytes: 1, desc: '<code>6a</code>：輸出不可花費。', hex: '6a' },
+      { name: 'push 36', bytes: 1, desc: '<code>24</code>：推入接下來的 36 bytes。', hex: '24' },
+      {
+        name: 'header',
+        bytes: 4,
+        desc: '固定標頭 <code>aa21a9ed</code>，用來辨識這是見證承諾。',
+        hex: 'aa21a9ed',
+      },
+      {
+        name: 'commitment',
+        bytes: 32,
+        desc: '<code>SHA256d(witness_root || witness_reserved_value)</code>。驗證時節點自己算一次見證樹並比對。',
+      },
+    ]}
+    total="至少 38 bytes；若有多個符合格式的輸出，以最後一個為準"
+  />
+  <p>
+    只要區塊裡有任何帶見證的交易，就必須有這個承諾；完全沒有見證的區塊可以省略。細節見 <a
+      href="/tech/bitcoin-core/witness-commitment">見證承諾</a
+    >。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 傳統格式（用於 TXID 計算）
-[version][input count][inputs][output count][outputs][locktime]
+  <h2>交易中繼為什麼改用 WTXID</h2>
+  <p>
+    以前節點用 TXID 宣告交易。問題是：同一個 TXID
+    可能對應不同見證的版本。如果節點收到一個見證無效的版本而拒絕它、並記住「這個 TXID
+    不要」，攻擊者就能藉此讓節點拒收正確的版本。
+  </p>
+  <p>
+    BIP-339 讓雙方在握手時（<code>version</code> 之後、<code>verack</code> 之前）互送一個空的 <code
+      >wtxidrelay</code
+    > 訊息，之後的 <code>inv</code>
+    與 <code>getdata</code> 都改用 <code>MSG_WTX</code>（類型 5）加 WTXID，拒收紀錄也以 WTXID 為鍵。
+  </p>
+  <Callout type="info" title="何時兩者會一樣">
+    <p>
+      傳統交易沒有 marker、flag 與見證，兩種序列化完全相同，所以 TXID =
+      WTXID。只要有任何一個輸入帶見證，兩者就不同。
+    </p>
+  </Callout>
 
-// 見證格式（用於 WTXID 計算和網路傳輸）
-[version][marker=0x00][flag=0x01][input count][inputs]
-[output count][outputs][witness][locktime]</code></pre>
+  <h2>用 RPC 查看</h2>
+  <pre><code>{`# decoderawtransaction / getrawtransaction 的 "hash" 欄位就是 wtxid
+bitcoin-cli decoderawtransaction <hex>
+#   "txid": "e8151a2a…4609",
+#   "hash": "c36c3837…b762",     ← BIP-143 範例交易
 
-      <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg my-6">
-        <p class="text-blue-800 dark:text-blue-200 mb-0">
-          <strong>marker 和 flag：</strong>marker 為 0x00，flag 為 0x01。這個組合不會與
-          傳統交易混淆，因為傳統交易的 input count 不可能為 0。
-        </p>
-      </div>
+# mempool 項目直接有 wtxid 欄位
+bitcoin-cli getmempoolentry <txid>
 
-      <h2>Witness Merkle Tree</h2>
-      <p>區塊中有兩棵 Merkle 樹：傳統的 TXID 樹和 WTXID 樹。</p>
+# 找出區塊的見證承諾（coinbase 中以 6a24aa21a9ed 開頭的輸出）
+bitcoin-cli getblock <blockhash> 2 | jq '.tx[0].vout[].scriptPubKey.hex'`}</code></pre>
+  <pre><code is:raw>import hashlib
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>區塊頭
-├── merkle_root (TXID 樹的根)
-│   ├── coinbase_txid
-│   ├── tx1_txid
-│   └── tx2_txid
-│
-Coinbase 的 OP_RETURN
-└── witness_commitment
-    └── witness_merkle_root (WTXID 樹的根)
-        ├── 0x00...00 (coinbase 的 WTXID 固定為 0)
-        ├── tx1_wtxid
-        └── tx2_wtxid</code></pre>
+def sha256d(b: bytes) -&gt; bytes:
+    return hashlib.sha256(hashlib.sha256(b).digest()).digest()
 
-      <h2>Witness Commitment</h2>
-      <p>WTXID Merkle 根被嵌入在 coinbase 交易的輸出中：</p>
+def ids(raw: bytes, stripped: bytes) -&gt; tuple[str, str]:
+    """raw：完整序列化；stripped：移除 marker、flag、witness 後的序列化"""
+    txid = sha256d(stripped)[::-1].hex()   # 顯示時位元組反序
+    wtxid = sha256d(raw)[::-1].hex()
+    return txid, wtxid</code></pre>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// Witness commitment 結構
-OP_RETURN
-  0xaa21a9ed  // commitment 標識符
-  SHA256(SHA256(witness_root || witness_reserved_value))
-
-// 驗證邏輯
-uint256 ComputeWitnessMerkleRoot(const std::vector<CTransactionRef>& vtx)
-{
-    std::vector<uint256> leaves;
-    leaves.push_back(uint256());  // coinbase WTXID = 0
-    for (size_t i = 1; i < vtx.size(); i++) {
-        leaves.push_back(vtx[i]->GetWitnessHash());
-    }
-    return ComputeMerkleRoot(leaves);
-}</code></pre>
-
-      <h2>RPC 查詢</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 獲取交易的 TXID 和 WTXID
-bitcoin-cli getrawtransaction &lt;txid&gt; true
-
-# 返回結果包含
-{
-  "txid": "abc123...",       // TXID
-  "hash": "def456...",       // WTXID（在有見證資料時不同）
-  "wtxid": "def456...",      // 同上，顯式字段
-  ...
-}
-
-# 解碼原始交易
-bitcoin-cli decoderawtransaction &lt;hex&gt;
-
-# 獲取區塊的 witness commitment
-bitcoin-cli getblock &lt;blockhash&gt; 2 | jq '.tx[0].vout[] | select(.scriptPubKey.asm | contains("OP_RETURN"))'</code></pre>
-
-      <h2>編程示例</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>import hashlib
-
-def double_sha256(data):
-    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
-
-def compute_txid(tx_bytes):
-    """計算 TXID（不含見證資料）"""
-    # 解析並移除見證資料
-    stripped = strip_witness(tx_bytes)
-    return double_sha256(stripped)[::-1].hex()
-
-def compute_wtxid(tx_bytes):
-    """計算 WTXID（含見證資料）"""
-    return double_sha256(tx_bytes)[::-1].hex()
-
-# 對於非 SegWit 交易
-# TXID == WTXID
-
-# 對於 SegWit 交易
-# TXID != WTXID（因為見證資料）</code></pre>
-
-      <h2>使用場景</h2>
-
-      <ul>
-        <li><strong>交易引用：</strong>使用 TXID（保持向後兼容）</li>
-        <li><strong>區塊驗證：</strong>驗證兩棵 Merkle 樹</li>
-        <li><strong>交易中繼：</strong>INV 訊息可使用 WTXID</li>
-        <li><strong>BIP-339 wtxidrelay：</strong>節點可以宣告使用 WTXID 進行交易中繼</li>
-      </ul>
-
-      <h2>BIP-339: WTXID Relay</h2>
-      <p>BIP-339 引入了基於 WTXID 的交易中繼，提高了效率並減少了頻寬浪費：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 握手時宣告支持
-version message
-  -> services: NODE_WITNESS
-
-wtxidrelay message (空訊息，在 verack 之前發送)
-  -> 表示將使用 WTXID 進行 INV/GETDATA
-
-// 交易中繼
-INV: MSG_WTX (0x05) + wtxid
-GETDATA: MSG_WTX (0x05) + wtxid</code></pre>
-
-      <h2>為什麼需要兩種 ID？</h2>
-      <p>保留 TXID 是為了向後兼容：</p>
-
-      <ul>
-        <li>現有錢包和交易所使用 TXID 追蹤交易</li>
-        <li>outpoint（輸入引用）使用 TXID</li>
-        <li>鏈上合約可能依賴 TXID</li>
-        <li>WTXID 用於新的見證相關功能</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/txid-malleability">交易可延展性</a>：為什麼 TXID 要排除見證</li>
+    <li><a href="/tech/bitcoin-core/wtxidrelay">WTXID Relay</a>：BIP-339 的握手細節</li>
+    <li><a href="/tech/bitcoin-core/witness-commitment">見證承諾</a>：coinbase 裡的那個輸出</li>
+    <li><a href="/tech/bitcoin-core/merkle-tree">Merkle 樹</a>：兩棵樹怎麼建</li>
+  </ul>
 </ArticleLayout>

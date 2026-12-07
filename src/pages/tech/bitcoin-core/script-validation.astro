@@ -1,468 +1,282 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Bc2StackRun from '@/components/doc/Bc2StackRun.astro';
+
+const programs = [
+  {
+    name: 'P2SH 2-of-3',
+    parts: [
+      { phase: '① scriptSig', tokens: ['OP_0', '<sig1>', '<sig2>', '<redeemScript>'] },
+      { phase: '② scriptPubKey', tokens: ['OP_HASH160', '<scriptHash>', 'OP_EQUAL'] },
+      {
+        phase: '③ redeemScript（反序列化後執行）',
+        tokens: ['OP_2', '<pk1>', '<pk2>', '<pk3>', 'OP_3', 'OP_CHECKMULTISIG'],
+      },
+    ],
+    steps: [
+      { at: null, stack: [], note: 'P2SH 的 scriptSig 必須只含 push（這是 BIP-16 的共識規則）。' },
+      {
+        at: [0, 3],
+        stack: ['(空)', '<sig1>', '<sig2>', '<redeemScript>'],
+        note: '執行 scriptSig 後，節點先把這個堆疊<strong>複製一份</strong>留著。',
+      },
+      {
+        at: [1, 0],
+        stack: ['(空)', '<sig1>', '<sig2>', 'HASH160(redeemScript)'],
+        note: '執行 scriptPubKey：雜湊頂端的 redeemScript。',
+      },
+      {
+        at: [1, 1],
+        stack: ['(空)', '<sig1>', '<sig2>', 'HASH160(redeemScript)', '<scriptHash>'],
+        note: '推入輸出裡的 20 bytes 腳本雜湊。',
+      },
+      {
+        at: [1, 2],
+        stack: ['(空)', '<sig1>', '<sig2>', '1'],
+        note: '相等 → 推入 1。舊節點（BIP-16 之前）到這裡就判定成功。',
+      },
+      {
+        at: null,
+        stack: ['(空)', '<sig1>', '<sig2>'],
+        note: '新規則：還原剛才的複本，彈出最後一個元素當作 redeemScript，把它反序列化成腳本。',
+      },
+      { at: [2, 0], stack: ['(空)', '<sig1>', '<sig2>', '2'], note: '開始執行 redeemScript。' },
+      {
+        at: [2, 4],
+        stack: ['(空)', '<sig1>', '<sig2>', '2', '<pk1>', '<pk2>', '<pk3>', '3'],
+        note: '推入三把公鑰與 n = 3。',
+      },
+      {
+        at: [2, 5],
+        stack: ['1'],
+        note: '<code>OP_CHECKMULTISIG</code> 驗證兩個簽名，dummy 元素必須是空的（NULLDUMMY）。',
+      },
+      {
+        at: null,
+        stack: ['1'],
+        note: '<strong>成功</strong>。中繼政策另要求最後只剩一個元素（CLEANSTACK）。',
+      },
+    ],
+  },
+  {
+    name: 'P2WSH',
+    parts: [
+      { phase: '① witness（初始堆疊）', tokens: ['<sig>', '<witnessScript>'] },
+      { phase: '② scriptPubKey', tokens: ['OP_0', '<32-byte program>'] },
+      { phase: '③ witnessScript', tokens: ['<pubkey>', 'OP_CHECKSIG'] },
+    ],
+    steps: [
+      {
+        at: null,
+        stack: [],
+        note: '原生 SegWit 輸入的 scriptSig 必須是<strong>空的</strong>，否則失敗（WITNESS_MALLEATED）。',
+      },
+      {
+        at: [1, 1],
+        stack: ['(空)', '<program>'],
+        note: '空的 scriptSig 之後執行 scriptPubKey，只是推入兩個值；它是「版本 0 + 32 bytes」的見證程式，於是改走見證驗證。',
+      },
+      { at: [0, 1], stack: ['<sig>', '<witnessScript>'], note: '見證項目成為初始堆疊。' },
+      {
+        at: [0, 1],
+        stack: ['<sig>'],
+        note: '彈出最後一項 witnessScript，檢查 <code>SHA256(witnessScript) == program</code>。不相等就失敗（WITNESS_PROGRAM_MISMATCH）。',
+      },
+      {
+        at: [2, 0],
+        stack: ['<sig>', '<pubkey>'],
+        note: '以剩下的見證當堆疊執行 witnessScript。簽名雜湊改用 BIP-143。',
+      },
+      { at: [2, 1], stack: ['1'], note: '<code>OP_CHECKSIG</code> 成功。' },
+      {
+        at: null,
+        stack: ['1'],
+        note: '<strong>成功</strong>。見證驗證在共識上就要求最後堆疊恰好一個 true 元素。',
+      },
+    ],
+  },
+] as const;
 ---
 
 <ArticleLayout
   title="Script Validation"
-  description="深入了解 Bitcoin Core 的腳本驗證過程，包括解釋器、操作碼執行和驗證規則。"
+  description="節點如何依序驗證解鎖腳本、鎖定腳本、P2SH 贖回腳本與見證程式；逐步追蹤兩階段驗證，並了解驗證旗標與快取。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Script Validation' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="13 分鐘"
+  tags={['BIP 16', 'BIP 141', 'BIP 341', 'BIP 342']}
   prevPage={{ title: 'Script', href: '/tech/bitcoin-core/script' }}
   nextPage={{ title: 'SigOps', href: '/tech/bitcoin-core/sigops' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">腳本驗證概覽</h2>
-    <p class="text-[var(--text-secondary)]">
-      Bitcoin 使用基於堆棧的腳本語言來定義交易的花費條件。 每當花費一個 UTXO
-      時，節點必須執行腳本驗證以確保花費者有權使用這些資金。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 每個輸入都要通過 <code>VerifyScript()</code>：先 scriptSig、再 scriptPubKey，必要時再加一段
+      redeemScript 或見證腳本。
     </p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">驗證流程</h3>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>腳本驗證過程：
-
-┌─────────────────────────────────────────────────────────────┐
-│ 輸入（花費者提供）          輸出（UTXO 中定義）              │
-│                                                             │
-│  scriptSig                  scriptPubKey                    │
-│  (解鎖腳本)                 (鎖定腳本)                       │
-│                                                             │
-│  ┌─────────────┐           ┌─────────────┐                 │
-│  │ <sig>       │    +      │ OP_DUP      │                 │
-│  │ <pubkey>    │           │ OP_HASH160  │                 │
-│  └─────────────┘           │ <hash>      │                 │
-│                            │ OP_EQUALVERIFY│                │
-│                            │ OP_CHECKSIG  │                 │
-│                            └─────────────┘                 │
-│                                                             │
-│  執行順序（Legacy）：                                        │
-│  1. 執行 scriptSig，結果留在堆棧                            │
-│  2. 執行 scriptPubKey，使用堆棧                             │
-│  3. 堆棧頂部為 true → 驗證通過                              │
-└─────────────────────────────────────────────────────────────┘</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="stack-machine" class="text-2xl font-bold text-[var(--text-primary)]">堆棧機器</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>堆棧操作示例（P2PKH）：
-
-初始堆棧（scriptSig 執行後）：
-┌─────────────┐
-│  <pubkey>   │  ← 頂部
-├─────────────┤
-│  <sig>      │
-└─────────────┘
-
-執行 OP_DUP：
-┌─────────────┐
-│  <pubkey>   │  ← 複製頂部
-├─────────────┤
-│  <pubkey>   │
-├─────────────┤
-│  <sig>      │
-└─────────────┘
-
-執行 OP_HASH160：
-┌─────────────┐
-│  <pubkeyhash>│ ← 雜湊頂部
-├─────────────┤
-│  <pubkey>   │
-├─────────────┤
-│  <sig>      │
-└─────────────┘
-
-推入 <expected_hash>：
-┌─────────────┐
-│ <exp_hash>  │
-├─────────────┤
-│ <pubkeyhash>│
-├─────────────┤
-│  <pubkey>   │
-├─────────────┤
-│  <sig>      │
-└─────────────┘
-
-執行 OP_EQUALVERIFY：
-（比較並移除頂部兩個元素）
-┌─────────────┐
-│  <pubkey>   │
-├─────────────┤
-│  <sig>      │
-└─────────────┘
-
-執行 OP_CHECKSIG：
-┌─────────────┐
-│    true     │  ← 簽名有效
-└─────────────┘
-
-結果：true → 驗證通過</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="script-types" class="text-2xl font-bold text-[var(--text-primary)]">腳本類型驗證</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>不同腳本類型的驗證：
-
-1. P2PKH (Pay to Public Key Hash)
-   ├── scriptPubKey: OP_DUP OP_HASH160 <hash> OP_EQUALVERIFY OP_CHECKSIG
-   ├── scriptSig: <sig> <pubkey>
-   └── 驗證：公鑰哈希匹配 + 簽名有效
-
-2. P2SH (Pay to Script Hash)
-   ├── scriptPubKey: OP_HASH160 <scripthash> OP_EQUAL
-   ├── scriptSig: <data...> <redeemScript>
-   └── 驗證：
-       ├── 第一階段：redeemScript 哈希匹配
-       └── 第二階段：執行 redeemScript
-
-3. P2WPKH (Native SegWit)
-   ├── scriptPubKey: OP_0 <20-byte-hash>
-   ├── witness: <sig> <pubkey>
-   └── 驗證：類似 P2PKH，使用 witness 資料
-
-4. P2WSH (Native SegWit Script)
-   ├── scriptPubKey: OP_0 <32-byte-hash>
-   ├── witness: <data...> <witnessScript>
-   └── 驗證：類似 P2SH，使用 witness 資料
-
-5. P2TR (Taproot)
-   ├── scriptPubKey: OP_1 <32-byte-pubkey>
-   ├── Key Path: witness = <schnorr_sig>
-   └── Script Path: witness = <data...> <script> <control_block></code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="segwit" class="text-2xl font-bold text-[var(--text-primary)]">SegWit 驗證</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>SegWit 腳本驗證流程：
-
-P2WPKH 驗證：
-
-1. 識別 witness 程序
-   scriptPubKey: OP_0 <20-byte-hash>
-   ├── version = 0
-   └── program = 20 bytes
-
-2. 構造等效 P2PKH 腳本
-   等效腳本: OP_DUP OP_HASH160 <program> OP_EQUALVERIFY OP_CHECKSIG
-
-3. 使用 witness 資料執行
-   witness[0] = signature
-   witness[1] = pubkey
-
-4. 驗證
-   ├── pubkey 哈希 == program
-   └── 簽名對 sighash 有效
-
-P2WSH 驗證：
-
-1. 識別 witness 程序
-   scriptPubKey: OP_0 <32-byte-hash>
-
-2. 驗證 witness script 哈希
-   SHA256(witness[-1]) == program
-
-3. 執行 witness script
-   使用 witness[0:-1] 作為輸入資料</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="taproot" class="text-2xl font-bold text-[var(--text-primary)]">Taproot 驗證</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Taproot 驗證流程：
-
-Key Path 花費：
-┌─────────────────────────────────────────────────────────────┐
-│ witness: <schnorr_signature>                                │
-│                                                             │
-│ 驗證：                                                       │
-│ 1. 簽名長度 = 64 或 65 bytes                                │
-│ 2. 使用 BIP-340 Schnorr 驗證                                │
-│ 3. 公鑰 = scriptPubKey 中的 32 bytes                        │
-└─────────────────────────────────────────────────────────────┘
-
-Script Path 花費：
-┌─────────────────────────────────────────────────────────────┐
-│ witness: <script_data...> <script> <control_block>         │
-│                                                             │
-│ 驗證：                                                       │
-│ 1. 解析 control_block                                        │
-│    ├── leaf_version (1 byte)                                │
-│    ├── internal_key (32 bytes)                              │
-│    └── merkle_path (32 bytes × n)                           │
-│                                                             │
-│ 2. 計算 tapleaf_hash                                         │
-│    tapleaf = H("TapLeaf", leaf_version || script)           │
-│                                                             │
-│ 3. 驗證 Merkle 路徑                                          │
-│    計算 merkle_root，結合 internal_key                       │
-│    output_key = internal_key + H("TapTweak", ...) * G       │
-│                                                             │
-│ 4. 執行 tapscript                                            │
-│    使用新的 Tapscript 規則                                   │
-└─────────────────────────────────────────────────────────────┘</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="signature-verification" class="text-2xl font-bold text-[var(--text-primary)]">
-      簽名驗證
-    </h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>簽名驗證過程：
-
-ECDSA 簽名（Legacy/SegWit v0）：
-1. 解析簽名
-   ├── DER 編碼
-   ├── r, s 值
-   └── sighash 類型（最後一字節）
-
-2. 計算 sighash
-   ├── 根據 sighash 類型序列化交易
-   └── 雙重 SHA256
-
-3. 驗證
-   ├── 使用 secp256k1 曲線
-   └── ECDSA 驗證算法
-
-Schnorr 簽名（Taproot）：
-1. 解析簽名
-   ├── 64 bytes（無 sighash 類型 = SIGHASH_DEFAULT）
-   └── 65 bytes（有 sighash 類型）
-
-2. 計算 sighash
-   ├── BIP-341 定義的格式
-   └── 單次 SHA256（tagged hash）
-
-3. 驗證
-   ├── BIP-340 Schnorr 驗證
-   └── 使用 x-only 公鑰</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw># 簽名驗證偽代碼
-
-def verify_ecdsa_signature(tx, input_index, pubkey, sig):
-    """驗證 ECDSA 簽名"""
-    # 解析簽名
-    r, s = parse_der_signature(sig[:-1])
-    sighash_type = sig[-1]
-
-    # 計算 sighash
-    sighash = compute_sighash(tx, input_index, sighash_type)
-
-    # ECDSA 驗證
-    return ecdsa_verify(pubkey, sighash, r, s)
-
-def verify_schnorr_signature(tx, input_index, pubkey, sig):
-    """驗證 Schnorr 簽名"""
-    if len(sig) == 64:
-        sighash_type = SIGHASH_DEFAULT
-        signature = sig
-    else:
-        sighash_type = sig[-1]
-        signature = sig[:-1]
-
-    # 計算 BIP-341 sighash
-    sighash = compute_taproot_sighash(tx, input_index, sighash_type)
-
-    # BIP-340 驗證
-    return schnorr_verify(pubkey, sighash, signature)</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="flags" class="text-2xl font-bold text-[var(--text-primary)]">驗證標誌</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>腳本驗證標誌：
-
-┌──────────────────────────────────────────────────────────────┐
-│ 標誌                          │ 說明                         │
-├──────────────────────────────────────────────────────────────┤
-│ SCRIPT_VERIFY_NONE           │ 無額外驗證                    │
-│ SCRIPT_VERIFY_P2SH           │ 啟用 P2SH 驗證               │
-│ SCRIPT_VERIFY_STRICTENC      │ 嚴格 DER 編碼               │
-│ SCRIPT_VERIFY_DERSIG         │ 要求 DER 簽名               │
-│ SCRIPT_VERIFY_LOW_S          │ 要求低 S 值                  │
-│ SCRIPT_VERIFY_NULLDUMMY      │ 多簽虛擬值必須為空           │
-│ SCRIPT_VERIFY_SIGPUSHONLY    │ scriptSig 只能 push         │
-│ SCRIPT_VERIFY_MINIMALDATA    │ 最小資料推送                 │
-│ SCRIPT_VERIFY_DISCOURAGE_UP  │ 禁止升級 nops               │
-│ SCRIPT_VERIFY_CLEANSTACK     │ 執行後堆棧只剩一個元素       │
-│ SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY │ 啟用 CLTV              │
-│ SCRIPT_VERIFY_CHECKSEQUENCEVERIFY │ 啟用 CSV               │
-│ SCRIPT_VERIFY_WITNESS        │ 啟用 SegWit                  │
-│ SCRIPT_VERIFY_TAPROOT        │ 啟用 Taproot                 │
-└──────────────────────────────────────────────────────────────┘
-
-當前共識規則使用的標誌組合因區塊高度而異。</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="errors" class="text-2xl font-bold text-[var(--text-primary)]">驗證錯誤</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 常見腳本驗證錯誤
-
-# 使用 decodescript 分析腳本
-bitcoin-cli decodescript "76a914...88ac"
-
-# 驗證原始交易
-bitcoin-cli decoderawtransaction "0200..."
-
-# 測試交易是否有效
-bitcoin-cli testmempoolaccept '["0200..."]'
-
-# 常見錯誤：
-# - SCRIPT_ERR_SIG_NULLFAIL: 簽名驗證失敗但不為空
-# - SCRIPT_ERR_EVAL_FALSE: 腳本執行結果為 false
-# - SCRIPT_ERR_VERIFY: OP_VERIFY 失敗
-# - SCRIPT_ERR_CHECKSIGVERIFY: 簽名驗證失敗
-# - SCRIPT_ERR_CHECKMULTISIGVERIFY: 多簽驗證失敗
-# - SCRIPT_ERR_OP_COUNT: 操作碼數量超限
-# - SCRIPT_ERR_STACK_SIZE: 堆棧過大
-# - SCRIPT_ERR_SIG_DER: 非 DER 編碼簽名</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="limits" class="text-2xl font-bold text-[var(--text-primary)]">資源限制</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">限制</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">值</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">說明</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">腳本大小</td>
-              <td class="py-2">10,000 bytes</td>
-              <td class="py-2">scriptSig + scriptPubKey</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">堆棧元素</td>
-              <td class="py-2">1,000</td>
-              <td class="py-2">主堆棧 + alt 堆棧</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">元素大小</td>
-              <td class="py-2">520 bytes</td>
-              <td class="py-2">單個堆棧元素</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">操作碼</td>
-              <td class="py-2">201</td>
-              <td class="py-2">非 push 操作碼數量</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">公鑰數（多簽）</td>
-              <td class="py-2">20</td>
-              <td class="py-2">OP_CHECKMULTISIG</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">SigOps</td>
-              <td class="py-2">80,000/區塊</td>
-              <td class="py-2">簽名操作限制</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="caching" class="text-2xl font-bold text-[var(--text-primary)]">驗證快取</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>簽名快取機制：
-
-Bitcoin Core 使用多層快取加速驗證：
-
-1. 簽名快取（Signature Cache）
-   ├── 快取已驗證的簽名
-   ├── 鍵：(pubkey, sighash, signature)
-   ├── 值：驗證結果（true）
-   └── 大小：可配置（-maxsigcachesize）
-
-2. 腳本快取（Script Cache）
-   ├── 快取完整腳本驗證結果
-   ├── 鍵：(script, flags, amount, ...)
-   └── 避免重複驗證同一交易
-
-3. 快取命中場景
-   ├── 交易從 mempool 進入區塊
-   ├── 區塊重組時重新驗證
-   └── 節點重啟後重新同步
-
-效益：
-├── 區塊驗證速度提升 2-3 倍
-└── 減少 CPU 密集的橢圓曲線運算</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">堆棧機器：</strong
-            >基於堆棧的腳本執行模型</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">多種類型：</strong
-            >P2PKH、P2SH、SegWit、Taproot</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span><strong class="text-[var(--text-primary)]">驗證標誌：</strong>控制啟用哪些規則</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span><strong class="text-[var(--text-primary)]">資源限制：</strong>防止 DoS 攻擊</span>
-        </li>
-      </ul>
-    </div>
-  </section>
+    <p>
+      ② 哪些規則生效由<strong>驗證旗標</strong>決定：區塊驗證用共識旗標，mempool
+      再加上更嚴格的政策旗標。
+    </p>
+    <p>③ 簽名快取與腳本執行快取讓已在 mempool 驗過的交易，進區塊時幾乎不用重算。</p>
+  </TLDR>
+
+  <h2>VerifyScript 的順序</h2>
+  <Steps
+    steps={[
+      {
+        title: '執行 scriptSig',
+        body: '在空堆疊上執行。若設定了 SIGPUSHONLY（政策），scriptSig 只能有 push。執行完把堆疊複製一份，留給 P2SH 使用。',
+      },
+      {
+        title: '執行 scriptPubKey',
+        body: '用上一步的堆疊執行；結束時堆疊不能為空，且頂端必須為 true，否則 <code>EVAL_FALSE</code>。',
+      },
+      {
+        title: '見證程式？',
+        body: '若 scriptPubKey 是見證程式，scriptSig 必須是空的，改由 <code>VerifyWitnessProgram()</code> 驗證見證（v0 或 Taproot）。',
+      },
+      {
+        title: 'P2SH？',
+        body: '若 scriptPubKey 是 P2SH：scriptSig 必須只含 push；還原複本、彈出 redeemScript 並執行。若 redeemScript 本身是見證程式，scriptSig 必須正好只有它一個 push，然後驗證見證。',
+      },
+      {
+        title: '收尾檢查',
+        body: 'CLEANSTACK（政策）要求只剩一個元素；若沒有走見證驗證，見證必須為空，否則 <code>WITNESS_UNEXPECTED</code>。',
+      },
+    ]}
+  />
+
+  <h2>逐步看雙階段驗證</h2>
+
+  <Bc2StackRun
+    label="Fig. 1"
+    title="P2SH 與 P2WSH 的驗證"
+    programs={programs as any}
+    caption="P2SH 是「先驗雜湊、再執行腳本」的雙階段設計；P2WSH 沿用同樣的想法，但腳本與解鎖資料都放在見證裡，scriptSig 必須為空。"
+  />
+
+  <h2>Taproot 的驗證路徑</h2>
+  <p>
+    v1、32 bytes 的見證程式走 BIP-341。若見證至少兩項且最後一項以 <code>0x50</code> 開頭，先把它當作 annex
+    移除：
+  </p>
+  <Steps
+    steps={[
+      {
+        title: '只剩一項：key path',
+        body: '那一項是 Schnorr 簽名：64 bytes（SIGHASH_DEFAULT）或 65 bytes（最後一個位元組是 sighash 類型，且不得為 0x00）。用輸出裡的 32 bytes 公鑰依 BIP-340 驗證。',
+      },
+      {
+        title: '兩項以上：script path',
+        body: '最後一項是控制區塊，倒數第二項是腳本。控制區塊長度須為 33 + 32m（m ≤ 128）：第一個位元組含 leaf version 與公鑰奇偶，接著 32 bytes 內部公鑰，再接 m 個 Merkle 路徑節點。',
+      },
+      {
+        title: '重算承諾',
+        body: '<code>tapleaf = H_TapLeaf(leaf_version || compact_size(len) || script)</code>，沿路徑以 <code>H_TapBranch</code>（兩個子節點排序後串接）算出根，再以 <code>H_TapTweak(內部公鑰 || 根)</code> 調整內部公鑰，結果必須等於輸出公鑰。',
+      },
+      {
+        title: '執行 tapscript',
+        body: 'leaf version 為 <code>0xc0</code> 時依 BIP-342 執行；其他未知版本直接成功，保留給未來升級。',
+      },
+    ]}
+  />
+  <p>
+    傳統與 v0 的 ECDSA 簽名是 DER 編碼加 1 byte sighash 類型，雜湊分別用傳統演算法與 BIP-143 的雙
+    SHA256；Taproot 用 BIP-341 的 tagged hash（<code>TapSighash</code>）。詳見 <a
+      href="/tech/bitcoin-core/sighash">Sighash 類型</a
+    >。
+  </p>
+
+  <h2>驗證旗標與錯誤</h2>
+  <table>
+    <thead>
+      <tr><th>旗標</th><th>內容</th><th>性質</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>P2SH</code></td><td>BIP-16 的第二階段驗證</td><td>共識</td></tr>
+      <tr><td><code>DERSIG</code></td><td>BIP-66 嚴格 DER</td><td>共識</td></tr>
+      <tr
+        ><td><code>CHECKLOCKTIMEVERIFY</code> / <code>CHECKSEQUENCEVERIFY</code></td><td
+          >BIP-65 / BIP-112</td
+        ><td>共識</td></tr
+      >
+      <tr
+        ><td><code>WITNESS</code>、<code>NULLDUMMY</code></td><td>BIP-141、BIP-147</td><td>共識</td
+        ></tr
+      >
+      <tr><td><code>TAPROOT</code></td><td>BIP-341/342</td><td>共識</td></tr>
+      <tr
+        ><td
+          ><code>STRICTENC</code>、<code>LOW_S</code>、<code>NULLFAIL</code>、<code
+            >MINIMALDATA</code
+          >、<code>SIGPUSHONLY</code>、<code>CLEANSTACK</code>、<code>MINIMALIF</code></td
+        ><td>編碼與堆疊的嚴格要求</td><td>政策</td></tr
+      >
+      <tr
+        ><td><code>DISCOURAGE_UPGRADABLE_*</code></td><td
+          >拒絕使用保留給未來升級的 NOP、見證版本、leaf version、OP_SUCCESS</td
+        ><td>政策</td></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    共識旗標依區塊高度啟用（各軟分叉的啟用高度寫在 chainparams 裡）。交易進 mempool
+    時用共識旗標加上政策旗標驗證，因此「不標準」的交易可能仍是共識有效的。
+  </p>
+  <pre><code>{`bitcoin-cli decodescript "76a914…88ac"      # 反組譯腳本
+bitcoin-cli testmempoolaccept '["0200…"]'   # 不廣播，只檢查；失敗時 reject-reason 會帶腳本錯誤
+
+# 常見的腳本錯誤（ScriptError）
+SCRIPT_ERR_EVAL_FALSE          執行完畢但頂端是 false
+SCRIPT_ERR_VERIFY              OP_VERIFY 失敗
+SCRIPT_ERR_CHECKSIGVERIFY      OP_CHECKSIGVERIFY 失敗
+SCRIPT_ERR_SIG_NULLFAIL        簽名檢查失敗，但簽名不是空的（NULLFAIL）
+SCRIPT_ERR_SIG_DER             簽名不是嚴格 DER
+SCRIPT_ERR_OP_COUNT            非 push 操作碼超過 201 個
+SCRIPT_ERR_STACK_SIZE          堆疊元素超過 1,000 個
+SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH   見證與見證程式不符`}</code></pre>
+
+  <h2>資源限制與快取</h2>
+  <table>
+    <thead>
+      <tr><th>限制</th><th>值</th><th>適用範圍</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>腳本大小</td><td>10,000 bytes</td><td>每段被執行的腳本；tapscript 不適用</td></tr>
+      <tr><td>堆疊元素數</td><td>1,000</td><td>主堆疊 + 替代堆疊</td></tr>
+      <tr><td>單一元素大小</td><td>520 bytes</td><td>所有版本</td></tr>
+      <tr><td>非 push 操作碼</td><td>201</td><td>每段腳本；tapscript 不適用</td></tr>
+      <tr><td>多簽公鑰數</td><td>20</td><td><code>OP_CHECKMULTISIG</code></td></tr>
+      <tr
+        ><td>sigop cost</td><td>80,000 / 區塊</td><td
+          >見 <a href="/tech/bitcoin-core/sigops">SigOps</a>；tapscript 改用每個輸入的簽名預算</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <Callout type="info" title="兩層快取">
+    <p>
+      <strong>簽名快取</strong>記住已驗證成功的（sighash、公鑰、簽名）組合；<strong
+        >腳本執行快取</strong
+      >以交易的 wtxid 加驗證旗標為鍵，記住整筆交易的所有輸入都已通過。交易先在 mempool
+      驗過，收到區塊時就能跳過大部分橢圓曲線運算。兩者都只在記憶體中，重新啟動後是空的；大小由 <code
+        >-maxsigcachesize</code
+      > 控制。
+    </p>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/script">Bitcoin Script</a>：操作碼與堆疊</li>
+    <li><a href="/tech/bitcoin-core/witness-program">見證程式</a>：見證版本的分派規則</li>
+    <li><a href="/tech/bitcoin-core/script-path">Script Path</a>：Taproot 腳本路徑</li>
+    <li><a href="/tech/bitcoin-core/block-validation">區塊驗證</a>：腳本驗證在整個流程中的位置</li>
+  </ul>
 </ArticleLayout>

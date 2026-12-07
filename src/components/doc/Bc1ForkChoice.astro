@@ -1,0 +1,194 @@
+---
+/**
+ * Fork-choice / reorg playground. Two miners extend competing branches from a
+ * common tip; the node follows the branch with the most cumulative work and,
+ * on a tie, keeps the one it saw first. Switching branches is a reorg:
+ * disconnect back to the fork point, then connect the other branch.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '分叉競賽：節點跟隨累積工作量最多的鏈',
+  caption = '示意中每個區塊的工作量相同，所以「最多工作量」等於「最長」；跨過難度調整時，兩條分支每塊的工作量可能不同，節點比的是 <code>nChainWork</code> 而不是高度。工作量相同時，節點留在先收到的那一條。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="輪流讓兩邊挖出區塊" caption={caption} tone="bitcoin">
+  <div data-bc1-fork>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-mine="a">礦工甲挖到上方分支</button>
+      <button type="button" class="v-btn" data-mine="b">礦工乙挖到下方分支</button>
+      <button type="button" class="v-btn" data-reset>重設</button>
+    </div>
+
+    <div class="mt-5 space-y-2" aria-hidden="true">
+      <div class="flex items-center gap-1" data-row="a"></div>
+      <div class="flex items-center gap-1" data-row="base"></div>
+      <div class="flex items-center gap-1" data-row="b"></div>
+    </div>
+
+    <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+      <span class="flex items-center gap-1.5"
+        ><span class="h-2.5 w-2.5 rounded-sm border border-[var(--accent)] bg-[var(--accent-soft)]"
+        ></span>節點目前的主鏈</span
+      >
+      <span class="flex items-center gap-1.5"
+        ><span class="h-2.5 w-2.5 rounded-sm border border-dashed border-[var(--border-strong)]"
+        ></span>過時（stale）分支</span
+      >
+    </div>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-2">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">節點的鏈尖</p>
+        <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-tip></p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">交易 T（在上方分支第一塊）</p>
+        <p class="mt-1 text-sm text-[var(--text-primary)]" data-tx></p>
+      </div>
+    </div>
+    <ol
+      class="mt-4 list-none space-y-1.5 !pl-0 text-sm text-[var(--text-secondary)]"
+      data-log
+      aria-live="polite"
+    >
+    </ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc1-fork] :global(button:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  [data-bc1-fork] :global(.fk-b) {
+    display: grid;
+    height: 2.5rem;
+    width: 2.25rem;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-elevated);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-primary);
+  }
+  [data-bc1-fork] :global(.fk-main) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  [data-bc1-fork] :global(.fk-stale) {
+    border-style: dashed;
+    color: var(--text-secondary);
+  }
+  [data-bc1-fork] :global(.fk-tag) {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+</style>
+
+<script>
+  const MAX = 5;
+  const BASE = 100;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    let a = 0;
+    let b = 0;
+    let follow: 'a' | 'b' | null = null;
+    let aWasMain = false;
+    let log: string[] = [];
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+
+    const box = (txt: string, cls: string) => `<span class="fk-b ${cls}">${txt}</span>`;
+
+    function render() {
+      if (follow === 'a' && a > 0) aWasMain = true;
+      $('[data-row="base"]').innerHTML =
+        box('…', 'fk-main') + box(String(BASE), 'fk-main') + '<span class="fk-tag">共同祖先</span>';
+      const row = (k: 'a' | 'b', len: number) => {
+        const main = follow === k;
+        const cells = Array.from({ length: len }, (_, i) =>
+          box(`${k === 'a' ? '甲' : '乙'}${i + 1}`, main ? 'fk-main' : 'fk-stale')
+        );
+        const pad = '<span class="w-[4.75rem] shrink-0"></span>';
+        return pad + cells.join('');
+      };
+      $('[data-row="a"]').innerHTML = row('a', a);
+      $('[data-row="b"]').innerHTML = row('b', b);
+      const h = follow === 'a' ? BASE + a : follow === 'b' ? BASE + b : BASE;
+      $('[data-tip]').textContent =
+        `高度 ${h}（${follow === 'a' ? `甲${a}` : follow === 'b' ? `乙${b}` : '共同祖先'}）`;
+      $('[data-tx]').textContent =
+        a === 0
+          ? '還沒被打包，在 mempool 裡。'
+          : follow === 'a'
+            ? `已確認 ${a} 次。`
+            : aWasMain
+              ? '所在區塊被重組掉，交易回到 mempool（若與新鏈衝突則被丟棄）。'
+              : '所在區塊只在分支上、從未進入主鏈，交易仍在 mempool 等待被打包。';
+      $('[data-log]').innerHTML = log
+        .slice(-4)
+        .map(
+          (l) =>
+            `<li class="flex gap-2"><span class="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"></span><span>${l}</span></li>`
+        )
+        .join('');
+      root.querySelector<HTMLButtonElement>('[data-mine="a"]')!.disabled = a >= MAX;
+      root.querySelector<HTMLButtonElement>('[data-mine="b"]')!.disabled = b >= MAX;
+    }
+
+    function mine(k: 'a' | 'b') {
+      if (k === 'a') a++;
+      else b++;
+      const mine = k === 'a' ? a : b;
+      const other = k === 'a' ? b : a;
+      const name = k === 'a' ? `甲${a}` : `乙${b}`;
+      if (follow === null) {
+        follow = k;
+        log.push(`收到 ${name}：接在共同祖先之後，成為新鏈尖。`);
+      } else if (follow === k) {
+        log.push(`收到 ${name}：延伸目前的主鏈。`);
+      } else if (mine > other) {
+        const dis = other;
+        follow = k;
+        log.push(
+          `收到 ${name}：這條分支的累積工作量超過主鏈 → <strong class="text-[var(--text-primary)]">重組</strong>：斷開 ${dis} 塊、連接 ${mine} 塊。`
+        );
+      } else if (mine === other) {
+        log.push(`收到 ${name}：兩條分支工作量相同，節點留在先收到的那一條。`);
+      } else {
+        log.push(`收到 ${name}：工作量仍較少，先存著，不切換。`);
+      }
+      render();
+    }
+
+    root
+      .querySelectorAll<HTMLButtonElement>('[data-mine]')
+      .forEach((btn) => btn.addEventListener('click', () => mine(btn.dataset.mine as 'a' | 'b')));
+    root.querySelector('[data-reset]')!.addEventListener('click', () => {
+      a = 0;
+      b = 0;
+      follow = null;
+      aWasMain = false;
+      log = [];
+      render();
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc1-fork]').forEach(mount)
+  );
+</script>

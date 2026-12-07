@@ -1,375 +1,172 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Bc4PackageRate from '@/components/doc/Bc4PackageRate.astro';
 ---
 
 <ArticleLayout
   title="Anchor Outputs"
-  description="深入了解 Anchor Outputs，解決閃電網路承諾交易的手續費問題。"
+  description="閃電網路承諾交易為雙方各留一個 330 sat 錨點，關閉通道時再用 CPFP 補手續費；看它依賴哪些節點政策。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Anchor Outputs' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BOLT 3']}
   prevPage={{ title: 'CPFP', href: '/tech/bitcoin-core/cpfp' }}
   nextPage={{ title: 'Package Relay', href: '/tech/bitcoin-core/package-relay' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 Anchor Outputs？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      Anchor Outputs 是閃電網路的一項改進，在承諾交易中添加特殊的小額輸出， 允許任一方使用
-      CPFP（Child Pays For Parent）來提高交易手續費， 解決預簽名交易無法調整手續費的問題。
+  <TLDR tone="bitcoin">
+    <p>① 承諾交易早在通道更新時就簽好了，手續費當下就固定；真要關通道時，費率可能早已不同。</p>
+    <p>
+      ② <code>option_anchors</code> 為雙方各加一個 <strong>330 sat</strong> 的錨點輸出，誰要廣播誰就用
+      CPFP 補手續費。
     </p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">問題背景</h3>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>閃電網路承諾交易的手續費問題：
-
-1. 承諾交易是預簽名的
-   - 在通道開啟時就決定了手續費
-   - 無法預測未來的手續費市場
-
-2. 手續費過低
-   - 交易可能無法及時確認
-   - 在緊急情況下（如惡意關閉）很危險
-
-3. 手續費過高
-   - 浪費資金
-   - 減少可用通道容量
-
-傳統解決方案：
-- 更新承諾交易以調整手續費
-- 但需要雙方在線協作</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="design" class="text-2xl font-bold text-[var(--text-primary)]">Anchor Output 設計</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>帶 Anchor Outputs 的承諾交易：
-
-┌─────────────────────────────────────────────────────────────┐
-│  Commitment Transaction                                     │
-│                                                             │
-│  Inputs:                                                    │
-│  ├── Funding Output (2-of-2 multisig)                      │
-│                                                             │
-│  Outputs:                                                   │
-│  ├── To Local (帶延遲的本地輸出)                            │
-│  ├── To Remote (遠端輸出)                                   │
-│  ├── HTLC Outputs (如果有)                                  │
-│  ├── Anchor Output A (330 sats) ← Alice 的錨點             │
-│  └── Anchor Output B (330 sats) ← Bob 的錨點               │
-│                                                             │
-│  手續費: 很低（接近最小值）                                  │
-└─────────────────────────────────────────────────────────────┘
-
-錨點輸出特點：
-- 金額: 330 satoshis（dust 限制）
-- 任一方可以花費自己的錨點
-- 用於添加 CPFP 子交易提高手續費</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// Anchor Output 腳本
-// 任一方可立即花費（用於 CPFP）
-// 或 16 個區塊後任何人可花費（清理）
-
-const anchorScript = `
-  OP_IF
-    <local_pubkey>
-  OP_ELSE
-    OP_16
-    OP_CHECKSEQUENCEVERIFY
-    OP_DROP
-    <local_pubkey>
-  OP_ENDIF
-  OP_CHECKSIG
-`;
-
-// 簡化版（BOLT-3 定義）
-// 輸出類型：P2WSH
-// 金額：330 satoshis
-
-interface AnchorOutput {
-  value: 330;  // satoshis
-  scriptPubKey: P2WSH;  // 見證腳本雜湊
-  witnessScript: Script;  // 上述腳本
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="cpfp-flow" class="text-2xl font-bold text-[var(--text-primary)]">CPFP 流程</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>使用 Anchor Output 進行 CPFP：
-
-1. 廣播承諾交易（低手續費）
-   ┌─────────────────────────────────┐
-   │  Commitment TX                  │
-   │  Fee: 1 sat/vB (很低)           │
-   │  ├── ...                        │
-   │  └── Anchor Output (330 sats)   │
-   └─────────────────────────────────┘
-
-2. 創建 CPFP 子交易
-   ┌─────────────────────────────────┐
-   │  CPFP TX                        │
-   │  Input: Anchor Output           │
-   │  Input: 額外的 UTXO（提供資金）  │
-   │  Output: 找零                   │
-   │  Fee: 100 sat/vB (高)           │
-   └─────────────────────────────────┘
-
-3. 礦工將兩筆交易一起打包
-   - 父交易：1 sat/vB
-   - 子交易：100 sat/vB
-   - 有效費率：計算兩者總和</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// CPFP 子交易創建
-function createCPFPTransaction(
-  anchorOutpoint: OutPoint,
-  anchorAmount: number,
-  additionalUtxo: UTXO,
-  targetFeeRate: number  // sat/vB
-): Transaction {
-  const tx = new Transaction();
-
-  // 輸入 1: Anchor Output
-  tx.addInput(anchorOutpoint, anchorWitness);
-
-  // 輸入 2: 額外的 UTXO（提供手續費資金）
-  tx.addInput(additionalUtxo.outpoint, additionalUtxo.witness);
-
-  // 計算所需手續費
-  // 需要覆蓋父交易 + 子交易的總費用
-  const parentSize = 500;  // 承諾交易虛擬大小
-  const childSize = 150;   // CPFP 交易虛擬大小
-  const totalSize = parentSize + childSize;
-
-  const totalFeeNeeded = totalSize * targetFeeRate;
-  const parentFee = 500;  // 承諾交易已付的手續費
-  const childFee = totalFeeNeeded - parentFee;
-
-  // 輸出: 找零
-  const totalInput = anchorAmount + additionalUtxo.value;
-  const changeAmount = totalInput - childFee;
-
-  if (changeAmount > DUST_LIMIT) {
-    tx.addOutput(changeAddress, changeAmount);
-  }
-
-  return tx;
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="package-relay" class="text-2xl font-bold text-[var(--text-primary)]">
-      與 Package Relay 的關係
-    </h2>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">重要：</strong>
-        Anchor Outputs 依賴 Bitcoin Core 的 CPFP 機制。Package Relay（BIP-331） 將進一步改善這一功能，允許同時提交父子交易。
-      </p>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>當前限制（無 Package Relay）：
-
-問題：如果承諾交易手續費低於 mempool 最小值
-┌─────────────────────────────────────────────────────────────┐
-│  Node Mempool                                               │
-│  Minimum fee: 5 sat/vB                                      │
-│                                                             │
-│  1. 廣播承諾交易（1 sat/vB）                                │
-│     → 被拒絕！低於最小費率                                  │
-│                                                             │
-│  2. 無法廣播 CPFP 子交易                                    │
-│     → 父交易不在 mempool 中                                 │
-│                                                             │
-│  結果：交易卡住                                              │
-└─────────────────────────────────────────────────────────────┘
-
-Package Relay 解決方案：
-
-┌─────────────────────────────────────────────────────────────┐
-│  使用 Package Relay                                         │
-│                                                             │
-│  1. 同時提交父子交易作為一個「包」                          │
-│     - 承諾交易（1 sat/vB）                                  │
-│     - CPFP 交易（100 sat/vB）                               │
-│                                                             │
-│  2. 節點計算包的有效費率                                    │
-│     → 有效費率高於最小值                                    │
-│                                                             │
-│  3. 兩筆交易都被接受                                        │
-└─────────────────────────────────────────────────────────────┘</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="mempool-policy" class="text-2xl font-bold text-[var(--text-primary)]">Mempool 政策</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Bitcoin Core 對 Anchor Outputs 的特殊處理：
-
-1. CPFP Carve-out（BIP-125 擴展）
-   - 允許一個額外的子交易繞過祖先限制
-   - 專門為閃電網路設計
-
-2. 規則：
-   - 祖先數量限制：25
-   - Carve-out 例外：
-     - 只有一個祖先（承諾交易）
-     - 大小 ≤ 1000 vB
-     - 允許第 26 個子交易
-
-3. 目的：
-   - 確保雙方都能進行 CPFP
-   - 防止一方阻止另一方提高手續費</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf 相關設置
-
-# 祖先數量限制
-limitancestorcount=25
-
-# 後代數量限制
-limitdescendantcount=25
-
-# CPFP Carve-out 是硬編碼的，無法配置</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="zero-fee" class="text-2xl font-bold text-[var(--text-primary)]">零手續費 Anchor</h2>
-    <p class="text-[var(--text-secondary)]">
-      最新的閃電網路規範引入了「零手續費 Anchor」，進一步簡化設計。
+    <p>
+      ③ 這需要 mempool 政策配合：過去靠 CPFP carve-out，31.0 起 carve-out 移除，方向轉向 TRUC +
+      P2A。
     </p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>零手續費 Anchor Outputs（BOLT-3 更新）：
+  <h2>預簽交易的手續費難題</h2>
+  <Compare
+    options={[
+      {
+        title: '沒有錨點',
+        points: [
+          '手續費寫死在承諾交易裡',
+          '簽得太低：強制關閉時可能來不及確認，HTLC 有風險',
+          '簽得太高：平時就浪費通道容量',
+          '想改費率必須雙方都在線、重新簽署（update_fee）',
+        ],
+        tone: 'bad',
+      },
+      {
+        title: '有錨點',
+        points: [
+          '承諾交易只需付一個基本費率',
+          '廣播時花費自己的錨點，用子交易補足',
+          '對方不在線也能自己加速',
+          'HTLC 二階段交易改用 SIGHASH_SINGLE|ANYONECANPAY，可自行加輸入付費',
+        ],
+        tone: 'good',
+      },
+    ]}
+  />
 
-特點：
-- 承諾交易手續費為 0
-- 完全依賴 CPFP 來支付手續費
-- 最大化通道容量
+  <h2>錨點腳本</h2>
+  <p>每個錨點是一個 P2WSH 輸出，金額 330 sat（剛好等於 P2WSH 的粉塵門檻）。見證腳本（BOLT 3）：</p>
+  <pre><code>{`<local_funding_pubkey 或 remote_funding_pubkey> OP_CHECKSIG OP_IFDUP
+OP_NOTIF
+    OP_16 OP_CHECKSEQUENCEVERIFY
+OP_ENDIF
 
-優點：
-1. 不需要預測手續費
-2. 更多資金可用於支付
-3. 簡化通道管理
+# 擁有者隨時可花：  <signature>
+# 16 個區塊後任何人可花（清掉殘留的小輸出）：  <>   （nSequence = 16）`}</code></pre>
+  <p>
+    每個錨點鎖在各自的 <code>funding_pubkey</code
+    >，對手方無法花費你的錨點、在上面掛低費率子交易阻撓你；承諾交易上其他非錨點輸出也都加了 CSV 鎖（<code
+      >to_remote</code
+    > 要等 1 個區塊），所以對手方只能從自己的錨點下手。用 funding key 還有一個好處：它在鏈上公開，第三方能自行重建腳本，在
+    16 個區塊後把沒人花的錨點掃掉，避免 UTXO 集被汙染。
+  </p>
 
-要求：
-- 需要 Package Relay 支持
-- 需要節點有額外的 UTXO 用於 CPFP
+  <h2>強制關閉並加速</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="Alice 單方關閉通道"
+    actors={['Alice', 'Mempool', '礦工']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Mempool',
+        label: '承諾交易（低費率）',
+        note: '承諾交易只付簽署時的費率。若已低於 mempoolminfee，單獨送會被拒。',
+      },
+      {
+        from: 'Alice',
+        to: 'Mempool',
+        label: '花費自己錨點的子交易',
+        note: '輸入：Alice 的錨點（330 sat）＋ 一個付費用的 UTXO；輸出：找零。子交易付高手續費，拉高整包費率。',
+      },
+      {
+        from: 'Mempool',
+        to: 'Mempool',
+        label: '套件／CPFP 評估',
+        note: '節點以父子整包的費率判斷；承諾交易若已在池中，就是一般 CPFP；若還進不來，需要 1p1c 套件中繼（28.0 起）。',
+      },
+      {
+        from: 'Mempool',
+        to: '礦工',
+        label: '父子一起被挖',
+        note: '承諾交易確認後，to_local 的 to_self_delay 開始計時；HTLC 也能及時以二階段交易處理。',
+        kind: 'onchain',
+      },
+    ]}
+  />
 
-交易結構：
-┌─────────────────────────────────┐
-│  Commitment TX                  │
-│  Fee: 0 sat/vB                  │
-│  ├── To Local                   │
-│  ├── To Remote                  │
-│  ├── HTLCs                      │
-│  └── Single Anchor (330 sats)   │
-└─────────────────────────────────┘</code></pre>
-    </div>
-  </section>
+  <Bc4PackageRate
+    label="Fig. 2"
+    title="錨點 CPFP：子交易要付多少"
+    parentFee={1124}
+    parentVsize={281}
+    childVsize={190}
+    target={20}
+    minFee={5}
+    parentName="承諾交易（約 1,124 WU、4 sat/vB）"
+    childName="錨點 CPFP 子交易"
+  />
 
-  <section class="space-y-6">
-    <h2 id="implementation" class="text-2xl font-bold text-[var(--text-primary)]">實現狀態</h2>
+  <h2>它依賴的節點政策</h2>
+  <ul>
+    <li>
+      <strong>CPFP carve-out（31.0 之前）：</strong
+      >對手方可能在自己的錨點後掛滿子交易，用光後代上限。carve-out
+      允許再多一筆「只有一個未確認祖先、≤ 10 kvB」的子交易，讓另一方還能 CPFP。31.0 改為 cluster
+      上限後，這個例外已移除。
+    </li>
+    <li>
+      <strong>套件中繼：</strong>承諾交易費率低於 mempoolminfee 時，必須父子一起送。28.0 起有 1p1c
+      中繼，但在對抗性條件下仍不保證。
+    </li>
+    <li>
+      <strong>釘住風險：</strong>對手方仍可能用大型低費率子交易提高替換成本，見 <a
+        href="/tech/bitcoin-core/transaction-pinning">Transaction Pinning</a
+      >。
+    </li>
+  </ul>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">實現</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">支持</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">備註</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">LND</td>
-              <td class="py-2">✓</td>
-              <td class="py-2">預設啟用</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">CLN</td>
-              <td class="py-2">✓</td>
-              <td class="py-2">實驗性</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">Eclair</td>
-              <td class="py-2">✓</td>
-              <td class="py-2">支持</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">Bitcoin Core</td>
-              <td class="py-2">部分</td>
-              <td class="py-2">CPFP carve-out 已實現</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
+  <h2>下一步：TRUC + P2A</h2>
+  <p>
+    Bitcoin Core 已具備另一套工具：<a href="/tech/bitcoin-core/v3-transactions">TRUC（v3）交易</a
+    >（28.0）、<a href="/tech/bitcoin-core/pay-to-anchor">P2A</a>（28.0）與 ephemeral
+    dust（29.0）。承諾交易可以是 0 手續費、只帶一個 0 sat
+    的無金鑰錨點，所有手續費都在廣播時由子交易支付，TRUC
+    則限制子交易大小並提供兄弟替換。閃電網路規範中已有以此為基礎的通道類型提案（常稱為 zero-fee
+    commitments），各實作的採用進度不一。
+  </p>
+  <Callout type="info" title="別和 zero-fee HTLC 搞混">
+    <p>
+      現行常見的 <code>option_anchors_zero_fee_htlc_tx</code> 指的是 <strong>HTLC 二階段交易</strong
+      >手續費為 0（由廣播者自行加輸入付費），承諾交易本身仍有手續費。
+    </p>
+  </Callout>
+  <pre><code>{`# 31.0 之前，與 carve-out 有關的是後代上限（carve-out 本身不能設定）
+# limitdescendantcount=25
+# 31.0 起改看 cluster 上限
+# limitclustercount=64
+# limitclustersize=101`}</code></pre>
 
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">解決問題：</strong
-            >預簽名交易的手續費調整</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">機制：</strong>使用 CPFP 子交易提高手續費</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">Carve-out：</strong>確保雙方都能進行 CPFP</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">依賴：</strong>Package Relay
-            將進一步改善體驗</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/anchor-outputs">閃電網路 Anchor Outputs</a>：協定端的完整說明</li>
+    <li><a href="/tech/bitcoin-core/cpfp">CPFP</a>：錨點背後的機制</li>
+    <li><a href="/tech/bitcoin-core/pay-to-anchor">Pay-to-Anchor</a>：無金鑰的新錨點</li>
+    <li><a href="/tech/bitcoin-core/package-relay">套件中繼</a>：低費率承諾交易怎麼傳出去</li>
+  </ul>
 </ArticleLayout>

@@ -1,0 +1,177 @@
+---
+/**
+ * Back-of-envelope eclipse odds for automatic outbound connections.
+ * Assumes each new outbound pick lands on an attacker address with probability f
+ * (the attacker's share of the selectable addrman entries) and that outbound peers
+ * must come from distinct netgroups, so an attacker spread over G netgroups can
+ * hold at most G outbound slots.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  share?: number; // percent
+  groups?: number;
+}
+const {
+  label = '互動圖',
+  title = '攻擊者能佔滿所有出站連線嗎？',
+  share = 60,
+  groups = 40,
+} = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="拖動滑桿"
+  caption="簡化模型：假設每次挑選出站對象時，有 f 的機率挑到攻擊者的地址，各次獨立；真實的 AddrMan 還會依 new／tried 表、上次嘗試時間與失敗次數加權。出站對象不可來自同一網路群組（/16 或 ASMap 的 AS），所以攻擊者只有 G 個群組時，最多佔 G 個出站槽位。"
+  tone="bitcoin"
+>
+  <div data-bc7-odds data-share={share} data-groups={groups}>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >攻擊者佔 AddrMan 的比例 f：<span class="v-stat" data-f-out></span></span
+        >
+        <input type="range" min="0" max="100" step="1" data-f class="mt-3" />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >攻擊者掌握的網路群組數 G：<span class="v-stat" data-g-out></span></span
+        >
+        <input type="range" min="1" max="60" step="1" data-g class="mt-3" />
+      </label>
+    </div>
+    <div class="mt-4 flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-anchor aria-pressed="true"
+        >重啟時有 2 個錨點連線</button
+      >
+    </div>
+
+    <div class="mt-5 grid grid-cols-5 gap-2 sm:grid-cols-10" data-slots aria-hidden="true">
+      {
+        Array.from({ length: 10 }, (_, i) => (
+          <div class="od-slot" data-slot={i}>
+            <span class="block font-mono text-[10px]">{i < 8 ? 'full' : 'block'}</span>
+            <span class="block text-xs font-semibold" data-slot-label />
+          </div>
+        ))
+      }
+    </div>
+    <p class="mt-2 text-xs text-[var(--text-secondary)]">
+      前 8 格：full-relay 出站；後 2 格：block-relay-only 出站。顏色是「期望值」示意，不是一次抽樣。
+    </p>
+
+    <div class="mt-4 grid gap-2 sm:grid-cols-3">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-stat text-lg text-[var(--text-primary)]" data-p8>—</p>
+        <p class="text-xs text-[var(--text-secondary)]">8 個 full-relay 全是攻擊者</p>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-stat text-lg text-[var(--text-primary)]" data-p10>—</p>
+        <p class="text-xs text-[var(--text-secondary)]">10 個出站全被日蝕</p>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-stat text-lg text-[var(--text-primary)]" data-exp>—</p>
+        <p class="text-xs text-[var(--text-secondary)]">期望的誠實出站數</p>
+      </div>
+    </div>
+    <p
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-note
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc7-odds] :global(span.v-label) {
+    color: var(--text-secondary);
+  }
+  [data-bc7-odds] :global(.od-slot) {
+    border-radius: 10px;
+    border: 1px solid var(--border-default);
+    padding: 0.45rem 0.25rem;
+    text-align: center;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    transition: background-color 200ms var(--ease-out);
+  }
+  [data-bc7-odds] :global(.od-slot.is-bad) {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 14%, var(--bg-secondary));
+  }
+  [data-bc7-odds] :global(.od-slot.is-good) {
+    border-color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 14%, var(--bg-secondary));
+  }
+</style>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const fI = root.querySelector<HTMLInputElement>('[data-f]')!;
+    const gI = root.querySelector<HTMLInputElement>('[data-g]')!;
+    const anchorB = root.querySelector<HTMLButtonElement>('[data-anchor]')!;
+    const slots = [...root.querySelectorAll<HTMLElement>('[data-slot]')];
+    fI.value = root.dataset.share ?? '60';
+    gI.value = root.dataset.groups ?? '40';
+    let anchors = true;
+    const pct = (x: number) =>
+      x === 0 ? '0%' : x < 0.0001 ? x.toExponential(1) : `${(x * 100).toFixed(x < 0.01 ? 3 : 1)}%`;
+
+    const render = () => {
+      const f = Number(fI.value) / 100;
+      const G = Number(gI.value);
+      root.querySelector('[data-f-out]')!.textContent = `${Math.round(f * 100)}%`;
+      root.querySelector('[data-g-out]')!.textContent = String(G);
+      anchorB.setAttribute('aria-pressed', String(anchors));
+      // full-relay: 8 random picks; block-relay: 2 random picks, or 2 anchors (assumed honest)
+      const p8 = G >= 8 ? Math.pow(f, 8) : 0;
+      const p10 = anchors ? 0 : G >= 10 ? Math.pow(f, 10) : 0;
+      const capBad = Math.min(G, anchors ? 8 : 10);
+      const expBadRaw = 8 * f + (anchors ? 0 : 2 * f);
+      const expBad = Math.min(capBad, expBadRaw);
+      const expGood = 10 - expBad;
+      root.querySelector('[data-p8]')!.textContent = pct(p8);
+      root.querySelector('[data-p10]')!.textContent = pct(p10);
+      root.querySelector('[data-exp]')!.textContent = `${expGood.toFixed(1)} / 10`;
+      const nBad = Math.round(expBad);
+      // paint: bad slots fill full-relay first, then block-relay (if no anchors)
+      const order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+      slots.forEach((s, i) => {
+        const bad = order.indexOf(i) < nBad && (i < 8 || !anchors);
+        s.classList.toggle('is-bad', bad);
+        s.classList.toggle('is-good', !bad);
+        s.querySelector('[data-slot-label]')!.textContent =
+          i >= 8 && anchors ? '錨點' : bad ? '攻擊者' : '誠實';
+      });
+      let note: string;
+      const slotsAtRisk = anchors ? 8 : 10;
+      if (G < slotsAtRisk) {
+        note = `攻擊者只有 ${G} 個網路群組，而出站對象必須分散在不同群組，最多只能佔 ${G} 個出站槽位，不可能佔滿${anchors ? ' 8 個 full-relay' : '全部出站'}。這就是為什麼「IP 多」不夠，還得「網段多」。`;
+      } else if (anchors) {
+        note =
+          '錨點（<code>anchors.dat</code>）讓節點重啟後先連回上次的 2 個 block-relay-only 對象。只要它們是誠實的，攻擊者就算佔滿 8 個 full-relay，也無法完全切斷節點對區塊的視野。';
+      } else {
+        note = `沒有錨點時，10 個出站全落入攻擊者手中的機率是 f¹⁰。f 越接近 100%，機率上升得越陡，所以攻擊重點是把 AddrMan 灌滿自己的地址，再等受害者重啟。`;
+      }
+      root.querySelector('[data-note]')!.innerHTML = note;
+    };
+    fI.addEventListener('input', render);
+    gI.addEventListener('input', render);
+    anchorB.addEventListener('click', () => {
+      anchors = !anchors;
+      render();
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc7-odds]').forEach(mount)
+  );
+</script>

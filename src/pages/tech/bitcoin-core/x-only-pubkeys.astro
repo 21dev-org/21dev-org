@@ -1,342 +1,143 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Bc3XOnly from '@/components/doc/Bc3XOnly.astro';
 ---
 
 <ArticleLayout
   title="X-Only Public Keys"
-  description="了解 Taproot 使用的 32 字節 X-Only 公鑰格式，節省空間並簡化協議。"
+  description="Taproot 與 BIP-340 的公鑰只存 32 bytes 的 x 座標，約定 y 為偶數；簽名者必要時把私鑰取反來配合。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'X-Only Pubkeys' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['BIP 340', 'BIP 341']}
   prevPage={{ title: 'Tagged Hashes', href: '/tech/bitcoin-core/tagged-hashes' }}
   nextPage={{ title: 'Taproot', href: '/tech/bitcoin-core/taproot' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        X-Only 公鑰是 BIP-340 Schnorr 簽名引入的 32 字節公鑰格式，只包含橢圓曲線點的 x 座標。
-        這種格式比傳統的 33 字節壓縮公鑰更緊湊，並在 Taproot 中被廣泛使用。
-      </p>
-
-      <h2>公鑰格式比較</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>橢圓曲線公鑰格式:
-
-1. 非壓縮格式 (65 bytes):
-┌────────┬─────────────────┬─────────────────┐
-│ 0x04   │ x coordinate    │ y coordinate    │
-│ 1 byte │ 32 bytes        │ 32 bytes        │
-└────────┴─────────────────┴─────────────────┘
-- 包含完整的 (x, y) 座標
-- 最大但最直接
-
-2. 壓縮格式 (33 bytes):
-┌────────┬─────────────────┐
-│ prefix │ x coordinate    │
-│ 1 byte │ 32 bytes        │
-└────────┴─────────────────┘
-- prefix: 0x02 (y 是偶數) 或 0x03 (y 是奇數)
-- y 可以從 x 計算得出
-
-3. X-Only 格式 (32 bytes):
-┌─────────────────┐
-│ x coordinate    │
-│ 32 bytes        │
-└─────────────────┘
-- 沒有前綴
-- 假定 y 是偶數（如果不是則取反）
-- Taproot 和 Schnorr 使用此格式</code></pre>
-
-      <h2>為什麼使用 X-Only？</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>X-Only 公鑰的優勢:
-
-1. 節省空間
-   - 每個公鑰節省 1 字節
-   - 在區塊鏈上累積可觀
-   - Taproot 輸出更小
-
-2. 簡化協議
-   - 無需處理前綴
-   - 公鑰格式統一
-   - 減少解析複雜度
-
-3. 數學簡潔
-   - secp256k1 曲線上每個 x 對應兩個 y
-   - 選擇偶數 y 是確定性的
-   - 沒有資訊損失
-
-橢圓曲線特性:
-y² = x³ + 7 (mod p)
-
-對於每個有效的 x:
-- 存在 y 和 -y (mod p) 兩個解
-- 其中一個是偶數，一個是奇數
-- 我們約定使用偶數 y
-
-// 這種約定使得公鑰可以唯一地從 x 恢復</code></pre>
-
-      <h2>Y 座標處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>確定 Y 座標的過程:
-
-給定 x 座標:
-1. 計算 y² = x³ + 7 (mod p)
-2. 計算 y = sqrt(y²) (mod p)
-3. 如果 y 是奇數，取 y = p - y (偶數)
-4. 返回點 (x, y)
-
-Python 實現:
-def lift_x(x: int) -> tuple:
-    """從 x 座標恢復完整公鑰點"""
-    p = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
-
-    # y² = x³ + 7
-    y_sq = (pow(x, 3, p) + 7) % p
-
-    # 計算 y = sqrt(y²) mod p
-    # 對於 secp256k1: y = y_sq^((p+1)/4) mod p
-    y = pow(y_sq, (p + 1) // 4, p)
-
-    # 驗證
-    if pow(y, 2, p) != y_sq:
-        return None  # x 不在曲線上
-
-    # 確保 y 是偶數
-    if y % 2 != 0:
-        y = p - y
-
-    return (x, y)
-
-# 使用
-x = int.from_bytes(x_only_pubkey, 'big')
-point = lift_x(x)</code></pre>
-
-      <h2>對簽名的影響</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>X-Only 對 Schnorr 簽名的影響:
-
-簽名生成時:
-1. 如果公鑰 P 的 y 是奇數
-   - 必須使用 -d (取反的私鑰) 進行簽名
-   - 這樣公開的 x-only P 對應偶數 y
-
-2. R 點也使用 x-only
-   - 同樣確保 R 的 y 是偶數
-   - 如果不是，nonce 取反
-
-簽名格式:
-sig = (r, s) 其中:
-- r: R 的 x 座標 (32 bytes)
-- s: 簽名值 (32 bytes)
-- 總共 64 bytes
-
-驗證時:
-1. 從 r 恢復 R 點 (假設偶數 y)
-2. 從 P 的 x 座標恢復 P 點 (偶數 y)
-3. 驗證 s·G = R + e·P
-
-關鍵洞察:
-如果 y 的奇偶性錯誤，簽名會驗證失敗
-這保證了系統的一致性</code></pre>
-
-      <h2>在 Taproot 中的應用</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Taproot 輸出使用 X-Only:
-
-P2TR 輸出結構:
-OP_1 &lt;32-byte x-only pubkey&gt;
-
-相比 P2WPKH:
-OP_0 &lt;20-byte pubkey hash&gt;
-
-Taproot 更直接地使用公鑰:
-- 不用 hash160
-- 直接嵌入 x-only 公鑰
-- 驗證時直接使用
-
-公鑰調整 (Tweaking):
-Q = P + t·G
-
-其中:
-- P: 內部公鑰 (x-only)
-- t: 調整值 = tagged_hash("TapTweak", P || merkle_root)
-- Q: 輸出公鑰 (x-only)
-
-處理 y 座標:
-1. 從 P 的 x-only 恢復點 (偶數 y)
-2. 計算 Q = P + t·G
-3. 如果 Q 的 y 是奇數:
-   - 調整私鑰: d' = n - (d + t)
-   - 其中 n 是曲線階數</code></pre>
-
-      <h2>實現細節</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>轉換函數:
-
-# 壓縮公鑰 → X-Only
-def to_x_only(compressed_pubkey: bytes) -> bytes:
-    """將 33 字節壓縮公鑰轉為 32 字節 x-only"""
-    assert len(compressed_pubkey) == 33
-    # 直接取 x 座標部分
-    return compressed_pubkey[1:]
-
-# X-Only → 壓縮公鑰
-def from_x_only(x_only: bytes, parity: int = 0) -> bytes:
-    """將 x-only 轉為壓縮公鑰"""
-    assert len(x_only) == 32
-    # parity: 0 = 偶數 y (0x02), 1 = 奇數 y (0x03)
-    prefix = bytes([0x02 + parity])
-    return prefix + x_only
-
-# 私鑰調整
-def adjust_privkey_for_xonly(privkey: int, pubkey_point) -> int:
-    """確保對應的公鑰有偶數 y"""
-    n = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
-
-    if pubkey_point.y % 2 != 0:
-        # y 是奇數，取反私鑰
-        return n - privkey
-    return privkey
-
-# 完整的簽名準備
-def prepare_for_signing(privkey: bytes) -> tuple:
-    """準備私鑰和公鑰用於 Schnorr 簽名"""
-    d = int.from_bytes(privkey, 'big')
-
-    # 計算公鑰點
-    P = d * G  # 橢圓曲線乘法
-
-    # 調整私鑰
-    d = adjust_privkey_for_xonly(d, P)
-
-    # 獲取 x-only 公鑰
-    x_only_pubkey = P.x.to_bytes(32, 'big')
-
-    return d, x_only_pubkey</code></pre>
-
-      <h2>控制塊中的奇偶性</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Taproot Script Path 的控制塊:
-
-控制塊結構:
-┌─────────────────────────────────────────┐
-│ leaf_version | parity (1 byte)          │
-│ internal_pubkey (32 bytes)              │
-│ merkle_path (32 bytes × n)              │
-└─────────────────────────────────────────┘
-
-第一個字節編碼:
-- 位 0: 輸出公鑰 Q 的 y 奇偶性
-- 位 1-7: 葉子版本 (0xc0 或 0xc1)
-
-編碼方式:
-control_byte = leaf_version | parity
-
-範例:
-- 0xc0: 葉子版本 0, Q 的 y 是偶數
-- 0xc1: 葉子版本 0, Q 的 y 是奇數
-
-為什麼需要奇偶性？
-1. 控制塊包含內部公鑰 P (x-only)
-2. 驗證時需要計算 Q = P + t·G
-3. 但需要知道 Q 應該有什麼 y
-4. 奇偶性位提供這個資訊
-
-驗證流程:
-1. 解析控制塊獲取 parity
-2. 恢復 P (假設偶數 y)
-3. 計算 Q' = P + t·G
-4. 如果 Q' 的 y 奇偶性與 parity 不匹配
-   - 取 Q' 的 negation
-5. 比較 Q' 與輸出公鑰</code></pre>
-
-      <h2>批量驗證最佳化</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>X-Only 對批量驗證的影響:
-
-Schnorr 批量驗證:
-∑(s_i · G) = ∑(R_i) + ∑(e_i · P_i)
-
-使用 x-only 時:
-1. 所有 R_i 和 P_i 都從 x 座標恢復
-2. 假設所有 y 都是偶數
-3. 如果原始 y 是奇數，簽名生成時已取反
-
-批量驗證優勢:
-- 統一的點恢復過程
-- 無需處理不同的前綴
-- 點運算可以並行化
-
-性能考量:
-- lift_x 需要模平方根
-- 可以預計算或快取
-- 批量操作時成本攤薄
-
-// X-Only 格式使批量驗證更加整潔</code></pre>
-
-      <h2>兼容性考量</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>X-Only 與傳統系統的兼容:
-
-ECDSA 簽名:
-- 仍使用 33 字節壓縮公鑰
-- X-Only 僅用於 Schnorr/Taproot
-
-混合使用:
-- P2WPKH: 使用壓縮公鑰
-- P2TR: 使用 x-only 公鑰
-- 同一私鑰可以導出兩種格式
-
-錢包實現:
-# BIP-86 路徑
-m/86'/0'/0'/0/0  → Taproot (x-only)
-
-# BIP-84 路徑
-m/84'/0'/0'/0/0  → SegWit (壓縮)
-
-轉換示例:
-private_key = derive_key(path)
-compressed_pubkey = private_key.get_public_key()  # 33 bytes
-x_only_pubkey = compressed_pubkey[1:]  # 32 bytes
-
-# 但注意私鑰可能需要調整
-if needs_negation(compressed_pubkey):
-    signing_key = negate(private_key)</code></pre>
-
-      <h2>安全注意事項</h2>
-
-      <div class="bg-yellow-50 dark:bg-yellow-900/20 p-4 rounded-lg my-6">
-        <ul class="text-yellow-800 dark:text-yellow-200 space-y-2 mb-0">
-          <li><strong>私鑰調整：</strong>簽名前必須正確處理 y 座標奇偶性</li>
-          <li><strong>點恢復：</strong>確保 x 座標在曲線上有效</li>
-          <li><strong>一致性：</strong>公鑰導出和簽名必須使用相同的約定</li>
-          <li><strong>測試：</strong>使用官方測試向量驗證實現</li>
-        </ul>
-      </div>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Tagged Hashes：</strong>標籤雜湊函數</li>
-        <li><strong>Schnorr Signatures：</strong>Schnorr 簽名</li>
-        <li><strong>Taproot：</strong>Taproot 升級</li>
-        <li><strong>Key Path：</strong>密鑰路徑花費</li>
-        <li><strong>Script Path：</strong>腳本路徑花費</li>
-      </ul>
-    </div>
-  </section>
+  <TLDR tone="bitcoin">
+    <p>① 曲線上每個 x 對應兩個點，y 一奇一偶；x-only 公鑰約定取偶數 y 的那個。</p>
+    <p>② 所以公鑰只要 32 bytes，不必像壓縮格式那樣多一個 0x02／0x03 前綴。</p>
+    <p>③ 若私鑰算出的是奇數 y 的點，簽名前把私鑰換成 n − d 即可。</p>
+  </TLDR>
+
+  <h2>三種公鑰編碼</h2>
+  <KeyFacts
+    facts={[
+      { label: '非壓縮', value: '65 bytes', note: '0x04 ‖ x ‖ y，早期交易使用' },
+      { label: '壓縮', value: '33 bytes', note: '0x02（y 偶）或 0x03（y 奇）‖ x' },
+      { label: 'x-only', value: '32 bytes', note: '只有 x；Schnorr 與 Taproot 使用' },
+    ]}
+  />
+  <p>
+    壓縮格式的前綴本身就只用來表達「y 是奇是偶」。x-only 再進一步：乾脆規定 y 一律是偶數，連這 1 bit
+    都不存。
+  </p>
+
+  <h2>一個 x，兩個點</h2>
+  <p>
+    曲線方程式 <code>y² = x³ + 7 (mod p)</code> 中，若 y 是解，<code>p − y</code> 也是解。p 是奇數，所以兩個解必定一奇一偶。下圖用一條很小的玩具曲線把所有點畫出來，拖動
+    x 看看：
+  </p>
+  <Bc3XOnly label="Fig. 1" />
+  <Steps
+    steps={[
+      {
+        title: 'lift_x：從 x 還原點',
+        body: 'secp256k1 的 p ≡ 3 (mod 4)，平方根可以用一次模冪算出。BIP-340 的 lift_x 一律回傳偶數 y。',
+        code: 'c = x³ + 7 mod p\ny = c^((p+1)/4) mod p\nif y² ≠ c: 失敗（x 不在曲線上）\nreturn (x, y if y 為偶數 else p − y)',
+      },
+      {
+        title: '簽名者配合',
+        body: '算出 P = d·G 後，若 P 的 y 是奇數，就改用 n − d 簽名；因為 (n − d)·G = −P，正好是同一個 x、偶數 y 的那個點。',
+        code: 'd = d if has_even_y(d·G) else n − d',
+      },
+      {
+        title: 'nonce 也一樣',
+        body: '簽名中的 R 也只存 x 座標：若 k·G 的 y 為奇數，改用 n − k。',
+      },
+    ]}
+  />
+  <Callout type="info" title="少了 1 bit，安全性有沒有變差？">
+    <p>
+      BIP-340 的論證：若有演算法能快速算出 x-only 公鑰的離散對數，把它套在完整公鑰的 x
+      座標上、再視需要取反，就能算出完整公鑰的離散對數。所以 x-only
+      頂多只讓攻擊快一個很小的常數倍，不構成實質削弱。
+    </p>
+  </Callout>
+
+  <h2>在 Taproot 裡：兩個奇偶性</h2>
+  <p>Taproot 的 tweak 讓奇偶性出現兩次，各自有不同處理方式：</p>
+  <Compare
+    options={[
+      {
+        title: '內部公鑰 P',
+        tag: '取反私鑰',
+        points: [
+          'P 以 x-only 形式出現在控制塊與 tweak 計算中',
+          '若 d·G 的 y 為奇數，先把 d 換成 n − d',
+          '之後算 t = hash_TapTweak(P ‖ m)',
+        ],
+      },
+      {
+        title: '輸出公鑰 Q = P + t·G',
+        tag: '記錄奇偶',
+        points: [
+          '輸出只寫 x(Q)，Q 本身不取反',
+          'Q 的 y 奇偶性放在控制塊第一個位元組的最低位（0xc0 / 0xc1）',
+          'key path 簽名時，BIP-340 的簽名演算法會自動處理 d + t 的取反',
+        ],
+      },
+    ]}
+  />
+  <pre><code>{`# BIP-341 的參考實作（節錄）
+def taproot_tweak_pubkey(pubkey, h):
+    t = int_from_bytes(tagged_hash("TapTweak", pubkey + h))
+    P = lift_x(int_from_bytes(pubkey))
+    Q = point_add(P, point_mul(G, t))
+    return 0 if has_even_y(Q) else 1, bytes_from_int(x(Q))   # (奇偶, x-only Q)
+
+def taproot_tweak_seckey(seckey0, h):
+    P = point_mul(G, int_from_bytes(seckey0))
+    seckey = seckey0 if has_even_y(P) else SECP256K1_ORDER - seckey0
+    t = int_from_bytes(tagged_hash("TapTweak", bytes_from_int(x(P)) + h))
+    return bytes_from_int((seckey + t) % SECP256K1_ORDER)`}</code></pre>
+
+  <h2>與舊格式並存</h2>
+  <ul>
+    <li>
+      <strong>同一把私鑰可以導出兩種格式</strong>：壓縮公鑰去掉第一個位元組就是 x-only
+      公鑰，反之需要知道奇偶性才能補回前綴。
+    </li>
+    <li>
+      <strong>ECDSA 仍用 33 bytes 壓縮公鑰</strong>：P2WPKH、P2WSH 等 v0 輸出不受影響；x-only 只用於
+      SegWit v1（Taproot）與 Tapscript 裡的簽名檢查。
+    </li>
+    <li>
+      <strong>錢包路徑</strong>：BIP-86 的單簽 Taproot 錢包常用 <code>m/86'/0'/0'/0/i</code>，BIP-84
+      的 P2WPKH 錢包用
+      <code>m/84'/0'/0'/0/i</code>；兩者的私鑰同樣是 BIP-32 導出，只是編碼與用法不同。
+    </li>
+    <li>
+      <strong>libsecp256k1</strong>：<code>secp256k1_xonly_pubkey</code> 型別與 <code
+        >secp256k1_keypair_xonly_pub</code
+      >
+      在 extrakeys 模組中，會一併回傳奇偶性。
+    </li>
+  </ul>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/schnorr">Schnorr 簽名</a>：R 與 P 都採用 x-only</li>
+    <li><a href="/tech/bitcoin-core/key-path">Key Path</a>：調整後私鑰的計算</li>
+    <li><a href="/tech/bitcoin-core/script-path">Script Path</a>：控制塊中的奇偶位元</li>
+    <li><a href="/tech/bitcoin-core/libsecp256k1">libsecp256k1</a>：extrakeys 模組</li>
+  </ul>
 </ArticleLayout>

@@ -1,0 +1,281 @@
+---
+/**
+ * Pruning simulator. Blocks are appended into blk/rev file pairs; when the
+ * on-disk total exceeds the prune target, whole files are deleted oldest first,
+ * but never a file that still holds one of the most recent 288 blocks.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '修剪：整個檔案、從最舊的刪',
+  label = '互動圖',
+  caption = '簡化模型：每個 blk 檔寫滿 128 MiB，對應的 rev 檔以 blk 的 15% 估算。實際實作還會預留新檔案的配置空間，且主網要到一定高度後才開始修剪。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="寫入檔案、調整目標" caption={caption} tone="bitcoin">
+  <div data-bc9-prune>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >修剪目標 -prune（MiB）：<span class="v-stat" data-pr-tv>550</span></span
+        >
+        <input
+          type="range"
+          min="550"
+          max="4000"
+          step="50"
+          value="550"
+          data-pr-target
+          aria-label="修剪目標（MiB）"
+          class="mt-3"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label">平均區塊大小（MB）：<span class="v-stat" data-pr-bv>1.5</span></span>
+        <input
+          type="range"
+          min="0.5"
+          max="4"
+          step="0.5"
+          value="1.5"
+          data-pr-block
+          aria-label="平均區塊大小（MB）"
+          class="mt-3"
+        />
+      </label>
+    </div>
+
+    <div class="mt-5">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <span class="v-label">磁碟上的 blk + rev 用量</span>
+        <span class="v-stat text-xs text-[var(--text-secondary)]" data-pr-use></span>
+      </div>
+      <div class="relative mt-2 h-3 overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
+        <div class="pr-bar h-full rounded-full bg-[var(--accent)]" data-pr-bar></div>
+        <div class="absolute inset-y-0 w-0.5 bg-[var(--danger)]" data-pr-line aria-hidden="true">
+        </div>
+      </div>
+    </div>
+
+    <ul class="mt-4 flex list-none flex-wrap gap-1.5 !pl-0" data-pr-files aria-label="區塊檔案">
+    </ul>
+    <p class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+      <span><span class="pr-key pr-kept"></span>保留</span>
+      <span><span class="pr-key pr-prot"></span>含最近 288 塊，不能刪</span>
+      <span><span class="pr-key pr-del"></span>已刪除</span>
+    </p>
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-pr="add">寫入下一個檔案 →</button>
+        <button type="button" class="v-btn" data-pr="play" aria-pressed="false">自動播放</button>
+        <button type="button" class="v-btn" data-pr="reset">重設</button>
+      </div>
+    </div>
+
+    <p
+      class="mt-4 min-h-[3.5rem] rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-pr-msg
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc9-prune] :global(.pr-file) {
+    min-width: 4.4rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-strong);
+    padding: 0.3rem 0.45rem;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    line-height: 1.3;
+    color: var(--text-primary);
+    background: var(--surface-elevated);
+  }
+  [data-bc9-prune] :global(.pr-file.is-prot) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc9-prune] :global(.pr-file.is-del) {
+    border-style: dashed;
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    text-decoration: line-through;
+  }
+  [data-bc9-prune] .pr-key {
+    display: inline-block;
+    width: 0.7rem;
+    height: 0.7rem;
+    margin-right: 0.3rem;
+    border-radius: 0.2rem;
+    border: 1px solid var(--border-strong);
+    vertical-align: -0.05rem;
+  }
+  [data-bc9-prune] .pr-kept {
+    background: var(--surface-elevated);
+  }
+  [data-bc9-prune] .pr-prot {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc9-prune] .pr-del {
+    border-style: dashed;
+    background: var(--bg-secondary);
+  }
+  [data-bc9-prune] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+  .pr-bar {
+    transition: width 240ms var(--ease-out);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pr-bar {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { onTeardown, prefersReducedMotion } from '@/lib/ec';
+
+  const BLK = 128; // MiB
+  const PAIR = BLK * 1.15; // blk + rev (rev ≈ 15%)
+  const KEEP = 288;
+  const MAX = 36;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const tIn = $<HTMLInputElement>('[data-pr-target]');
+    const bIn = $<HTMLInputElement>('[data-pr-block]');
+    const filesEl = $('[data-pr-files]');
+    const msg = $('[data-pr-msg]');
+    const addB = $<HTMLButtonElement>('[data-pr="add"]');
+    const playB = $<HTMLButtonElement>('[data-pr="play"]');
+    const resetB = $<HTMLButtonElement>('[data-pr="reset"]');
+    let count = 1;
+    let timer = 0;
+
+    const simulate = () => {
+      const target = Number(tIn.value);
+      const per = Math.max(1, Math.floor((BLK * 1.048576) / Number(bIn.value))); // blocks per file
+      const deleted = new Set<number>();
+      let lastPruned = -1;
+      for (let n = 1; n <= count; n++) {
+        const tip = n * per - 1;
+        const keepFrom = tip - KEEP + 1;
+        let use = (n - deleted.size) * PAIR;
+        for (let f = 0; f < n && use > target; f++) {
+          if (deleted.has(f)) continue;
+          const lastH = (f + 1) * per - 1;
+          if (lastH >= keepFrom) break;
+          deleted.add(f);
+          use -= PAIR;
+          if (n === count) lastPruned = f;
+        }
+      }
+      const tip = count * per - 1;
+      const keepFrom = tip - KEEP + 1;
+      return { target, per, deleted, tip, keepFrom, lastPruned };
+    };
+
+    const render = () => {
+      const s = simulate();
+      $('[data-pr-tv]').textContent = tIn.value;
+      $('[data-pr-bv]').textContent = bIn.value;
+      const kept = count - s.deleted.size;
+      const use = kept * PAIR;
+      const scale = Math.max(use, s.target) * 1.1;
+      $('[data-pr-bar]').style.width = `${(use / scale) * 100}%`;
+      $('[data-pr-line]').style.left = `${(s.target / scale) * 100}%`;
+      $('[data-pr-use]').textContent = `${Math.round(use)} / ${s.target} MiB（紅線＝目標）`;
+      filesEl.replaceChildren(
+        ...Array.from({ length: count }, (_, f) => {
+          const li = document.createElement('li');
+          li.className = 'pr-file';
+          const lastH = (f + 1) * s.per - 1;
+          if (s.deleted.has(f)) li.classList.add('is-del');
+          else if (lastH >= s.keepFrom) li.classList.add('is-prot');
+          li.textContent = `blk${String(f).padStart(5, '0')}`;
+          const sub = document.createElement('span');
+          sub.className = 'block text-[10px] text-[var(--text-secondary)]';
+          sub.textContent = `#${f * s.per}–${lastH}`;
+          li.append(sub);
+          return li;
+        })
+      );
+      const firstKept = [...Array(count).keys()].find((f) => !s.deleted.has(f)) ?? 0;
+      const prot = Array.from({ length: count }, (_, f) => f).filter(
+        (f) => !s.deleted.has(f) && (f + 1) * s.per - 1 >= s.keepFrom
+      ).length;
+      let text = `鏈頂高度 ${s.tip}，每個檔案約 ${s.per} 個區塊。保留 ${kept} 個檔案，其中 ${prot} 個含最近 288 塊；仍能提供高度 ${firstKept * s.per} 以後的區塊。`;
+      if (s.lastPruned >= 0)
+        text = `剛刪掉 blk/rev${String(s.lastPruned).padStart(5, '0')}。` + text;
+      if (kept * PAIR > s.target) text += ' 目前超出目標：較新的檔案都含最近 288 塊，不能刪。';
+      msg.textContent = text;
+      addB.disabled = count >= MAX;
+    };
+
+    const stop = () => {
+      clearInterval(timer);
+      timer = 0;
+      playB.setAttribute('aria-pressed', 'false');
+      playB.textContent = '自動播放';
+    };
+    const add = () => {
+      if (count < MAX) count++;
+      render();
+      if (count >= MAX) stop();
+    };
+    const onAdd = () => {
+      stop();
+      add();
+    };
+    const onPlay = () => {
+      if (timer) return stop();
+      if (prefersReducedMotion()) {
+        count = Math.min(MAX, count + 8);
+        return render();
+      }
+      if (count >= MAX) count = 1;
+      playB.setAttribute('aria-pressed', 'true');
+      playB.textContent = '暫停';
+      timer = window.setInterval(add, 700);
+    };
+    const onReset = () => {
+      stop();
+      count = 1;
+      render();
+    };
+    addB.addEventListener('click', onAdd);
+    playB.addEventListener('click', onPlay);
+    resetB.addEventListener('click', onReset);
+    tIn.addEventListener('input', render);
+    bIn.addEventListener('input', render);
+    onTeardown(() => {
+      stop();
+      addB.removeEventListener('click', onAdd);
+      playB.removeEventListener('click', onPlay);
+      resetB.removeEventListener('click', onReset);
+      tIn.removeEventListener('input', render);
+      bIn.removeEventListener('input', render);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc9-prune]').forEach(mount)
+  );
+</script>

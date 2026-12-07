@@ -1,0 +1,314 @@
+---
+/**
+ * Walk through the OP_CHECKLOCKTIMEVERIFY (BIP-65) and OP_CHECKSEQUENCEVERIFY
+ * (BIP-112) checks, then the transaction-level rule that makes the lock real
+ * (nLockTime finality / BIP-68 sequence locks).
+ *
+ *  mode: 'cltv' | 'csv' | 'both' (adds a toggle)
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  mode?: 'cltv' | 'csv' | 'both';
+  caption?: string;
+}
+const {
+  title = '時間鎖檢查器',
+  label = '互動圖',
+  mode = 'both',
+  caption = '數值欄位可輸入十進位或 0x 開頭的十六進位。腳本檢查只比較「交易欄位」與「腳本參數」；欄位本身是否已到期，由最後一步的交易層規則（nLockTime 最終性、BIP-68）對照區塊鏈判定。',
+} = Astro.props;
+
+const cltvFields = [
+  { k: 'arg', lab: '腳本參數 <n> OP_CLTV', v: '850000' },
+  { k: 'lt', lab: '交易 nLockTime', v: '850000' },
+  { k: 'seq', lab: '這個輸入的 nSequence', v: '0xfffffffd' },
+  { k: 'h', lab: '要打包它的區塊高度', v: '850001' },
+  { k: 'mtp', lab: '前 11 個區塊的 MTP（Unix 秒）', v: '1717000000' },
+];
+const csvFields = [
+  { k: 'arg', lab: '腳本參數 <n> OP_CSV', v: '144' },
+  { k: 'ver', lab: '交易 version', v: '2' },
+  { k: 'seq', lab: '這個輸入的 nSequence', v: '144' },
+  { k: 'blocks', lab: 'UTXO 之後經過的區塊數', v: '150' },
+  { k: 'secs', lab: 'UTXO 之後經過的 MTP 秒數', v: '90000' },
+];
+const presets = {
+  cltv: [
+    {
+      name: '通過',
+      vals: { arg: '850000', lt: '850000', seq: '0xfffffffd', h: '850001', mtp: '1717000000' },
+    },
+    {
+      name: 'nLockTime 太小',
+      vals: { arg: '850000', lt: '849999', seq: '0xfffffffd', h: '850001', mtp: '1717000000' },
+    },
+    {
+      name: '型別不符',
+      vals: { arg: '1735689600', lt: '850000', seq: '0xfffffffd', h: '850001', mtp: '1717000000' },
+    },
+    {
+      name: 'nSequence 是 final',
+      vals: { arg: '850000', lt: '850000', seq: '0xffffffff', h: '850001', mtp: '1717000000' },
+    },
+    {
+      name: '還沒到高度',
+      vals: { arg: '850000', lt: '850000', seq: '0xfffffffe', h: '850000', mtp: '1717000000' },
+    },
+  ],
+  csv: [
+    { name: '通過', vals: { arg: '144', ver: '2', seq: '144', blocks: '150', secs: '90000' } },
+    { name: 'version 1', vals: { arg: '144', ver: '1', seq: '144', blocks: '150', secs: '90000' } },
+    {
+      name: 'nSequence 太小',
+      vals: { arg: '144', ver: '2', seq: '100', blocks: '150', secs: '90000' },
+    },
+    {
+      name: '時間型（512 秒）',
+      vals: { arg: '0x004000a9', ver: '2', seq: '0x004000a9', blocks: '150', secs: '90000' },
+    },
+    { name: '還沒等夠', vals: { arg: '144', ver: '2', seq: '144', blocks: '100', secs: '90000' } },
+    { name: '參數禁用位', vals: { arg: '0x80000000', ver: '1', seq: '0', blocks: '0', secs: '0' } },
+  ],
+};
+const panels = mode === 'both' ? (['cltv', 'csv'] as const) : ([mode] as const);
+---
+
+<VizFrame label={label} title={title} hint="改數值或選情境" caption={caption} tone="bitcoin">
+  <div data-bc2-lock data-mode={panels[0]}>
+    {
+      mode === 'both' && (
+        <div class="mb-4 flex flex-wrap gap-2" role="group" aria-label="操作碼">
+          <button type="button" class="v-btn" data-lk-mode="cltv" aria-pressed="true">
+            OP_CHECKLOCKTIMEVERIFY
+          </button>
+          <button type="button" class="v-btn" data-lk-mode="csv" aria-pressed="false">
+            OP_CHECKSEQUENCEVERIFY
+          </button>
+        </div>
+      )
+    }
+    {
+      panels.map((m, mi) => (
+        <div class:list={[mi !== 0 && 'hidden']} data-lk-panel={m}>
+          <div class="flex flex-wrap gap-2" role="group" aria-label="情境">
+            {presets[m].map((p, i) => (
+              <button
+                type="button"
+                class="v-btn"
+                data-lk-preset={JSON.stringify(p.vals)}
+                aria-pressed={i === 0 ? 'true' : 'false'}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+          <div class="mt-3 grid gap-3 sm:grid-cols-2">
+            {(m === 'cltv' ? cltvFields : csvFields).map((f) => (
+              <label class="block">
+                <span class="text-[12px] text-[var(--text-secondary)]">{f.lab}</span>
+                <input
+                  type="text"
+                  inputmode="text"
+                  spellcheck="false"
+                  value={f.v}
+                  data-lk-f={f.k}
+                  class="mt-1 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+                />
+              </label>
+            ))}
+          </div>
+          <ol class="mt-4 space-y-1.5" data-lk-out aria-live="polite" />
+        </div>
+      ))
+    }
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc2-lock] :global(.lk-step) {
+    display: grid;
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    padding: 0.6rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+  }
+  [data-bc2-lock] :global(.lk-step b) {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  [data-bc2-lock] :global(.lk-ico) {
+    font-weight: 700;
+    text-align: center;
+  }
+  [data-bc2-lock] :global(.lk-step.ok .lk-ico) {
+    color: var(--ok);
+  }
+  [data-bc2-lock] :global(.lk-step.bad) {
+    border-color: var(--danger);
+  }
+  [data-bc2-lock] :global(.lk-step.bad .lk-ico) {
+    color: var(--danger);
+  }
+  [data-bc2-lock] :global(.lk-step.skip .lk-ico) {
+    color: var(--text-secondary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const T = 500_000_000;
+  const num = (s: string) => {
+    const t = s.trim().toLowerCase();
+    const v = t.startsWith('0x') ? parseInt(t.slice(2), 16) : Number(t);
+    return Number.isFinite(v) ? v : NaN;
+  };
+  const hx = (n: number) => '0x' + (n >>> 0).toString(16).padStart(8, '0');
+  type St = 'ok' | 'bad' | 'skip';
+  const step = (st: St, html: string) =>
+    `<li class="lk-step ${st}"><span class="lk-ico" aria-hidden="true">${st === 'ok' ? '✓' : st === 'bad' ? '✗' : '–'}</span><span>${html}<span class="sr-only">（${st === 'ok' ? '通過' : st === 'bad' ? '失敗' : '略過'}）</span></span></li>`;
+
+  function cltv(v: Record<string, number>) {
+    const out: string[] = [];
+    const { arg, lt, seq, h, mtp } = v;
+    let alive = true;
+    const push = (ok: boolean, html: string) => {
+      if (!alive) return out.push(step('skip', html));
+      out.push(step(ok ? 'ok' : 'bad', html));
+      if (!ok) alive = false;
+    };
+    push(arg >= 0 && arg <= 0xffffffffff, `參數是非負、最多 5 bytes 的數字：<b>${arg}</b>`);
+    const argH = arg < T;
+    const ltH = lt < T;
+    push(
+      argH === ltH,
+      `型別一致：參數是${argH ? '區塊高度' : '時間戳'}，nLockTime 是${ltH ? '區塊高度' : '時間戳'}（分界 500,000,000）`
+    );
+    push(arg <= lt, `參數 ≤ nLockTime：<b>${arg} ≤ ${lt}</b>`);
+    push(
+      seq !== 0xffffffff,
+      `這個輸入的 nSequence 不是 0xffffffff（否則 nLockTime 不生效）：<b>${hx(seq)}</b>`
+    );
+    if (alive) out.push(step('ok', '腳本層檢查通過，OP_CLTV 之後通常接 OP_DROP。'));
+    const final = lt === 0 || (ltH ? lt < h : lt < mtp) || seq === 0xffffffff;
+    out.push(
+      step(
+        final ? 'ok' : 'bad',
+        `交易層（共識）：nLockTime 必須<b>小於</b>${ltH ? `打包區塊的高度（${lt} &lt; ${h}）` : `前一區塊的 MTP（${lt} &lt; ${mtp}）`}。${final ? '這個區塊可以收錄它。' : '還不能被收錄，節點也不會接受進 mempool。'}`
+      )
+    );
+    return out.join('');
+  }
+
+  function csv(v: Record<string, number>) {
+    const out: string[] = [];
+    const { arg, ver, seq, blocks, secs } = v;
+    if (arg < 0 || arg > 0xffffffffff)
+      return step('bad', `參數必須是非負、最多 5 bytes 的數字：<b>${arg}</b>`);
+    out.push(step('ok', `參數是非負數字：<b>${hx(arg)}</b>`));
+    if (arg & 0x80000000)
+      return out
+        .concat(step('ok', '參數設了禁用位（bit 31）：OP_CSV 當作 NOP，不做任何檢查。'))
+        .join('');
+    out.push(step('ok', '參數的禁用位（bit 31）沒設，開始比較。'));
+    let alive = true;
+    const push = (ok: boolean, html: string) => {
+      if (!alive) return out.push(step('skip', html));
+      out.push(step(ok ? 'ok' : 'bad', html));
+      if (!ok) alive = false;
+    };
+    push(ver >= 2, `交易 version ≥ 2：<b>${ver}</b>`);
+    push(!(seq & 0x80000000), `輸入 nSequence 的禁用位沒設：<b>${hx(seq)}</b>`);
+    const tA = !!(arg & 0x400000);
+    const tS = !!(seq & 0x400000);
+    push(
+      tA === tS,
+      `型別旗標（bit 22）一致：參數是${tA ? '時間' : '區塊'}，nSequence 是${tS ? '時間' : '區塊'}`
+    );
+    const mA = arg & 0xffff;
+    const mS = seq & 0xffff;
+    push(mA <= mS, `遮罩後比較：參數 <b>${mA}</b> ≤ nSequence <b>${mS}</b>`);
+    if (alive) out.push(step('ok', '腳本層檢查通過。'));
+    // BIP-68 sequence lock on the nSequence itself
+    let ok68: boolean;
+    let txt: string;
+    if (ver < 2 || seq & 0x80000000) {
+      ok68 = true;
+      txt = 'BIP-68 不適用（version &lt; 2 或禁用位已設）。';
+    } else if (tS) {
+      ok68 = secs >= mS * 512;
+      txt = `需要經過 ${mS} × 512 = ${(mS * 512).toLocaleString('en-US')} 秒的 MTP，目前 ${secs.toLocaleString('en-US')} 秒。`;
+    } else {
+      ok68 = blocks >= mS;
+      txt = `需要 UTXO 之後至少 ${mS} 個區塊，目前 ${blocks} 個。`;
+    }
+    out.push(step(ok68 ? 'ok' : 'bad', `交易層（BIP-68）：${txt}${ok68 ? '' : '還不能被收錄。'}`));
+    return out.join('');
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const panels = [...root.querySelectorAll<HTMLElement>('[data-lk-panel]')];
+    const modeBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-lk-mode]')];
+    const handlers: [HTMLElement, string, () => void][] = [];
+    const listen = (el: HTMLElement, ev: string, fn: () => void) => {
+      el.addEventListener(ev, fn);
+      handlers.push([el, ev, fn]);
+    };
+
+    const renderPanel = (p: HTMLElement) => {
+      const vals: Record<string, number> = {};
+      p.querySelectorAll<HTMLInputElement>('[data-lk-f]').forEach(
+        (i) => (vals[i.dataset.lkF!] = num(i.value))
+      );
+      const out = p.querySelector<HTMLElement>('[data-lk-out]')!;
+      if (Object.values(vals).some((x) => Number.isNaN(x))) {
+        out.innerHTML = step('bad', '有欄位不是數字。');
+        return;
+      }
+      out.innerHTML = p.dataset.lkPanel === 'cltv' ? cltv(vals) : csv(vals);
+      p.querySelectorAll<HTMLButtonElement>('[data-lk-preset]').forEach((b) => {
+        const pv = JSON.parse(b.dataset.lkPreset!) as Record<string, string>;
+        b.setAttribute(
+          'aria-pressed',
+          String(Object.entries(pv).every(([k, v]) => num(v) === vals[k]))
+        );
+      });
+    };
+    panels.forEach((p) => {
+      p.querySelectorAll<HTMLInputElement>('[data-lk-f]').forEach((i) =>
+        listen(i, 'input', () => renderPanel(p))
+      );
+      p.querySelectorAll<HTMLButtonElement>('[data-lk-preset]').forEach((b) =>
+        listen(b, 'click', () => {
+          const pv = JSON.parse(b.dataset.lkPreset!) as Record<string, string>;
+          p.querySelectorAll<HTMLInputElement>('[data-lk-f]').forEach(
+            (i) => (i.value = pv[i.dataset.lkF!])
+          );
+          renderPanel(p);
+        })
+      );
+      renderPanel(p);
+    });
+    modeBtns.forEach((b) =>
+      listen(b, 'click', () => {
+        modeBtns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        panels.forEach((p) => p.classList.toggle('hidden', p.dataset.lkPanel !== b.dataset.lkMode));
+      })
+    );
+    onTeardown(() => handlers.forEach(([el, ev, fn]) => el.removeEventListener(ev, fn)));
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc2-lock]').forEach(mount)
+  );
+</script>

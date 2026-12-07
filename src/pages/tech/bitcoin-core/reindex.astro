@@ -1,10 +1,14 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Bc9Picker from '@/components/doc/Bc9Picker.astro';
 ---
 
 <ArticleLayout
   title="Reindex"
-  description="深入了解 Bitcoin Core 的 reindex 功能，如何重建區塊鏈索引和 UTXO 集。"
+  description="-reindex 從本機區塊檔重建索引與 UTXO 集合，-reindex-chainstate 只重建後者；依症狀挑對工具，避免白等好幾天。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,500 +19,153 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'Wallet Encryption', href: '/tech/bitcoin-core/wallet-encryption' }}
   nextPage={{ title: 'DbCache', href: '/tech/bitcoin-core/dbcache' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 Reindex？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      Reindex 是 Bitcoin Core 的重建索引功能，用於從本地區塊文件重新處理所有區塊， 重建 UTXO
-      集、區塊索引和其他資料庫。當資料庫損壞或需要驗證完整性時特別有用。
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>-reindex</code>：丟掉區塊索引與 UTXO 集合，<strong>重新掃描本機的 blk 檔</strong
+      >並重新驗證整條鏈。
     </p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">Reindex 的用途</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">資料庫修復</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>UTXO 資料庫損壞</li>
-            <li>區塊索引損壞</li>
-            <li>LevelDB 錯誤</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">升級/變更</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>啟用新的索引</li>
-            <li>升級後的完整性檢查</li>
-            <li>更改 assumevalid</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="modes" class="text-2xl font-bold text-[var(--text-primary)]">Reindex 模式</h2>
-
-    <h3 id="reindex" class="text-xl font-semibold text-[var(--text-primary)]">-reindex</h3>
-    <p class="text-[var(--text-secondary)]">
-      完整重建模式，從本地區塊文件重新處理所有區塊，重建所有資料庫。
+    <p>
+      ② <code>-reindex-chainstate</code>：保留區塊索引，<strong>只重建 UTXO 集合</strong
+      >，省掉掃描檔案的步驟。
     </p>
+    <p>③ 兩者都不需要重新下載；但修剪節點的舊區塊已刪，只能從網路重來。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 完整重建索引
-bitcoind -reindex
+  <h2>-reindex 做了哪些事</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="-reindex 的三個階段"
+    actors={['blk 檔', '區塊索引', 'UTXO 集合']}
+    messages={[
+      {
+        from: '區塊索引',
+        to: '區塊索引',
+        label: '清空',
+        note: '刪除 <code>blocks/index/</code> 與 <code>chainstate/</code> 的內容，選用索引（txindex 等）也一併清掉，之後會在背景重建。並寫下「reindex 進行中」旗標，中斷後重開會接著做。',
+        kind: 'fail',
+      },
+      {
+        from: 'blk 檔',
+        to: '區塊索引',
+        label: '掃描 blk*.dat',
+        note: '從 <code>blk00000.dat</code> 起逐檔尋找網路魔數、讀出每個區塊，把區塊頭與位置寫回索引。檔案中的區塊不按高度排，暫時接不上的會先記住，等父區塊出現再處理。',
+      },
+      {
+        from: '區塊索引',
+        to: 'UTXO 集合',
+        label: '依鏈順序連接',
+        note: '從創世區塊開始逐一連接到最多工作量的鏈頂：驗證交易、更新 UTXO 集合、寫撤銷資料。這一步和初始同步一樣吃 CPU 與 I/O（assumevalid 之前的區塊略過簽章檢查）。',
+        kind: 'onchain',
+      },
+      {
+        from: 'UTXO 集合',
+        to: 'UTXO 集合',
+        label: '完成，恢復同步',
+        note: '追上本機已有的最後一個區塊後，回到一般運作，繼續向網路要新的區塊。',
+      },
+    ]}
+    caption="<code>-reindex-chainstate</code> 跳過前兩個階段的「掃描檔案」，直接用現有的區塊索引從創世區塊重新連接。"
+  />
+  <pre><code>{`bitcoin-cli stop
+bitcoind -reindex                  # 或 -reindex-chainstate
+# 進行中可用 RPC 看進度
+bitcoin-cli getblockchaininfo | jq '{blocks, headers, verificationprogress}'`}</code></pre>
+  <p>
+    這兩個選項只需要在<strong>這一次</strong>啟動時加上；不要寫進 <code>bitcoin.conf</code
+    >，否則每次重啟都會重來一遍。
+  </p>
 
-# 配合其他選項
-bitcoind -reindex -dbcache=4096 -txindex</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">-reindex 過程</h4>
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span
-            class="w-6 h-6 rounded-full bg-bitcoin-500 text-white flex items-center justify-center text-sm flex-shrink-0"
-            >1</span
-          >
-          <div>
-            <strong class="text-[var(--text-primary)]">清除資料庫</strong>
-            <p class="text-sm">刪除 chainstate（UTXO 集）和 blocks/index</p>
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span
-            class="w-6 h-6 rounded-full bg-bitcoin-500 text-white flex items-center justify-center text-sm flex-shrink-0"
-            >2</span
-          >
-          <div>
-            <strong class="text-[var(--text-primary)]">掃描區塊文件</strong>
-            <p class="text-sm">讀取 blocks/blk*.dat 文件找出所有區塊</p>
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span
-            class="w-6 h-6 rounded-full bg-bitcoin-500 text-white flex items-center justify-center text-sm flex-shrink-0"
-            >3</span
-          >
-          <div>
-            <strong class="text-[var(--text-primary)]">重建區塊索引</strong>
-            <p class="text-sm">按順序排列區塊，建立 blocks/index</p>
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span
-            class="w-6 h-6 rounded-full bg-bitcoin-500 text-white flex items-center justify-center text-sm flex-shrink-0"
-            >4</span
-          >
-          <div>
-            <strong class="text-[var(--text-primary)]">處理每個區塊</strong>
-            <p class="text-sm">驗證交易並更新 UTXO 集</p>
-          </div>
-        </li>
-      </ul>
-    </div>
-
-    <h3 id="reindex-chainstate" class="text-xl font-semibold text-[var(--text-primary)]">
-      -reindex-chainstate
-    </h3>
-    <p class="text-[var(--text-secondary)]">
-      僅重建 UTXO 集（chainstate），保留區塊索引。比完整 reindex 更快。
+  <h2>依症狀挑工具</h2>
+  <Bc9Picker
+    label="Fig. 2"
+    title="遇到什麼狀況、該用哪個"
+    hint="選一個症狀"
+    options={[
+      {
+        key: 'UTXO 資料庫損壞',
+        title: '先試 -reindex-chainstate',
+        body: '錯誤訊息指向 chainstate（例如啟動時讀取 coins 資料庫失敗），區塊索引本身正常。只重建 UTXO 集合，比完整 reindex 省時。',
+        code: `bitcoind -reindex-chainstate`,
+      },
+      {
+        key: '區塊索引損壞',
+        title: '用 -reindex',
+        body: '例如 <code>Error opening block database</code>、<code>Corrupted block database detected</code>。索引不可信，必須從 blk 檔重新掃描。',
+        code: `bitcoind -reindex`,
+      },
+      {
+        key: '想啟用 txindex',
+        title: '不需要 reindex',
+        body: '在設定檔加上 <code>txindex=1</code> 後正常重啟即可；索引會在背景從區塊檔建出來，期間節點照常運作。<code>blockfilterindex</code>、<code>coinstatsindex</code> 也一樣。用 <code>getindexinfo</code> 看進度。',
+        code: `echo "txindex=1" >> ~/.bitcoin/bitcoin.conf
+bitcoin-cli stop && bitcoind
+bitcoin-cli getindexinfo`,
+      },
+      {
+        key: '只有某個選用索引壞了',
+        title: '重建那個索引就好',
+        body: '停止節點，刪除 <code>indexes/</code> 下對應的子目錄，重新啟動後該索引會從頭建立，區塊與 UTXO 集合都不受影響。',
+        code: `bitcoin-cli stop
+rm -r ~/.bitcoin/indexes/txindex
+bitcoind`,
+      },
+      {
+        key: '修剪節點出錯',
+        title: '只能重新下載',
+        body: '修剪節點本機沒有舊區塊，<code>-reindex</code> 等同重新同步：會向網路重新下載被刪掉的區塊。<code>-reindex-chainstate</code> 同樣需要從創世區塊開始的區塊資料。',
+        code: `bitcoind -reindex   # 會從網路重新下載`,
+      },
+      {
+        key: '-reindex 也失敗',
+        title: '檢查硬體，必要時從頭同步',
+        body: '反覆損壞多半是硬碟、記憶體或斷電問題。先確認硬體與檔案系統，再考慮刪除 <code>blocks/</code> 與 <code>chainstate/</code> 重新同步——刪之前先備份 <code>wallets/</code>。',
+      },
+    ]}
+  />
+  <Callout type="danger" title="先備份錢包">
+    <p>
+      reindex 不會動到 <code>wallets/</code
+      >，但當你開始刪目錄、搬檔案時，最容易誤刪的就是錢包。任何修復動作之前，先把每個錢包備份到別處。
     </p>
+  </Callout>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 僅重建 chainstate
-bitcoind -reindex-chainstate
+  <h2>兩種模式比較</h2>
+  <table>
+    <thead>
+      <tr><th></th><th><code>-reindex</code></th><th><code>-reindex-chainstate</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td>掃描 blk 檔、重建區塊索引</td><td>是</td><td>否</td></tr>
+      <tr><td>重建 UTXO 集合</td><td>是</td><td>是</td></tr>
+      <tr><td>清除並重建選用索引</td><td>是</td><td>否</td></tr>
+      <tr><td>重新驗證交易</td><td>是</td><td>是</td></tr>
+      <tr><td>適用</td><td>區塊索引不可信</td><td>只有 UTXO 集合有問題</td></tr>
+    </tbody>
+  </table>
+  <p>
+    兩者都要從創世區塊重放整條鏈，耗時與初始同步同一量級，只是不受網路速度限制。加大 <a
+      href="/tech/bitcoin-core/dbcache">dbcache</a
+    > 是最有效的加速方法；<code>-par</code>
+    控制驗證執行緒（預設自動）。<code>-checkblocks</code>、<code>-checklevel</code> 只影響啟動時的快速自我檢查，與
+    reindex 本身的驗證無關。
+  </p>
 
-# 適用於 chainstate 損壞但區塊索引完好的情況</code></pre>
-    </div>
+  <h2>觀察進度</h2>
+  <pre><code>{`tail -f ~/.bitcoin/debug.log | grep -E "Reindexing|UpdateTip"
+# Reindexing block file blk00042.dat...
+# UpdateTip: new best=… height=… progress=0.41… cache=…
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">兩種模式比較</h4>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">特性</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">-reindex</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">-reindex-chainstate</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">重建區塊索引</td>
-              <td class="py-2 text-green-400">是</td>
-              <td class="py-2 text-red-400">否</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">重建 UTXO 集</td>
-              <td class="py-2 text-green-400">是</td>
-              <td class="py-2 text-green-400">是</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">掃描區塊文件</td>
-              <td class="py-2 text-green-400">是</td>
-              <td class="py-2 text-red-400">否</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">所需時間</td>
-              <td class="py-2">較長</td>
-              <td class="py-2">較短</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">適用情況</td>
-              <td class="py-2">區塊索引損壞</td>
-              <td class="py-2">僅 chainstate 損壞</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
+watch -n 10 'bitcoin-cli getblockchaininfo | jq "{blocks, headers, verificationprogress}"'`}</code></pre>
+  <p>
+    版本升級一般不需要 reindex；少數涉及資料庫格式的升級會在 release notes
+    中說明，升級前讀一下即可。
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="implementation" class="text-2xl font-bold text-[var(--text-primary)]">實現細節</h2>
-
-    <h3 id="block-scanning" class="text-xl font-semibold text-[var(--text-primary)]">區塊掃描</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// 區塊文件結構
-interface BlockFile {
-  path: string;  // blocks/blk00000.dat
-  size: number;
-  blocks: BlockLocation[];
-}
-
-interface BlockLocation {
-  hash: string;
-  fileNumber: number;
-  dataPos: number;  // 在文件中的位置
-  undoPos: number;  // undo 資料位置
-}
-
-// 區塊文件格式
-// 每個區塊前有 8 字節頭
-// [4 bytes: magic] [4 bytes: size] [block data]
-const MAINNET_MAGIC = 0xD9B4BEF9;
-const TESTNET_MAGIC = 0x0709110B;
-
-async function scanBlockFile(
-  filePath: string,
-  network: 'mainnet' | 'testnet'
-): Promise<BlockLocation[]> {
-  const magic = network === 'mainnet' ? MAINNET_MAGIC : TESTNET_MAGIC;
-  const blocks: BlockLocation[] = [];
-  const file = await openFile(filePath);
-  let pos = 0;
-
-  while (pos < file.size) {
-    // 讀取魔數
-    const fileMagic = await file.readUint32LE(pos);
-    if (fileMagic !== magic) {
-      // 可能是填充或損壞，跳過
-      pos++;
-      continue;
-    }
-
-    // 讀取區塊大小
-    const blockSize = await file.readUint32LE(pos + 4);
-
-    // 讀取區塊資料並計算哈希
-    const blockData = await file.read(pos + 8, blockSize);
-    const blockHash = calculateBlockHash(blockData);
-
-    blocks.push({
-      hash: blockHash,
-      fileNumber: extractFileNumber(filePath),
-      dataPos: pos + 8,
-      undoPos: 0,  // 稍後填充
-    });
-
-    pos += 8 + blockSize;
-  }
-
-  return blocks;
-}</code></pre>
-    </div>
-
-    <h3 id="chainstate-rebuild" class="text-xl font-semibold text-[var(--text-primary)]">
-      Chainstate 重建
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>interface UTXO {
-  txid: string;
-  vout: number;
-  value: number;
-  scriptPubKey: Buffer;
-  height: number;
-  coinbase: boolean;
-}
-
-class ChainstateRebuilder {
-  private utxoSet: Map<string, UTXO> = new Map();
-  private currentHeight: number = 0;
-
-  async processBlock(block: Block): Promise<void> {
-    // 1. 處理 coinbase 交易（新創建的幣）
-    const coinbaseTx = block.transactions[0];
-    for (let i = 0; i < coinbaseTx.outputs.length; i++) {
-      const output = coinbaseTx.outputs[i];
-      if (!isUnspendable(output.scriptPubKey)) {
-        this.addUtxo({
-          txid: coinbaseTx.txid,
-          vout: i,
-          value: output.value,
-          scriptPubKey: output.scriptPubKey,
-          height: this.currentHeight,
-          coinbase: true,
-        });
-      }
-    }
-
-    // 2. 處理一般交易
-    for (let i = 1; i < block.transactions.length; i++) {
-      const tx = block.transactions[i];
-
-      // 移除被花費的 UTXO
-      for (const input of tx.inputs) {
-        this.removeUtxo(input.txid, input.vout);
-      }
-
-      // 添加新的 UTXO
-      for (let j = 0; j < tx.outputs.length; j++) {
-        const output = tx.outputs[j];
-        if (!isUnspendable(output.scriptPubKey)) {
-          this.addUtxo({
-            txid: tx.txid,
-            vout: j,
-            value: output.value,
-            scriptPubKey: output.scriptPubKey,
-            height: this.currentHeight,
-            coinbase: false,
-          });
-        }
-      }
-    }
-
-    this.currentHeight++;
-  }
-
-  private addUtxo(utxo: UTXO): void {
-    const key = `${utxo.txid}:${utxo.vout}`;
-    this.utxoSet.set(key, utxo);
-  }
-
-  private removeUtxo(txid: string, vout: number): void {
-    const key = `${txid}:${vout}`;
-    this.utxoSet.delete(key);
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="performance" class="text-2xl font-bold text-[var(--text-primary)]">效能最佳化</h2>
-
-    <h3 id="dbcache" class="text-xl font-semibold text-[var(--text-primary)]">使用 dbcache</h3>
-    <p class="text-[var(--text-secondary)]">
-      增加 dbcache 可以顯著加快 reindex 速度，因為更多 UTXO 可以保持在記憶體中。
-    </p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 使用 4GB dbcache（推薦用於 reindex）
-bitcoind -reindex -dbcache=4096
-
-# 使用 8GB dbcache（如果有足夠記憶體）
-bitcoind -reindex -dbcache=8192
-
-# 建議：留出至少 2-4GB 給系統和其他進程</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">Reindex 時間估算</h4>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">dbcache</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">磁碟類型</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">估計時間</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">450MB（預設）</td>
-              <td class="py-2">HDD</td>
-              <td class="py-2">數天</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">450MB（預設）</td>
-              <td class="py-2">SSD</td>
-              <td class="py-2">10-20 小時</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">4096MB</td>
-              <td class="py-2">SSD</td>
-              <td class="py-2">4-8 小時</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">8192MB+</td>
-              <td class="py-2">NVMe</td>
-              <td class="py-2">2-4 小時</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <h3 id="other-options" class="text-xl font-semibold text-[var(--text-primary)]">
-      其他最佳化選項
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 組合最佳化選項
-bitcoind -reindex \
-  -dbcache=4096 \
-  -par=0 \          # 使用所有 CPU 核心進行腳本驗證
-  -checkblocks=0 \  # 跳過啟動時的區塊檢查
-  -checklevel=0     # 最小檢查級別
-
-# 注意：這些選項會減少驗證，僅在信任本地資料時使用</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="common-scenarios" class="text-2xl font-bold text-[var(--text-primary)]">常見場景</h2>
-
-    <h3 id="corruption" class="text-xl font-semibold text-[var(--text-primary)]">資料庫損壞</h3>
-
-    <div class="bg-red-500/10 p-6 rounded-lg border border-red-500/30">
-      <h4 class="font-semibold text-red-400 mb-3">常見錯誤訊息</h4>
-      <pre
-        class="text-sm overflow-x-auto text-[var(--text-secondary)]"><code is:raw>Error: Error opening block database.
-Error: Corrupted block database detected.
-Error: A fatal internal error occurred, see debug.log for details
-LevelDB error: Corruption: block checksum mismatch</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">修復步驟</h4>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 1. 停止 Bitcoin Core
-bitcoin-cli stop
-
-# 2. 備份錢包（重要！）
-cp -r ~/.bitcoin/wallets ~/bitcoin-wallets-backup
-
-# 3. 嘗試 reindex-chainstate（較快）
-bitcoind -reindex-chainstate
-
-# 4. 如果仍然失敗，使用完整 reindex
-bitcoind -reindex
-
-# 5. 如果還是失敗，可能需要重新下載
-rm -rf ~/.bitcoin/blocks ~/.bitcoin/chainstate
-bitcoind</code></pre>
-    </div>
-
-    <h3 id="enable-txindex" class="text-xl font-semibold text-[var(--text-primary)]">
-      啟用 txindex
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 首次啟用 txindex 需要 reindex
-bitcoind -txindex -reindex
-
-# 或者添加到配置文件
-echo "txindex=1" >> ~/.bitcoin/bitcoin.conf
-bitcoind -reindex</code></pre>
-    </div>
-
-    <h3 id="upgrade" class="text-xl font-semibold text-[var(--text-primary)]">版本升級</h3>
-    <p class="text-[var(--text-secondary)]">
-      某些版本升級可能需要 reindex，通常會在發布說明中提及。
-    </p>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">提示：</strong>
-        升級前請閱讀發布說明。大多數小版本升級不需要 reindex， 但某些涉及資料庫格式變更的升級可能需要。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="monitoring" class="text-2xl font-bold text-[var(--text-primary)]">監控進度</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看 reindex 進度
-tail -f ~/.bitcoin/debug.log | grep -E "(Reindexing|progress=)"
-
-# 使用 RPC 查看區塊鏈資訊
-bitcoin-cli getblockchaininfo
-
-# 查看驗證進度
-bitcoin-cli getblockchaininfo | jq '.verificationprogress'
-
-# 持續監控
-watch -n 5 'bitcoin-cli getblockchaininfo | jq "{blocks, headers, verificationprogress}"'</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">日誌輸出示例</h4>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Reindexing block file blk00000.dat...
-Reindexing block file blk00001.dat...
-...
-UpdateTip: new best=0000000000000000000... height=800000 progress=0.999854
-Pre-allocating up to position 0x8000000 in blk02345.dat</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">-reindex：</strong>完整重建區塊索引和 UTXO
-            集</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">-reindex-chainstate：</strong>僅重建 UTXO
-            集，更快</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">效能最佳化：</strong>增加 dbcache 可顯著加快
-            reindex</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">注意：</strong>Reindex 前請務必備份錢包</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/block-files">Block Files</a>：reindex 掃描的對象</li>
+    <li><a href="/tech/bitcoin-core/leveldb">LevelDB</a>：被重建的兩個資料庫</li>
+    <li><a href="/tech/bitcoin-core/dbcache">DbCache</a>：加速重建</li>
+    <li><a href="/tech/bitcoin-core/txindex">TxIndex</a>：在背景建立的索引</li>
+  </ul>
 </ArticleLayout>

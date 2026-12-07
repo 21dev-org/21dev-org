@@ -1,0 +1,230 @@
+---
+/**
+ * Toy proof-of-work: serialise a real 80-byte header layout, bump the nonce,
+ * double-SHA256 it with WebCrypto and compare against a simplified target
+ * ("the displayed hash starts with k zero hex digits").
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+}
+const { title = '找 nonce：一次一次試', label = '互動圖' } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="單步或自動"
+  tone="bitcoin"
+  caption="用真實的 80-byte 區塊頭格式與雙重 SHA-256 計算（顯示時與區塊瀏覽器一樣把位元組反轉）。這裡把目標簡化成「開頭有 k 個 0」：每多一個 0，平均要試的次數乘以 16。真實網路的目標由 <code>bits</code> 編碼，難度高出很多個數量級。"
+>
+  <div data-bc3-nonce>
+    <label class="block">
+      <span class="v-label"
+        >難度：雜湊開頭需要 <span class="v-stat text-[var(--text-primary)]" data-k-out></span> 個 0（平均要試
+        <span class="v-stat text-[var(--text-primary)]" data-exp></span> 次）</span
+      >
+      <input
+        type="range"
+        min="1"
+        max="4"
+        step="1"
+        value="3"
+        data-k
+        aria-label="需要的前導零數量"
+        class="mt-2"
+      />
+    </label>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">nonce</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-nonce>0</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">已嘗試</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-tries>0</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">狀態</p>
+        <p class="mt-1 text-base font-semibold text-[var(--text-primary)]" data-state>尚未開始</p>
+      </div>
+    </div>
+
+    <p class="v-label mt-4">區塊雜湊（顯示順序）</p>
+    <p
+      class="mt-1 break-all rounded-lg bg-[var(--code-bg)] px-3 py-2 font-mono text-xs text-[var(--code-text)]"
+      aria-live="polite"
+    >
+      <span class="nc-zero" data-hash-head></span><span data-hash-tail>（按「試一次」開始）</span>
+    </p>
+
+    <div class="mt-4 flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-step>試一次</button>
+      <button type="button" class="v-btn v-btn-primary" data-run>自動挖</button>
+      <button type="button" class="v-btn" data-reset>重設</button>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc3-nonce] :global(.nc-zero.is-hit) {
+    font-weight: 700;
+    text-decoration: underline;
+    text-decoration-color: var(--ok);
+    text-decoration-thickness: 3px;
+    text-underline-offset: 3px;
+  }
+  [data-bc3-nonce] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+</style>
+
+<script>
+  import { onTeardown, prefersReducedMotion } from '@/lib/ec';
+
+  // A fixed toy header: version 0x20000000, prev = zeros, merkle = 0x11…, time, bits.
+  function baseHeader() {
+    const h = new Uint8Array(80);
+    const dv = new DataView(h.buffer);
+    dv.setUint32(0, 0x20000000, true);
+    for (let i = 36; i < 68; i++) h[i] = 0x11;
+    dv.setUint32(68, 1700000000, true);
+    dv.setUint32(72, 0x1d00ffff, true);
+    return h;
+  }
+  const toHex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const header = baseHeader();
+    const dv = new DataView(header.buffer);
+    const kIn = root.querySelector<HTMLInputElement>('[data-k]')!;
+    const stepBtn = root.querySelector<HTMLButtonElement>('[data-step]')!;
+    const runBtn = root.querySelector<HTMLButtonElement>('[data-run]')!;
+    const resetBtn = root.querySelector<HTMLButtonElement>('[data-reset]')!;
+    const q = (s: string) => root.querySelector<HTMLElement>(`[data-${s}]`)!;
+    let nonce = 0;
+    let tries = 0;
+    let running = false;
+    let found = false;
+    let alive = true;
+    let gen = 0;
+    onTeardown(() => {
+      alive = false;
+      running = false;
+    });
+
+    const k = () => Number(kIn.value);
+    const syncK = () => {
+      q('k-out').textContent = String(k());
+      q('exp').textContent = (16 ** k()).toLocaleString();
+    };
+    const setButtons = () => {
+      stepBtn.disabled = running || found;
+      runBtn.disabled = found;
+      runBtn.textContent = running ? '暫停' : '自動挖';
+      kIn.disabled = running;
+    };
+    async function hashOnce() {
+      dv.setUint32(76, nonce, true);
+      const h1 = await crypto.subtle.digest('SHA-256', header);
+      const h2 = new Uint8Array(await crypto.subtle.digest('SHA-256', h1));
+      tries++;
+      return toHex(h2.reverse());
+    }
+    function show(hash: string) {
+      const z = k();
+      const hit = hash.startsWith('0'.repeat(z));
+      const head = q('hash-head');
+      head.textContent = hash.slice(0, z);
+      head.classList.toggle('is-hit', hit);
+      q('hash-tail').textContent = hash.slice(z);
+      q('nonce').textContent = nonce.toLocaleString();
+      q('tries').textContent = tries.toLocaleString();
+      return hit;
+    }
+    async function tryOne(render: boolean) {
+      const hash = await hashOnce();
+      const hit = hash.startsWith('0'.repeat(k()));
+      if (render || hit) show(hash);
+      if (hit) {
+        found = true;
+        q('state').textContent = '找到了！';
+      } else {
+        nonce++;
+      }
+      return hash;
+    }
+    stepBtn.addEventListener('click', async () => {
+      if (!crypto?.subtle) return;
+      q('state').textContent = '試算中';
+      await tryOne(true);
+      if (!found) q('state').textContent = '不夠小，換下一個 nonce';
+      setButtons();
+    });
+    runBtn.addEventListener('click', async () => {
+      if (running) {
+        running = false;
+        setButtons();
+        return;
+      }
+      if (!crypto?.subtle) return;
+      running = true;
+      const myGen = ++gen;
+      q('state').textContent = '挖礦中…';
+      setButtons();
+      const quiet = prefersReducedMotion();
+      let last = '';
+      while (running && alive && !found && myGen === gen) {
+        for (let i = 0; i < 200 && !found && myGen === gen; i++) last = await tryOne(false);
+        if (!quiet && !found && alive) {
+          const z = k();
+          q('hash-head').textContent = last.slice(0, z);
+          q('hash-tail').textContent = last.slice(z);
+          q('nonce').textContent = (nonce - 1).toLocaleString();
+          q('tries').textContent = tries.toLocaleString();
+        }
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      if (!alive || myGen !== gen) return;
+      running = false;
+      if (!found) {
+        q('state').textContent = '已暫停';
+        q('nonce').textContent = nonce.toLocaleString();
+        q('tries').textContent = tries.toLocaleString();
+      }
+      setButtons();
+    });
+    resetBtn.addEventListener('click', () => {
+      gen++;
+      running = false;
+      found = false;
+      nonce = 0;
+      tries = 0;
+      q('hash-head').textContent = '';
+      q('hash-head').classList.remove('is-hit');
+      q('hash-tail').textContent = '（按「試一次」開始）';
+      q('nonce').textContent = '0';
+      q('tries').textContent = '0';
+      q('state').textContent = '尚未開始';
+      setButtons();
+    });
+    kIn.addEventListener('input', () => {
+      syncK();
+      if (found) resetBtn.click();
+    });
+    syncK();
+    setButtons();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc3-nonce]').forEach(mount)
+  );
+</script>

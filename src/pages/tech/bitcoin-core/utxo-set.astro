@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc9UtxoFlow from '@/components/doc/Bc9UtxoFlow.astro';
 ---
 
 <ArticleLayout
   title="UTXO Set"
-  description="了解比特幣 UTXO 集合的結構、存儲方式，以及對節點性能的影響。"
+  description="UTXO 集合是驗證新交易唯一需要的狀態；看區塊連接與斷開如何改變它，以及節點怎麼快取、查詢與修復這份資料。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,376 +20,155 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'UTXO', href: '/tech/bitcoin-core/utxo' }}
   nextPage={{ title: 'Chain State', href: '/tech/bitcoin-core/chain-state' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        UTXO 集合是比特幣網路當前狀態的核心表示，包含所有未花費的交易輸出。
-        這個資料結構對節點性能至關重要，影響區塊驗證速度和記憶體使用。
-      </p>
-
-      <h2>UTXO 集合概述</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>什麼是 UTXO 集合？
-
-定義:
-- 所有未花費交易輸出的集合
-- 代表「誰擁有多少比特幣」
-- 驗證新交易的唯一必要資料
-
-特點:
-- 動態變化（每個區塊更新）
-- 大小隨時間增長（但有粉塵限制）
-- 必須完全正確（共識關鍵）
-
-當前規模 (2024):
-- 約 1.5 億個 UTXO
-- 磁碟大小約 8-10 GB
-- 記憶體中約 4-6 GB（帶索引）</code></pre>
-
-      <h2>資料結構</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>UTXO 記錄內容:
-
-Key (鍵):
-- 交易 ID (32 bytes)
-- 輸出索引 (varint)
-
-Value (值):
-- 金額 (satoshis)
-- scriptPubKey (鎖定腳本)
-- 區塊高度 (coinbase 成熟度)
-- 是否是 coinbase
-
-結構示例:
-{
-  key: {
-    txid: "abc123...",
-    vout: 0
-  },
-  value: {
-    amount: 100000000,  // 1 BTC
-    scriptPubKey: "76a914...88ac",
-    height: 800000,
-    isCoinbase: false
-  }
-}
-
-// 使用 LevelDB 存儲在磁碟
-// 熱資料緩存在記憶體中</code></pre>
-
-      <h2>存儲位置</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Bitcoin Core 資料目錄:
-
-~/.bitcoin/
-├── blocks/           # 區塊資料
-├── chainstate/       # UTXO 集合 ← 這裡
-│   ├── LOCK
-│   ├── LOG
-│   ├── CURRENT
-│   ├── MANIFEST-*
-│   └── *.ldb         # LevelDB 資料文件
-└── ...
-
-chainstate/ 目錄:
-- LevelDB 格式
-- 不能直接讀取
-- 包含所有 UTXO
-- 包含最佳區塊雜湊
-
-查看大小:
-du -sh ~/.bitcoin/chainstate/
-# 約 8-10 GB</code></pre>
-
-      <h2>dbcache 配置</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>UTXO 緩存對性能至關重要:
-
-預設配置:
-dbcache=450  # 450 MB
-
-推薦配置:
-# 小型設備 (4GB RAM)
-dbcache=300
-
-# 普通桌面 (8GB RAM)
-dbcache=1000
-
-# 伺服器 (16GB+ RAM)
-dbcache=4000
-
-# IBD 期間（初始同步）
-dbcache=8000  # 或更多
-
-性能影響:
-- 更大緩存 = 更少磁碟 I/O
-- IBD 速度可能提升 50%+
-- 正常運行影響較小
-
-設置方式:
-# bitcoin.conf
-dbcache=2000</code></pre>
-
-      <h2>UTXO 集合操作</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>區塊處理時的 UTXO 操作:
-
-連接區塊 (Connect):
-for tx in block.transactions:
-    # 移除花費的 UTXO
-    for input in tx.inputs:
-        utxo_set.remove(input.prevout)
-
-    # 添加新的 UTXO
-    for i, output in enumerate(tx.outputs):
-        utxo_set.add({
-            txid: tx.txid,
-            vout: i,
-            amount: output.value,
-            script: output.scriptPubKey
-        })
-
-斷開區塊 (Disconnect):
-# 反向操作
-for tx in reversed(block.transactions):
-    # 移除新創建的 UTXO
-    for i in range(len(tx.outputs)):
-        utxo_set.remove({txid: tx.txid, vout: i})
-
-    # 恢復被花費的 UTXO
-    for input in tx.inputs:
-        utxo_set.add(undo_data[input])
-
-// undo 資料存儲在 rev*.dat 文件中</code></pre>
-
-      <h2>查詢 UTXO</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># RPC 命令
-
-# 查詢特定 UTXO
-bitcoin-cli gettxout &lt;txid&gt; &lt;vout&gt;
-{
-  "bestblock": "000000000...",
-  "confirmations": 1000,
-  "value": 0.00100000,
-  "scriptPubKey": {
-    "asm": "OP_DUP OP_HASH160 ... OP_EQUALVERIFY OP_CHECKSIG",
-    "hex": "76a914...88ac",
-    "address": "1A1zP1..."
-  },
-  "coinbase": false
-}
-
-# 查詢 UTXO 集合資訊
-bitcoin-cli gettxoutsetinfo
-{
-  "height": 850000,
-  "bestblock": "000000000...",
-  "txouts": 150000000,
-  "bogosize": 11000000000,
-  "hash_serialized_3": "...",
-  "total_amount": 19500000.00000000
-}
-
-# 使用 scantxoutset 搜索
-bitcoin-cli scantxoutset start '["addr(bc1q...)"]'</code></pre>
-
-      <h2>UTXO 增長管理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>UTXO 膨脹問題:
-
-原因:
-- 每筆交易可能增加 UTXO
-- 合併比創建少
-- 粉塵輸出累積
-
-緩解措施:
-1. Dust 限制
-   - 過小的輸出不被中繼
-   - 減少無意義 UTXO
-
-2. 費用結構
-   - 創建 UTXO 消耗區塊空間
-   - 經濟激勵合併 UTXO
-
-3. 定期整合
-   - 錢包可以合併小額 UTXO
-   - 在低費率時操作
-
-UTXO 集合大小歷史:
-2013: ~1 百萬
-2017: ~5 千萬
-2021: ~8 千萬
-2024: ~1.5 億
-
-// 增長速度在減緩</code></pre>
-
-      <h2>AssumeUTXO</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>快速同步功能:
-
-傳統 IBD:
-1. 下載所有區塊
-2. 重放每個交易
-3. 構建 UTXO 集合
-4. 需要數小時到數天
-
-AssumeUTXO:
-1. 下載預生成的 UTXO 快照
-2. 驗證快照雜湊
-3. 立即可用（分鐘級）
-4. 後台驗證完整區塊鏈
-
-使用方式:
-# bitcoin.conf
-assumeutxo=&lt;hash&gt;  # 或使用內建值
-
-# 載入快照
-bitcoin-cli loadtxoutset &lt;path&gt;
-
-安全性:
-- 快照雜湊硬編碼在代碼中
-- 後台完成完整驗證
-- 驗證完成前有輕微信任假設</code></pre>
-
-      <h2>UTXO 驗證</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>交易驗證流程:
-
-def verify_transaction(tx, utxo_set):
-    total_input = 0
-
-    for input in tx.inputs:
-        # 查找 UTXO
-        utxo = utxo_set.get(input.prevout)
-        if utxo is None:
-            return False, "Missing input"
-
-        # Coinbase 成熟度檢查
-        if utxo.is_coinbase:
-            if current_height - utxo.height < 100:
-                return False, "Immature coinbase"
-
-        # 驗證解鎖腳本
-        if not verify_script(input.scriptSig, utxo.scriptPubKey):
-            return False, "Script verification failed"
-
-        total_input += utxo.amount
-
-    total_output = sum(out.value for out in tx.outputs)
-
-    # 檢查費用
-    if total_input < total_output:
-        return False, "Insufficient funds"
-
-    return True, total_input - total_output  # 返回費用</code></pre>
-
-      <h2>性能最佳化</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>UTXO 相關性能最佳化:
-
-1. 緩存層次
-   - L1: 記憶體中的 CCoinsViewCache
-   - L2: 記憶體中的 CCoinsViewDB cache
-   - L3: 磁碟上的 LevelDB
-
-2. 批量寫入
-   - 不每次交易都寫磁碟
-   - 區塊結束時批量刷新
-   - 減少磁碟 I/O
-
-3. 壓縮存儲
-   - scriptPubKey 壓縮
-   - varint 編碼
-   - 減少存儲空間
-
-4. 並行驗證
-   - 腳本驗證可以並行
-   - UTXO 查詢是瓶頸
-
-// 調試性能
-bitcoin-cli getmempoolinfo | jq '.usage'
-bitcoin-cli getblockchaininfo | jq '.verificationprogress'</code></pre>
-
-      <h2>故障恢復</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>UTXO 集合損壞恢復:
-
-症狀:
-- 節點無法啟動
-- 驗證錯誤
-- 資料不一致
-
-恢復選項:
-
-1. Reindex (重新索引)
-bitcoind -reindex
-# 從區塊文件重建
-# 需要數小時
-
-2. Reindex-chainstate
-bitcoind -reindex-chainstate
-# 只重建 UTXO
-# 較快但仍需要時間
-
-3. 刪除並重新同步
-rm -rf ~/.bitcoin/chainstate
-bitcoind
-# 完全重新同步
-
-4. 使用 AssumeUTXO
-# 快速恢復到最近狀態
-# 然後後台驗證
-
-預防:
-- 正常關機 (bitcoin-cli stop)
-- 避免硬體故障
-- 定期檢查磁碟健康</code></pre>
-
-      <h2>監控 UTXO 狀態</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 監控命令
-
-# UTXO 集合統計
-bitcoin-cli gettxoutsetinfo
-bitcoin-cli gettxoutsetinfo "muhash"  # 包含雜湊
-
-# 記憶體使用
-bitcoin-cli getmemoryinfo
-
-# 資料庫資訊
-bitcoin-cli getblockchaininfo | jq '{
-  blocks,
-  headers,
-  size_on_disk,
-  pruned
-}'
-
-# 監控腳本
-watch -n 60 'bitcoin-cli gettxoutsetinfo | jq "{txouts, total_amount}"'</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>UTXO：</strong>未花費交易輸出基礎</li>
-        <li><strong>Chain State：</strong>鏈狀態管理</li>
-        <li><strong>LevelDB：</strong>底層資料庫</li>
-        <li><strong>AssumeUTXO：</strong>快速同步功能</li>
-        <li><strong>DbCache：</strong>緩存配置</li>
-        <li><strong>CoinStatsIndex：</strong>UTXO 統計索引</li>
-      </ul>
-    </div>
-  </section>
+  <TLDR tone="bitcoin">
+    <p>① UTXO 集合是「目前所有可花費的輸出」；驗證交易只需要它，不需要翻歷史區塊。</p>
+    <p>② 連接區塊：刪掉被花的、加入新的；斷開區塊：用<strong>撤銷資料</strong>把被花的放回去。</p>
+    <p>
+      ③ 它存在 <code>chainstate/</code>（LevelDB），前面有一層由 <code>-dbcache</code> 決定大小的記憶體快取。
+    </p>
+  </TLDR>
+
+  <h2>每筆 UTXO 記了什麼</h2>
+  <table>
+    <thead>
+      <tr><th>部分</th><th>欄位</th><th>用途</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>鍵（outpoint）</td><td>txid（32 bytes）＋ 輸出編號</td><td
+          >交易輸入就是用它指名要花哪一顆</td
+        ></tr
+      >
+      <tr><td rowspan="4">值（coin）</td><td>金額</td><td>計算輸入總額與手續費</td></tr>
+      <tr><td>scriptPubKey</td><td>執行腳本，檢查解鎖條件</td></tr>
+      <tr><td>建立時的區塊高度</td><td>相對時間鎖（BIP 68）、coinbase 成熟度</td></tr>
+      <tr><td>是否 coinbase</td><td>coinbase 輸出要等 100 個區塊才能花</td></tr>
+    </tbody>
+  </table>
+  <p>
+    磁碟上的實際位元組（VARINT、金額與腳本壓縮）見 <a href="/tech/bitcoin-core/leveldb">LevelDB</a
+    >。
+  </p>
+
+  <h2>連接與斷開區塊</h2>
+  <Bc9UtxoFlow
+    label="Fig. 1"
+    title="一個區塊連接、又因重組被斷開"
+    caption="金額為示意（sats）。斷開時不需要重新下載任何東西：被花掉的 coin 在連接時已經寫進 <code>rev*.dat</code>。"
+    initial={[
+      { id: 'a1c4…:0', owner: 'Alice', sats: 50_000 },
+      { id: '7be0…:1', owner: 'Bob', sats: 30_000 },
+    ]}
+    steps={[
+      {
+        title: '連接區塊 #N',
+        note: '區塊裡有兩筆交易：coinbase 產生礦工的新 coin；Alice 花掉 a1c4…:0，付 45,000 給 Carol、4,000 找零，差額 1,000 是手續費（包含在 coinbase 金額裡）。被花掉的 a1c4…:0 完整內容同時寫進撤銷資料。',
+        spend: ['a1c4…:0'],
+        create: [
+          { id: 'cb01…:0', owner: '礦工（coinbase）', sats: 312_501_000 },
+          { id: '2d8a…:0', owner: 'Carol', sats: 45_000 },
+          { id: '2d8a…:1', owner: 'Alice', sats: 4_000 },
+        ],
+        showFee: false,
+      },
+      {
+        title: '重組：斷開區塊 #N',
+        note: '另一條工作量更多的鏈出現，#N 要被拿掉。節點依相反順序處理交易：刪除 #N 建立的所有輸出，再從撤銷資料把 a1c4…:0 放回集合。Alice 的付款回到 mempool 等待重新打包。',
+        spend: ['cb01…:0', '2d8a…:0', '2d8a…:1'],
+        create: [{ id: 'a1c4…:0', owner: 'Alice', sats: 50_000 }],
+        showFee: false,
+      },
+    ]}
+  />
+  <p>
+    UTXO 集合本身沒有「歷史」，只有現在。這就是為什麼撤銷資料必須另外保存，也是<a
+      href="/tech/bitcoin-core/pruning">修剪節點</a
+    >一定要保留最近區塊（含撤銷資料）的原因。
+  </p>
+
+  <h2>驗證一筆交易時怎麼用它</h2>
+  <Steps
+    steps={[
+      {
+        title: '找到每個輸入的 coin',
+        body: '以 outpoint 查集合；查不到代表輸入不存在或已被花掉（雙花）。',
+      },
+      {
+        title: '檢查 coinbase 成熟度',
+        body: '若 coin 來自 coinbase，目前高度與它的高度相差至少 100。',
+      },
+      {
+        title: '檢查時間鎖',
+        body: '用 coin 的高度（與對應區塊的時間）計算 BIP 68 的相對時間鎖是否已到。',
+      },
+      {
+        title: '金額與手續費',
+        body: '輸入總額必須 ≥ 輸出總額，差額是手續費；每個金額都要在 0 到 2,100 萬 BTC 之間。',
+      },
+      {
+        title: '執行腳本',
+        body: '用 coin 的 scriptPubKey 驗證輸入的解鎖資料（簽章驗證最花 CPU，可平行處理）。',
+      },
+    ]}
+  />
+
+  <h2>快取與磁碟</h2>
+  <Compare
+    options={[
+      {
+        title: '記憶體：CCoinsViewCache',
+        points: [
+          '驗證時所有讀寫先發生在這裡',
+          '大小由 <code>-dbcache</code> 決定',
+          '新建又很快被花掉的 coin 可能從未寫到磁碟',
+        ],
+      },
+      {
+        title: '磁碟：chainstate/（CCoinsViewDB）',
+        points: [
+          'LevelDB，自帶讀取快取與布隆過濾器',
+          '快取滿了、定期或關機時批次寫入',
+          '記錄目前對應的鏈頂（<code>B</code> 鍵）',
+        ],
+      },
+    ]}
+  />
+  <p>詳細的 DIRTY／FRESH 機制可以在 <a href="/tech/bitcoin-core/dbcache">DbCache</a> 頁動手玩。</p>
+
+  <h2>查詢與快照</h2>
+  <pre><code>{`bitcoin-cli gettxout <txid> <n>                # 單一 outpoint 是否未花費
+bitcoin-cli gettxoutsetinfo                    # 數量、總額、雜湊（掃描整個集合）
+bitcoin-cli gettxoutsetinfo muhash             # MuHash；搭配 -coinstatsindex 可查歷史高度
+bitcoin-cli scantxoutset start '["addr(bc1q…)"]'
+
+# AssumeUTXO：把集合匯出成快照，或載入快照
+bitcoin-cli dumptxoutset /tmp/utxo.dat latest
+bitcoin-cli loadtxoutset /path/to/utxo-<高度>.dat`}</code></pre>
+  <p>
+    <code>loadtxoutset</code> 只接受高度與雜湊都寫在原始碼 chainparams 裡的快照；載入後節點可以很快開始使用，同時在背景從創世區塊驗證，直到確認快照正確。見
+    <a href="/tech/bitcoin-core/assumeutxo">AssumeUTXO</a>。
+  </p>
+  <Callout type="info" title="UTXO 膨脹">
+    <p>
+      每個 UTXO 都要被所有全節點保存到它被花掉為止。極小額、花費成本高於面額的輸出（<a
+        href="/tech/bitcoin-core/dust">粉塵</a
+      >）可能永遠不會被花，因此節點政策拒絕轉發含粉塵輸出的交易；錢包則可在低費率時合併小額 UTXO。
+    </p>
+  </Callout>
+
+  <h3>損壞與修復</h3>
+  <pre><code>{`bitcoind -reindex-chainstate    # 只重建 UTXO 集合（區塊與索引完好時）
+bitcoind -reindex               # 區塊索引也有問題時`}</code></pre>
+  <p>
+    大多數損壞來自斷電或硬體問題；用 <code>bitcoin-cli stop</code> 正常關機，能讓快取完整寫入、下次啟動不必重播區塊。修復選擇見
+    <a href="/tech/bitcoin-core/reindex">Reindex</a>。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/utxo">UTXO 模型</a>：概念與選幣</li>
+    <li><a href="/tech/bitcoin-core/undo-data">Undo Data</a>：斷開區塊時用的資料</li>
+    <li><a href="/tech/bitcoin-core/coinstatsindex">CoinStatsIndex</a>：集合統計與 MuHash</li>
+    <li><a href="/tech/bitcoin-core/chain-state">Chain State</a></li>
+  </ul>
 </ArticleLayout>

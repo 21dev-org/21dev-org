@@ -1,0 +1,164 @@
+---
+/**
+ * Live tagged-hash calculator (BIP-340):
+ *   tagged_hash(tag, msg) = SHA256(SHA256(tag) || SHA256(tag) || msg)
+ * Uses WebCrypto SHA-256, so the outputs are real.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+}
+const { title = '標籤雜湊計算器', label = '互動圖' } = Astro.props;
+const tags = [
+  'BIP0340/challenge',
+  'BIP0340/aux',
+  'BIP0340/nonce',
+  'TapLeaf',
+  'TapBranch',
+  'TapTweak',
+  'TapSighash',
+  'KeyAgg list',
+  'KeyAgg coefficient',
+  'BIP0352/SharedSecret',
+];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="改標籤或訊息"
+  tone="bitcoin"
+  caption="用瀏覽器內建的 SHA-256 即時計算。同一段訊息配上不同標籤，結果完全不相關——這就是「域分離」。前綴剛好 64 bytes，等於 SHA-256 的一個區塊，實作可以預先算好這個區塊後的中間狀態（midstate）。"
+>
+  <div data-bc3-tagged>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label">標籤 tag</span>
+        <select
+          data-tag
+          aria-label="選擇標籤"
+          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)]"
+        >
+          {tags.map((t) => <option value={t}>{t}</option>)}
+        </select>
+      </label>
+      <label class="block">
+        <span class="v-label">訊息 msg（hex；留空代表空訊息）</span>
+        <input
+          type="text"
+          value="00"
+          data-msg
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="訊息，十六進位"
+          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)]"
+        />
+      </label>
+    </div>
+
+    <div
+      class="mt-5 flex overflow-hidden rounded-xl border border-[var(--border-default)] font-mono text-[11px]"
+      aria-hidden="true"
+    >
+      <span class="th-seg flex-[32] px-2 py-2 text-[var(--text-primary)]" style="--c:var(--accent)"
+        >SHA256(tag) · 32B</span
+      >
+      <span
+        class="th-seg flex-[32] border-l border-[var(--border-default)] px-2 py-2 text-[var(--text-primary)]"
+        style="--c:var(--accent)">SHA256(tag) · 32B</span
+      >
+      <span
+        class="th-seg flex-[20] border-l border-[var(--border-default)] px-2 py-2 text-[var(--text-primary)]"
+        style="--c:var(--quantum)">msg</span
+      >
+    </div>
+
+    <dl class="mt-4 space-y-3 text-sm" aria-live="polite">
+      <div>
+        <dt class="v-label">SHA256(tag)</dt>
+        <dd
+          class="mt-1 break-all rounded-lg bg-[var(--code-bg)] px-3 py-2 font-mono text-xs text-[var(--code-text)]"
+          data-taghash
+        >
+          —
+        </dd>
+      </div>
+      <div>
+        <dt class="v-label">tagged_hash(tag, msg)</dt>
+        <dd
+          class="mt-1 break-all rounded-lg bg-[var(--code-bg)] px-3 py-2 font-mono text-xs text-[var(--code-text)]"
+          data-out
+        >
+          —
+        </dd>
+      </div>
+      <div>
+        <dt class="v-label">對照：沒有標籤的 SHA256(msg)</dt>
+        <dd
+          class="mt-1 break-all rounded-lg bg-[var(--code-bg)] px-3 py-2 font-mono text-xs text-[var(--code-text)]"
+          data-plain
+        >
+          —
+        </dd>
+      </div>
+    </dl>
+    <p class="mt-2 text-sm text-[var(--text-secondary)]" data-status></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc3-tagged] :global(.th-seg) {
+    background: color-mix(in srgb, var(--c) 14%, var(--surface-elevated));
+    box-shadow: inset 0 3px 0 var(--c);
+  }
+</style>
+
+<script>
+  const hex = (b: ArrayBuffer) =>
+    [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const sha = (d: Uint8Array) => crypto.subtle.digest('SHA-256', d as BufferSource);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const tagIn = root.querySelector<HTMLSelectElement>('[data-tag]')!;
+    const msgIn = root.querySelector<HTMLInputElement>('[data-msg]')!;
+    const status = root.querySelector<HTMLElement>('[data-status]')!;
+    const out = (k: string, v: string) => (root.querySelector(`[data-${k}]`)!.textContent = v);
+    let seq = 0;
+
+    const calc = async () => {
+      const my = ++seq;
+      if (!globalThis.crypto?.subtle) {
+        status.textContent = '這個瀏覽器環境沒有提供 WebCrypto，無法即時計算。';
+        return;
+      }
+      const raw = msgIn.value.replace(/\s+/g, '').toLowerCase();
+      if (!/^([0-9a-f]{2})*$/.test(raw)) {
+        status.textContent = '訊息必須是偶數個十六進位字元。';
+        return;
+      }
+      status.textContent = `訊息長度 ${raw.length / 2} bytes；總輸入 ${64 + raw.length / 2} bytes。`;
+      const msg = new Uint8Array(raw.match(/../g)?.map((h) => parseInt(h, 16)) ?? []);
+      const th = new Uint8Array(await sha(new TextEncoder().encode(tagIn.value)));
+      const buf = new Uint8Array(64 + msg.length);
+      buf.set(th, 0);
+      buf.set(th, 32);
+      buf.set(msg, 64);
+      const [tagged, plain] = await Promise.all([sha(buf), sha(msg)]);
+      if (my !== seq) return;
+      out('taghash', hex(th.buffer));
+      out('out', hex(tagged));
+      out('plain', hex(plain));
+    };
+    tagIn.addEventListener('change', calc);
+    msgIn.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc3-tagged]').forEach(mount)
+  );
+</script>

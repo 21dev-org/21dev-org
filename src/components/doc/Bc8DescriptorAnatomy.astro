@@ -1,0 +1,304 @@
+---
+/**
+ * Descriptor anatomy: pick a preset, click each colored token to read what it
+ * means, and edit the string to watch the BIP-380 checksum recompute live.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Tok {
+  t: string;
+  k: 'fn' | 'origin' | 'key' | 'path' | 'arg' | 'punct';
+  d?: string;
+}
+interface Preset {
+  name: string;
+  toks: Tok[];
+}
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '拆開一個描述符',
+  label = '互動圖',
+  caption = '校驗碼依 BIP-380 對整個字串計算，任何一個字元改動都會讓它改變；Bitcoin Core 匯入時會拒絕校驗碼不符的描述符。',
+} = Astro.props;
+
+const XPUB =
+  'xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL';
+const fnD: Record<string, string> = {
+  wpkh: '<code>wpkh(KEY)</code>：P2WPKH，原生 SegWit 單簽，地址 <code>bc1q…</code>。',
+  sh: '<code>sh(…)</code>：把內層腳本包進 P2SH，地址 <code>3…</code>。',
+  tr: '<code>tr(KEY)</code>：P2TR。只有一把金鑰時只有 key path；可再加第二個參數放腳本樹。',
+  wsh: '<code>wsh(…)</code>：把內層腳本包進 P2WSH，地址 <code>bc1q…</code>（較長的 62 字元）。',
+  sortedmulti:
+    '<code>sortedmulti(k, …)</code>：k-of-n 多簽，公鑰在每個索引推導後依字典序排序，所以各方輸入 xpub 的順序不影響地址。',
+};
+const origin = (fp: string, path: string): Tok => ({
+  t: `[${fp}/${path}]`,
+  k: 'origin',
+  d: `金鑰來源（key origin）：主金鑰指紋 <code>${fp}</code> 加上從主金鑰到這把 xpub 的路徑 <code>${path}</code>。不影響地址，但硬體錢包靠它找到自己的金鑰。`,
+});
+const key = (t: string): Tok => ({
+  t,
+  k: 'key',
+  d: '擴展公鑰（xpub）。換成 xprv 就是可以簽名的描述符——<code>listdescriptors true</code> 匯出的就是這種。',
+});
+const path = (t: string): Tok => ({
+  t,
+  k: 'path',
+  d: `xpub 之後的推導步驟：<code>${t.slice(0, 2)}</code> 是鏈（0 接收、1 找零），<code>*</code> 是萬用字元，代表一整個範圍的索引。`,
+});
+const p = (t: string): Tok => ({ t, k: 'punct' });
+
+const presets: Preset[] = [
+  {
+    name: 'wpkh 單簽',
+    toks: [
+      { t: 'wpkh', k: 'fn', d: fnD.wpkh },
+      p('('),
+      origin('d34db33f', '84h/0h/0h'),
+      key(XPUB),
+      path('/0/*'),
+      p(')'),
+    ],
+  },
+  {
+    name: 'sh(wpkh)',
+    toks: [
+      { t: 'sh', k: 'fn', d: fnD.sh },
+      p('('),
+      { t: 'wpkh', k: 'fn', d: fnD.wpkh },
+      p('('),
+      origin('d34db33f', '49h/0h/0h'),
+      key(XPUB),
+      path('/0/*'),
+      p('))'),
+    ],
+  },
+  {
+    name: 'tr 單簽',
+    toks: [
+      { t: 'tr', k: 'fn', d: fnD.tr },
+      p('('),
+      origin('d34db33f', '86h/0h/0h'),
+      key(XPUB),
+      path('/0/*'),
+      p(')'),
+    ],
+  },
+  {
+    name: '2-of-3 多簽',
+    toks: [
+      { t: 'wsh', k: 'fn', d: fnD.wsh },
+      p('('),
+      { t: 'sortedmulti', k: 'fn', d: fnD.sortedmulti },
+      p('('),
+      { t: '2', k: 'arg', d: '門檻 k = 2：任意兩把金鑰簽名即可花費。' },
+      p(','),
+      origin('aabbccdd', '48h/0h/0h/2h'),
+      key('xpubA...'),
+      path('/0/*'),
+      p(','),
+      origin('11223344', '48h/0h/0h/2h'),
+      key('xpubB...'),
+      path('/0/*'),
+      p(','),
+      origin('55667788', '48h/0h/0h/2h'),
+      key('xpubC...'),
+      path('/0/*'),
+      p('))'),
+    ],
+  },
+];
+const kindColor: Record<string, string> = {
+  fn: 'var(--accent)',
+  origin: 'var(--quantum)',
+  key: 'var(--quantum-2)',
+  path: 'var(--ok)',
+  arg: '#eab308',
+};
+---
+
+<VizFrame label={label} title={title} hint="點選片段 · 可編輯" caption={caption} tone="bitcoin">
+  <div
+    data-bc8-desc
+    data-presets={JSON.stringify(presets.map((x) => x.toks.map((t) => t.t).join('')))}
+  >
+    <div class="flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((pr, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {pr.name}
+          </button>
+        ))
+      }
+    </div>
+
+    {
+      presets.map((pr, i) => (
+        <div class:list={['mt-4', i !== 0 && 'hidden']} data-tokens={i}>
+          <div class="flex flex-wrap items-center gap-y-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-[13px] leading-snug">
+            {pr.toks.map((t, j) =>
+              t.k === 'punct' ? (
+                <span class="text-[var(--text-secondary)]">{t.t}</span>
+              ) : (
+                <button
+                  type="button"
+                  class="dtok"
+                  style={`--c:${kindColor[t.k]}`}
+                  data-tok={`${i}-${j}`}
+                  data-d={t.d}
+                >
+                  {t.t}
+                </button>
+              )
+            )}
+            <span class="text-[var(--text-secondary)]">#</span>
+            <span class="font-semibold text-[var(--accent-ink)]" data-preset-ck={i} />
+          </div>
+        </div>
+      ))
+    }
+    <div
+      class="mt-3 min-h-[4.5rem] rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-tok-panel
+    >
+      點選上面任一個彩色片段，看它代表什麼；<code>#</code> 後面 8 個字元是校驗碼。
+    </div>
+
+    <div class="mt-5">
+      <label class="v-label" for="bc8-desc-input"
+        >自己改改看（例如把 <code>/0/*</code> 改成 <code>/1/*</code>）</label
+      >
+      <textarea
+        id="bc8-desc-input"
+        rows="3"
+        spellcheck="false"
+        class="mt-2 block w-full resize-y rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]"
+        data-desc-input></textarea>
+      <p class="mt-2 font-mono text-sm text-[var(--text-secondary)]" aria-live="polite">
+        校驗碼：<span class="font-semibold text-[var(--accent-ink)]" data-desc-ck>—</span>
+      </p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc8-desc] :global(.dtok) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.5rem;
+    max-width: 100%;
+    padding: 0.2rem 0.3rem;
+    border-radius: 0.35rem;
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--c) 14%, transparent);
+    box-shadow: inset 0 -2px 0 var(--c);
+    word-break: break-all;
+    text-align: left;
+  }
+  [data-bc8-desc] :global(.dtok[aria-pressed='true']) {
+    background: color-mix(in srgb, var(--c) 30%, transparent);
+  }
+  [data-bc8-desc] :global(.dtok:focus-visible) {
+    outline: 2px solid var(--c);
+    outline-offset: 1px;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const IC =
+    '0123456789()[],\'/*abcdefgh@:$%{}IJKLMNOPQRSTUVWXYZ&+-.;<=>?!^_|~ijklmnopqrstuvwxyzABCDEFGH`#"\\ ';
+  const CS = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  const G = [0xf5dee51989n, 0xa9fdca3312n, 0x1bab10e32dn, 0x3706b1677an, 0x644d626ffdn];
+  function step(c: bigint, v: number) {
+    const c0 = c >> 35n;
+    c = ((c & 0x7ffffffffn) << 5n) ^ BigInt(v);
+    for (let i = 0; i < 5; i++) if ((c0 >> BigInt(i)) & 1n) c ^= G[i];
+    return c;
+  }
+  /** BIP-380 descriptor checksum; null when a character is outside the input charset. */
+  function checksum(s: string): string | null {
+    let c = 1n;
+    let cls = 0;
+    let cc = 0;
+    for (const ch of s) {
+      const pos = IC.indexOf(ch);
+      if (pos < 0) return null;
+      c = step(c, pos & 31);
+      cls = cls * 3 + (pos >> 5);
+      if (++cc === 3) {
+        c = step(c, cls);
+        cls = 0;
+        cc = 0;
+      }
+    }
+    if (cc > 0) c = step(c, cls);
+    for (let i = 0; i < 8; i++) c = step(c, 0);
+    c ^= 1n;
+    let r = '';
+    for (let j = 0; j < 8; j++) r += CS[Number((c >> (5n * BigInt(7 - j))) & 31n)];
+    return r;
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const strs: string[] = JSON.parse(root.dataset.presets || '[]');
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-preset]')];
+    const groups = [...root.querySelectorAll<HTMLElement>('[data-tokens]')];
+    const toks = [...root.querySelectorAll<HTMLButtonElement>('[data-tok]')];
+    const panel = root.querySelector<HTMLElement>('[data-tok-panel]')!;
+    const input = root.querySelector<HTMLTextAreaElement>('[data-desc-input]')!;
+    const out = root.querySelector<HTMLElement>('[data-desc-ck]')!;
+    root.querySelectorAll<HTMLElement>('[data-preset-ck]').forEach((el) => {
+      el.textContent = checksum(strs[Number(el.dataset.presetCk)]) ?? '';
+    });
+    const recalc = () => {
+      const v = input.value.trim().replace(/#.*$/, '');
+      const ck = v ? checksum(v) : null;
+      out.textContent = !v ? '—' : (ck ?? '含有描述符不允許的字元');
+    };
+    const pick = (i: number) => {
+      btns.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+      groups.forEach((g, j) => g.classList.toggle('hidden', i !== j));
+      toks.forEach((t) => t.setAttribute('aria-pressed', 'false'));
+      panel.innerHTML =
+        '點選上面任一個彩色片段，看它代表什麼；<code>#</code> 後面 8 個字元是校驗碼。';
+      input.value = strs[i];
+      recalc();
+    };
+    const offs: (() => void)[] = [];
+    btns.forEach((b, i) => {
+      const f = () => pick(i);
+      b.addEventListener('click', f);
+      offs.push(() => b.removeEventListener('click', f));
+    });
+    toks.forEach((t) => {
+      const f = () => {
+        toks.forEach((o) => o.setAttribute('aria-pressed', String(o === t)));
+        panel.innerHTML = t.dataset.d ?? '';
+      };
+      t.addEventListener('click', f);
+      offs.push(() => t.removeEventListener('click', f));
+    });
+    input.addEventListener('input', recalc);
+    offs.push(() => input.removeEventListener('input', recalc));
+    onTeardown(() => offs.forEach((f) => f()));
+    pick(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc8-desc]').forEach(mount)
+  );
+</script>

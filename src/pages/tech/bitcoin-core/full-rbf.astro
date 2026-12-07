@@ -1,362 +1,159 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
   title="Full RBF"
-  description="深入了解 Bitcoin Core 的 Full RBF 策略，與傳統 RBF 的區別及影響。"
+  description="不看 BIP 125 信號、任何未確認交易都能被付更多的交易取代：從選項、預設到成為固定行為。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Full RBF' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
   prevPage={{ title: 'RBF', href: '/tech/bitcoin-core/rbf' }}
   nextPage={{ title: 'CPFP', href: '/tech/bitcoin-core/cpfp' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">Full RBF 概覽</h2>
-    <p class="text-[var(--text-secondary)]">
-      Full RBF（Complete Replace-By-Fee）允許替換 mempool 中的任何未確認交易，
-      無論原始交易是否標記為可替換。這與傳統的選擇性 RBF（BIP-125）形成對比。
+  <TLDR tone="bitcoin">
+    <p>① Full RBF：替換時<strong>不再檢查</strong>原交易有沒有 BIP 125 的可替換信號。</p>
+    <p>② Bitcoin Core 24.0 加入選項、28.0 預設開啟、29.0 移除選項，成為固定行為。</p>
+    <p>③ 代價是零確認付款失去最後一點「社會約定」的保護——收款方應等待確認。</p>
+  </TLDR>
+
+  <h2>Opt-in 與 Full</h2>
+  <Compare
+    options={[
+      {
+        title: 'Opt-in RBF（BIP 125）',
+        points: [
+          '原交易任一輸入 nSequence ≤ 0xFFFFFFFD 才可被替換',
+          '發送者事先決定',
+          '收款方可看信號判斷「這筆會不會被換掉」',
+        ],
+      },
+      {
+        title: 'Full RBF',
+        points: ['任何未確認交易都可被替換', '發送者不必事先標記', '替換本身的手續費規則完全相同'],
+        tone: 'good',
+      },
+    ]}
+  />
+  <p>
+    兩者的差別只在「要不要看信號」。新交易仍要滿足同樣的手續費規則：總手續費不少於被替換者、多付
+    incrementalrelayfee × 自身大小、整體費率更好。細節見 <a href="/tech/bitcoin-core/rbf">RBF</a>。
+  </p>
+
+  <h2>零確認為什麼不再可靠</h2>
+  <p>
+    下圖是一個典型的零確認雙花：買家先付錢給商家，拿到商品後再用同一個 UTXO
+    簽一筆付給自己、手續費更高的交易。
+  </p>
+
+  <SeqFlow
+    label="Fig. 1"
+    title="利用 full-RBF 的零確認雙花"
+    actors={['買家', '商家節點', '網路', '礦工']}
+    messages={[
+      {
+        from: '買家',
+        to: '商家節點',
+        label: 'tx1：付款給商家',
+        note: '低費率、沒有 BIP 125 信號。過去許多商家看到「不可替換」就當作已收款。',
+      },
+      {
+        from: '商家節點',
+        to: '網路',
+        label: 'tx1 轉發',
+        note: 'tx1 進入多數節點的 mempool；商家交貨。',
+      },
+      {
+        from: '買家',
+        to: '網路',
+        label: 'tx2：同一 UTXO 付給自己',
+        note: '花費相同輸入，手續費更高。在 full-RBF 節點上，tx2 符合替換規則，直接取代 tx1。',
+        kind: 'fail',
+      },
+      {
+        from: '網路',
+        to: '礦工',
+        label: 'tx2 轉發',
+        note: '礦工的節點也做 full-RBF：只看到手續費更高的 tx2。',
+      },
+      {
+        from: '礦工',
+        to: '網路',
+        label: '區塊含 tx2',
+        note: 'tx1 永遠無法確認。商家沒收到錢。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="就算沒有 full-RBF，零確認也從未真正安全：買家可以直接把 tx2 交給礦工、利用不同節點看到的先後順序，或與礦工合作。Full RBF 只是讓這件事變得容易。"
+  />
+
+  <h2>演進</h2>
+  <Steps
+    steps={[
+      {
+        title: 'BIP 125（2015–2016）',
+        body: 'Bitcoin Core 0.12 起支援 opt-in RBF：以 nSequence 信號表明可替換。',
+      },
+      {
+        title: '24.0：加入 -mempoolfullrbf',
+        body: '節點可選擇忽略信號，預設關閉。引發是否會傷害零確認商家的爭論。',
+      },
+      {
+        title: '28.0：預設開啟',
+        body: '觀察到大量算力已接受不帶信號的替換，預設值改為 <code>mempoolfullrbf=1</code>。',
+      },
+      { title: '29.0：移除選項', body: '選項被移除，full RBF 成為固定的 mempool 行為。' },
+      {
+        title: '30.0：錢包跟進',
+        body: '<code>bumpfee</code>、<code>psbtbumpfee</code> 不再要求原交易有 BIP 125 信號。',
+      },
+    ]}
+  />
+
+  <h2>對各方的影響</h2>
+  <table>
+    <thead>
+      <tr><th>角色</th><th>影響</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>發送者</td><td>任何卡住的交易都能加速，不必事先標記</td></tr>
+      <tr><td>收款商家</td><td>零確認不可依賴；等確認，或改用閃電網路收小額款項</td></tr>
+      <tr><td>礦工</td><td>總能看到手續費較高的版本，收入不再被信號規則限制</td></tr>
+      <tr
+        ><td>多方協定（閃電網路等）</td><td
+          >對手方無法再以「不帶信號」阻止你替換共同花費的交易，減少一類 pinning</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <pre><code>{`# 29.0 起不需要也不能再設定
+# mempoolfullrbf=1   # 已移除的選項
+
+# 替換一筆沒有信號的交易：用相同輸入、更高手續費重簽
+bitcoin-cli createrawtransaction '[{"txid":"<same_utxo_txid>","vout":0}]' '[{"bc1q...":0.0999}]'
+bitcoin-cli signrawtransactionwithwallet <hex>
+bitcoin-cli sendrawtransaction <signed_hex>`}</code></pre>
+  <Callout type="warning" title="給收款方">
+    <p>
+      不要以「沒有 RBF 信號」判斷付款安全。需要即時結算的小額場景，閃電網路才是設計給這件事的工具。
     </p>
+  </Callout>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">RBF 類型比較</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">選擇性 RBF（BIP-125）</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>nSequence &lt; 0xFFFFFFFE</li>
-            <li>發送者明確選擇</li>
-            <li>錢包可識別</li>
-            <li>預設策略</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">Full RBF</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>任何未確認交易</li>
-            <li>無需發送者標記</li>
-            <li>需要節點啟用</li>
-            <li>v24.0+ 可選</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="history" class="text-2xl font-bold text-[var(--text-primary)]">歷史背景</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>RBF 演進歷史：
-
-2013: 交易替換最初被禁用
-      └── 防止垃圾交易攻擊
-
-2016: BIP-125 選擇性 RBF
-      ├── nSequence 信號機制
-      ├── 發送者可選擇加入
-      └── 接收者可識別
-
-2022: Full RBF 討論
-      ├── mempoolfullrbf 選項提議
-      ├── Bitcoin Core v24.0 加入
-      └── 預設關閉
-
-2023: Full RBF 逐漸採用
-      ├── 更多節點啟用
-      └── 礦池開始接受
-
-爭議點：
-┌─────────────────────────────────────────────────────────────┐
-│ 支持者：                        │ 反對者：                 │
-├─────────────────────────────────────────────────────────────┤
-│ • 反映經濟現實                  │ • 破壞 0-conf 交易       │
-│ • 防止交易卡住                  │ • 影響商家體驗           │
-│ • 簡化用戶體驗                  │ • 改變社會契約           │
-│ • 減少 pinning 攻擊             │ • 歷史行為改變           │
-└─────────────────────────────────────────────────────────────┘</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="configuration" class="text-2xl font-bold text-[var(--text-primary)]">配置選項</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf
-
-# 啟用 Full RBF（v24.0+）
-mempoolfullrbf=1
-
-# 預設值（關閉）
-mempoolfullrbf=0
-
-# v28.0+ 可能成為預設行為</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 檢查節點的 Full RBF 設置
-bitcoin-cli getmempoolinfo | jq '.fullrbf'
-
-# 查看 mempool 策略
-bitcoin-cli getmempoolinfo
-
-# 輸出示例
-{
-  "loaded": true,
-  "size": 50000,
-  "bytes": 25000000,
-  "usage": 80000000,
-  "total_fee": 1.5,
-  "maxmempool": 300000000,
-  "mempoolminfee": 0.00001000,
-  "minrelaytxfee": 0.00001000,
-  "incrementalrelayfee": 0.00001000,
-  "unbroadcastcount": 0,
-  "fullrbf": true  # Full RBF 狀態
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="behavior" class="text-2xl font-bold text-[var(--text-primary)]">行為差異</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>交易替換行為：
-
-選擇性 RBF（mempoolfullrbf=0）：
-┌─────────────────────────────────────────────────────────────┐
-│ 原始交易                        │ 替換結果                 │
-├─────────────────────────────────────────────────────────────┤
-│ nSequence = 0xFFFFFFFD (可替換) │ ✓ 允許替換              │
-│ nSequence = 0xFFFFFFFF (最終)   │ ✗ 拒絕替換              │
-└─────────────────────────────────────────────────────────────┘
-
-Full RBF（mempoolfullrbf=1）：
-┌─────────────────────────────────────────────────────────────┐
-│ 原始交易                        │ 替換結果                 │
-├─────────────────────────────────────────────────────────────┤
-│ nSequence = 0xFFFFFFFD (可替換) │ ✓ 允許替換              │
-│ nSequence = 0xFFFFFFFF (最終)   │ ✓ 允許替換（忽略標記）  │
-└─────────────────────────────────────────────────────────────┘
-
-替換規則（兩者相同）：
-├── 新交易手續費 > 舊交易手續費
-├── 新費率 >= 舊費率 + 增量
-├── 新交易不能添加未確認輸入
-└── 新交易信號數必須 >= 舊交易</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="implications" class="text-2xl font-bold text-[var(--text-primary)]">實際影響</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Full RBF 對不同角色的影響：
-
-用戶/發送者：
-├── 優勢：可以替換任何卡住的交易
-├── 優勢：不需要提前決定是否可替換
-└── 風險：第三方可能嘗試替換你的交易
-
-商家/接收者：
-├── 0-conf 變得不可靠
-├── 需要等待至少 1 確認
-└── 或使用額外的安全措施
-
-礦池/礦工：
-├── 可以接受更高手續費的替換
-├── 經濟激勵明確
-└── 大多數礦池已支持
-
-閃電網路：
-├── 有助於及時關閉通道
-├── 防止某些 pinning 攻擊
-└── 增強安全性</code></pre>
-    </div>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-        <h4 class="font-semibold text-green-400 mb-2">Full RBF 好處</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>解決交易卡住問題</li>
-          <li>簡化用戶體驗</li>
-          <li>反映挖礦經濟現實</li>
-          <li>減少 pinning 攻擊</li>
-          <li>增強閃電網路安全</li>
-        </ul>
-      </div>
-      <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-        <h4 class="font-semibold text-yellow-400 mb-2">需要考慮</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>0-conf 交易不再安全</li>
-          <li>商家需要調整流程</li>
-          <li>可能增加雙花嘗試</li>
-          <li>需要等待確認</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="zero-conf" class="text-2xl font-bold text-[var(--text-primary)]">0-Conf 安全性</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>0-Conf 交易安全性分析：
-
-即使沒有 Full RBF，0-conf 也有風險：
-┌─────────────────────────────────────────────────────────────┐
-│ 攻擊向量                        │ Full RBF 前 │ Full RBF 後│
-├─────────────────────────────────────────────────────────────┤
-│ 礦工直接挖雙花                  │ 可能        │ 可能       │
-│ 找到接受 RBF 的礦池             │ 可能        │ 更容易     │
-│ 通過特定節點廣播                │ 可能        │ 可能       │
-│ 賄賂礦工                        │ 可能        │ 可能       │
-└─────────────────────────────────────────────────────────────┘
-
-結論：
-├── 0-conf 從來不是絕對安全的
-├── Full RBF 只是降低了攻擊成本
-└── 安全接收應等待確認
-
-替代方案：
-├── 等待 1+ 確認
-├── 使用閃電網路（即時確認）
-├── 客戶身份驗證（非匿名場景）
-└── 較小金額可接受風險</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="example" class="text-2xl font-bold text-[var(--text-primary)]">使用範例</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 場景：交易卡住，需要替換
-
-# 1. 發送原始交易（無 RBF 標記）
-bitcoin-cli sendtoaddress "bc1q..." 0.1
-
-# 交易卡住（手續費太低）...
-
-# 2. 在支持 Full RBF 的節點上創建替換交易
-# 使用相同的輸入，更高的手續費
-
-# 獲取原始交易的輸入
-bitcoin-cli gettransaction "txid" | jq '.decoded.vin'
-
-# 創建替換交易
-bitcoin-cli createrawtransaction '[
-  {"txid": "same_utxo_txid", "vout": 0}
-]' '[
-  {"bc1q...": 0.0999}  # 減少輸出 = 增加手續費
-]'
-
-# 簽名並廣播
-bitcoin-cli signrawtransactionwithwallet "hex..."
-bitcoin-cli sendrawtransaction "signed_hex..."
-
-# 3. 如果連接的節點支持 Full RBF，替換會成功
-# 即使原始交易沒有 RBF 標記</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="network-status" class="text-2xl font-bold text-[var(--text-primary)]">網路狀態</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Full RBF 採用狀態（估計）：
-
-節點：
-├── 約 30-40% 節點啟用 Full RBF
-└── 比例持續增長
-
-礦池：
-├── 大多數主要礦池接受 Full RBF
-├── 礦池有經濟激勵接受更高費用
-└── 實際替換成功率較高
-
-實際效果：
-├── 如果足夠多節點/礦工支持
-├── Full RBF 替換可以成功
-└── 即使你的節點未啟用
-
-檢查節點支持：
-bitcoin-cli getpeerinfo | jq '.[].services_str' | grep -c FULLRBF</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="future" class="text-2xl font-bold text-[var(--text-primary)]">未來展望</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Full RBF 的未來：
-
-趨勢：
-├── 可能成為預設行為（v28.0+？）
-├── 選擇性 RBF 標記可能變得不必要
-└── 網路會逐漸收斂到這個行為
-
-建議：
-┌─────────────────────────────────────────────────────────────┐
-│ 對於發送者：                                                │
-│ ├── 使用 RBF 標記（向後兼容）                               │
-│ ├── 設置合理的初始手續費                                   │
-│ └── 準備好使用 RBF/CPFP                                    │
-├─────────────────────────────────────────────────────────────┤
-│ 對於接收者：                                                │
-│ ├── 不要依賴 0-conf                                        │
-│ ├── 等待至少 1 確認                                        │
-│ └── 或使用閃電網路                                         │
-└─────────────────────────────────────────────────────────────┘</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">Full RBF：</strong
-            >允許替換任何未確認交易</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">配置：</strong>mempoolfullrbf=1 啟用</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">趨勢：</strong
-            >逐漸被更多節點和礦工採用</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">注意：</strong>0-conf 交易應謹慎對待</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/rbf">RBF</a>：替換規則細節</li>
+    <li><a href="/tech/bitcoin-core/double-spend">Double Spend</a>：雙花的各種形式</li>
+    <li>
+      <a href="/tech/bitcoin-core/transaction-pinning">Transaction Pinning</a>：替換被阻擋的情況
+    </li>
+  </ul>
 </ArticleLayout>

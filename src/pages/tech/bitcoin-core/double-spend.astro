@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Bc3ConfirmRisk from '@/components/doc/Bc3ConfirmRisk.astro';
 ---
 
 <ArticleLayout
   title="Double Spend"
-  description="了解雙重支付攻擊的原理、類型和比特幣如何防範這種攻擊。"
+  description="同一個 UTXO 想付兩次：未確認時靠搶先打包，確認後要靠重組；看三種手法如何運作，以及等幾個確認才夠。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -12,225 +17,141 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['PoW', 'RBF']}
   prevPage={{ title: 'Consensus', href: '/tech/bitcoin-core/consensus' }}
   nextPage={{ title: 'Eclipse Attack', href: '/tech/bitcoin-core/eclipse-attack' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        雙重支付（Double Spend）是指用同一筆比特幣進行兩次或多次支付的嘗試。
-        這是所有數字貨幣面臨的核心問題，比特幣通過工作量證明和區塊鏈共識來解決它。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>① 區塊鏈保證每個 UTXO 只會被花一次；問題在於<strong>哪一筆</strong>花費最後被寫進鏈。</p>
+    <p>② 零確認的交易可以被衝突交易取代，Bitcoin Core 28.0 起預設接受任何更高費率的替換。</p>
+    <p>③ 已確認的交易只能靠重組推翻，每多一個確認，成功率就大幅下降。</p>
+  </TLDR>
 
-      <h2>雙重支付的類型</h2>
+  <h2>零確認：搶先被打包</h2>
+  <p>商家看到付款出現在 mempool 就出貨，風險在於攻擊者可以讓一筆衝突交易先進區塊：</p>
+  <SeqFlow
+    label="Fig. 1"
+    title="Race attack：兩筆交易花同一個 UTXO"
+    actors={['攻擊者', '商家', '礦工']}
+    messages={[
+      {
+        from: '攻擊者',
+        to: '商家',
+        label: 'TX1：付給商家',
+        note: '把 UTXO 付給商家。商家節點收到、放進 mempool，看起來一切正常。',
+      },
+      {
+        from: '商家',
+        to: '商家',
+        label: '零確認就出貨',
+        note: '沒有等任何確認。',
+        kind: 'fail',
+      },
+      {
+        from: '攻擊者',
+        to: '礦工',
+        label: 'TX2：付回自己，費率更高',
+        note: '同一個 UTXO 付回攻擊者自己的地址。在 full RBF 下，節點會用費率更高的 TX2 取代 TX1；即使攻擊者直接把 TX2 交給礦工，礦工也會選手續費多的那筆。',
+      },
+      {
+        from: '礦工',
+        to: '礦工',
+        label: '打包 TX2',
+        note: 'TX2 進入區塊，TX1 因為花了已花掉的 UTXO 而失效。商家沒收到錢。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="紅色：讓攻擊成立的失誤；虛線：上鏈。只要等到一個確認，這種手法就失效了。"
+  />
+  <SeqFlow
+    label="Fig. 2"
+    title="Finney attack：礦工預先挖好衝突區塊"
+    actors={['攻擊者（礦工）', '商家', '網路']}
+    messages={[
+      {
+        from: '攻擊者（礦工）',
+        to: '攻擊者（礦工）',
+        label: '預挖含 TX2 的區塊',
+        note: 'TX2 把 UTXO 付回自己。這個區塊隨時可能因別人先出塊而作廢，所以必須很快完成下一步。',
+        kind: 'secret',
+      },
+      {
+        from: '攻擊者（礦工）',
+        to: '商家',
+        label: 'TX1：付給商家',
+        note: '花同一個 UTXO 付款，商家接受零確認並出貨。',
+      },
+      {
+        from: '攻擊者（礦工）',
+        to: '網路',
+        label: '廣播藏好的區塊',
+        note: '區塊裡的 TX2 讓 TX1 失效。攻擊者必須是礦工，而且每次嘗試都要冒著區塊被孤立、損失整個獎勵的風險。',
+        kind: 'onchain',
+      },
+    ]}
+  />
 
-      <h3>1. Race Attack（競爭攻擊）</h3>
-      <p>攻擊者同時向網路廣播兩筆衝突的交易。</p>
+  <h2>已確認：只能靠重組</h2>
+  <p>
+    交易一旦進入區塊，要推翻它就得做出一條不含它、而且工作量更多的鏈——也就是在別人繼續延長公開鏈的同時，私下追上並超過。中本聰在白皮書第
+    11 節算出攻擊者算力為 q、商家等 z 個確認時的成功機率：
+  </p>
+  <Bc3ConfirmRisk label="Fig. 3" q={10} z={2} />
+  <pre><code>{`p = 1 − q,   λ = z · q / p
+P(z) = 1 − Σ_{k=0..z} [ λ^k e^(−λ) / k! ] · (1 − (q/p)^(z−k))
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>攻擊流程:
-1. Alice 有 1 BTC 在地址 A
-2. Alice 創建 TX1: A → Merchant (1 BTC)
-3. Alice 創建 TX2: A → Alice_new (1 BTC)
-4. Alice 向商家廣播 TX1
-5. 同時向礦工廣播 TX2（更高手續費）
-6. TX2 被礦工優先打包
-7. 商家的 TX1 變為無效
+q = 10%：z=1 → 20.5%   z=2 → 5.1%   z=3 → 1.3%   z=6 → 0.024%
+q = 30%：z=1 → 62.8%   z=3 → 32.5%  z=6 → 13.2%  z=10 → 4.2%`}</code></pre>
+  <KeyFacts
+    facts={[
+      { label: '0 確認', value: '可被替換', note: '只適合小額或信任對方' },
+      { label: '1 確認', value: '約 10 分鐘', note: '擋下 race 與 Finney 攻擊' },
+      { label: '6 確認', value: '約 1 小時', note: '小算力攻擊者幾乎不可能追上' },
+      { label: '算力 ≥ 50%', value: '等多久都不夠', note: '見 51% 攻擊' },
+    ]}
+  />
 
-防範:
-- 等待至少 1 個確認
-- 對大額交易等待 6 個確認
-- 觀察網路中是否有衝突交易</code></pre>
+  <h2>零確認現在更不可靠</h2>
+  <p>
+    BIP-125 讓交易以 nSequence &lt; 0xfffffffe「選擇加入」可替換（opt-in
+    RBF）。但這只是中繼政策：Bitcoin Core 28.0 把
+    <code>-mempoolfullrbf</code> 預設改為開啟，29.0 更移除了這個選項，任何未確認交易都可能被費率更高的衝突交易取代。「看到交易沒有
+    RBF 標記就安心收下」已不再成立。
+  </p>
+  <Callout type="tip" title="要即時收款，用閃電網路">
+    <p>
+      需要秒級確認的小額支付，應該改用 <a href="/tech/lightning/">閃電網路</a
+      >；鏈上收款則依金額決定等待的確認數，並把風險計入定價。
+    </p>
+  </Callout>
 
-      <h3>2. Finney Attack</h3>
-      <p>攻擊者預先挖掘包含雙重支付的區塊。</p>
+  <h2>監測衝突交易</h2>
+  <pre><code>{`# bitcoin.conf：用 ZMQ 訂閱 mempool 變化
+zmqpubrawtx=tcp://127.0.0.1:28332
+zmqpubsequence=tcp://127.0.0.1:28333     # 交易進出 mempool、區塊連接／斷開的事件
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>攻擊流程:
-1. 攻擊者（礦工）挖到一個區塊
-2. 區塊包含 TX2: A → Attacker
-3. 不廣播這個區塊
-4. 用 TX1 向商家支付: A → Merchant
-5. 商家接受 0-conf 支付
-6. 攻擊者廣播預挖的區塊
-7. TX1 被 TX2 替代
+# 開啟 mempool 相關日誌
+$ bitcoin-cli logging '["mempool"]'
 
-限制:
-- 攻擊者需要是礦工
-- 區塊可能變陳舊（被其他礦工超過）
-- 風險/收益比較低</code></pre>
+# 檢查某筆交易是否仍在 mempool、是否已被取代或確認
+$ bitcoin-cli getmempoolentry <txid>
+$ bitcoin-cli gettransaction <txid>      # 錢包交易會列出 walletconflicts 與 replaced_by_txid`}</code></pre>
+  <ul>
+    <li>
+      <strong>2018 年 Bitcoin Gold</strong>：遭 51% 攻擊，交易所因雙重支付損失約 1,800 萬美元。
+    </li>
+    <li><strong>2019、2020 年 Ethereum Classic</strong>：多次深度重組造成交易所損失。</li>
+    <li>
+      <strong>比特幣主網</strong
+      >：至今沒有公開紀錄顯示有已確認交易被惡意重組推翻；零確認被替換則屢見不鮮。
+    </li>
+  </ul>
 
-      <h3>3. 51% Attack（多數攻擊）</h3>
-      <p>控制超過 50% 算力的攻擊者可以重寫區塊鏈。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>攻擊流程:
-1. 攻擊者控制 &gt;50% 算力
-2. 用 TX1 向交易所存款
-3. 等待 6 個確認
-4. 交易所確認存款，允許提現
-5. 攻擊者提現（其他幣或法幣）
-6. 攻擊者從 TX1 之前的區塊開始挖礦
-7. 挖出更長的鏈（不含 TX1）
-8. 廣播新鏈，覆蓋原鏈
-9. TX1 被回滾，攻擊者保留原始資金
-
-成本:
-- 需要大量算力
-- 每小時成本約 $500K-1M（2024 年估計）
-- 攻擊期間可能被發現</code></pre>
-
-      <h2>確認數與安全性</h2>
-
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">確認數</th>
-                <th class="text-left py-2">時間</th>
-                <th class="text-left py-2">安全等級</th>
-                <th class="text-left py-2">適用場景</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">0</td>
-                <td class="py-2">即時</td>
-                <td class="py-2">低</td>
-                <td class="py-2">小額、信任場景</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">1</td>
-                <td class="py-2">~10 分鐘</td>
-                <td class="py-2">中</td>
-                <td class="py-2">一般支付</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">3</td>
-                <td class="py-2">~30 分鐘</td>
-                <td class="py-2">高</td>
-                <td class="py-2">較大金額</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">6</td>
-                <td class="py-2">~60 分鐘</td>
-                <td class="py-2">很高</td>
-                <td class="py-2">大額交易</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">60+</td>
-                <td class="py-2">~10 小時</td>
-                <td class="py-2">極高</td>
-                <td class="py-2">交易所存款</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <h2>數學分析</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 攻擊者成功概率（Nakamoto 論文）
-
-設:
-q = 攻擊者算力佔比
-z = 確認數
-
-成功概率 P(z) = 1 - Σ(k=0 to z) (λ^k * e^-λ / k!) * (1 - (q/p)^(z-k))
-其中 λ = z * (q/p), p = 1 - q
-
-示例 (攻擊者擁有 10% 算力):
-z=0:  P ≈ 1.000 (100%)
-z=1:  P ≈ 0.205 (20.5%)
-z=2:  P ≈ 0.053 (5.3%)
-z=3:  P ≈ 0.013 (1.3%)
-z=6:  P ≈ 0.0002 (0.02%)
-
-示例 (攻擊者擁有 30% 算力):
-z=1:  P ≈ 0.450 (45%)
-z=3:  P ≈ 0.131 (13%)
-z=6:  P ≈ 0.017 (1.7%)
-z=10: P ≈ 0.002 (0.2%)</code></pre>
-
-      <h2>0-conf 交易的風險</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>0-conf 交易（未確認交易）的風險:
-
-1. Replace-by-Fee (RBF)
-   - 如果交易標記為可替換
-   - 攻擊者可以廣播更高費率的替代交易
-   - 檢查: nSequence &lt; 0xfffffffe
-
-2. 全節點 Full RBF
-   - Bitcoin Core 26+ 預設啟用 mempoolfullrbf
-   - 即使交易未標記 RBF，也可能被替換
-   - 0-conf 變得更不可靠
-
-3. 網路傳播
-   - 不同節點可能先收到不同交易
-   - 無法保證商家看到的是最終版本
-
-安全措施:
-- 只接受小額 0-conf
-- 監控 mempool 中的衝突交易
-- 要求 RBF 禁用（但不完全可靠）
-- 使用閃電網路進行小額支付</code></pre>
-
-      <h2>檢測雙重支付嘗試</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 監控 mempool 中的衝突交易
-
-# 啟用 mempool 通知
-bitcoin-cli logging '["mempool"]'
-
-# 使用 ZMQ 訂閱
-zmqpubhashtx=tcp://127.0.0.1:28332
-zmqpubrawmempool=tcp://127.0.0.1:28333
-
-# 檢查交易是否有衝突
-def check_double_spend(txid):
-    tx = bitcoin_rpc("getrawtransaction", [txid, True])
-    for vin in tx["vin"]:
-        # 檢查相同輸入是否被其他交易使用
-        outpoint = f"{vin['txid']}:{vin['vout']}"
-        if is_spent_by_another_tx(outpoint, txid):
-            return True
-    return False</code></pre>
-
-      <h2>歷史案例</h2>
-
-      <div class="bg-orange-50 dark:bg-orange-900/20 p-4 rounded-lg my-6">
-        <ul class="text-orange-800 dark:text-orange-200 space-y-2 mb-0">
-          <li><strong>2019 Ethereum Classic:</strong> 多次 51% 攻擊，交易所損失數百萬美元</li>
-          <li><strong>2018 Bitcoin Gold:</strong> 51% 攻擊導致 $18M 損失</li>
-          <li><strong>2016 Krypton/Shift:</strong> 小型鏈遭受 51% 攻擊</li>
-          <li><strong>比特幣主網:</strong> 至今未發生成功的雙重支付攻擊</li>
-        </ul>
-      </div>
-
-      <h2>商家防護建議</h2>
-
-      <ul>
-        <li><strong>等待確認：</strong>根據金額大小等待適當的確認數</li>
-        <li><strong>監控 RBF 標誌：</strong>拒絕標記為 RBF 的 0-conf 交易</li>
-        <li><strong>觀察 mempool：</strong>使用服務監控雙重支付嘗試</li>
-        <li><strong>使用閃電網路：</strong>即時確認的小額支付</li>
-        <li><strong>風險定價：</strong>將潛在損失計入商品定價</li>
-      </ul>
-
-      <h2>技術演進</h2>
-      <p>比特幣社區持續改進雙重支付的防護：</p>
-
-      <ul>
-        <li><strong>Full RBF：</strong>使 0-conf 風險更明確</li>
-        <li><strong>閃電網路：</strong>提供即時確認的支付層</li>
-        <li><strong>CPFP/Package Relay：</strong>改進交易傳播</li>
-        <li><strong>雙重支付警報：</strong>節點可以檢測並警告衝突交易</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/51-attack">51% 攻擊</a>：算力過半時的情境</li>
+    <li><a href="/tech/bitcoin-core/full-rbf">Full RBF</a>：為什麼零確認不再可靠</li>
+    <li><a href="/tech/bitcoin-core/rbf">RBF</a>：替換交易的規則</li>
+    <li><a href="/tech/bitcoin-core/zmq">ZMQ</a>：即時接收交易與區塊事件</li>
+  </ul>
 </ArticleLayout>

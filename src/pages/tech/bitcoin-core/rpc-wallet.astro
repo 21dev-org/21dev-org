@@ -1,317 +1,212 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
   title="錢包 RPC"
-  description="Bitcoin Core 錢包相關 RPC 命令，包括地址生成、交易建立和簽名。"
+  description="描述符錢包的 RPC：建立與載入錢包、產生地址、查餘額、發送交易，並逐步走過 PSBT 的建立到廣播。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: '錢包 RPC' },
   ]}
   difficulty="intermediate"
-  readingTime="18 分鐘"
+  readingTime="15 分鐘"
+  tags={['JSON-RPC', 'BIP 174']}
   prevPage={{ title: 'RPC 接口指南', href: '/tech/bitcoin-core/rpc-guide' }}
   nextPage={{ title: '區塊鏈 RPC', href: '/tech/bitcoin-core/rpc-blockchain' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錢包管理</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Bitcoin Core 支持多錢包模式，每個錢包是獨立的密鑰和交易資料庫。 新版本使用描述符錢包（Descriptor
-    Wallet），提供更好的備份和恢復能力。
-  </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① 新錢包都是<strong>描述符錢包</strong>（SQLite）；多個錢包同時載入時，用 <code
+        >-rpcwallet</code
+      > 指定。
+    </p>
+    <p>
+      ② 一般發送用 <code>send</code>／<code>sendtoaddress</code>，費率用 <code>fee_rate</code
+      >（sat/vB）直接指定。
+    </p>
+    <p>③ 需要外部簽署（硬體錢包、多簽）時，走 <strong>PSBT</strong>：建立 → 簽署 → 完成 → 廣播。</p>
+  </TLDR>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">創建與加載錢包</h3>
+  <h2>建立與載入錢包</h2>
+  <pre><code>{`bitcoin-cli createwallet "hot"                       # 描述符錢包（預設）
+bitcoin-cli -named createwallet wallet_name="watch" disable_private_keys=true   # 只看不簽
+bitcoin-cli -named createwallet wallet_name="cold" passphrase="…" load_on_startup=true
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 創建新錢包
-bitcoin-cli createwallet "mywallet"
+bitcoin-cli listwalletdir      # 資料夾裡有哪些錢包
+bitcoin-cli listwallets        # 目前已載入的
+bitcoin-cli loadwallet "hot"
+bitcoin-cli unloadwallet "hot"
 
-# 創建描述符錢包（推薦）
-bitcoin-cli createwallet "mywallet" false false "" false true
-
-# 加載已有錢包
-bitcoin-cli loadwallet "mywallet"
-
-# 卸載錢包
-bitcoin-cli unloadwallet "mywallet"
-
-# 列出已加載的錢包
-bitcoin-cli listwallets`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">錢包資訊</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 獲取錢包資訊
-bitcoin-cli getwalletinfo
-
-# 返回範例
-{
-  "walletname": "mywallet",
-  "walletversion": 169900,
-  "format": "sqlite",
-  "balance": 0.01234567,
-  "unconfirmed_balance": 0.00000000,
-  "immature_balance": 0.00000000,
-  "txcount": 42,
-  "keypoolsize": 1000,
-  "paytxfee": 0.00000000,
-  "private_keys_enabled": true,
-  "avoid_reuse": false,
-  "scanning": false,
-  "descriptors": true
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">地址管理</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">生成地址</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 生成新地址（預設類型）
-bitcoin-cli getnewaddress
-
-# 指定地址類型
-bitcoin-cli getnewaddress "" "legacy"      # P2PKH (1...)
-bitcoin-cli getnewaddress "" "p2sh-segwit" # P2SH-P2WPKH (3...)
-bitcoin-cli getnewaddress "" "bech32"      # P2WPKH (bc1q...)
-bitcoin-cli getnewaddress "" "bech32m"     # P2TR (bc1p...)
-
-# 帶標籤
-bitcoin-cli getnewaddress "savings" "bech32m"
-
-# 生成找零地址
-bitcoin-cli getrawchangeaddress "bech32m"`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">地址資訊</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 獲取地址資訊
-bitcoin-cli getaddressinfo "bc1q..."
-
-# 驗證地址
-bitcoin-cli validateaddress "bc1q..."
-
-# 列出地址分組
-bitcoin-cli listlabels
-
-# 獲取標籤下的地址
-bitcoin-cli getaddressesbylabel "savings"`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">查看餘額與 UTXO</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 獲取總餘額
-bitcoin-cli getbalance
-
-# 獲取各地址餘額（已棄用，改用 listunspent）
-bitcoin-cli getbalances
-
-# 列出未花費輸出
-bitcoin-cli listunspent
-
-# 過濾 UTXO
-bitcoin-cli listunspent 6 9999999 '["bc1q..."]'  # 特定地址
-bitcoin-cli listunspent 1 9999999 '[]' true      # 包含不安全的
-bitcoin-cli listunspent 0                         # 包含未確認的`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">發送交易</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">簡單發送</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 發送到地址
-bitcoin-cli sendtoaddress "bc1q..." 0.001
-
-# 帶手續費率
-bitcoin-cli sendtoaddress "bc1q..." 0.001 "" "" false true 6 "unset" null false 10
-
-# 發送給多個接收者
-bitcoin-cli sendmany "" '{"bc1q...":0.001,"bc1p...":0.002}'`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">原始交易（完全控制）</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 1. 創建原始交易
-bitcoin-cli createrawtransaction \\
-  '[{"txid":"...","vout":0}]' \\
-  '{"bc1q...":0.001,"bc1q...(change)":0.0089}'
-
-# 2. 簽名交易
-bitcoin-cli signrawtransactionwithwallet "<hex>"
-
-# 3. 廣播交易
-bitcoin-cli sendrawtransaction "<signed_hex>"`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">PSBT 工作流程（推薦）</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 1. 創建 PSBT
-bitcoin-cli walletcreatefundedpsbt \\
-  '[]' \\
-  '{"bc1q...":0.001}' \\
-  0 \\
-  '{"fee_rate":10}'
-
-# 2. 簽名 PSBT
-bitcoin-cli walletprocesspsbt "<psbt>"
-
-# 3. 完成 PSBT
-bitcoin-cli finalizepsbt "<psbt>"
-
-# 4. 廣播
-bitcoin-cli sendrawtransaction "<hex>"`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>提示：</strong>
-      PSBT（部分簽名的比特幣交易）是多簽和硬體錢包整合的標準格式。 詳見 <a
-        href="/bips/bip-0174"
-        class="underline hover:no-underline">BIP-174</a
+bitcoin-cli -rpcwallet=hot getwalletinfo`}</code></pre>
+  <Callout type="warning" title="舊式錢包">
+    <p>
+      早期的 BDB「legacy」錢包已被淘汰，較新版本不再支援載入；手上若還有舊錢包，先用 <code
+        >migratewallet</code
+      > 轉成描述符錢包。<code>dumpwallet</code>、<code>importprivkey</code>
+      這類只屬於舊錢包的指令，在描述符錢包中改用 <code>listdescriptors</code>／<code
+        >importdescriptors</code
       >。
     </p>
-  </div>
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">交易歷史</h2>
+  <h2>地址與餘額</h2>
+  <pre><code>{`bitcoin-cli -rpcwallet=hot getnewaddress "" bech32m      # P2TR（bc1p…）
+bitcoin-cli -rpcwallet=hot getnewaddress "savings" bech32 # P2WPKH（bc1q…），附標籤
+bitcoin-cli -rpcwallet=hot getrawchangeaddress bech32m
+bitcoin-cli -rpcwallet=hot getaddressinfo bc1p…
+bitcoin-cli validateaddress bc1p…                        # 不需錢包
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 列出所有交易
-bitcoin-cli listtransactions
+bitcoin-cli -rpcwallet=hot getbalances
+{
+  "mine": {
+    "trusted": …,              # 已確認，或自己送出的未確認找零
+    "untrusted_pending": …,    # 別人送來、尚未確認
+    "immature": …              # 未滿 100 確認的挖礦所得
+  }
+}
 
-# 限制數量
-bitcoin-cli listtransactions "*" 10  # 最近 10 筆
+bitcoin-cli -rpcwallet=hot listunspent                 # 預設至少 1 確認
+bitcoin-cli -rpcwallet=hot listunspent 0               # 含未確認
+bitcoin-cli -rpcwallet=hot listunspent 1 9999999 '["bc1q…"]'   # 只看特定地址`}</code></pre>
+  <p>
+    地址類型 <code>legacy</code>／<code>p2sh-segwit</code>／<code>bech32</code>／<code>bech32m</code
+    > 分別對應 P2PKH、P2SH-P2WPKH、P2WPKH、P2TR。
+  </p>
 
-# 獲取特定交易
-bitcoin-cli gettransaction "<txid>"
+  <h2>發送交易</h2>
+  <pre><code>{`# 單一收款人
+bitcoin-cli -rpcwallet=hot -named sendtoaddress address="bc1q…" amount=0.001 fee_rate=10
 
-# 列出最近收到的
-bitcoin-cli listreceivedbyaddress`}</pre>
-  </div>
+# 多個收款人
+bitcoin-cli -rpcwallet=hot -named sendmany amounts='{"bc1q…":0.001,"bc1p…":0.002}' fee_rate=10
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">手續費管理</h2>
+# send：較新的統一介面，可選擇只建立不廣播、指定輸入等
+bitcoin-cli -rpcwallet=hot -named send outputs='{"bc1q…":0.001}' fee_rate=10
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 設定錢包預設手續費
-bitcoin-cli settxfee 0.00001  # BTC/kB
+# 加速卡住的交易（RBF）
+bitcoin-cli -rpcwallet=hot -named bumpfee txid=<txid> fee_rate=20`}</code></pre>
+  <Compare
+    options={[
+      {
+        title: '指定 fee_rate',
+        tag: '建議',
+        tone: 'good',
+        points: [
+          '單位 sat/vB，每次發送時明確給出',
+          '可先用 <code>estimatesmartfee</code> 參考',
+          '不受錢包舊設定影響',
+        ],
+      },
+      {
+        title: '錢包預設費率',
+        tag: '舊做法',
+        tone: 'neutral',
+        points: [
+          '<code>settxfee</code>（BTC/kvB）設定錢包層級的固定費率，已不建議使用',
+          '沒設時錢包自行估算；估算失敗又沒有 <code>-fallbackfee</code> 會拒絕發送',
+          '容易忘記曾經改過',
+        ],
+      },
+    ]}
+  />
 
-# 估算手續費
-bitcoin-cli estimatesmartfee 6   # 6 區塊確認
-bitcoin-cli estimatesmartfee 1   # 下一區塊
+  <h2>PSBT：分開建立與簽署</h2>
+  <p>
+    <a href="/tech/bitcoin-core/psbt">PSBT</a>（BIP
+    174）把「誰出資、誰簽名、誰廣播」拆開，讓觀察錢包、硬體錢包或多簽的各方輪流處理同一份交易：
+  </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="PSBT 從建立到廣播"
+    actors={['觀察錢包', '簽署者', 'P2P 網路']}
+    messages={[
+      {
+        from: '觀察錢包',
+        to: '觀察錢包',
+        label: '建立 PSBT',
+        note: '<code>walletcreatefundedpsbt</code>：選幣、加找零、依 <code>fee_rate</code> 算手續費，產出未簽名的 PSBT（base64）。可指定輸入，也可留空讓錢包挑。',
+      },
+      {
+        from: '觀察錢包',
+        to: '簽署者',
+        label: '傳送 PSBT',
+        note: '透過檔案、QR code 或 USB 交給持有私鑰的一方。PSBT 內含每個輸入的前序輸出與推導路徑，簽署者不需要連上節點。',
+      },
+      {
+        from: '簽署者',
+        to: '簽署者',
+        label: '簽署',
+        note: '<code>walletprocesspsbt</code>：持有私鑰的錢包加上自己的簽名（硬體錢包則在裝置上確認）。多簽時每位簽署者各簽一份，再用 <code>combinepsbt</code> 合併。',
+        kind: 'secret',
+      },
+      {
+        from: '簽署者',
+        to: '觀察錢包',
+        label: '回傳已簽 PSBT',
+        note: '用 <code>decodepsbt</code> 或 <code>analyzepsbt</code> 檢查還缺哪些簽名、預估手續費是否正確。',
+      },
+      {
+        from: '觀察錢包',
+        to: '觀察錢包',
+        label: 'finalize',
+        note: '<code>finalizepsbt</code>：簽名齊全後組出最終的 scriptSig／witness，輸出可廣播的交易 hex。',
+      },
+      {
+        from: '觀察錢包',
+        to: 'P2P 網路',
+        label: 'sendrawtransaction',
+        note: '送進自己節點的 mempool 並廣播出去。',
+        kind: 'onchain',
+      },
+    ]}
+  />
+  <pre><code>{`bitcoin-cli -rpcwallet=watch -named walletcreatefundedpsbt \\
+  outputs='{"bc1q…":0.001}' options='{"fee_rate":10}'
+bitcoin-cli -rpcwallet=hot walletprocesspsbt "<psbt>"
+bitcoin-cli finalizepsbt "<psbt>"
+bitcoin-cli sendrawtransaction "<hex>"`}</code></pre>
+  <p>
+    <code>walletprocesspsbt</code> 簽完若已齊全，預設就會順便完成並在結果中附上 hex，因此單一簽署者時常可省略
+    <code>finalizepsbt</code>。不經過 PSBT 的舊流程是
+    <code>createrawtransaction</code> → <code>signrawtransactionwithwallet</code> → <code
+      >sendrawtransaction</code
+    >，但要自己處理找零與手續費，容易出錯。
+  </p>
 
-# RBF 加速交易
-bitcoin-cli bumpfee "<txid>"
-bitcoin-cli bumpfee "<txid>" '{"fee_rate":20}'`}</pre>
-  </div>
+  <h2>交易紀錄、加密與備份</h2>
+  <pre><code>{`bitcoin-cli -rpcwallet=hot listtransactions "*" 10   # 最近 10 筆
+bitcoin-cli -rpcwallet=hot gettransaction <txid>
+bitcoin-cli -rpcwallet=hot listsinceblock <blockhash>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錢包備份與恢復</h2>
+bitcoin-cli -rpcwallet=hot encryptwallet "長密碼"
+bitcoin-cli -rpcwallet=hot walletpassphrase "長密碼" 60   # 解鎖 60 秒
+bitcoin-cli -rpcwallet=hot walletlock
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 備份錢包
-bitcoin-cli backupwallet "/path/to/backup.dat"
-
-# 導出所有私鑰（僅限傳統錢包）
-bitcoin-cli dumpwallet "/path/to/keys.txt"
-
-# 導入私鑰
-bitcoin-cli importprivkey "<wif>"
-
-# 導出描述符
-bitcoin-cli listdescriptors true  # 包含私鑰
-
-# 導入描述符
-bitcoin-cli importdescriptors '[{"desc":"...","timestamp":"now"}]'`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常用命令速查</h2>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Bitcoin Core 錢包 RPC 常用命令"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">命令</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">說明</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getnewaddress</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">生成新地址</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getbalance</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">獲取餘額</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">listunspent</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">列出 UTXO</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">sendtoaddress</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">發送比特幣</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">listtransactions</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">交易歷史</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">walletpassphrase</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">解鎖加密錢包</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">encryptwallet</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">加密錢包</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">完整文件：</strong>
-      使用 <code class="text-bitcoin-500">bitcoin-cli help &lt;命令&gt;</code> 查看每個命令的詳細參數說明。
+bitcoin-cli -rpcwallet=hot backupwallet /backup/hot.dat
+bitcoin-cli -rpcwallet=hot listdescriptors           # 公開描述符（不含私鑰）
+bitcoin-cli -rpcwallet=hot listdescriptors true      # 含私鑰：輸出務必妥善保管
+bitcoin-cli -rpcwallet=watch importdescriptors '[{"desc":"wpkh([…]xpub…/0/*)#…","timestamp":"now","active":true}]'`}</code></pre>
+  <Callout type="tip" title="匯入時的 timestamp">
+    <p>
+      <code>importdescriptors</code> 的 <code>timestamp</code> 決定從哪個時間點重新掃描區塊：<code
+        >"now"</code
+      > 不掃描，給太早的時間則要掃很久。修剪節點無法掃描已刪除的區塊，見 <a
+        href="/tech/bitcoin-core/rescanblockchain">rescanblockchain</a
+      >。
     </p>
-  </div>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/descriptors">描述符</a>：描述符錢包儲存的是什麼</li>
+    <li><a href="/tech/bitcoin-core/psbt">PSBT</a>：BIP 174 的欄位與角色</li>
+    <li><a href="/tech/bitcoin-core/coin-selection">選幣</a>：錢包怎麼挑輸入</li>
+    <li><a href="/tech/bitcoin-core/wallet-backup">錢包備份</a></li>
+  </ul>
 </ArticleLayout>

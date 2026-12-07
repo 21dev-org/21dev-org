@@ -1,0 +1,193 @@
+---
+/**
+ * Live Base58Check encoder: version byte + payload → double-SHA256 checksum →
+ * base-58 digits. Runs in the browser with WebCrypto.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = 'Base58Check 現場編碼',
+  label = '互動圖',
+  caption = '範例 payload 是 <code>1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2</code> 的 pubKeyHash。每個開頭的 <code>0x00</code> byte 會被單獨編成一個 <code>1</code>，這就是 P2PKH 地址都以 1 開頭的原因。',
+} = Astro.props;
+
+const versions = [
+  { v: '00', name: 'P2PKH 主網', len: 20 },
+  { v: '05', name: 'P2SH 主網', len: 20 },
+  { v: '6f', name: 'P2PKH 測試網', len: 20 },
+  { v: '80', name: 'WIF 私鑰', len: 33 },
+];
+---
+
+<VizFrame label={label} title={title} hint="可編輯" caption={caption} tone="bitcoin">
+  <div data-bc8-b58 data-versions={JSON.stringify(versions)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="版本 byte">
+      {
+        versions.map((x, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-ver={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            <span class="font-mono">0x{x.v}</span> {x.name}
+          </button>
+        ))
+      }
+    </div>
+    <label class="v-label mt-4 block" for="bc8-b58-in">payload（hex）</label>
+    <input
+      id="bc8-b58-in"
+      type="text"
+      spellcheck="false"
+      autocomplete="off"
+      class="mt-2 block min-h-[2.75rem] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 font-mono text-xs text-[var(--text-primary)]"
+      value="77bff20c60e522dfaa3350c39b030a5d004e839a"
+      data-b58-in
+    />
+    <div class="mt-2 flex flex-wrap items-center gap-2">
+      <button type="button" class="v-btn" data-b58-flip>改動 payload 最後一個 bit</button>
+      <span class="text-xs text-[var(--text-secondary)]" data-b58-err aria-live="polite"></span>
+    </div>
+
+    <ol class="mt-5 space-y-3 text-sm" aria-live="polite">
+      <li class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">① 版本 + payload</p>
+        <p class="mt-1 break-all font-mono text-xs text-[var(--text-primary)]" data-s1></p>
+      </li>
+      <li class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">② SHA256(SHA256(①))，取前 4 bytes 當校驗碼</p>
+        <p class="mt-1 break-all font-mono text-xs text-[var(--text-secondary)]" data-s2></p>
+      </li>
+      <li class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">③ ① + 校驗碼 → 當成一個大整數反覆除以 58</p>
+        <p class="mt-1 break-all font-mono text-xs text-[var(--text-primary)]" data-s3></p>
+      </li>
+      <li class="rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-3">
+        <p class="v-label">④ 結果（<span data-s4n></span> 字元）</p>
+        <p class="mt-1 break-all font-mono text-base text-[var(--text-primary)]" data-s4></p>
+      </li>
+    </ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc8-b58] :global(.ck) {
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  [data-bc8-b58] :global(.lead) {
+    color: var(--accent-ink);
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const unhex = (h: string) => new Uint8Array((h.match(/../g) ?? []).map((x) => parseInt(x, 16)));
+  async function sha(b: Uint8Array) {
+    return new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource));
+  }
+  function b58(b: Uint8Array) {
+    let n = BigInt('0x' + (hex(b) || '0'));
+    let s = '';
+    while (n > 0n) {
+      s = A[Number(n % 58n)] + s;
+      n /= 58n;
+    }
+    let z = 0;
+    for (const x of b) {
+      if (x) break;
+      z++;
+    }
+    return { s: '1'.repeat(z) + s, z };
+  }
+
+  interface Ver {
+    v: string;
+    name: string;
+    len: number;
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const V: Ver[] = JSON.parse(root.dataset.versions || '[]');
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-ver]')];
+    const input = root.querySelector<HTMLInputElement>('[data-b58-in]')!;
+    const flip = root.querySelector<HTMLButtonElement>('[data-b58-flip]')!;
+    const err = root.querySelector<HTMLElement>('[data-b58-err]')!;
+    const q = (k: string) => root.querySelector<HTMLElement>(`[data-${k}]`)!;
+    const defaults: Record<string, string> = {
+      '0': '77bff20c60e522dfaa3350c39b030a5d004e839a',
+      '1': 'b472a266d0bd89c13706a4132ccfb16f7c3b9fcb',
+      '2': '77bff20c60e522dfaa3350c39b030a5d004e839a',
+      '3': '0c28fca386c7a227600b2fe50b7cae11ec86d3bf1fbe471be89827e19d72aa1d01',
+    };
+    let ver = 0;
+    let seq = 0;
+    const run = async () => {
+      const my = ++seq;
+      const h = input.value.trim().toLowerCase().replace(/^0x/, '');
+      if (!/^([0-9a-f]{2})*$/.test(h)) {
+        err.textContent = '請輸入偶數長度的十六進位字串';
+        return;
+      }
+      const expect = V[ver].len;
+      err.textContent =
+        h.length / 2 === expect
+          ? ''
+          : `提醒：${V[ver].name} 的 payload 通常是 ${expect} bytes，目前 ${h.length / 2} bytes`;
+      const data = unhex(V[ver].v + h);
+      const d = await sha(await sha(data));
+      if (my !== seq) return;
+      const full = new Uint8Array([...data, ...d.slice(0, 4)]);
+      const { s, z } = b58(full);
+      q('s1').innerHTML = `<span class="ck">${V[ver].v}</span> ${h}`;
+      q('s2').innerHTML = `<span class="ck">${hex(d.slice(0, 4))}</span>${hex(d.slice(4))}`;
+      q('s3').innerHTML = `${hex(data)}<span class="ck">${hex(d.slice(0, 4))}</span>`;
+      q('s4').innerHTML = `<span class="lead">${s.slice(0, z)}</span>${s.slice(z)}`;
+      q('s4n').textContent = String(s.length);
+    };
+    const pick = (i: number) => {
+      ver = i;
+      btns.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+      input.value = defaults[String(i)];
+      run();
+    };
+    const doFlip = () => {
+      const h = input.value.trim();
+      if (!/^([0-9a-fA-F]{2})+$/.test(h)) return;
+      const last = parseInt(h.slice(-1), 16) ^ 1;
+      input.value = h.slice(0, -1) + last.toString(16);
+      run();
+    };
+    const offs = btns.map((b, i) => {
+      const f = () => pick(i);
+      b.addEventListener('click', f);
+      return () => b.removeEventListener('click', f);
+    });
+    input.addEventListener('input', run);
+    flip.addEventListener('click', doFlip);
+    onTeardown(() => {
+      offs.forEach((f) => f());
+      input.removeEventListener('input', run);
+      flip.removeEventListener('click', doFlip);
+    });
+    run();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc8-b58]').forEach(mount)
+  );
+</script>

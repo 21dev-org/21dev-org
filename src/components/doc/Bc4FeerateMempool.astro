@@ -1,0 +1,372 @@
+---
+/**
+ * A toy mempool drawn as feerate-sorted chunks.
+ * Width = virtual size, height = feerate (log scale). The first 1 MvB is what
+ * a miner would put in the next block; anything beyond the size cap is evicted
+ * from the bottom, which raises the mempool minimum feerate.
+ *
+ *  mode: 'mine'  — focus on block template + "挖出一個區塊"
+ *        'evict' — focus on the size cap slider
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  mode?: 'mine' | 'evict';
+  caption?: string;
+}
+const {
+  title = 'Mempool 依費率排好隊',
+  label = '互動圖',
+  mode = 'mine',
+  caption = '示意模型：每個長條是一個 chunk（單筆交易，或必須一起打包的父子交易），寬度代表虛擬大小、高度代表費率（對數刻度）。真實節點的上限 <code>-maxmempool</code> 以記憶體用量計算（預設 300 MB），這裡簡化成虛擬大小。',
+} = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint={mode === 'evict' ? '拖動上限' : '按鈕操作'}
+  caption={caption}
+  tone="bitcoin"
+>
+  <div data-bc4-mempool data-mode={mode}>
+    <svg
+      viewBox="0 0 640 230"
+      class="block h-auto w-full"
+      role="img"
+      aria-label="依費率由高到低排列的 mempool chunk 長條圖"
+      data-mp-svg
+    >
+    </svg>
+
+    <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--text-secondary)]">
+      <span class="flex items-center gap-1.5"
+        ><span class="inline-block h-2.5 w-2.5 rounded-sm" style="background:var(--accent)"
+        ></span>下一個區塊（前 1 MvB）</span
+      >
+      <span class="flex items-center gap-1.5"
+        ><span class="inline-block h-2.5 w-2.5 rounded-sm" style="background:var(--quantum-2)"
+        ></span>繼續排隊</span
+      >
+      <span class="flex items-center gap-1.5"
+        ><span
+          class="inline-block h-2.5 w-2.5 rounded-sm border border-[var(--danger)]"
+          style="background:repeating-linear-gradient(135deg,transparent 0 2px,var(--danger) 2px 3px)"
+        ></span>超過上限、被驅逐</span
+      >
+    </div>
+
+    <div class="mt-4 grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+      <label class="block">
+        <span class="v-label"
+          >Mempool 上限：<span class="v-stat text-[var(--text-primary)]" data-mp-capv>3.0</span> MvB</span
+        >
+        <input
+          type="range"
+          min="1"
+          max="6"
+          step="0.25"
+          value={mode === 'evict' ? '2.5' : '6'}
+          data-mp-cap
+          class="mt-2"
+          aria-label="mempool 大小上限（百萬虛擬位元組）"
+        />
+      </label>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-mp="mine">挖出一個區塊</button>
+        <button type="button" class="v-btn" data-mp="flood">湧入一批交易</button>
+        <button type="button" class="v-btn" data-mp="reset">重設</button>
+      </div>
+    </div>
+
+    <dl class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">mempool 內</dt>
+        <dd class="v-stat mt-1 text-base text-[var(--text-primary)]" data-mp-size>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">進入下一區塊的最低費率</dt>
+        <dd class="v-stat mt-1 text-base text-[var(--text-primary)]" data-mp-blockmin>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">被驅逐</dt>
+        <dd class="v-stat mt-1 text-base text-[var(--text-primary)]" data-mp-evicted>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">mempoolminfee</dt>
+        <dd class="v-stat mt-1 text-base text-[var(--accent-ink)]" data-mp-minfee>—</dd>
+      </div>
+    </dl>
+    <p
+      class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-mp-msg
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc4-mempool] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Chunk = { id: number; rate: number; vsize: number; born: number };
+  const NS = 'http://www.w3.org/2000/svg';
+  const INCR = 0.1; // incremental relay feerate, sat/vB
+  const BLOCK = 1.0; // MvB
+
+  function rng(seed: number) {
+    let s = seed >>> 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const svg = root.querySelector<SVGSVGElement>('[data-mp-svg]')!;
+    const cap = root.querySelector<HTMLInputElement>('[data-mp-cap]')!;
+    const capv = root.querySelector<HTMLElement>('[data-mp-capv]')!;
+    const out = (k: string) => root.querySelector<HTMLElement>(`[data-mp-${k}]`)!;
+    const btn = (k: string) => root.querySelector<HTMLButtonElement>(`[data-mp="${k}"]`)!;
+    let rand = rng(21);
+    let chunks: Chunk[] = [];
+    let nextId = 0;
+    let floor = 0; // rolling minimum feerate after eviction
+    let mined = 0;
+
+    const batch = (n: number, hi: number) => {
+      for (let i = 0; i < n; i++) {
+        // log-uniform feerates between 0.1 and hi sat/vB
+        const rate = Math.round(Math.exp(Math.log(0.1) + rand() * Math.log(hi / 0.1)) * 10) / 10;
+        const vsize = 0.03 + rand() * 0.12; // MvB
+        chunks.push({ id: nextId++, rate: Math.max(0.1, rate), vsize, born: mined });
+      }
+    };
+    const reset = () => {
+      rand = rng(21);
+      chunks = [];
+      nextId = 0;
+      floor = 0;
+      mined = 0;
+      batch(34, 60);
+    };
+
+    // Apply the size cap: drop the lowest-feerate chunks until we fit.
+    const trim = () => {
+      chunks.sort((a, b) => b.rate - a.rate);
+      const limit = Number(cap.value);
+      let total = chunks.reduce((s, c) => s + c.vsize, 0);
+      const evicted: Chunk[] = [];
+      while (total > limit && chunks.length) {
+        const c = chunks.pop()!;
+        total -= c.vsize;
+        evicted.push(c);
+      }
+      if (evicted.length) {
+        const top = Math.max(...evicted.map((c) => c.rate));
+        floor = Math.max(floor, top + INCR);
+      }
+      return evicted;
+    };
+
+    let lastEvicted: Chunk[] = [];
+    let msg = '';
+
+    const draw = () => {
+      const limit = Number(cap.value);
+      capv.textContent = limit.toFixed(2).replace(/0$/, '');
+      const all = [...chunks, ...lastEvicted].sort((a, b) => b.rate - a.rate);
+      const total = all.reduce((s, c) => s + c.vsize, 0);
+      const W = 640,
+        H = 230,
+        L = 50,
+        B = 200,
+        T = 14;
+      const span = Math.max(limit + 0.3, total + 0.2, 3);
+      const xs = (v: number) => L + (v / span) * (W - L - 8);
+      const ys = (r: number) => B - ((Math.log10(r) + 1.2) / (Math.log10(80) + 1.2)) * (B - T);
+      svg.replaceChildren();
+      const mk = (tag: string, attrs: Record<string, string | number>, text?: string) => {
+        const el = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+        if (text) el.textContent = text;
+        svg.appendChild(el);
+        return el;
+      };
+      // axis
+      for (const r of [0.1, 1, 10]) {
+        mk('line', {
+          x1: L,
+          x2: W - 8,
+          y1: ys(r),
+          y2: ys(r),
+          stroke: 'var(--border-default)',
+          'stroke-dasharray': '2 4',
+        });
+        mk(
+          'text',
+          {
+            x: L - 6,
+            y: ys(r) + 4,
+            'text-anchor': 'end',
+            'font-size': 22,
+            fill: 'var(--text-secondary)',
+            'font-family': 'var(--font-mono)',
+          },
+          String(r)
+        );
+      }
+      mk('text', { x: 4, y: T + 2, 'font-size': 20, fill: 'var(--text-secondary)' }, 'sat/vB');
+      mk('line', { x1: L, x2: W - 8, y1: B, y2: B, stroke: 'var(--border-strong)' });
+      let acc = 0;
+      const evictedIds = new Set(lastEvicted.map((c) => c.id));
+      for (const c of all) {
+        const x0 = xs(acc);
+        const x1 = xs(acc + c.vsize);
+        const ev = evictedIds.has(c.id);
+        const inBlock = !ev && acc < BLOCK;
+        mk('rect', {
+          x: x0 + 0.5,
+          y: ys(c.rate),
+          width: Math.max(1, x1 - x0 - 1),
+          height: B - ys(c.rate),
+          fill: ev ? 'none' : inBlock ? 'var(--accent)' : 'var(--quantum-2)',
+          stroke: ev ? 'var(--danger)' : 'none',
+          'stroke-dasharray': ev ? '3 2' : '',
+          opacity: ev ? 1 : 0.9,
+        });
+        acc += c.vsize;
+      }
+      // block boundary
+      const bx = xs(BLOCK);
+      mk('line', {
+        x1: bx,
+        x2: bx,
+        y1: T - 4,
+        y2: B,
+        stroke: 'var(--accent)',
+        'stroke-width': 1.5,
+      });
+      mk('text', { x: bx + 4, y: T + 6, 'font-size': 22, fill: 'var(--accent-ink)' }, '1 區塊');
+      // cap
+      const cx = xs(limit);
+      mk('line', {
+        x1: cx,
+        x2: cx,
+        y1: T - 4,
+        y2: B + 6,
+        stroke: 'var(--danger)',
+        'stroke-width': 1.5,
+        'stroke-dasharray': '5 3',
+      });
+      mk(
+        'text',
+        { x: Math.min(cx, W - 70) + 4, y: B + 20, 'font-size': 22, fill: 'var(--danger)' },
+        '上限'
+      );
+      if (floor > 0) {
+        const fy = ys(Math.min(70, Math.max(0.1, floor)));
+        mk('line', {
+          x1: L,
+          x2: W - 8,
+          y1: fy,
+          y2: fy,
+          stroke: 'var(--danger)',
+          'stroke-width': 1,
+        });
+        mk(
+          'text',
+          { x: W - 10, y: fy - 4, 'text-anchor': 'end', 'font-size': 22, fill: 'var(--danger)' },
+          `minfee ${floor.toFixed(1)}`
+        );
+      }
+
+      const size = chunks.reduce((s, c) => s + c.vsize, 0);
+      out('size').textContent = `${size.toFixed(2)} MvB・${chunks.length} 個`;
+      let a2 = 0;
+      let blockMin = 0;
+      for (const c of chunks) {
+        if (a2 >= BLOCK) break;
+        blockMin = c.rate;
+        a2 += c.vsize;
+      }
+      out('blockmin').textContent = chunks.length ? `${blockMin.toFixed(1)} sat/vB` : '—';
+      out('evicted').textContent = `${lastEvicted.length} 個`;
+      out('minfee').textContent =
+        floor > 0 ? `${floor.toFixed(1)} sat/vB` : `${INCR} sat/vB（下限）`;
+      out('msg').textContent = msg;
+      btn('mine').disabled = chunks.length === 0;
+    };
+
+    const update = (m: string) => {
+      lastEvicted = trim();
+      msg = m;
+      draw();
+    };
+
+    cap.addEventListener('input', () =>
+      update(
+        lastEvicted.length || Number(cap.value) < 6
+          ? '上限縮小時，節點從費率最低的 chunk 開始整包移除，並把 mempoolminfee 抬到「被丟掉的最高費率 + incrementalrelayfee」。'
+          : '空間足夠時不會驅逐任何交易。'
+      )
+    );
+    btn('mine').addEventListener('click', () => {
+      chunks.sort((a, b) => b.rate - a.rate);
+      let acc = 0;
+      const keep: Chunk[] = [];
+      let n = 0;
+      for (const c of chunks) {
+        if (acc + c.vsize <= BLOCK) {
+          acc += c.vsize;
+          n++;
+        } else keep.push(c);
+      }
+      chunks = keep;
+      mined++;
+      // after a block the rolling floor starts to decay (half-life 12 h, faster when emptier)
+      floor = floor > 0 ? Math.max(0, floor / 2) : 0;
+      if (floor < INCR / 2) floor = 0;
+      lastEvicted = [];
+      msg = `礦工收走了 ${n} 個費率最高的 chunk。區塊出現後，mempoolminfee 才開始以半衰期方式回落（此處加速示意）。`;
+      draw();
+    });
+    btn('flood').addEventListener('click', () => {
+      batch(14, 80);
+      update('新交易湧入：mempool 一超過上限，最便宜的就被擠出去，門檻跟著上升。');
+    });
+    btn('reset').addEventListener('click', () => {
+      reset();
+      lastEvicted = [];
+      update('');
+    });
+
+    reset();
+    update(
+      root.dataset.mode === 'evict'
+        ? '往左拖動上限，看哪些交易先被擠出去。'
+        : '按「挖出一個區塊」：橘色那 1 MvB 會被礦工收走。'
+    );
+    onTeardown(() => {
+      lastEvicted = [];
+      chunks = [];
+    });
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc4-mempool]').forEach(mount)
+  );
+</script>

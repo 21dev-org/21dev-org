@@ -1,311 +1,255 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Bc9Picker from '@/components/doc/Bc9Picker.astro';
 ---
 
 <ArticleLayout
   title="RPC 接口指南"
-  description="Bitcoin Core RPC 接口入門，包括配置、認證和基本使用方法。"
+  description="Bitcoin Core 的 JSON-RPC 走 HTTP：比較 cookie、rpcauth 三種認證，並用 curl、Python、JS 送出同一個請求。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'RPC 接口指南' },
   ]}
   difficulty="intermediate"
-  readingTime="15 分鐘"
+  readingTime="12 分鐘"
+  tags={['JSON-RPC']}
   prevPage={{ title: 'UTXO 模型', href: '/tech/bitcoin-core/utxo' }}
   nextPage={{ title: '錢包 RPC', href: '/tech/bitcoin-core/rpc-wallet' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 RPC？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    RPC（Remote Procedure Call）是 Bitcoin Core 提供的程式化接口，
-    允許外部程式查詢節點狀態、發送交易和管理錢包。 它使用 JSON-RPC 2.0 協議，支持 HTTP
-    和命令行兩種訪問方式。
-  </p>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h3 class="font-semibold text-[var(--text-primary)] mb-2">bitcoin-cli</h3>
-      <p class="text-sm text-[var(--text-secondary)]">
-        命令行工具，最簡單的 RPC 調用方式。適合手動操作和腳本。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h3 class="font-semibold text-[var(--text-primary)] mb-2">HTTP JSON-RPC</h3>
-      <p class="text-sm text-[var(--text-secondary)]">
-        標準 HTTP 接口，可用任何程式語言調用。適合應用程式整合。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">配置 RPC</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    在 <code>bitcoin.conf</code> 中配置 RPC 訪問：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# bitcoin.conf 位置
-# Linux:   ~/.bitcoin/bitcoin.conf
-# macOS:   ~/Library/Application Support/Bitcoin/bitcoin.conf
-# Windows: %APPDATA%\\Bitcoin\\bitcoin.conf
-
-# 基本配置
-server=1                  # 啟用 RPC 服務
-rpcuser=myuser           # RPC 用戶名
-rpcpassword=mypassword   # RPC 密碼
-
-# 網路配置
-rpcbind=127.0.0.1        # 監聽地址（預設只本地）
-rpcport=8332             # RPC 端口（mainnet 預設）
-rpcallowip=127.0.0.1     # 允許連接的 IP`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>安全警告：</strong>
-      永遠不要在公開網路上暴露 RPC 接口。如果必須遠端訪問，請使用 SSH 隧道或 VPN。
+  <TLDR tone="bitcoin">
+    <p>
+      ① RPC 是 <strong>HTTP 上的 JSON-RPC</strong>：POST 一個 <code>{`{method, params}`}</code
+      >，拿回 <code>{`{result, error}`}</code>。
     </p>
-  </div>
+    <p>
+      ② 認證有三種：本機的 <strong>cookie</strong>、存雜湊的 <code>rpcauth</code>、以及明文的 <code
+        >rpcpassword</code
+      >。
+    </p>
+    <p>③ RPC 能動用錢包與節點設定，<strong>只應綁在 localhost</strong>，遠端用 SSH 通道或 VPN。</p>
+  </TLDR>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Cookie 認證（推薦）</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Bitcoin Core 支持更安全的 Cookie 認證，無需在配置文件中存儲密碼：
+  <h2>RPC 伺服器怎麼開</h2>
+  <p>
+    <code>bitcoind</code> 預設就會啟動 RPC 伺服器（GUI 版 <code>bitcoin-qt</code> 需要 <code
+      >server=1</code
+    >），只監聽本機。各網路的預設埠：
   </p>
+  <KeyFacts
+    facts={[
+      { label: 'mainnet', value: '8332' },
+      { label: 'testnet3 / testnet4', value: '18332 / 48332' },
+      { label: 'signet', value: '38332' },
+      { label: 'regtest', value: '18443' },
+    ]}
+  />
+  <pre><code>{`# bitcoin.conf
+server=1                 # bitcoin-qt 才需要；bitcoind 預設開啟
+rpcbind=127.0.0.1        # 監聽位址（預設只有本機）
+rpcallowip=127.0.0.1     # 允許的來源；開放遠端時 rpcbind 與 rpcallowip 都要設
+#rpcport=8332            # 改埠才需要
+#rpcwhitelist=alice:getblockcount,getblockchaininfo   # 限制某使用者能呼叫的方法`}</code></pre>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# Cookie 文件位置
-~/.bitcoin/.cookie
+  <h2>三種認證方式</h2>
+  <Bc9Picker
+    label="Fig. 1"
+    title="選一種 RPC 認證方式"
+    options={[
+      {
+        key: 'cookie',
+        title: 'Cookie 檔（本機預設）',
+        body: '沒有設定 <code>rpcpassword</code> 時，節點啟動會在資料目錄（依網路而定的子目錄）寫一個 <code>.cookie</code>，內容是 <code>__cookie__:&lt;隨機值&gt;</code>，關機時刪除。能讀這個檔的程式就能呼叫 RPC，所以檔案權限就是存取控制。',
+        rows: [
+          ['使用者名稱', '__cookie__'],
+          ['密碼', '每次啟動重新產生'],
+          ['bitcoin-cli', '自動讀取，不必設定'],
+          ['其他程式', '讀 .cookie 後當 Basic Auth 用'],
+        ],
+        code: `$ cat ~/.bitcoin/.cookie
+__cookie__:3f9c…（隨機值）
 
-# Cookie 格式
-__cookie__:隨機生成的密碼
+# 自訂位置
+rpccookiefile=/run/bitcoind/rpc.cookie`,
+      },
+      {
+        key: 'rpcauth',
+        title: 'rpcauth（建議的固定帳號）',
+        body: '設定檔裡只存「鹽 + HMAC-SHA256 雜湊」，不存明文密碼。用原始碼附的 <code>share/rpcauth/rpcauth.py</code> 產生；可以寫多行，給不同服務不同帳號，再搭配 <code>rpcwhitelist</code> 限制各自能用的方法。',
+        rows: [
+          ['設定檔內容', 'rpcauth=使用者:鹽$雜湊'],
+          ['密碼', '只交給呼叫端，節點不存明文'],
+          ['多個帳號', '可，每行一個'],
+        ],
+        code: `$ python3 share/rpcauth/rpcauth.py lnd
+String to be appended to bitcoin.conf:
+rpcauth=lnd:<鹽>$<雜湊>
+Your password:
+<只顯示一次的密碼>`,
+      },
+      {
+        key: 'rpcpassword',
+        title: 'rpcuser / rpcpassword（不建議）',
+        body: '明文寫在 <code>bitcoin.conf</code>。任何能讀設定檔或備份的人都拿得到密碼；只適合拋棄式的 regtest 環境。',
+        rows: [
+          ['設定檔內容', 'rpcuser=…、rpcpassword=…'],
+          ['風險', '明文外洩、容易被重複使用'],
+        ],
+        code: `# 只建議在本機測試環境使用
+rpcuser=dev
+rpcpassword=dev`,
+      },
+    ]}
+    caption="cookie 與 <code>rpcauth</code> 可以並存；設定了 <code>rpcpassword</code> 時，節點就不再產生 cookie。"
+  />
 
-# bitcoin-cli 自動使用 Cookie 認證
-# 無需額外配置`}</pre>
-  </div>
+  <h2>同一個請求，四種寫法</h2>
+  <p>
+    JSON-RPC 請求就是一段 JSON：<code>method</code> 是指令名，<code>params</code> 可以是陣列（位置參數）或物件（命名參數）。下圖用不同工具送出同一個
+    <code>getblock</code> 呼叫：
+  </p>
+  <Bc9Picker
+    label="Fig. 2"
+    title="呼叫 getblock 的四種方式"
+    hint="切換工具"
+    options={[
+      {
+        key: 'bitcoin-cli',
+        body: '最簡單；cookie、埠號與網路都由 bitcoin-cli 處理。',
+        code: `bitcoin-cli getblock 000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f 1
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用 bitcoin-cli</h2>
+# 命名參數
+bitcoin-cli -named getblock blockhash=000000000019d6…e26f verbosity=1`,
+      },
+      {
+        key: 'curl',
+        body: '直接對 RPC 埠 POST。<code>--user</code> 會提示輸入密碼，避免留在歷史紀錄。',
+        code: `curl --user alice --data-binary \\
+  '{"jsonrpc":"2.0","id":"q1","method":"getblock",
+    "params":["000000000019d6…e26f",1]}' \\
+  -H 'content-type: application/json' \\
+  http://127.0.0.1:8332/`,
+      },
+      {
+        key: 'Python',
+        body: '用 cookie 認證，不必把密碼寫進程式。',
+        code: `import json, pathlib, requests
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 基本語法
-bitcoin-cli [選項] <命令> [參數...]
+user, pw = pathlib.Path("~/.bitcoin/.cookie").expanduser().read_text().strip().split(":", 1)
 
-# 常用選項
--rpcuser=<user>         # 指定用戶名
--rpcpassword=<pass>     # 指定密碼
--rpcconnect=<ip>        # 指定節點 IP
--rpcport=<port>         # 指定端口
--testnet / -signet      # 連接測試網路
-
-# 範例
-bitcoin-cli getblockchaininfo
-bitcoin-cli -testnet getblockcount
-bitcoin-cli -rpcconnect=192.168.1.100 getnetworkinfo`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用 HTTP 調用</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">cURL 範例</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# JSON-RPC 請求格式
-curl --user myuser:mypassword \\
-     --data-binary '{"jsonrpc":"1.0","id":"test","method":"getblockchaininfo","params":[]}' \\
-     -H 'content-type: text/plain;' \\
-     http://127.0.0.1:8332/
-
-# 帶參數的請求
-curl --user myuser:mypassword \\
-     --data-binary '{"jsonrpc":"1.0","id":"test","method":"getblock","params":["000000..."]}' \\
-     -H 'content-type: text/plain;' \\
-     http://127.0.0.1:8332/`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Python 範例</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`import requests
-import json
-
-def call_rpc(method, params=[]):
-    url = "http://127.0.0.1:8332/"
-    headers = {"content-type": "text/plain;"}
-    payload = json.dumps({
-        "jsonrpc": "1.0",
-        "id": "python",
-        "method": method,
-        "params": params
-    })
-    response = requests.post(
-        url,
-        headers=headers,
-        data=payload,
-        auth=("myuser", "mypassword")
+def rpc(method, params=None):
+    r = requests.post(
+        "http://127.0.0.1:8332/",
+        auth=(user, pw),
+        json={"jsonrpc": "2.0", "id": method, "method": method, "params": params or []},
     )
-    return response.json()["result"]
+    body = r.json()
+    if body.get("error"):
+        raise RuntimeError(body["error"])
+    return body["result"]
 
-# 使用範例
-info = call_rpc("getblockchaininfo")
-print(f"區塊高度: {info['blocks']}")`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">JavaScript 範例</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`async function callRPC(method, params = []) {
-  const response = await fetch('http://127.0.0.1:8332/', {
+print(rpc("getblock", ["000000000019d6…e26f", 1])["height"])`,
+      },
+      {
+        key: 'JavaScript',
+        body: '在 Node.js 等伺服器端使用；不要在瀏覽器裡直連節點並內嵌帳密。',
+        code: `async function rpc(method, params = []) {
+  const res = await fetch('http://127.0.0.1:8332/', {
     method: 'POST',
     headers: {
-      'Content-Type': 'text/plain',
-      'Authorization': 'Basic ' + btoa('myuser:mypassword')
+      'Content-Type': 'application/json',
+      Authorization: 'Basic ' + Buffer.from(\`\${USER}:\${PASS}\`).toString('base64'),
     },
-    body: JSON.stringify({
-      jsonrpc: '1.0',
-      id: 'js',
-      method: method,
-      params: params
-    })
+    body: JSON.stringify({ jsonrpc: '2.0', id: method, method, params }),
   });
-  const data = await response.json();
-  return data.result;
-}
+  const { result, error } = await res.json();
+  if (error) throw new Error(\`\${error.code} \${error.message}\`);
+  return result;
+}`,
+      },
+      {
+        key: 'batch',
+        body: '一次 POST 一個陣列，就是批次請求；回應也是陣列，依 <code>id</code> 對應。',
+        code: `curl --user alice --data-binary '[
+  {"jsonrpc":"2.0","id":1,"method":"getblockcount","params":[]},
+  {"jsonrpc":"2.0","id":2,"method":"getbestblockhash","params":[]}
+]' -H 'content-type: application/json' http://127.0.0.1:8332/`,
+      },
+    ]}
+    caption="錢包指令在載入多個錢包時要打到 <code>/wallet/<錢包名></code> 路徑；bitcoin-cli 的 <code>-rpcwallet</code> 就是做這件事。"
+  />
+  <p>
+    請求帶 <code>"jsonrpc":"2.0"</code> 時，較新版本的 Bitcoin Core 會依 JSON-RPC 2.0 規範回應（例如錯誤時用
+    HTTP 狀態碼的方式不同）；舊式的 1.0 請求仍然相容。寫新程式時統一用 2.0，並一律檢查回應裡的 <code
+      >error</code
+    >。
+  </p>
 
-// 使用範例
-const info = await callRPC('getblockchaininfo');
-console.log(\`區塊高度: \${info.blocks}\`);`}</pre>
-  </div>
+  <h2>指令分類</h2>
+  <table>
+    <thead>
+      <tr><th>分類</th><th>代表指令</th><th>用途</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>Blockchain</td><td
+          ><code>getblockchaininfo</code>、<code>getblock</code>、<code>gettxout</code></td
+        ><td>鏈狀態、區塊、UTXO</td></tr
+      >
+      <tr
+        ><td>Rawtransactions</td><td
+          ><code>getrawtransaction</code>、<code>sendrawtransaction</code>、<code>decodepsbt</code
+          ></td
+        ><td>原始交易與 PSBT</td></tr
+      >
+      <tr
+        ><td>Wallet</td><td
+          ><code>getnewaddress</code>、<code>send</code>、<code>listunspent</code></td
+        ><td>錢包（編譯時可關閉）</td></tr
+      >
+      <tr
+        ><td>Network</td><td><code>getpeerinfo</code>、<code>addnode</code>、<code>setban</code></td
+        ><td>P2P 連線</td></tr
+      >
+      <tr
+        ><td>Mining</td><td><code>getblocktemplate</code>、<code>submitblock</code></td><td
+          >礦池與挖礦軟體</td
+        ></tr
+      >
+      <tr
+        ><td>Control</td><td
+          ><code>help</code>、<code>logging</code>、<code>stop</code>、<code>uptime</code></td
+        ><td>節點控制</td></tr
+      >
+      <tr
+        ><td>Util</td><td><code>validateaddress</code>、<code>getdescriptorinfo</code></td><td
+          >不需錢包的工具函式</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p><code>bitcoin-cli help</code> 會依這些分類列出你這個版本實際支援的指令。</p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">RPC 命令分類</h2>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Bitcoin Core RPC 命令分類"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">分類</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">常用命令</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">說明</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">區塊鏈</td>
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getblock, getblockchaininfo</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">查詢區塊和鏈狀態</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">錢包</td>
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">listunspent, sendtoaddress</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">管理錢包和發送交易</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">網路</td>
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getnetworkinfo, getpeerinfo</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">P2P 網路狀態</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">交易</td>
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500"
-            >getrawtransaction, sendrawtransaction</td
-          >
-          <td class="px-4 py-3 text-[var(--text-secondary)]">原始交易操作</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">挖礦</td>
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getblocktemplate, submitblock</td
-          >
-          <td class="px-4 py-3 text-[var(--text-secondary)]">礦池接口</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">控制</td>
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">stop, uptime, help</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">節點控制</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">獲取幫助</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 列出所有命令
-bitcoin-cli help
-
-# 查看特定命令的詳細說明
-bitcoin-cli help getblock
-
-# 查看命令分類
-bitcoin-cli help | grep -E "^== "`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錯誤處理</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">RPC 錯誤會返回標準化的錯誤碼：</p>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Bitcoin Core RPC 錯誤碼說明"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">錯誤碼</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">含義</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">-1</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">一般錯誤</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">-3</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">無效參數類型</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">-5</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">無效地址或密鑰</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">-8</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">無效參數</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">-28</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">節點正在初始化</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>下一步：</strong>
-      查看具體的 RPC 命令：
-      <a href="/tech/bitcoin-core/rpc-wallet" class="underline hover:no-underline">錢包 RPC</a>、
-      <a href="/tech/bitcoin-core/rpc-blockchain" class="underline hover:no-underline">區塊鏈 RPC</a
-      >、
-      <a href="/tech/bitcoin-core/rpc-network" class="underline hover:no-underline">網路 RPC</a>
+  <h2>安全</h2>
+  <Callout type="danger" title="不要把 RPC 開到公網">
+    <p>
+      能呼叫 RPC
+      就能花錢包裡的錢、停掉節點、改變連線。即使只是唯讀用途也一樣：攻擊者可以用昂貴的查詢拖垮節點。需要遠端存取時，維持
+      <code>rpcbind=127.0.0.1</code>，用 SSH 通道或 VPN 接進來；只需要公開區塊資料，可考慮唯讀的
+      <a href="/tech/bitcoin-core/rest-api">REST 介面</a>（同樣不該直接對外）。
     </p>
-  </div>
+  </Callout>
+  <pre><code>{`# 從遠端電腦開 SSH 通道，再對本機的 8332 送請求
+ssh -N -L 8332:127.0.0.1:8332 user@node.example`}</code></pre>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/bitcoin-cli">Bitcoin CLI</a>：選項、命名參數與錯誤碼</li>
+    <li><a href="/tech/bitcoin-core/rpc-blockchain">區塊鏈 RPC</a>：查詢區塊、交易與 UTXO</li>
+    <li><a href="/tech/bitcoin-core/zmq">ZeroMQ</a>：用推播取代輪詢</li>
+    <li><a href="/tech/bitcoin-core/node-security">節點安全</a></li>
+  </ul>
 </ArticleLayout>

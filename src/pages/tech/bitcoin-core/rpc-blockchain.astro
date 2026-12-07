@@ -1,318 +1,213 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Bc9Picker from '@/components/doc/Bc9Picker.astro';
 ---
 
 <ArticleLayout
   title="區塊鏈 RPC"
-  description="Bitcoin Core 區塊鏈查詢相關 RPC 命令，包括區塊、交易和 UTXO 查詢。"
+  description="查鏈狀態、區塊、交易與 UTXO 的 RPC；比較 getblock 各 verbosity 的輸出，看哪些查詢需要額外索引。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: '區塊鏈 RPC' },
   ]}
   difficulty="intermediate"
-  readingTime="15 分鐘"
+  readingTime="12 分鐘"
+  tags={['JSON-RPC']}
   prevPage={{ title: '錢包 RPC', href: '/tech/bitcoin-core/rpc-wallet' }}
   nextPage={{ title: '網路 RPC', href: '/tech/bitcoin-core/rpc-network' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">鏈狀態查詢</h2>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>getblockchaininfo</code> 看全貌，<code>getblockhash</code> → <code>getblock</code> 是查區塊的基本路線。
+    </p>
+    <p>
+      ② <code>getblock</code> 的 <strong>verbosity</strong> 決定輸出：0 是 hex、1 列 txid、2 解碼交易、3
+      再加上被花費的前序輸出。
+    </p>
+    <p>
+      ③ 用 txid 查已確認交易需要 <strong><code>-txindex</code></strong>；查 UTXO 則直接讀
+      chainstate，不需要索引。
+    </p>
+  </TLDR>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">getblockchaininfo</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">獲取區塊鏈的整體狀態資訊：</p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`bitcoin-cli getblockchaininfo
-
-# 返回範例
+  <h2>鏈狀態</h2>
+  <pre><code>{`bitcoin-cli getblockchaininfo
 {
   "chain": "main",
-  "blocks": 825000,
-  "headers": 825000,
-  "bestblockhash": "00000000000000000002...",
-  "difficulty": 72006146478567.1,
-  "time": 1704067200,
-  "mediantime": 1704063600,
-  "verificationprogress": 0.9999998,
+  "blocks": …,                    # 已驗證的區塊高度
+  "headers": …,                   # 已知的最高區塊頭
+  "bestblockhash": "…",
+  "difficulty": …,
+  "verificationprogress": 0.99…,  # 估計值，僅供參考
   "initialblockdownload": false,
-  "chainwork": "00000000000000000000...",
-  "size_on_disk": 590000000000,
+  "size_on_disk": …,
   "pruned": false,
-  "warnings": ""
-}`}</pre>
-  </div>
+  "warnings": [ … ]
+}
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">其他狀態命令</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 獲取當前區塊高度
-bitcoin-cli getblockcount
-
-# 獲取最佳區塊雜湊
+bitcoin-cli getblockcount            # 目前高度
 bitcoin-cli getbestblockhash
+bitcoin-cli getchaintips             # 所有已知分支的頂端（看重組、無效鏈）
+bitcoin-cli getchaintxstats 144      # 最近 144 個區塊的交易數與速率
+bitcoin-cli getdeploymentinfo        # 軟分叉部署狀態`}</code></pre>
+  <p>
+    <code>blocks</code> 小於 <code>headers</code> 表示還在同步。軟分叉狀態在較新版本已從 <code
+      >getblockchaininfo</code
+    > 移到
+    <code>getdeploymentinfo</code>。
+  </p>
 
-# 獲取難度
-bitcoin-cli getdifficulty
+  <h2>查區塊：verbosity 決定看到多少</h2>
+  <p>
+    先用 <code>getblockhash &lt;高度&gt;</code> 換到雜湊，再呼叫 <code>getblock</code
+    >。以創世區塊為例：
+  </p>
+  <Bc9Picker
+    label="Fig. 1"
+    title="getblock 的 verbosity"
+    hint="切換 verbosity"
+    groupLabel="bitcoin-cli getblock <blockhash> <verbosity>"
+    options={[
+      {
+        key: '0',
+        title: '序列化的 hex',
+        body: '區塊原始位元組的 hex 字串，最省節點運算，適合要自己解析或轉存的程式。',
+        code: `"0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c01…"`,
+      },
+      {
+        key: '1',
+        title: '區塊頭欄位 + txid 清單（預設）',
+        body: '最常用。<code>tx</code> 只列 txid；要看交易內容再另外查。',
+        code: `{
+  "hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+  "confirmations": …,
+  "height": 0,
+  "version": 1,
+  "merkleroot": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b",
+  "time": 1231006505,
+  "nonce": 2083236893,
+  "bits": "1d00ffff",
+  "difficulty": 1,
+  "nTx": 1,
+  "size": 285,
+  "strippedsize": 285,
+  "weight": 1140,
+  "tx": ["4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b"],
+  "nextblockhash": "00000000839a8e6886ab5951d76f411475428afc90947ee320161bbf18eb6048"
+}`,
+      },
+      {
+        key: '2',
+        title: '加上解碼後的交易',
+        body: '<code>tx</code> 變成完整的交易物件（vin、vout、腳本）。較新版本還會附上每筆交易的 <code>fee</code>（需要撤銷資料，修剪掉的舊區塊沒有）。',
+        code: `"tx": [
+  {
+    "txid": "4a5e1e4b…a33b",
+    "version": 1,
+    "vin": [ { "coinbase": "04ffff001d0104455468652054696d65…", "sequence": 4294967295 } ],
+    "vout": [ { "value": 50.00000000, "n": 0, "scriptPubKey": { "type": "pubkey", … } } ],
+    …
+  }
+]`,
+      },
+      {
+        key: '3',
+        title: '再加上前序輸出 prevout',
+        body: '每個 <code>vin</code> 多一個 <code>prevout</code>：被花掉的那個輸出的金額、腳本與高度。分析手續費或輸入類型時不用再逐筆查詢；同樣依賴撤銷資料。',
+        code: `"vin": [
+  {
+    "txid": "…", "vout": 0,
+    "prevout": {
+      "generated": false,
+      "height": …,
+      "value": 0.01250000,
+      "scriptPubKey": { "type": "witness_v0_keyhash", "address": "bc1q…", … }
+    }
+  }
+]`,
+      },
+    ]}
+    caption="verbosity 越高，節點要做的序列化越多、回應越大。只需要區塊頭時用 <code>getblockheader</code>（<code>false</code> 則回傳 80 bytes 的 hex）。"
+  />
 
-# 獲取鏈上統計
-bitcoin-cli getchaintxstats 144  # 最近 144 區塊`}</pre>
-  </div>
+  <h2>查交易</h2>
+  <pre><code>{`# 預設只查 mempool；已確認交易需要 -txindex
+bitcoin-cli getrawtransaction <txid>            # hex
+bitcoin-cli getrawtransaction <txid> 1          # 解碼
+bitcoin-cli getrawtransaction <txid> 2          # 再加上 fee 與 prevout（較新版本）
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">區塊查詢</h2>
+# 知道所在區塊時，不需要 txindex
+bitcoin-cli getrawtransaction <txid> 1 <blockhash>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">getblock</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 獲取區塊（簡要資訊）
-bitcoin-cli getblock "<blockhash>" 1
-
-# 獲取區塊（含交易詳情）
-bitcoin-cli getblock "<blockhash>" 2
-
-# 獲取區塊（原始 hex）
-bitcoin-cli getblock "<blockhash>" 0
-
-# 按高度獲取
-bitcoin-cli getblockhash 825000
-bitcoin-cli getblock $(bitcoin-cli getblockhash 825000) 1`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">區塊返回結構</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`{
-  "hash": "00000000000000000002...",
-  "confirmations": 100,
-  "height": 825000,
-  "version": 536870912,
-  "versionHex": "20000000",
-  "merkleroot": "abc123...",
-  "time": 1704067200,
-  "mediantime": 1704063600,
-  "nonce": 123456789,
-  "bits": "1703a30c",
-  "difficulty": 72006146478567.1,
-  "chainwork": "00000000...",
-  "nTx": 3500,
-  "previousblockhash": "00000000...",
-  "nextblockhash": "00000000...",
-  "strippedsize": 999999,
-  "size": 1500000,
-  "weight": 3999996,
-  "tx": ["txid1", "txid2", ...]  // verbosity=1
-}`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">getblockheader</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 只獲取區塊頭（更快）
-bitcoin-cli getblockheader "<blockhash>"
-
-# 獲取原始區塊頭
-bitcoin-cli getblockheader "<blockhash>" false`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">交易查詢</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">getrawtransaction</h3>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>注意：</strong>
-      需要啟用 <code>txindex=1</code> 才能查詢任意交易，否則只能查詢 mempool 和錢包相關的交易。
+# 解碼手上的 hex（不查鏈）
+bitcoin-cli decoderawtransaction <hex>`}</code></pre>
+  <p>
+    <code>decoderawtransaction</code> 的 <code>txid</code> 不含見證資料，<code>hash</code> 是含見證的
+    wtxid；<code>vsize</code> = weight / 4（無條件進位）。錢包自己的交易用
+    <code>gettransaction</code>（錢包 RPC）查，不需要 txindex。
+  </p>
+  <Callout type="info" title="創世區塊的 coinbase 查不到">
+    <p>
+      創世區塊的 coinbase 從未加入 UTXO 集合，<code>getrawtransaction</code> 對它會回錯誤。這是歷史特例，不是索引壞了。
     </p>
-  </div>
+  </Callout>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 獲取原始交易（hex）
-bitcoin-cli getrawtransaction "<txid>"
+  <h2>查 UTXO</h2>
+  <pre><code>{`# 單一輸出是否未花費（直接讀 chainstate）
+bitcoin-cli gettxout <txid> <n>          # 已花費或不存在時回傳空值
+bitcoin-cli gettxout <txid> <n> true     # 也把 mempool 的花費算進去（預設）
 
-# 獲取解碼後的交易
-bitcoin-cli getrawtransaction "<txid>" true
-
-# 指定區塊（不需要 txindex）
-bitcoin-cli getrawtransaction "<txid>" true "<blockhash>"`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">decoderawtransaction</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 解碼原始交易
-bitcoin-cli decoderawtransaction "<hex>"
-
-# 返回結構
-{
-  "txid": "...",
-  "hash": "...",         # wtxid (含 witness)
-  "version": 2,
-  "size": 250,
-  "vsize": 166,          # virtual size
-  "weight": 661,
-  "locktime": 0,
-  "vin": [...],          # 輸入
-  "vout": [...]          # 輸出
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">UTXO 查詢</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">gettxout</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 查詢特定 UTXO
-bitcoin-cli gettxout "<txid>" <vout>
-
-# 包含未確認交易
-bitcoin-cli gettxout "<txid>" <vout> true
-
-# 返回範例
-{
-  "bestblock": "00000000...",
-  "confirmations": 100,
-  "value": 0.01234567,
-  "scriptPubKey": {
-    "asm": "0 abc123...",
-    "desc": "addr(bc1q...)#checksum",
-    "hex": "0014abc123...",
-    "address": "bc1q...",
-    "type": "witness_v0_keyhash"
-  },
-  "coinbase": false
-}`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">gettxoutsetinfo</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 獲取 UTXO 集合統計（需要時間）
+# 整個 UTXO 集合的統計（會掃過整個集合，需要一些時間）
 bitcoin-cli gettxoutsetinfo
+bitcoin-cli gettxoutsetinfo muhash       # 改用 MuHash；搭配 -coinstatsindex 可查歷史高度
 
-# 返回範例
-{
-  "height": 825000,
-  "bestblock": "00000000...",
-  "txouts": 85000000,
-  "bogosize": 6500000000,
-  "muhash": "...",
-  "total_amount": 19500000.00000000,
-  "transactions": 50000000,
-  "disk_size": 8500000000
-}`}</pre>
-  </div>
+# 依地址／描述符掃 UTXO（不需錢包）
+bitcoin-cli scantxoutset start '["addr(bc1q…)"]'`}</code></pre>
+  <p>
+    詳細說明見 <a href="/tech/bitcoin-core/scantxoutset">scantxoutset</a> 與 <a
+      href="/tech/bitcoin-core/coinstatsindex">CoinStatsIndex</a
+    >。
+  </p>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">scantxoutset</h3>
+  <h2>哪些查詢需要額外索引</h2>
+  <table>
+    <thead>
+      <tr><th>指令</th><th>需要</th><th>沒有時</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>getrawtransaction &lt;txid&gt;</code></td><td><code>-txindex</code></td><td
+          >只找得到 mempool，或要給 blockhash</td
+        ></tr
+      >
+      <tr
+        ><td><code>getblockfilter</code></td><td><code>-blockfilterindex</code></td><td
+          >回報索引未啟用</td
+        ></tr
+      >
+      <tr
+        ><td><code>gettxoutsetinfo &lt;type&gt; &lt;高度&gt;</code></td><td
+          ><code>-coinstatsindex</code></td
+        ><td>只能算目前鏈頂</td></tr
+      >
+      <tr
+        ><td><code>getblock</code>（verbosity 2/3 的 fee、prevout）</td><td>該區塊的撤銷資料</td><td
+          >修剪節點的舊區塊缺欄位</td
+        ></tr
+      >
+      <tr><td><code>gettxout</code>、<code>scantxoutset</code></td><td>不需要</td><td>—</td></tr>
+    </tbody>
+  </table>
+  <p><code>getindexinfo</code> 會列出已啟用的索引與同步進度。</p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 掃描地址的 UTXO（不需要錢包）
-bitcoin-cli scantxoutset "start" '["addr(bc1q...)"]'
-
-# 掃描公鑰
-bitcoin-cli scantxoutset "start" '["combo(pubkey)"]'
-
-# 掃描描述符
-bitcoin-cli scantxoutset "start" '["wpkh([fingerprint/84h/0h/0h]xpub.../0/*)"]'
-
-# 中止掃描
-bitcoin-cli scantxoutset "abort"`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">腳本與驗證</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 解碼腳本
-bitcoin-cli decodescript "<hex>"
-
-# 驗證交易簽名（不廣播）
-bitcoin-cli testmempoolaccept '["<tx_hex>"]'
-
-# 獲取區塊過濾器（BIP-157）
-bitcoin-cli getblockfilter "<blockhash>"`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常用命令速查</h2>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Bitcoin Core 區塊鏈 RPC 常用命令"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">命令</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">說明</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getblockchaininfo</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">鏈狀態概覽</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getblockcount</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">當前高度</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getblockhash</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">高度 → 雜湊</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getblock</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">獲取區塊</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">getrawtransaction</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">獲取交易</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">gettxout</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">查詢 UTXO</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-xs text-bitcoin-500">scantxoutset</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">掃描 UTXO</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">配置提示：</strong>
-      在 bitcoin.conf 中添加 <code class="text-bitcoin-500">txindex=1</code>
-      可以索引所有交易，但會增加約 30GB 存儲需求。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/txindex">TxIndex</a>：txid 索引怎麼存、怎麼查</li>
+    <li><a href="/tech/bitcoin-core/block-header">區塊頭</a>：80 bytes 的六個欄位</li>
+    <li><a href="/tech/bitcoin-core/utxo-set">UTXO Set</a>：<code>gettxout</code> 讀的是什麼</li>
+    <li><a href="/tech/bitcoin-core/rpc-network">網路 RPC</a></li>
+  </ul>
 </ArticleLayout>

@@ -1,200 +1,185 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Bc4RbfCheck from '@/components/doc/Bc4RbfCheck.astro';
 ---
 
 <ArticleLayout
   title="Transaction Pinning"
-  description="了解交易釘住攻擊如何影響 Layer 2 協議，以及各種緩解方案。"
+  description="對手方利用 mempool 規則讓你的交易替換不了、加速不了；看各種釘住手法與 TRUC、套件中繼等解法。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Transaction Pinning' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="11 分鐘"
   prevPage={{ title: 'V3 Transactions', href: '/tech/bitcoin-core/v3-transactions' }}
   nextPage={{ title: 'Package Relay', href: '/tech/bitcoin-core/package-relay' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Transaction Pinning（交易釘住）是一種攻擊技術，攻擊者通過創建低手續費率但
-        高絕對手續費的交易，阻止受害者的交易被確認或替換。這對閃電網路等 Layer 2 協議構成嚴重威脅。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>① Pinning：在你需要的交易上掛一筆「不划算替換」的交易，讓你無法以合理成本加速或取代。</p>
+    <p>② 危險在<strong>時間敏感</strong>的多方協定：閃電網路 HTLC 過期前沒上鏈，就可能賠錢。</p>
+    <p>
+      ③ 解法是一組政策改進：TRUC（v3）交易、1p1c 套件中繼、cluster mempool 的費率圖規則與 P2A 錨點。
+    </p>
+  </TLDR>
 
-      <h2>什麼是 Pinning 攻擊？</h2>
-      <p>
-        在需要時間敏感交易確認的場景中（如閃電網路的 HTLC 超時），攻擊者可以利用 mempool
-        的規則來「釘住」交易，使其難以被替換或確認。
-      </p>
+  <h2>最典型的一招：規則 3 釘住</h2>
+  <p>
+    替換規則 3 要求新交易的<strong>總手續費</strong
+    >不少於所有被替換交易（含後代）的總和。攻擊者在你的交易後面掛一個子交易：費率很低（不會很快被挖），但體積很大、總手續費很高。你想替換時，得付出比那整包還多的手續費。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>正常情況:
-Alice 廣播 TX_A (手續費: 1000 sat, 1 sat/vB)
-Alice 可以用 RBF 替換為更高手續費的版本
+  <Bc4RbfCheck
+    label="Fig. 1"
+    title="被釘住時，替換要付多少？"
+    presets={[
+      {
+        name: '被釘住（pinning）',
+        origFee: 282,
+        origVsize: 141,
+        descFee: 50000,
+        descVsize: 99000,
+        newFee: 7000,
+        newVsize: 141,
+      },
+      {
+        name: '沒有釘住',
+        origFee: 282,
+        origVsize: 141,
+        descFee: 0,
+        descVsize: 0,
+        newFee: 7000,
+        newVsize: 141,
+      },
+      {
+        name: 'TRUC：子交易 ≤ 1,000 vB',
+        origFee: 282,
+        origVsize: 141,
+        descFee: 500,
+        descVsize: 1000,
+        newFee: 7000,
+        newVsize: 141,
+      },
+    ]}
+    caption="「被釘住」情境中，對手方的子交易約 0.5 sat/vB、99,000 vB，總手續費 50,000 sat。即使你的替換交易只有 141 vB，也得付超過 50,000 sat（約 357 sat/vB）。若父交易是 TRUC，子交易最多 1,000 vB，釘住的成本與效果都被壓到很小。"
+  />
 
-Pinning 攻擊:
-Mallory 創建 TX_M，花費 TX_A 的輸出
-TX_M: 手續費 100,000 sat，但大小 100,000 vB (1 sat/vB)
+  <h2>其他手法</h2>
+  <Compare
+    options={[
+      {
+        title: '規則 5 釘住',
+        points: [
+          '替換最多只能牽涉一定數量的交易（31.0 起是 100 個 cluster）',
+          '攻擊者讓衝突交易牽動大量交易，使替換直接被拒',
+        ],
+      },
+      {
+        title: '拓撲上限釘住',
+        points: [
+          '先用掉祖先／後代（31.0 起是 cluster）上限',
+          '你的 CPFP 子交易無法再加入',
+          'CPFP carve-out 曾為此開例外，31.0 已移除',
+        ],
+      },
+      {
+        title: '費率門檻與傳播',
+        points: [
+          '預簽交易費率低於 mempoolminfee 時根本進不了池',
+          '攻擊者利用節點間的 mempool 差異，讓你的版本傳不到礦工',
+        ],
+      },
+    ]}
+  />
 
-結果:
-- TX_A 無法單獨被 RBF（因為有子交易）
-- 替換整個 package 需要支付 > 100,000 sat
-- Alice 被「釘住」，無法以合理成本加速交易</code></pre>
+  <h2>閃電網路的情境</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="HTLC 過期前的競賽"
+    actors={['Alice', 'Mempool', 'Bob（攻擊者）']}
+    messages={[
+      {
+        from: 'Bob（攻擊者）',
+        to: 'Mempool',
+        label: '承諾交易 + 大型低費率子交易',
+        note: 'Bob 廣播承諾交易，再掛上一筆又大又便宜的子交易，把整包費率壓低，但總手續費墊高。',
+        kind: 'fail',
+      },
+      {
+        from: 'Alice',
+        to: 'Mempool',
+        label: '想加速／替換',
+        note: 'Alice 需要在 HTLC 到期前讓承諾交易上鏈，以便用 timeout 路徑取回資金。但要替換或拉動 Bob 的那一包，代價高到不合理。',
+      },
+      {
+        from: 'Mempool',
+        to: 'Alice',
+        label: '被拒絕（insufficient fee）',
+        note: 'Alice 的替換付不起規則 3 的要求；交易遲遲不確認。',
+        kind: 'fail',
+      },
+      {
+        from: 'Bob（攻擊者）',
+        to: 'Mempool',
+        label: '在上游用 preimage 領錢',
+        note: 'HTLC 到期後 Bob 在另一個通道拿 preimage 領走款項，Alice 卻來不及取回這一側——損失資金。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="實際的攻擊細節依通道類型與 HTLC 方向而異；重點是「讓對方的交易在期限內無法上鏈」。"
+  />
 
-      <h2>Pinning 的類型</h2>
+  <h2>緩解方案</h2>
+  <table>
+    <thead>
+      <tr><th>方案</th><th>做什麼</th><th>狀態</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><a href="/tech/bitcoin-core/anchor-outputs">Anchor outputs</a></td>
+        <td>承諾交易為雙方各留一個小額輸出，讓各自能 CPFP</td><td>閃電網路已廣泛採用</td>
+      </tr>
+      <tr>
+        <td><a href="/tech/bitcoin-core/v3-transactions">TRUC（v3）交易</a></td>
+        <td>一父一子、子 ≤ 1,000 vB、兄弟替換</td><td>Bitcoin Core 28.0</td>
+      </tr>
+      <tr>
+        <td><a href="/tech/bitcoin-core/package-relay">1p1c 套件中繼</a></td>
+        <td>低費率／0 費父交易可與子交易一起過門檻</td><td>28.0 起；31.0 擴及非 TRUC</td>
+      </tr>
+      <tr>
+        <td><a href="/tech/bitcoin-core/pay-to-anchor">P2A</a> 與 ephemeral dust</td>
+        <td>無金鑰、可為 0 金額的錨點，誰都能用來加速</td><td>P2A 28.0、ephemeral dust 29.0</td>
+      </tr>
+      <tr>
+        <td><a href="/tech/bitcoin-core/cluster-mempool">Cluster mempool</a></td>
+        <td>以費率圖判斷替換、cluster 上限取代祖先／後代上限</td><td>31.0</td>
+      </tr>
+    </tbody>
+  </table>
+  <Callout type="warning" title="還不是完全解決">
+    <p>
+      1p1c 的 P2P 中繼依賴孤兒池，在對抗性條件下仍不保證可靠；完整的套件中繼協定（BIP
+      331）尚未部署。設計協定時仍要預留足夠的時間餘裕（例如較長的 CLTV 差值），並監控 mempool。
+    </p>
+  </Callout>
 
-      <h3>1. BIP-125 Rule 3 Pinning</h3>
-      <p>RBF 規則要求替換交易支付比所有被替換交易更高的絕對手續費。</p>
+  <h2>給協定設計者</h2>
+  <ul>
+    <li><strong>時間敏感的交易用 TRUC：</strong>把拓撲限制寫進協定，而不是依賴對手方的善意。</li>
+    <li><strong>預留加速手段：</strong>錨點或可 CPFP 的輸出，並確保手上有可用的 UTXO 付費。</li>
+    <li><strong>別假設 mempool 一致：</strong>你的節點看得到，不代表礦工看得到。</li>
+  </ul>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// BIP-125 Rule 3
-replacement_fee > sum(replaced_tx_fees)
-
-攻擊:
-TX_A: 1,000 sat (Alice 的交易)
-TX_M: 99,000 sat (Mallory 的大型低費率子交易)
-
-要替換 TX_A，Alice 必須支付 > 100,000 sat
-即使新交易只有 200 vB，仍需 500+ sat/vB</code></pre>
-
-      <h3>2. BIP-125 Rule 5 Pinning</h3>
-      <p>RBF 規則限制被替換交易的後代數量（最多 100 個）。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// BIP-125 Rule 5
-evicted_descendants <= 100
-
-攻擊:
-Mallory 創建 100 個小型子交易花費 TX_A
-每個子交易: 最小手續費
-
-Alice 的 RBF 嘗試將因超出限制而失敗</code></pre>
-
-      <h3>3. CPFP Carve-out Pinning</h3>
-      <p>即使有 CPFP carve-out 例外，仍有 pinning 攻擊向量。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// CPFP Carve-out (用於 LN anchor outputs)
-允許額外一個 1000 vWU 的子交易
-
-攻擊:
-Mallory 先使用 carve-out 額度
-廣播一個 1000 vWU 的低費率子交易
-Alice 無法再使用 carve-out</code></pre>
-
-      <h2>對閃電網路的影響</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>閃電網路 HTLC 超時場景:
-
-1. Alice 發送 1 BTC 給 Bob (HTLC)
-2. 如果 Bob 不揭示 preimage，Alice 在超時後可取回資金
-3. Bob 揭示 preimage 但不廣播成功交易
-
-攻擊:
-- Bob 廣播低費率的 claim 交易
-- 同時創建 pinning 子交易
-- Alice 無法及時廣播超時交易
-- 超時後，Bob 可以同時 claim HTLC 和取回資金
-
-結果: Alice 損失資金</code></pre>
-
-      <h2>緩解方案</h2>
-
-      <h3>1. Anchor Outputs</h3>
-      <p>在承諾交易中添加可被 CPFP 的小額輸出。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>承諾交易輸出:
-- to_local: Alice 的餘額
-- to_remote: Bob 的餘額
-- anchor_local: 330 sat (Alice 可用 CPFP)
-- anchor_remote: 330 sat (Bob 可用 CPFP)
-
-雙方都可以獨立加速交易</code></pre>
-
-      <h3>2. V3 Transactions (TRUC)</h3>
-      <p>BIP-431 引入嚴格的拓撲限制：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>V3 交易規則:
-- 最多 1 個未確認父交易
-- 最多 1 個未確認子交易
-- 子交易最大 1000 vB
-- 繼承 V3 特性
-
-防 pinning 效果:
-- 無法創建大型子交易
-- 無法創建多個子交易
-- 替換成本可預測</code></pre>
-
-      <h3>3. Package RBF</h3>
-      <p>允許以 package 為單位進行 RBF：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// Package RBF
-submitpackage([parent_tx, child_tx])
-
-如果 package 費率高於現有衝突交易的 package 費率，
-可以整體替換
-
-這允許低手續費父交易通過高手續費子交易被確認</code></pre>
-
-      <h3>4. Ephemeral Anchors</h3>
-      <p>提議中的零值 anchor 輸出：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Ephemeral Anchor:
-- 輸出值: 0 sat
-- scriptPubKey: OP_TRUE (任何人可花費)
-- 必須在同一 package 中被花費
-
-優點:
-- 無需鎖定資金在 anchor 中
-- 任何人都可以 CPFP
-- 與 V3 交易配合使用</code></pre>
-
-      <h2>Bitcoin Core 的保護措施</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 現有限制
-MAX_PACKAGE_COUNT = 25          // 最大 package 大小
-MAX_ANCESTORS = 25              // 最大祖先數量
-MAX_DESCENDANTS = 25            // 最大後代數量
-MAX_ANCESTOR_SIZE = 101 KB      // 最大祖先總大小
-MAX_DESCENDANT_SIZE = 101 KB    // 最大後代總大小
-
-// CPFP carve-out
-允許 +1 個額外子交易 (最大 1000 vWU)
-僅適用於 2 輸出的父交易</code></pre>
-
-      <h2>開發者注意事項</h2>
-
-      <div class="bg-orange-50 dark:bg-orange-900/20 p-4 rounded-lg my-6">
-        <ul class="text-orange-800 dark:text-orange-200 space-y-2 mb-0">
-          <li><strong>時間敏感交易：</strong>設計協議時考慮 pinning 攻擊向量</li>
-          <li><strong>使用 V3 交易：</strong>新的 Layer 2 協議應採用 V3 交易格式</li>
-          <li><strong>預留手續費空間：</strong>為 CPFP 預留足夠的輸出值</li>
-          <li><strong>監控 mempool：</strong>檢測可能的 pinning 嘗試</li>
-        </ul>
-      </div>
-
-      <h2>相關 BIP 和提案</h2>
-
-      <ul>
-        <li><strong>BIP-125：</strong>Opt-in RBF 規則</li>
-        <li><strong>BIP-431：</strong>V3 交易拓撲限制</li>
-        <li><strong>Package Relay：</strong>交易包中繼（開發中）</li>
-        <li><strong>Ephemeral Anchors：</strong>臨時錨點輸出（提案中）</li>
-        <li><strong>Cluster Mempool：</strong>新的 mempool 架構（開發中）</li>
-      </ul>
-
-      <h2>未來發展</h2>
-      <p>
-        Pinning 問題的完整解決需要多項協議改進配合。Cluster Mempool 重構 有望提供更好的 package
-        費率計算和 RBF 規則，進一步緩解 pinning 攻擊。
-      </p>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/rbf">RBF</a>：替換規則</li>
+    <li><a href="/tech/bitcoin-core/v3-transactions">V3 交易</a>：拓撲限制</li>
+    <li><a href="/tech/lightning/anchor-outputs">閃電網路 Anchor Outputs</a>：協定端的設計</li>
+  </ul>
 </ArticleLayout>

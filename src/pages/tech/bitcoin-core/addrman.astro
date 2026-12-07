@@ -1,10 +1,16 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Bc7AddrBuckets from '@/components/doc/Bc7AddrBuckets.astro';
 ---
 
 <ArticleLayout
   title="AddrMan"
-  description="深入了解 Bitcoin Core 的地址管理器，如何發現、儲存和選擇對等節點地址。"
+  description="AddrMan 用 new 與 tried 兩張分桶表保存對等節點地址，以秘密金鑰和來源群組限制攻擊者能污染的範圍。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -12,243 +18,163 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="12 分鐘"
+  tags={['P2P']}
   prevPage={{ title: 'Checkpoints', href: '/tech/bitcoin-core/checkpoints' }}
   nextPage={{ title: 'Block-Relay-Only', href: '/tech/bitcoin-core/block-relay-only' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 AddrMan？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      AddrMan（Address Manager）是 Bitcoin Core 的地址管理系統，負責發現、儲存和選擇對等節點地址。
-      它使用精心設計的資料結構來抵抗 Eclipse 攻擊，確保節點能夠連接到真實的比特幣網路。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 聽說過的地址進 <strong>new 表</strong>，真正連上過的才升級到 <strong>tried 表</strong>。
     </p>
+    <p>② 地址放進哪個 bucket 由<strong>本機秘密金鑰</strong>加上網路群組雜湊決定，外人無法預測。</p>
+    <p>③ 同一來源只能碰到少數 bucket，攻擊者得從很多不同網段散播，才能污染整張表。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">AddrMan 的職責</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">地址收集</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>從 DNS seeds 獲取初始地址</li>
-            <li>接收對等節點廣播的地址</li>
-            <li>記錄成功連接的節點</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">連接選擇</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>選擇要連接的節點</li>
-            <li>平衡新舊地址</li>
-            <li>防止連接偏向</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
+  <h2>兩張表</h2>
+  <p>
+    AddrMan（Address Manager）是 Bitcoin Core 保存「可能可以連的節點」的地方，關機時存成 <code
+      >peers.dat</code
+    >。它的設計目標不只是記帳，而是讓攻擊者很難把整份名冊換成自己的地址——這是抵抗 <a
+      href="/tech/bitcoin-core/eclipse-attack">Eclipse 攻擊</a
+    >的第一道防線。
+  </p>
+  <Compare
+    options={[
+      {
+        title: 'new 表',
+        tag: '1,024 × 64',
+        points: [
+          '從 <code>addr</code>、DNS seed、固定種子聽來、尚未成功連線的地址',
+          'bucket 由「地址群組 + <strong>來源</strong>群組 + nKey」決定',
+          '同一地址可同時出現在最多 8 個 bucket（被不同來源告知時）',
+          '最多 65,536 個格位',
+        ],
+      },
+      {
+        title: 'tried 表',
+        tag: '256 × 64',
+        points: [
+          '曾經成功完成握手的地址',
+          'bucket 只由「地址本身 + 地址群組 + nKey」決定，與來源無關',
+          '每個網路群組最多分散到 8 個 tried bucket',
+          '最多 16,384 個格位',
+        ],
+      },
+    ]}
+  />
+  <KeyFacts
+    facts={[
+      {
+        label: '每個來源群組可用的 new bucket',
+        value: '64 個',
+        note: 'ADDRMAN_NEW_BUCKETS_PER_SOURCE_GROUP',
+      },
+      {
+        label: '每個地址群組可用的 tried bucket',
+        value: '8 個',
+        note: 'ADDRMAN_TRIED_BUCKETS_PER_GROUP',
+      },
+      { label: '多久沒看到就算過時', value: '30 天', note: 'ADDRMAN_HORIZON' },
+      { label: '表內位置', value: '雜湊決定', note: '同一 bucket 內 64 格，位置也由雜湊算出' },
+    ]}
+  />
 
-  <section class="space-y-6">
-    <h2 id="data-structure" class="text-2xl font-bold text-[var(--text-primary)]">雙表架構</h2>
+  <h2>分桶如何限制攻擊者</h2>
+  <p>
+    「網路群組」預設是 IPv4 的 /16、IPv6 的 /32；Tor 與 I2P 地址本身就是隨機的公鑰雜湊，只取前 4
+    bits 分成 16 群，CJDNS 也類似；啟用 <a href="/tech/bitcoin-core/asmap">ASMap</a> 時改用自治系統（AS）。new
+    bucket 的計算可以寫成：
+  </p>
+  <pre><code is:raw>hash1  = H(nKey, 地址群組, 來源群組) mod 64
+bucket = H(nKey, 來源群組, hash1)   mod 1024
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>AddrMan 結構：
+# 來源群組固定時，hash1 只有 64 種可能
+# → 同一個來源告訴我們的所有地址，只能落在 64 個 bucket 裡</code></pre>
+  <p>拖動滑桿，看攻擊者需要多少不同的來源群組，才能觸及整張 new 表：</p>
 
-┌──────────────────────────────────────────────────────┐
-│  New Table (1024 buckets × 64 entries)               │
-│  ├── 儲存從未成功連接過的地址                          │
-│  ├── 按來源 IP 分組（防止單一來源控制）                 │
-│  └── 最多 65,536 個地址                              │
-├──────────────────────────────────────────────────────┤
-│  Tried Table (256 buckets × 64 entries)              │
-│  ├── 儲存成功連接過的地址                             │
-│  ├── 按目標 IP 分組                                  │
-│  └── 最多 16,384 個地址                              │
-└──────────────────────────────────────────────────────┘</code></pre>
-    </div>
+  <Bc7AddrBuckets label="Fig. 1" />
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>interface AddrInfo {
-  addr: NetAddress;      // IP:Port
-  source: NetAddress;    // 誰告訴我們這個地址
-  lastTry: number;       // 最後嘗試連接時間
-  lastSuccess: number;   // 最後成功連接時間
-  nAttempts: number;     // 連接嘗試次數
-}
+  <p>
+    <code>nKey</code> 是節點第一次建立 AddrMan 時隨機產生的 256-bit 秘密，存在 <code>peers.dat</code
+    > 裡。攻擊者不知道它，就無法事先算出要用哪些 IP 才能塞滿特定 bucket。
+  </p>
 
-class AddrMan {
-  private newTable: AddrInfo[/* 1024 */][/* 64 */];
-  private triedTable: AddrInfo[/* 256 */][/* 64 */];
-  private nKey: Buffer;  // 隨機密鑰，防止預測
+  <h2>地址的生命週期</h2>
+  <Steps
+    steps={[
+      {
+        title: 'Add：放進 new 表',
+        body: '從某個對等節點收到地址，依上面的公式算出 bucket 與格位。格位若被別的地址佔著，只有在舊地址「很糟」時才會被取代。',
+      },
+      {
+        title: 'Select：被挑去連線',
+        body: '挑選時先以約 50% 的機率決定從 new 或 tried 表選，再隨機挑 bucket 與格位，並依 <code>GetChance()</code> 加權：10 分鐘內嘗試過的乘 0.01，每次失敗再乘 0.66（最多算 8 次）。',
+      },
+      {
+        title: 'Attempt：記錄嘗試',
+        body: '連線失敗會累計嘗試次數，降低之後被選中的機率。',
+      },
+      {
+        title: 'Good：升級到 tried',
+        body: '出站連線完成握手後呼叫 <code>Good()</code>，地址移到 tried 表。block-relay-only 連線刻意不這麼做，以免洩漏它們的存在。',
+      },
+      {
+        title: '衝突：先測再踢',
+        body: 'tried 表的格位已被佔用時，不直接覆蓋，而是用 feeler 連線測試舊地址；舊地址仍在線就保留它，新地址留在 new 表。',
+      },
+    ]}
+  />
+  <p>地址被判定為「很糟」（可以被覆蓋或清除）的條件：</p>
+  <ul>
+    <li>時間戳在未來 10 分鐘以上</li>
+    <li>超過 30 天沒被看到</li>
+    <li>嘗試 3 次從沒成功過</li>
+    <li>最近一週沒成功、且連續失敗 10 次以上</li>
+  </ul>
+  <p>但一分鐘內才嘗試過的地址永遠不算「很糟」。</p>
 
-  // New 表的 bucket 選擇（基於來源 IP）
-  getNewBucket(addr: NetAddress, source: NetAddress): number {
-    const sourceGroup = this.getGroup(source);  // /16 網段
-    const hash = this.hash(this.nKey, sourceGroup, addr);
-    return hash % 1024;
-  }
+  <h2>為什麼這樣能防 Eclipse</h2>
+  <Callout type="tip" title="三層限制疊在一起">
+    <p>
+      <strong>來源限制</strong>：一個網段的攻擊者只能污染 64 個 new bucket。<strong
+        >tried 表偏好</strong
+      >：tried 表裡是真正連上過的節點，攻擊者得讓受害者主動連過它們才擠得進去。<strong
+        >出站分散</strong
+      >：挑出站對象時不會選兩個同網路群組的地址（見 <a href="/tech/bitcoin-core/peer-management"
+        >Peer Management</a
+      >）。再加上 <code>anchors.dat</code>，重啟後也不會整批換人。
+    </p>
+  </Callout>
 
-  // Tried 表的 bucket 選擇（基於目標 IP）
-  getTriedBucket(addr: NetAddress): number {
-    const addrGroup = this.getGroup(addr);
-    const hash = this.hash(this.nKey, addrGroup);
-    return hash % 256;
-  }
+  <h2>觀察與設定</h2>
+  <pre><code is:raw># 各網路已知的地址數
+bitcoin-cli -addrinfo
 
-  // 標記連接成功，移到 Tried 表
-  good(addr: NetAddress): void {
-    const info = this.findInNew(addr);
-    if (!info) return;
+# new / tried 表各有多少地址（依網路細分）
+bitcoin-cli getaddrmaninfo
 
-    this.removeFromNew(addr);
-    const bucket = this.getTriedBucket(addr);
-    info.lastSuccess = Date.now();
-    this.triedTable[bucket][position] = info;
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="eclipse-prevention" class="text-2xl font-bold text-[var(--text-primary)]">
-      Eclipse 攻擊防護
-    </h2>
-
-    <div class="bg-red-500/10 p-6 rounded-lg border border-red-500/30">
-      <h4 class="font-semibold text-red-400 mb-3">什麼是 Eclipse 攻擊？</h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-3">
-        攻擊者控制受害節點的所有連接，將其與真實網路隔離。
-      </p>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>雙花攻擊 - 讓商家看到假的確認</li>
-        <li>自私挖礦 - 延遲受害者看到新區塊</li>
-        <li>N-confirmation 攻擊 - 製造假的確認深度</li>
-      </ul>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">防禦機制</h4>
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span
-            class="w-6 h-6 rounded-full bg-bitcoin-500 text-white flex items-center justify-center text-sm flex-shrink-0"
-            >1</span
-          >
-          <div>
-            <strong class="text-[var(--text-primary)]">基於來源的 Bucket 分配</strong>
-            <p class="text-sm">單一來源無法填滿所有 bucket</p>
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span
-            class="w-6 h-6 rounded-full bg-bitcoin-500 text-white flex items-center justify-center text-sm flex-shrink-0"
-            >2</span
-          >
-          <div>
-            <strong class="text-[var(--text-primary)]">隨機密鑰 (nKey)</strong>
-            <p class="text-sm">每個節點不同，攻擊者無法預測 bucket</p>
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span
-            class="w-6 h-6 rounded-full bg-bitcoin-500 text-white flex items-center justify-center text-sm flex-shrink-0"
-            >3</span
-          >
-          <div>
-            <strong class="text-[var(--text-primary)]">網段多樣性</strong>
-            <p class="text-sm">出站連接確保來自不同的 /16 網段</p>
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span
-            class="w-6 h-6 rounded-full bg-bitcoin-500 text-white flex items-center justify-center text-sm flex-shrink-0"
-            >4</span
-          >
-          <div>
-            <strong class="text-[var(--text-primary)]">錨定連接</strong>
-            <p class="text-sm">重啟時優先連接最後成功的節點</p>
-          </div>
-        </li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="persistence" class="text-2xl font-bold text-[var(--text-primary)]">持久化</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 地址資料庫
-~/.bitcoin/peers.dat
-
-# 錨定檔案（重啟時優先連接）
-~/.bitcoin/anchors.dat
-
-# 查看已知地址
+# 從 AddrMan 隨機取 10 個地址；0 代表全部
 bitcoin-cli getnodeaddresses 10
+bitcoin-cli getnodeaddresses 0 "onion"
 
-# 手動添加節點
-bitcoin-cli addnode "192.168.1.100:8333" "add"
+# 目前連線中的對象
+bitcoin-cli getpeerinfo | jq '.[] | {addr, network, connection_type}'
 
-# 查看連接的節點
-bitcoin-cli getpeerinfo | jq '.[].addr'</code></pre>
-    </div>
-  </section>
+# 手動加入節點（另外維持，不佔自動出站名額）
+bitcoin-cli addnode "192.0.2.10:8333" "add"</code></pre>
+  <p>
+    相關檔案都在資料目錄：<code>peers.dat</code>（AddrMan）與 <code>anchors.dat</code
+    >（重啟用的錨點）。刪除 <code>peers.dat</code> 等於重新冷啟動，節點會再去問 DNS seed。
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="configuration" class="text-2xl font-bold text-[var(--text-primary)]">配置選項</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf
-
-# 手動指定節點
-addnode=192.168.1.100:8333
-
-# 只連接到指定節點
-connect=192.168.1.100:8333
-
-# DNS seeds（預設開啟）
-dnsseed=1
-
-# 固定 seeds
-fixedseeds=1
-
-# 最大連接數
-maxconnections=125</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">雙表架構：</strong>New 表存新地址，Tried
-            表存驗證過的地址</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">Eclipse 防護：</strong
-            >基於來源分組、隨機密鑰、網段多樣性</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">錨定連接：</strong
-            >重啟時優先連接已知可信節點</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/node-discovery">節點發現</a>：地址最初從哪裡來</li>
+    <li><a href="/tech/bitcoin-core/asmap">ASMap</a>：用自治系統取代 /16 分組</li>
+    <li><a href="/tech/bitcoin-core/eclipse-attack">Eclipse Attack</a>：AddrMan 要防的攻擊</li>
+    <li>
+      <a href="/tech/bitcoin-core/block-relay-only">Block-Relay-Only</a>：不洩漏給 AddrMan
+      的隱蔽連線
+    </li>
+  </ul>
 </ArticleLayout>

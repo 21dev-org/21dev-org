@@ -1,330 +1,211 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
   title="Inv Message"
-  description="了解 P2P 協議中的 inv 消息，用於通知對等節點有新的交易或區塊可用。"
+  description="inv 只送 36 位元組的「類型＋雜湊」告訴對方我有什麼；交易隨機批次通告，區塊則多半改用 headers。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Inv Message' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
+  tags={['BIP339']}
   prevPage={{ title: 'Message Types', href: '/tech/bitcoin-core/message-types' }}
   nextPage={{ title: 'Getdata Message', href: '/tech/bitcoin-core/getdata-message' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Inv（Inventory）消息是比特幣 P2P 協議中用於通告新資料的核心消息類型。
-        當節點有新的交易或區塊時，使用 inv 消息通知對等節點，對方可以決定是否請求完整資料。
-      </p>
-
-      <h2>Inv 消息概述</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Inv 消息的作用:
-
-傳播流程:
-┌─────────┐                  ┌─────────┐
-│ Node A  │   inv(txid)      │ Node B  │
-│ (有新tx)│ ──────────────→  │         │
-│         │   getdata(txid)  │         │
-│         │ ←──────────────  │         │
-│         │      tx          │         │
-│         │ ──────────────→  │         │
-└─────────┘                  └─────────┘
-
-優點:
-1. 避免重複發送
-   - 節點可能已有該資料
-   - 先通告，按需請求
-
-2. 節省頻寬
-   - inv 消息很小（~37 bytes/item）
-   - 只在需要時發送完整資料
-
-3. 去重
-   - 節點追蹤已見過的 inv
-   - 不重複請求</code></pre>
-
-      <h2>消息格式</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Inv 消息結構:
-
-┌─────────────────────────────────────────┐
-│ count (varint)                          │
-│ inventory:                              │
-│   ┌─────────────────────────────────┐   │
-│   │ type (4 bytes, uint32)          │   │
-│   │ hash (32 bytes)                 │   │
-│   └─────────────────────────────────┘   │
-│   × count                               │
-└─────────────────────────────────────────┘
-
-庫存類型 (type):
-MSG_TX           = 1   // 交易
-MSG_BLOCK        = 2   // 區塊
-MSG_FILTERED_BLOCK = 3 // Merkle 區塊 (BIP-37)
-MSG_CMPCT_BLOCK  = 4   // 緊湊區塊 (BIP-152)
-MSG_WTX          = 5   // 見證交易 (BIP-339)
-MSG_WITNESS_TX   = 0x40000001  // 帶見證的交易
-MSG_WITNESS_BLOCK = 0x40000002 // 帶見證的區塊
-
-範例（通告一個交易）:
-count: 1
-type: 1 (MSG_TX)
-hash: abc123...def456 (txid, 32 bytes)
-
-十六進制:
-01                              // count
-01 00 00 00                     // type = MSG_TX
-abc123...                       // hash (32 bytes)</code></pre>
-
-      <h2>交易通告</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>交易 Inv 的處理:
-
-發送方:
-1. 新交易進入 mempool
-2. 添加到每個節點的待發送集合
-3. 定期批量發送 inv
-
-接收方:
-1. 收到 inv
-2. 檢查是否已有該交易
-3. 如果沒有，發送 getdata 請求
-4. 收到交易後驗證並加入 mempool
-
-批量處理:
-- 不會立即發送每個 inv
-- 累積一段時間後批量發送
-- 減少消息數量
-
-代碼流程:
-mempool.accept(tx)
-  → for peer in peers:
-      peer.tx_relay.pending_inv.add(tx.GetWitnessHash())
-
-// 定時器觸發
-for peer in peers:
-    inv_items = peer.tx_relay.pending_inv.pop_all()
-    peer.send(inv(inv_items))</code></pre>
-
-      <h2>區塊通告</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>區塊 Inv 的處理:
-
-兩種通告模式:
-
-1. 傳統模式（使用 inv）:
-┌─────────┐    inv(block)    ┌─────────┐
-│ Miner   │ ──────────────→  │ Node    │
-│         │  getdata(block)  │         │
-│         │ ←──────────────  │         │
-│         │      block       │         │
-│         │ ──────────────→  │         │
-└─────────┘                  └─────────┘
-
-2. Headers 模式（BIP-130）:
-┌─────────┐    headers       ┌─────────┐
-│ Miner   │ ──────────────→  │ Node    │
-│         │  getdata(block)  │         │
-│         │ ←──────────────  │         │
-│         │      block       │         │
-│         │ ──────────────→  │         │
-└─────────┘                  └─────────┘
-
-Headers 模式優點:
-- 不需要額外往返
-- 可以驗證工作量證明
-- 現代節點預設使用
-
-啟用 Headers 模式:
-發送 sendheaders 消息</code></pre>
-
-      <h2>庫存追蹤</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>避免重複請求的機制:
-
-已知庫存集合:
-class Peer {
-    std::set&lt;uint256&gt; known_invs;  // 已發送給對方的
-    std::set&lt;uint256&gt; in_flight;   // 正在請求的
-};
-
-發送 inv 前:
-if (!peer.known_invs.contains(hash)) {
-    peer.send_inv(hash);
-    peer.known_invs.add(hash);
-}
-
-收到 inv 後:
-if (!mempool.contains(hash) &&
-    !in_flight.contains(hash)) {
-    request_queue.add(hash);
-    in_flight.add(hash);
-}
-
-清理:
-- known_invs 定期清理舊條目
-- in_flight 在收到資料或超時後清理
-- 使用 rolling bloom filter 節省記憶體
-
-// 確保高效的資料傳播，不浪費頻寬</code></pre>
-
-      <h2>Inv 與 WTxIdRelay</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>使用 wtxid 的 inv:
-
-傳統（txid）:
-type = MSG_TX (1)
-hash = txid
-
-WTxIdRelay 模式（wtxid）:
-type = MSG_WTX (5)
-hash = wtxid
-
-為什麼使用 wtxid？
-1. 防止延展性攻擊
-2. 精確識別交易
-3. 見證資料包含在 hash 中
-
-協商:
-if (peer.m_wtxid_relay) {
-    send_inv(MSG_WTX, tx.GetWitnessHash());
-} else {
-    send_inv(MSG_TX, tx.GetHash());
-}
-
-// 詳見 WTxIdRelay 頁面</code></pre>
-
-      <h2>批量與限制</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Inv 消息的限制:
-
-數量限制:
-MAX_INV_SZ = 50000  // 每個消息最多項目
-
-如果超過:
-- 分成多個 inv 消息
-- 或觸發連接斷開（如果是攻擊）
-
-頻率限制:
-- 交易 inv 有延遲（隱私）
-- 區塊 inv 立即發送（速度）
-
-交易 inv 延遲:
-- 隨機延遲 0-5 秒
-- 批量累積
-- 防止時間分析
-
-區塊 inv 無延遲:
-- 區塊傳播需要快速
-- 減少孤立區塊
-- 直接發送
-
-代碼:
-// 交易
-next_inv_send_time = now() + random(0, 5s);
-
-// 區塊
-send_inv_immediately(block_hash);</code></pre>
-
-      <h2>調試與監控</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 監控 inv 活動
-
-# 查看節點連接的 inv 狀態
-bitcoin-cli getpeerinfo | jq '.[] | {
-  id: .id,
-  addr: .addr,
-  bytessent_per_msg: .bytessent_per_msg,
-  bytesrecv_per_msg: .bytesrecv_per_msg
-}'
-
-# 日誌設置
-# bitcoin.conf
-debug=net
-
-# 日誌輸出:
-# "received: inv (37 bytes) peer=5"
-# "sending inv to peer=3"
-# "received inv with 15 items"
-
-# 計算 inv 消息大小
-# header: 24 bytes
-# count: 1-3 bytes (varint)
-# per item: 36 bytes (4 + 32)
-
-# 1 個項目: ~61 bytes
-# 10 個項目: ~385 bytes
-# 100 個項目: ~3625 bytes</code></pre>
-
-      <h2>實現細節</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Bitcoin Core 中的實現:
-
-// 發送 inv
-void PeerManager::SendInv(CNode& node, const CInv& inv) {
-    // 檢查是否已發送
-    if (node.m_tx_relay) {
-        auto& known = node.m_tx_relay->m_tx_inventory_known_filter;
-        if (known.contains(inv.hash)) {
-            return;
-        }
-        known.insert(inv.hash);
-    }
-
-    // 添加到發送隊列
-    node.vInventoryToSend.push_back(inv);
-}
-
-// 處理收到的 inv
-void PeerManager::ProcessInv(CNode& node, std::vector&lt;CInv&gt;& vInv) {
-    std::vector&lt;CInv&gt; vToFetch;
-
-    for (const CInv& inv : vInv) {
-        if (inv.type == MSG_TX || inv.type == MSG_WTX) {
-            // 交易
-            if (!mempool.exists(GetTxIdFromInv(inv))) {
-                vToFetch.push_back(inv);
-            }
-        } else if (inv.type == MSG_BLOCK) {
-            // 區塊
-            if (!HaveBlock(inv.hash)) {
-                vToFetch.push_back(inv);
-            }
-        }
-    }
-
-    // 發送 getdata
-    if (!vToFetch.empty()) {
-        connman.PushMessage(&node,
-            CNetMsgMaker(node.GetCommonVersion())
-                .Make(NetMsgType::GETDATA, vToFetch));
-    }
-}</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Getdata Message：</strong>資料請求消息</li>
-        <li><strong>Message Types：</strong>P2P 消息類型</li>
-        <li><strong>Transaction Broadcast：</strong>交易廣播</li>
-        <li><strong>Block Relay：</strong>區塊中繼</li>
-        <li><strong>WTxIdRelay：</strong>見證交易 ID 中繼</li>
-      </ul>
-    </div>
-  </section>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>inv</code>（inventory）是一串「類型＋32 位元組雜湊」，告訴對方我有哪些交易或區塊。
+    </p>
+    <p>② 對方沒有的才用 <code>getdata</code> 要，完整資料不會重複傳送。</p>
+    <p>③ 交易通告刻意延遲、隨機批次送出；區塊通告則立即送，而且多半已改用 <code>headers</code>。</p>
+  </TLDR>
+
+  <h2>先通告、再索取</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="交易經由 inv 傳到下一個節點"
+    actors={['節點 A', '節點 B']}
+    messages={[
+      {
+        from: '節點 A',
+        to: '節點 A',
+        label: '排進待通告佇列',
+        note: '新交易進入 A 的 mempool 後，放進每條會轉發交易的連線各自的待通告集合。',
+      },
+      {
+        from: '節點 A',
+        to: '節點 B',
+        label: 'inv(MSG_WTX × n)',
+        note: '計時器到期時一次送出一批，每項 36 位元組。對方已經知道的（記在 rolling bloom filter 裡）就略過。',
+      },
+      {
+        from: '節點 B',
+        to: '節點 B',
+        label: '排程索取',
+        note: 'B 把通告交給交易下載管理器，挑一個通告者去要；同一筆交易同時只向一個對等節點要。',
+      },
+      {
+        from: '節點 B',
+        to: '節點 A',
+        label: 'getdata(MSG_WTX)',
+        note: '只要自己還沒有的交易。',
+      },
+      {
+        from: '節點 A',
+        to: '節點 B',
+        label: 'tx',
+        note: '完整交易。若 A 已經沒有，就回 notfound。',
+      },
+    ]}
+  />
+
+  <h2>訊息格式</h2>
+  <p>
+    payload 是一個 CompactSize 計數，後面接 <em>n</em> 個 36 位元組的項目。<code>getdata</code> 與
+    <code>notfound</code> 用的是完全相同的格式。
+  </p>
+
+  <ByteLayout
+    label="Fig. 2"
+    title="只含一個項目的 inv payload"
+    fields={[
+      {
+        name: 'count',
+        bytes: 'var',
+        desc: 'CompactSize 項目數：小於 253 時只佔 1 位元組。',
+        hex: '01',
+      },
+      {
+        name: 'type',
+        bytes: 4,
+        desc: 'uint32 小端序的類型代碼，例如 <code>MSG_WTX</code> = 5。',
+        hex: '05 00 00 00',
+      },
+      {
+        name: 'hash',
+        bytes: 32,
+        desc: '交易的 wtxid（或 txid）、或區塊雜湊，依內部位元組順序——和區塊瀏覽器顯示的方向相反。範例用創世區塊 coinbase 的雜湊示範。',
+        hex: '3b a3 ed fd 7a 7b 12 b2 7a c7 2c 3e 67 76 8f 61 7f c8 1b c3 88 8a 51 32 3a 9f b8 aa 4b 1e 5e 4a',
+      },
+    ]}
+    total="1 + 36 × n bytes（n < 253 時）"
+  />
+
+  <table>
+    <thead>
+      <tr><th scope="col">類型</th><th scope="col">值</th><th scope="col">出現在</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>MSG_TX</code></td><td>1</td><td>inv、getdata（以 txid 識別）</td></tr>
+      <tr><td><code>MSG_BLOCK</code></td><td>2</td><td>inv、getdata</td></tr>
+      <tr
+        ><td><code>MSG_FILTERED_BLOCK</code></td><td>3</td><td
+          >只用在 getdata，回 merkleblock（BIP37）</td
+        ></tr
+      >
+      <tr
+        ><td><code>MSG_CMPCT_BLOCK</code></td><td>4</td><td
+          >只用在 getdata，回 cmpctblock（BIP152）</td
+        ></tr
+      >
+      <tr><td><code>MSG_WTX</code></td><td>5</td><td>inv、getdata（以 wtxid 識別，BIP339）</td></tr>
+      <tr
+        ><td><code>MSG_WITNESS_TX</code></td><td>0x40000001</td><td
+          >只用在 getdata：要含見證資料的交易</td
+        ></tr
+      >
+      <tr
+        ><td><code>MSG_WITNESS_BLOCK</code></td><td>0x40000002</td><td
+          >只用在 getdata：要含見證資料的區塊</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    <code>MSG_WITNESS_*</code> 就是基本類型再設上第 30 位元（<code
+      >MSG_WITNESS_FLAG = 1 &lt;&lt; 30</code
+    >）。雙方握手時都送過
+    <code>wtxidrelay</code>，就只用 <code>MSG_WTX</code> 通告交易；Bitcoin Core 會忽略與協商結果不符的交易通告。
+  </p>
+
+  <KeyFacts
+    facts={[
+      { label: '每個項目', value: '36 B', note: '4 位元組類型 + 32 位元組雜湊' },
+      { label: '單則上限', value: '50,000 項', note: 'MAX_INV_SZ，超過視為違規' },
+      { label: '上限時的 payload', value: '≈ 1.8 MB', note: '3 + 36 × 50,000 bytes' },
+    ]}
+  />
+
+  <h2>交易通告：刻意不立刻送</h2>
+  <p>
+    如果每個節點一收到交易就馬上通告，觀察者只要連上很多節點、比較誰最先通告，就能猜出交易從哪裡發出。Bitcoin
+    Core 因此讓每條連線各自用隨機計時器批次送出：
+  </p>
+  <Steps
+    steps={[
+      {
+        title: '排隊',
+        body: '交易進入 mempool 後，加入每條連線的待通告集合。',
+      },
+      {
+        title: '等隨機計時器',
+        body: '間隔服從指數分布：inbound 連線（依所屬網路分組）共用計時器、平均約 5 秒；outbound 連線各自計時、平均約 2 秒。',
+      },
+      {
+        title: '排序與過濾',
+        body: '依祖先關係與費率排序，高費率先送；低於對方 <code>feefilter</code> 的、或對方已知的就跳過。每秒能送出的通告數另有上限，多的留到下一輪。',
+      },
+      {
+        title: '送出 inv',
+        body: '一則 inv 最多 50,000 項。送出的雜湊記進「對方已知」的 rolling bloom filter，之後不再重複通告。',
+      },
+    ]}
+  />
+
+  <h2>區塊通告與收到 inv 之後</h2>
+  <p>
+    新區塊對全網的速度至關重要，所以不經過隨機延遲。對方送過 <code>sendheaders</code> 時用
+    <code>headers</code> 通告，高頻寬 compact 對等節點直接收到 <code>cmpctblock</code
+    >；只有兩者都不適用時才退回
+    <code>inv</code>，而且只通告最新的那個區塊。詳見 <a href="/tech/bitcoin-core/sendheaders"
+      >sendheaders</a
+    >。
+  </p>
+  <ul>
+    <li>
+      <strong>收到未知區塊的 inv</strong>：Bitcoin Core 不會直接 <code>getdata</code>，而是送
+      <code>getheaders</code> 先補齊區塊頭，驗過工作量證明再決定下載哪些區塊。
+    </li>
+    <li>
+      <strong>收到交易 inv</strong
+      >：交給交易下載管理器排程。初始區塊下載期間直接忽略；若自己告訴過對方「不要傳交易」（例如
+      <code>-blocksonly</code> 或 block-relay-only 連線），對方仍送交易 inv 就斷線。
+    </li>
+  </ul>
+
+  <Callout type="tip" title="觀察 inv 流量">
+    <p>
+      <code>getpeerinfo</code> 的 <code>bytessent_per_msg</code> 與 <code>bytesrecv_per_msg</code>
+      依訊息類型統計流量，其中 <code>inv</code> 一項就是通告佔用的位元組數。
+    </p>
+  </Callout>
+  <pre><code>{`bitcoin-cli getpeerinfo | jq '.[] | {id, inv_sent: .bytessent_per_msg.inv, inv_recv: .bytesrecv_per_msg.inv}'`}</code></pre>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/getdata-message">getdata 訊息</a>：收到通告後如何索取</li>
+    <li><a href="/tech/bitcoin-core/wtxidrelay">wtxidrelay</a>：為什麼用 wtxid 取代 txid 通告</li>
+    <li><a href="/tech/bitcoin-core/transaction-broadcast">交易廣播</a>：交易從錢包到全網的路徑</li>
+    <li><a href="/tech/bitcoin-core/feefilter">feefilter</a>：讓對方別通告低費率交易</li>
+  </ul>
 </ArticleLayout>

@@ -1,0 +1,222 @@
+---
+/**
+ * Live malleability demo on the BIP-143 "Native P2WPKH" example transaction.
+ * Mutations are done by a third party who has no private key:
+ *  - flip S to n − S (still a valid ECDSA signature)
+ *  - re-push the signature with a non-minimal OP_PUSHDATA1 (legacy scriptSig only)
+ * txid / wtxid are recomputed in the browser with SHA-256d.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '不用私鑰也能改掉 TXID？',
+  label = '互動圖',
+  caption = '雜湊在瀏覽器裡即時計算（SHA-256 兩次、位元組反序顯示）。兩種改法都不需要私鑰，改完的簽名在共識上仍然有效；Bitcoin Core 以 LOW_S、MINIMALDATA 等<strong>中繼政策</strong>拒絕轉發這類交易，但政策擋不住直接把它挖進區塊的礦工。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="選位置與改法" caption={caption} tone="bitcoin">
+  <div data-bc2-mall>
+    <p class="text-[12px] text-[var(--text-secondary)]">要改哪一個簽名</p>
+    <div class="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="簽名位置">
+      <button type="button" class="v-btn" data-target="legacy" aria-pressed="true"
+        >輸入 0：scriptSig（傳統）</button
+      >
+      <button type="button" class="v-btn" data-target="witness" aria-pressed="false"
+        >輸入 1：witness（SegWit）</button
+      >
+    </div>
+    <p class="mt-3 text-[12px] text-[var(--text-secondary)]">改法</p>
+    <div class="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="改法">
+      <button type="button" class="v-btn" data-mut="none" aria-pressed="true">原始</button>
+      <button type="button" class="v-btn" data-mut="highs" aria-pressed="false">S → n − S</button>
+      <button type="button" class="v-btn" data-mut="push" aria-pressed="false"
+        >改用 OP_PUSHDATA1</button
+      >
+    </div>
+
+    <div class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
+      <p class="text-[12px] text-[var(--text-secondary)]">被改的簽名（DER + sighash 位元組）</p>
+      <p
+        class="mt-1 break-all font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"
+        data-o-sig
+      >
+        …
+      </p>
+    </div>
+
+    <div class="mt-3 grid gap-3 sm:grid-cols-2" aria-live="polite">
+      <div class="rounded-xl border border-[var(--border-default)] p-4" data-box="txid">
+        <p class="flex items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
+          TXID <span class="font-medium" data-flag>—</span>
+        </p>
+        <p class="mt-1 break-all font-mono text-[11px] text-[var(--text-primary)]" data-val>…</p>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] p-4" data-box="wtxid">
+        <p class="flex items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
+          WTXID <span class="font-medium" data-flag>—</span>
+        </p>
+        <p class="mt-1 break-all font-mono text-[11px] text-[var(--text-primary)]" data-val>…</p>
+      </div>
+    </div>
+    <p class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]" data-o-note></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc2-mall] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+  [data-bc2-mall] .is-same {
+    color: var(--ok);
+  }
+  [data-bc2-mall] .is-changed {
+    color: var(--danger);
+  }
+  [data-bc2-mall] [data-box].changed {
+    border-color: var(--danger);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  const VER = '01000000';
+  const LT = '11000000';
+  const OUTS =
+    '02202cb206000000001976a9148280b37df378db99f66f85c95a783a76ac7a6d5988ac9093510d000000001976a9143bde42dbee7e4dbe6a21b2d50ce2f0167faa815988ac';
+  const PREV0 = 'fff7f7881a8099afa6940d42d1e7f6362bec38171ea3edf433541db4e4ad969f00000000';
+  const PREV1 = 'ef51e1b804cc89d182d279655c3aa89e815b1b309fe287d9b2b55d57b90ec68a01000000';
+  const SIG0 =
+    '30450221008b9d1dc26ba6a9cb62127b02742fa9d754cd3bebf337f7a55d114c8e5cdd30be022040529b194ba3f9281a99f2b1c0a19c0489bc22ede944ccf4ecbab4cc618ef3ed01';
+  const SIG1 =
+    '304402203609e17b84f6a7d30c80bfa610b5b4542f32a8a0d5447a12fb1366d7f01cc44a0220573a954c4518331561406f90300e8f3358f51928d43c212a8caed02de67eebee01';
+  const PK1 = '025476c2e83188368da1ff3e292e7acafcdb3566bb0ad253f62fc70f07aeee6357';
+
+  const h1 = (n: number) => n.toString(16).padStart(2, '0');
+  const cs = (n: number) => (n < 253 ? h1(n) : 'fd' + h1(n & 0xff) + h1(n >> 8));
+
+  function intHex(v: bigint) {
+    let s = v.toString(16);
+    if (s.length % 2) s = '0' + s;
+    if (parseInt(s.slice(0, 2), 16) >= 0x80) s = '00' + s;
+    return s;
+  }
+  function flipS(sig: string) {
+    const b = sig.slice(0, -2);
+    const ht = sig.slice(-2);
+    const rlen = parseInt(b.slice(6, 8), 16);
+    const r = b.slice(8, 8 + rlen * 2);
+    const sOff = 8 + rlen * 2;
+    const slen = parseInt(b.slice(sOff + 2, sOff + 4), 16);
+    const s = BigInt('0x' + b.slice(sOff + 4, sOff + 4 + slen * 2));
+    const s2 = intHex(N - s);
+    const body = '02' + h1(rlen) + r + '02' + h1(s2.length / 2) + s2;
+    return '30' + h1(body.length / 2) + body + ht;
+  }
+  async function sha256d(hex: string) {
+    const bytes = new Uint8Array(hex.match(/../g)!.map((x) => parseInt(x, 16)));
+    const a = await crypto.subtle.digest('SHA-256', bytes);
+    const b = new Uint8Array(await crypto.subtle.digest('SHA-256', a));
+    return [...b].reverse().map(h1).join('');
+  }
+  function build(target: string, mut: string) {
+    let sig0 = SIG0;
+    let sig1 = SIG1;
+    let push0 = h1(SIG0.length / 2);
+    if (target === 'legacy') {
+      if (mut === 'highs') sig0 = flipS(SIG0);
+      push0 = mut === 'push' ? '4c' + h1(sig0.length / 2) : h1(sig0.length / 2);
+    } else if (mut === 'highs') sig1 = flipS(SIG1);
+    const ss0 = push0 + sig0;
+    const ins = '02' + PREV0 + cs(ss0.length / 2) + ss0 + 'eeffffff' + PREV1 + '00' + 'ffffffff';
+    const wit = '00' + '02' + h1(sig1.length / 2) + sig1 + h1(PK1.length / 2) + PK1;
+    return {
+      legacy: VER + ins + OUTS + LT,
+      full: VER + '0001' + ins + OUTS + wit + LT,
+      sig: target === 'legacy' ? sig0 : sig1,
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const tBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-target]')];
+    const mBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-mut]')];
+    const pushBtn = root.querySelector<HTMLButtonElement>('[data-mut="push"]')!;
+    const note = root.querySelector('[data-o-note]')!;
+    let target = 'legacy';
+    let mut = 'none';
+    let base: { txid: string; wtxid: string } | null = null;
+    let seq = 0;
+
+    const render = async () => {
+      const my = ++seq;
+      tBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.target === target)));
+      mBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mut === mut)));
+      pushBtn.disabled = target === 'witness';
+      pushBtn.setAttribute('aria-disabled', String(pushBtn.disabled));
+      const tx = build(target, mut);
+      root.querySelector('[data-o-sig]')!.textContent = tx.sig;
+      if (!crypto?.subtle) {
+        note.textContent = '這個瀏覽器環境不提供 Web Crypto，無法即時計算雜湊。';
+        return;
+      }
+      if (!base) {
+        const o = build('legacy', 'none');
+        base = { txid: await sha256d(o.legacy), wtxid: await sha256d(o.full) };
+      }
+      const ids = { txid: await sha256d(tx.legacy), wtxid: await sha256d(tx.full) };
+      if (my !== seq) return;
+      (['txid', 'wtxid'] as const).forEach((k) => {
+        const box = root.querySelector<HTMLElement>(`[data-box="${k}"]`)!;
+        const changed = ids[k] !== base![k];
+        box.querySelector('[data-val]')!.textContent = ids[k];
+        const flag = box.querySelector<HTMLElement>('[data-flag]')!;
+        flag.textContent = changed ? '已改變' : '與原本相同';
+        flag.className = 'font-medium ' + (changed ? 'is-changed' : 'is-same');
+        box.classList.toggle('changed', changed);
+      });
+      note.textContent =
+        mut === 'none'
+          ? '這是原始交易。選一種改法，看看哪個識別碼會變。'
+          : target === 'legacy'
+            ? '簽名在 scriptSig 裡，而 scriptSig 是 TXID 的一部分：同一筆付款換了 TXID，引用舊 TXID 的子交易全部失效。'
+            : '簽名在見證裡，TXID 完全不受影響，只有 WTXID 變了。引用這筆交易的子交易仍然有效——這正是 SegWit 修好的部分。';
+    };
+
+    const handlers: [HTMLElement, () => void][] = [];
+    tBtns.forEach((b) => {
+      const fn = () => {
+        target = b.dataset.target!;
+        if (target === 'witness' && mut === 'push') mut = 'none';
+        render();
+      };
+      b.addEventListener('click', fn);
+      handlers.push([b, fn]);
+    });
+    mBtns.forEach((b) => {
+      const fn = () => {
+        mut = b.dataset.mut!;
+        render();
+      };
+      b.addEventListener('click', fn);
+      handlers.push([b, fn]);
+    });
+    onTeardown(() => handlers.forEach(([b, fn]) => b.removeEventListener('click', fn)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc2-mall]').forEach(mount)
+  );
+</script>

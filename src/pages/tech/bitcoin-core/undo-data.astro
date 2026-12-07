@@ -1,10 +1,16 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Bc1UtxoUndo from '@/components/doc/Bc1UtxoUndo.astro';
 ---
 
 <ArticleLayout
   title="Undo Data"
-  description="深入了解 Bitcoin Core 的區塊 undo 資料，用於區塊鏈重組時回滾 UTXO 集。"
+  description="每連接一個區塊，Core 就把花掉的 coin 寫進 rev 檔；重組時靠它把 UTXO 放回去，逐步演示與格式拆解。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,329 +21,123 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'Mempool Policy', href: '/tech/bitcoin-core/mempool-policy' }}
   nextPage={{ title: 'Fee Estimation', href: '/tech/bitcoin-core/fee-estimation' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 Undo Data？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      Undo Data 是 Bitcoin Core 為每個區塊儲存的回滾資訊，記錄了該區塊花費的所有 UTXO。
-      當發生區塊鏈重組時，節點使用這些資料來恢復 UTXO 集到之前的狀態。
+  <TLDR tone="bitcoin">
+    <p>① 區塊只記錄「花了哪個 outpoint」，不記錄被花掉的 coin 內容；undo 資料補上這一塊。</p>
+    <p>
+      ② 每個區塊一筆 <code>CBlockUndo</code>，依交易與輸入順序列出被花掉的 coin，存在 <code
+        >rev*.dat</code
+      >。
     </p>
+    <p>③ 斷開區塊時反向處理：刪掉它產生的輸出，再把 undo 裡的 coin 放回 UTXO 集合。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">Undo Data 的作用</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">區塊重組</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>回滾被廢棄的區塊</li>
-            <li>恢復被花費的 UTXO</li>
-            <li>移除無效的 UTXO</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">資料驗證</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>驗證區塊完整性</li>
-            <li>重建 UTXO 集（reindex）</li>
-            <li>審計區塊鏈狀態</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
+  <h2>為什麼需要 undo 資料</h2>
+  <p>
+    交易的輸入只寫 <code>txid:vout</code>，被花掉的金額、腳本、高度都只存在於 UTXO
+    集合裡；一旦花掉就從集合刪除。要在重組時把它們復原，就必須在連接區塊時先抄一份。下圖連接三個區塊後，再一個個斷開：
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="file-structure" class="text-2xl font-bold text-[var(--text-primary)]">檔案結構</h2>
+  <Bc1UtxoUndo label="Fig. 1" />
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># Undo 檔案位置
-~/.bitcoin/blocks/rev00000.dat
-~/.bitcoin/blocks/rev00001.dat
-...
+  <h2>rev 檔的格式</h2>
+  <p>
+    undo 紀錄附加寫入 <code>blocks/rev?????.dat</code>，與存放該區塊的 <code>blk?????.dat</code> 編號相同。每一筆紀錄：
+  </p>
+  <ByteLayout
+    label="Fig. 2"
+    title="rev*.dat 中的一筆 undo 紀錄"
+    fields={[
+      {
+        name: 'magic',
+        bytes: 4,
+        desc: '網路訊息起始碼（主網 <code>f9beb4d9</code>），與 blk 檔相同。',
+        hex: 'f9beb4d9',
+      },
+      { name: 'size', bytes: 4, desc: '接下來 <code>CBlockUndo</code> 的位元組數（uint32）。' },
+      {
+        name: 'CBlockUndo',
+        bytes: 'var',
+        desc: 'CompactSize 交易數（不含 coinbase）+ 每筆交易一個 <code>CTxUndo</code>：CompactSize 輸入數 + 每個輸入被花掉的 coin。',
+      },
+      {
+        name: 'checksum',
+        bytes: 32,
+        desc: '<code>SHA256d(父區塊雜湊 || CBlockUndo)</code>。讀回時重算比對，可以發現檔案損毀或讀錯位置。',
+      },
+    ]}
+    caption="28.0 起區塊檔（含 rev 檔）預設以 <code>blocks/xor.dat</code> 中的金鑰做 XOR 混淆，磁碟上看到的位元組會不同。"
+  />
+  <p>每個被花掉的 coin 這樣序列化：</p>
+  <pre><code>{`VARINT(nHeight * 2 + fCoinBase)     // 建立它的高度與是否為 coinbase
+if (nHeight > 0) VARINT(0)          // 相容舊格式的保留值（以前存交易版本）
+TxOutCompression(txout)             // 壓縮過的金額 + 壓縮過的 scriptPubKey`}</code></pre>
+  <KeyFacts
+    facts={[
+      { label: 'coinbase', value: '沒有 undo', note: '沒有輸入可還原' },
+      { label: '順序', value: '交易 → 輸入', note: '與區塊中的順序一致' },
+      { label: '剪枝節點至少保留', value: '288 塊', note: 'MIN_BLOCKS_TO_KEEP，約兩天' },
+    ]}
+  />
 
-# 與區塊檔案對應
-# blk00000.dat → rev00000.dat
-# blk00001.dat → rev00001.dat
-
-# 查看檔案大小
-ls -lh ~/.bitcoin/blocks/rev*.dat | head -5
-
-# 典型輸出
-# -rw------- 1 user user 130M rev00000.dat
-# -rw------- 1 user user 128M rev00001.dat</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Undo 檔案格式：
-
-┌────────────────────────────────────────────────────┐
-│  Undo Block 1                                      │
-│  ├── 4 bytes: Magic (network)                      │
-│  ├── 4 bytes: Size                                 │
-│  └── Undo Data                                     │
-│       ├── VarInt: 交易數量 (不含 coinbase)          │
-│       └── 每個交易的 undo 資訊                      │
-│            ├── VarInt: 輸入數量                    │
-│            └── 每個輸入的被花費輸出                 │
-│                 ├── Coin (壓縮格式)                │
-│                 │    ├── 高度 + coinbase 標誌      │
-│                 │    ├── 金額 (壓縮)               │
-│                 │    └── 腳本 (壓縮)               │
-│                 └── ...                            │
-├────────────────────────────────────────────────────┤
-│  Undo Block 2                                      │
-│  └── ...                                           │
-└────────────────────────────────────────────────────┘</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="implementation" class="text-2xl font-bold text-[var(--text-primary)]">實現細節</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>interface SpentCoin {
-  height: number;       // 創建這個 UTXO 的區塊高度
-  coinbase: boolean;    // 是否來自 coinbase
-  value: bigint;        // 金額（satoshis）
-  scriptPubKey: Buffer; // 輸出腳本
+  <h2>重組時怎麼用</h2>
+  <p>假設鏈尖是 103A，收到一條工作量更多的分支 102B → 103B → 104B：</p>
+  <Steps
+    steps={[
+      {
+        title: '斷開 103A',
+        body: '讀 103A 的區塊與 undo。從最後一筆交易往前：刪掉每筆交易建立的輸出，再把 undo 裡的 coin 放回 UTXO 集合。',
+      },
+      { title: '斷開 102A', body: '同上。被斷開的交易（coinbase 除外）會嘗試放回 mempool。' },
+      {
+        title: '連接 102B、103B、104B',
+        body: '逐一完整驗證並連接，每連一塊就寫一筆新的 undo 紀錄。',
+      },
+      {
+        title: '整理 mempool',
+        body: '已被新鏈收錄的交易從 mempool 移除；與新鏈衝突的交易被丟棄。',
+      },
+    ]}
+  />
+  <pre><code>{`// DisconnectBlock 的核心（概念，簡化自 src/validation.cpp）
+for (int i = block.vtx.size() - 1; i >= 0; i--) {
+    const CTransaction& tx = *block.vtx[i];
+    // 1. 刪掉這筆交易建立的每個（可花費的）輸出，並檢查內容與區塊一致
+    for (size_t o = 0; o < tx.vout.size(); o++) view.SpendCoin(COutPoint(tx.GetHash(), o));
+    // 2. 非 coinbase：用 undo 依輸入順序反向放回被花掉的 coin
+    if (i > 0) {
+        const CTxUndo& txundo = blockUndo.vtxundo[i - 1];
+        for (unsigned int j = tx.vin.size(); j > 0; j--)
+            ApplyTxInUndo(std::move(txundo.vprevout[j - 1]), view, tx.vin[j - 1].prevout);
+    }
 }
+view.SetBestBlock(pindex->pprev->GetBlockHash());`}</code></pre>
 
-interface TxUndo {
-  // 這筆交易花費的所有 UTXO
-  // 順序與交易輸入順序相同
-  spentCoins: SpentCoin[];
-}
-
-interface BlockUndo {
-  // 區塊中所有交易的 undo 資料
-  // 不包含 coinbase（coinbase 沒有輸入）
-  txUndo: TxUndo[];
-}
-
-class UndoManager {
-  // 連接區塊時創建 undo 資料
-  createUndo(block: Block, utxoSet: UTXOSet): BlockUndo {
-    const blockUndo: BlockUndo = { txUndo: [] };
-
-    // 跳過 coinbase（索引 0）
-    for (let i = 1; i < block.transactions.length; i++) {
-      const tx = block.transactions[i];
-      const txUndo: TxUndo = { spentCoins: [] };
-
-      for (const input of tx.inputs) {
-        // 獲取被花費的 UTXO
-        const coin = utxoSet.getCoin(input.txid, input.vout);
-        txUndo.spentCoins.push({
-          height: coin.height,
-          coinbase: coin.coinbase,
-          value: coin.value,
-          scriptPubKey: coin.scriptPubKey,
-        });
-      }
-
-      blockUndo.txUndo.push(txUndo);
-    }
-
-    return blockUndo;
-  }
-
-  // 斷開區塊時使用 undo 資料
-  disconnectBlock(block: Block, undo: BlockUndo, utxoSet: UTXOSet): void {
-    // 反向處理交易（後進先出）
-    for (let i = block.transactions.length - 1; i >= 0; i--) {
-      const tx = block.transactions[i];
-
-      // 1. 移除這筆交易創建的 UTXO
-      for (let j = 0; j < tx.outputs.length; j++) {
-        utxoSet.removeCoin(tx.txid, j);
-      }
-
-      // 2. 恢復這筆交易花費的 UTXO（跳過 coinbase）
-      if (i > 0) {
-        const txUndo = undo.txUndo[i - 1];
-        for (let j = 0; j < tx.inputs.length; j++) {
-          const input = tx.inputs[j];
-          const spentCoin = txUndo.spentCoins[j];
-          utxoSet.addCoin(input.txid, input.vout, spentCoin);
-        }
-      }
-    }
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="reorg" class="text-2xl font-bold text-[var(--text-primary)]">區塊重組流程</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>區塊重組示例：
-
-原始鏈：
-  Block 100 → Block 101 → Block 102A → Block 103A
-                              ↑ 當前最佳
-
-新的更長鏈：
-  Block 100 → Block 101 → Block 102B → Block 103B → Block 104B
-                              ↑ 新的最佳
-
-重組步驟：
-1. 斷開 Block 103A（使用 rev 資料恢復 UTXO）
-2. 斷開 Block 102A（使用 rev 資料恢復 UTXO）
-3. 連接 Block 102B（創建新的 rev 資料）
-4. 連接 Block 103B（創建新的 rev 資料）
-5. 連接 Block 104B（創建新的 rev 資料）</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>class ChainState {
-  async reorganize(
-    oldTip: BlockIndex,
-    newTip: BlockIndex
-  ): Promise<void> {
-    // 找到共同祖先
-    const fork = this.findForkPoint(oldTip, newTip);
-
-    // 收集要斷開和連接的區塊
-    const disconnect: BlockIndex[] = [];
-    const connect: BlockIndex[] = [];
-
-    // 從舊 tip 回溯到 fork
-    let block = oldTip;
-    while (block !== fork) {
-      disconnect.push(block);
-      block = block.prev;
-    }
-
-    // 從新 tip 回溯到 fork
-    block = newTip;
-    while (block !== fork) {
-      connect.unshift(block);  // 注意：需要反轉順序
-      block = block.prev;
-    }
-
-    // 斷開舊區塊
-    for (const blockIndex of disconnect) {
-      const undo = await this.readUndoData(blockIndex);
-      const block = await this.readBlock(blockIndex);
-      this.disconnectBlock(block, undo);
-
-      // 將交易返回 mempool
-      this.returnToMempool(block);
-    }
-
-    // 連接新區塊
-    for (const blockIndex of connect) {
-      const block = await this.readBlock(blockIndex);
-      const undo = this.connectBlock(block);
-      await this.writeUndoData(blockIndex, undo);
-    }
-
-    console.log(`Reorganized: removed ${disconnect.length}, added ${connect.length}`);
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="pruning" class="text-2xl font-bold text-[var(--text-primary)]">Pruning 與 Undo Data</h2>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">重要：</strong>
-        即使啟用 pruning，Bitcoin Core 仍會保留最近區塊的 undo 資料， 以支持可能的重組。預設保留約 288
-        個區塊（約 2 天）的資料。
-      </p>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># Pruning 模式下的資料保留
-# 保留最近 550 MB 的區塊和 undo 資料
+  <h2>其他用途與剪枝</h2>
+  <ul>
+    <li>
+      <code>verifychain</code> 等級 3 以上會在記憶體中斷開最近的區塊再重新連接，用到 undo 資料。
+    </li>
+    <li>區塊過濾器索引（BIP 158 需要被花費輸出的腳本）與 coinstats 索引都會讀 undo 資料。</li>
+    <li><code>getblock &lt;hash&gt; 3</code> 會附上每個輸入的 prevout 資訊，資料來源也是 undo。</li>
+  </ul>
+  <pre><code>{`# 剪枝：只保留最近的區塊與 undo 資料（下限 550 MiB）
 bitcoind -prune=550
 
-# 這確保了：
-# 1. 可以處理短期重組
-# 2. 可以服務最近區塊給其他節點
-# 3. 仍然完整驗證新區塊</code></pre>
-    </div>
-  </section>
+# 某區塊是否還有 undo 資料，可從 getblock 3 是否附上 prevout 看出
+bitcoin-cli getblock <blockhash> 3 | jq '.tx[1].vin[0].prevout'`}</code></pre>
+  <Callout type="info" title="剪枝節點的重組深度">
+    <p>
+      剪枝節點至少保留最近 288 個區塊的 blk 與 rev 檔，足以處理實際上會發生的重組。<code
+        >-reindex</code
+      > 不需要 undo 資料——它從區塊檔重新驗證一次，順便重新產生 undo 紀錄。
+    </p>
+  </Callout>
 
-  <section class="space-y-6">
-    <h2 id="verification" class="text-2xl font-bold text-[var(--text-primary)]">驗證與一致性</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// Undo 資料的驗證
-class UndoVerifier {
-  // 驗證 undo 資料與區塊匹配
-  verify(block: Block, undo: BlockUndo): boolean {
-    // 交易數量應該匹配（減去 coinbase）
-    if (undo.txUndo.length !== block.transactions.length - 1) {
-      return false;
-    }
-
-    for (let i = 0; i < undo.txUndo.length; i++) {
-      const tx = block.transactions[i + 1];  // 跳過 coinbase
-      const txUndo = undo.txUndo[i];
-
-      // 輸入數量應該匹配
-      if (txUndo.spentCoins.length !== tx.inputs.length) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  // 驗證 undo 資料的哈希（可選）
-  verifyHash(undo: BlockUndo, expectedHash: Buffer): boolean {
-    const actualHash = this.hashUndo(undo);
-    return actualHash.equals(expectedHash);
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">用途：</strong>儲存被花費的 UTXO
-            以支持區塊回滾</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">檔案：</strong>rev*.dat 與 blk*.dat 對應</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">重組：</strong>使用 undo 資料恢復 UTXO 集</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">Pruning：</strong>仍保留最近區塊的 undo 資料</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/chain-state">Chain State</a>：UTXO 集合與快取</li>
+    <li><a href="/tech/bitcoin-core/orphan-blocks">孤塊與過時區塊</a>：重組什麼時候發生</li>
+    <li><a href="/tech/bitcoin-core/pruning">Pruning</a>：剪枝節點保留哪些資料</li>
+    <li><a href="/tech/bitcoin-core/block-files">區塊檔案</a>：blk 與 rev 檔的配對</li>
+  </ul>
 </ArticleLayout>

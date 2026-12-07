@@ -1,0 +1,295 @@
+---
+/**
+ * Transaction weight / vsize calculator.
+ * weight = non-witness bytes × 4 + witness bytes; vsize = ceil(weight / 4).
+ * Per-type sizes assume a 72-byte ECDSA signature (incl. sighash byte),
+ * 33-byte compressed keys and 64-byte Schnorr signatures (SIGHASH_DEFAULT).
+ *
+ *  inputs / outputs: starting counts per type key
+ *  showFee: show a fee-rate slider and the resulting fee
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  inputs?: Record<string, number>;
+  outputs?: Record<string, number>;
+  showFee?: boolean;
+  feerate?: number;
+  caption?: string;
+}
+const {
+  title = '交易重量計算器',
+  label = '互動圖',
+  inputs = { p2wpkh: 1 },
+  outputs = { p2wpkh: 2 },
+  showFee = false,
+  feerate = 10,
+  caption = '估算值：ECDSA 簽名以 72 bytes（含 sighash 位元組）計，公鑰為 33 bytes 壓縮格式，Taproot 以 64 bytes 的 SIGHASH_DEFAULT 簽名計；輸入、輸出各少於 253 個。實際簽名常是 71 bytes，結果可能少 1 vB 左右。',
+} = Astro.props;
+
+// [key, label, non-witness bytes, witness bytes]
+const inTypes: [string, string, number, number][] = [
+  ['p2pkh', 'P2PKH', 148, 0],
+  ['p2shp2wpkh', 'P2SH-P2WPKH', 64, 108],
+  ['p2wpkh', 'P2WPKH', 41, 108],
+  ['p2wsh', 'P2WSH 2-of-3', 41, 254],
+  ['p2tr', 'P2TR key path', 41, 66],
+];
+const outTypes: [string, string, number][] = [
+  ['p2pkh', 'P2PKH', 34],
+  ['p2sh', 'P2SH', 32],
+  ['p2wpkh', 'P2WPKH', 31],
+  ['p2wsh', 'P2WSH', 43],
+  ['p2tr', 'P2TR', 43],
+];
+---
+
+<VizFrame label={label} title={title} hint="調整輸入與輸出" caption={caption} tone="bitcoin">
+  <div data-bc2-weight data-show-fee={showFee ? '1' : '0'}>
+    <div class="grid gap-4 md:grid-cols-2">
+      {
+        [
+          {
+            head: '輸入（花費的 UTXO）',
+            kind: 'in',
+            rows: inTypes.map((t) => ({
+              k: t[0],
+              lab: t[1],
+              nw: t[2],
+              w: t[3],
+              n: inputs[t[0]] ?? 0,
+            })),
+          },
+          {
+            head: '輸出',
+            kind: 'out',
+            rows: outTypes.map((t) => ({
+              k: t[0],
+              lab: t[1],
+              nw: t[2],
+              w: 0,
+              n: outputs[t[0]] ?? 0,
+            })),
+          },
+        ].map((g) => (
+          <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+            <p class="mb-2 text-xs font-medium text-[var(--text-secondary)]">{g.head}</p>
+            <ul class="space-y-1.5">
+              {g.rows.map((r) => (
+                <li
+                  class="flex items-center justify-between gap-2"
+                  data-row
+                  data-kind={g.kind}
+                  data-nw={r.nw}
+                  data-w={r.w}
+                  data-witness-input={g.kind === 'in' && r.w > 0 ? '1' : '0'}
+                >
+                  <span class="min-w-0">
+                    <span class="block truncate font-mono text-[13px] text-[var(--text-primary)]">
+                      {r.lab}
+                    </span>
+                    <span class="block font-mono text-[11px] text-[var(--text-secondary)]">
+                      {g.kind === 'in' ? `${r.nw} B + 見證 ${r.w} B` : `${r.nw} B`}
+                    </span>
+                  </span>
+                  <span class="flex shrink-0 items-center gap-1.5">
+                    <button type="button" class="v-btn !px-3" data-dec aria-label={`減少 ${r.lab}`}>
+                      −
+                    </button>
+                    <span class="v-stat w-6 text-center text-sm text-[var(--text-primary)]" data-n>
+                      {r.n}
+                    </span>
+                    <button type="button" class="v-btn !px-3" data-inc aria-label={`增加 ${r.lab}`}>
+                      +
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </div>
+
+    <div class="mt-4" aria-hidden="true">
+      <div
+        class="flex h-4 w-full overflow-hidden rounded-full border border-[var(--border-default)] bg-[var(--bg-tertiary)]"
+      >
+        <span data-bar-nw class="block h-full" style="background:var(--accent);width:0%"></span>
+        <span data-bar-w class="block h-full" style="background:var(--quantum);width:0%"></span>
+      </div>
+      <p class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--text-secondary)]">
+        <span class="flex items-center gap-1.5"
+          ><span class="h-2.5 w-2.5 rounded-full" style="background:var(--accent)"></span>非見證資料
+          × 4</span
+        >
+        <span class="flex items-center gap-1.5"
+          ><span class="h-2.5 w-2.5 rounded-full" style="background:var(--quantum)"></span>見證資料
+          × 1</span
+        >
+      </p>
+    </div>
+
+    <dl class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-live="polite">
+      <div class="rounded-xl border border-[var(--border-default)] p-3">
+        <dt class="text-[12px] text-[var(--text-secondary)]">非見證 / 見證</dt>
+        <dd class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-o-split>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] p-3">
+        <dt class="text-[12px] text-[var(--text-secondary)]">實際大小 size</dt>
+        <dd class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-o-size>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] p-3">
+        <dt class="text-[12px] text-[var(--text-secondary)]">重量 weight</dt>
+        <dd class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-o-weight>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-3">
+        <dt class="text-[12px] text-[var(--text-secondary)]">虛擬大小 vsize</dt>
+        <dd class="v-stat mt-1 text-sm font-semibold text-[var(--accent-ink)]" data-o-vsize>—</dd>
+      </div>
+    </dl>
+
+    {
+      showFee && (
+        <div class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
+          <label class="block">
+            <span class="text-[12px] text-[var(--text-secondary)]">
+              費率：
+              <span class="v-stat text-[var(--text-primary)]" data-o-rate>
+                {feerate}
+              </span>{' '}
+              sat/vB
+            </span>
+            <input
+              type="range"
+              min="1"
+              max="200"
+              step="1"
+              value={feerate}
+              data-rate
+              class="mt-3"
+              aria-label="費率（sat/vB）"
+            />
+          </label>
+          <p class="mt-3 text-sm text-[var(--text-secondary)]" data-o-fee />
+        </div>
+      )
+    }
+    <p class="mt-3 text-sm text-[var(--text-secondary)]" data-o-note></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc2-weight] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+  [data-bc2-weight] [data-bar-nw],
+  [data-bc2-weight] [data-bar-w] {
+    transition: width 200ms var(--ease-out);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-bc2-weight] [data-bar-nw],
+    [data-bc2-weight] [data-bar-w] {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const MAX = 20;
+  const cs = (n: number) => (n < 253 ? 1 : n <= 0xffff ? 3 : 5);
+  const fmt = (n: number) => n.toLocaleString('en-US');
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
+    const rate = q<HTMLInputElement>('[data-rate]');
+    const counts = rows.map((r) => Number(r.querySelector('[data-n]')!.textContent));
+
+    const render = () => {
+      let nIn = 0;
+      let nOut = 0;
+      let nw = 0;
+      let w = 0;
+      let segwit = false;
+      let legacyIns = 0;
+      rows.forEach((r, i) => {
+        const n = counts[i];
+        r.querySelector('[data-n]')!.textContent = String(n);
+        const dec = r.querySelector<HTMLButtonElement>('[data-dec]')!;
+        const inc = r.querySelector<HTMLButtonElement>('[data-inc]')!;
+        dec.disabled = n <= 0;
+        inc.disabled = n >= MAX;
+        dec.setAttribute('aria-disabled', String(dec.disabled));
+        inc.setAttribute('aria-disabled', String(inc.disabled));
+        nw += n * Number(r.dataset.nw);
+        w += n * Number(r.dataset.w);
+        if (r.dataset.kind === 'in') {
+          nIn += n;
+          if (r.dataset.witnessInput === '1' && n > 0) segwit = true;
+          if (r.dataset.witnessInput === '0') legacyIns += n;
+        } else nOut += n;
+      });
+      nw += 8 + cs(nIn) + cs(nOut); // version + locktime + counts
+      if (segwit) w += 2 + legacyIns; // marker + flag, and an empty stack (0x00) per legacy input
+      const weight = nw * 4 + w;
+      const vsize = Math.ceil(weight / 4);
+      const size = nw + w;
+      q('[data-o-split]')!.textContent = `${fmt(nw)} B / ${fmt(w)} B`;
+      q('[data-o-size]')!.textContent = `${fmt(size)} bytes`;
+      q('[data-o-weight]')!.textContent = `${fmt(nw)}×4 + ${fmt(w)} = ${fmt(weight)} WU`;
+      q('[data-o-vsize]')!.textContent = `${fmt(vsize)} vB`;
+      q<HTMLElement>('[data-bar-nw]')!.style.width = `${weight ? ((nw * 4) / weight) * 100 : 0}%`;
+      q<HTMLElement>('[data-bar-w]')!.style.width = `${weight ? (w / weight) * 100 : 0}%`;
+      const note = q('[data-o-note]')!;
+      if (nIn === 0 || nOut === 0) note.textContent = '一筆有效交易至少要有一個輸入與一個輸出。';
+      else if (!segwit)
+        note.textContent =
+          '沒有見證輸入：這是傳統格式交易，weight 正好是 size × 4，vsize 等於 size。';
+      else
+        note.textContent = `有見證輸入，所以多了 marker + flag（2 B）${legacyIns ? `與每個傳統輸入的空見證（${legacyIns} B）` : ''}；見證資料只算 1 WU/byte，vsize 比 size 少 ${fmt(size - vsize)}。`;
+      if (rate) {
+        const r = Number(rate.value);
+        q('[data-o-rate]')!.textContent = String(r);
+        q('[data-o-fee]')!.textContent =
+          `手續費 ≈ ${fmt(vsize)} vB × ${r} = ${fmt(vsize * r)} sat（若沒有見證折扣、按 size 計價則是 ${fmt(size * r)} sat）`;
+      }
+    };
+
+    const handlers: [HTMLElement, () => void][] = [];
+    rows.forEach((r, i) => {
+      const dec = () => {
+        counts[i] = Math.max(0, counts[i] - 1);
+        render();
+      };
+      const inc = () => {
+        counts[i] = Math.min(MAX, counts[i] + 1);
+        render();
+      };
+      const d = r.querySelector<HTMLElement>('[data-dec]')!;
+      const u = r.querySelector<HTMLElement>('[data-inc]')!;
+      d.addEventListener('click', dec);
+      u.addEventListener('click', inc);
+      handlers.push([d, dec], [u, inc]);
+    });
+    rate?.addEventListener('input', render);
+    onTeardown(() => {
+      handlers.forEach(([el, fn]) => el.removeEventListener('click', fn));
+      rate?.removeEventListener('input', render);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc2-weight]').forEach(mount)
+  );
+</script>

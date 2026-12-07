@@ -1,0 +1,210 @@
+---
+/**
+ * feefilter playground: drag the mempool minimum fee, pick the minrelaytxfee
+ * default, and see which value Bitcoin Core would quantize and send, the
+ * 8-byte payload, and which sample transactions the peer will still announce.
+ *
+ * Quantization mirrors FeeFilterRounder: buckets start at max(1, minrelay/2)
+ * sat/kvB and grow ×1.1; round() takes the first bucket ≥ value and, 2 times
+ * out of 3, steps one bucket down. The result is floored at minrelaytxfee.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const samples = [0.1, 0.5, 1, 2, 3, 5, 8, 12, 20, 40];
+---
+
+<VizFrame
+  label={label}
+  title="feefilter：送出哪個值、擋掉哪些交易"
+  hint="拖動滑桿"
+  tone="bitcoin"
+  caption="級距與取整依 Bitcoin Core 的 <code>FeeFilterRounder</code>：級距從 minrelaytxfee 的一半起、每格 ×1.1；實際送出時有 2/3 機率往下取一格，所以圖中列出兩個可能值，下方交易清單以「較低的那個」判斷。"
+>
+  <div data-bc6-feefilter>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="text-xs text-[var(--text-secondary)]">mempool 目前最低費率（sat/vB）</span>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          value="40"
+          data-ff-slider
+          aria-label="mempool 最低費率"
+          class="mt-3"
+        />
+        <span class="mt-2 block font-mono text-sm text-[var(--text-primary)]" data-ff-minfee>—</span
+        >
+      </label>
+      <div>
+        <span class="text-xs text-[var(--text-secondary)]">預設 minrelaytxfee</span>
+        <div class="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="minrelaytxfee 預設值">
+          <button type="button" class="v-btn" data-ff-relay="100" aria-pressed="true">
+            100 sat/kvB（29.1 起）
+          </button>
+          <button type="button" class="v-btn" data-ff-relay="1000" aria-pressed="false">
+            1000 sat/kvB（舊版）
+          </button>
+        </div>
+        <label
+          class="mt-3 flex min-h-[2.5rem] items-center gap-2 text-sm text-[var(--text-secondary)]"
+        >
+          <input type="checkbox" data-ff-ibd class="h-4 w-4 accent-[var(--accent)]" />
+          節點還在 IBD（初始區塊下載）
+        </label>
+      </div>
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-2">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
+        <p class="text-xs text-[var(--text-secondary)]">實際送出的 feefilter（sat/kvB）</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-ff-out>—</p>
+        <p class="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]" data-ff-why>—</p>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
+        <p class="text-xs text-[var(--text-secondary)]">payload（int64，little-endian）</p>
+        <p
+          class="mt-2 break-all rounded-lg bg-[var(--code-bg)] px-3 py-2 font-mono text-xs text-[var(--code-text)]"
+          data-ff-hex
+        >
+          —
+        </p>
+      </div>
+    </div>
+
+    <p class="text-xs text-[var(--text-secondary)] mt-5 mb-2">對方手上的交易：還會向你公告嗎？</p>
+    <ul class="grid grid-cols-2 gap-2 sm:grid-cols-5" aria-live="polite">
+      {
+        samples.map((s) => (
+          <li
+            class="ff-tx flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+            data-ff-tx={s}
+          >
+            <span class="font-mono text-[var(--text-primary)]">{s} sat/vB</span>
+            <span class="ff-badge font-medium text-[var(--text-secondary)]" data-ff-badge>
+              —
+            </span>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc6-feefilter] :global(.ff-tx) {
+    border-color: var(--border-default);
+    background: var(--surface-elevated);
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast);
+  }
+  [data-bc6-feefilter] :global(.ff-tx.is-pass) {
+    border-color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 10%, var(--surface-elevated));
+  }
+  [data-bc6-feefilter] :global(.ff-tx.is-block) {
+    border-style: dashed;
+    background: var(--bg-secondary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function buckets(minRelay: number) {
+    const set: number[] = [0];
+    for (let b = Math.max(1, Math.floor(minRelay / 2)); b <= 1e7; b *= 1.1) set.push(b);
+    return set;
+  }
+  function hexLE(v: bigint) {
+    const out: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      out.push(
+        Number((v >> BigInt(8 * i)) & 0xffn)
+          .toString(16)
+          .padStart(2, '0')
+      );
+    }
+    return out.join(' ');
+  }
+  // slider 0..100 → 0.1 .. 200 sat/vB (log scale)
+  const toRate = (p: number) => Math.round(0.1 * Math.pow(2000, p / 100) * 100) / 100;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const slider = root.querySelector<HTMLInputElement>('[data-ff-slider]')!;
+    const ibd = root.querySelector<HTMLInputElement>('[data-ff-ibd]')!;
+    const relayBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-ff-relay]')];
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+    let minRelay = 100;
+
+    const render = () => {
+      const mempoolMin = toRate(Number(slider.value)); // sat/vB
+      $('[data-ff-minfee]').textContent =
+        `${mempoolMin} sat/vB = ${Math.round(mempoolMin * 1000)} sat/kvB`;
+      let lo: number;
+      let hi: number;
+      let why: string;
+      if (ibd.checked) {
+        const set = buckets(minRelay);
+        lo = hi = Math.floor(set[set.length - 1]);
+        why =
+          'IBD 期間收到的交易公告會被丟掉，所以門檻設為 MAX_MONEY；取整後落在最高級距（約 1,000 萬 sat/kvB），等於請對方先別傳交易。IBD 結束後立刻改送真正的值。';
+      } else {
+        const cur = Math.max(Math.round(mempoolMin * 1000), 0);
+        const set = buckets(minRelay);
+        let i = set.findIndex((b) => b >= cur);
+        if (i === -1) i = set.length - 1;
+        hi = Math.floor(set[i]);
+        lo = i > 0 ? Math.floor(set[i - 1]) : hi;
+        hi = Math.max(hi, minRelay);
+        lo = Math.max(lo, minRelay);
+        if (cur <= minRelay) hi = lo = minRelay;
+        why =
+          cur <= minRelay
+            ? '門檻不高於 minrelaytxfee（例如 mempool 還沒滿），送出的值就是 minrelaytxfee。'
+            : 'mempool 已滿到開始驅逐，最低費率上升；取整到級距，避免精確值被拿來辨識節點。';
+      }
+      const out = $('[data-ff-out]');
+      const filter = lo;
+      out.textContent = lo === hi ? `${lo}` : `${lo} 或 ${hi}`;
+      $('[data-ff-why]').textContent = why;
+      $('[data-ff-hex]').textContent = hexLE(BigInt(filter));
+
+      root.querySelectorAll<HTMLElement>('[data-ff-tx]').forEach((li) => {
+        const rate = Number(li.dataset.ffTx) * 1000;
+        const pass = rate >= filter;
+        li.classList.toggle('is-pass', pass);
+        li.classList.toggle('is-block', !pass);
+        li.querySelector<HTMLElement>('[data-ff-badge]')!.textContent = pass ? '會公告' : '不公告';
+      });
+    };
+
+    const onRelay = (e: Event) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      minRelay = Number(b.dataset.ffRelay);
+      relayBtns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      render();
+    };
+    slider.addEventListener('input', render);
+    ibd.addEventListener('change', render);
+    relayBtns.forEach((b) => b.addEventListener('click', onRelay));
+    onTeardown(() => {
+      slider.removeEventListener('input', render);
+      ibd.removeEventListener('change', render);
+      relayBtns.forEach((b) => b.removeEventListener('click', onRelay));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc6-feefilter]').forEach(mount)
+  );
+</script>

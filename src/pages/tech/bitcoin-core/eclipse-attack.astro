@@ -1,254 +1,177 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Bc7OutboundOdds from '@/components/doc/Bc7OutboundOdds.astro';
 ---
 
 <ArticleLayout
   title="Eclipse Attack"
-  description="了解日蝕攻擊如何隔離比特幣節點，以及 Bitcoin Core 的防護措施。"
+  description="日蝕攻擊讓受害節點的所有連線都通往攻擊者；看攻擊如何污染 AddrMan、趁重啟得手，以及 Bitcoin Core 的層層防線。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Eclipse Attack' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="11 分鐘"
+  tags={['P2P']}
   prevPage={{ title: 'Double Spend', href: '/tech/bitcoin-core/double-spend' }}
   nextPage={{ title: 'Node Security', href: '/tech/bitcoin-core/node-security' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        日蝕攻擊（Eclipse Attack）是一種網路層攻擊，攻擊者通過控制受害節點的所有
-        入站和出站連接，將其與真實的比特幣網路隔離，從而操縱受害者看到的區塊鏈視圖。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① 日蝕攻擊者讓受害節點的<strong>每一條連線</strong>都連到自己，從而控制它看到的區塊與交易。
+    </p>
+    <p>② 典型手法：用大量地址灌滿受害者的 AddrMan、佔滿入站槽位，再等它<strong>重啟</strong>。</p>
+    <p>③ 防線包括分桶的 AddrMan、出站不重複網段、錨點連線、block-relay-only 與驅逐策略。</p>
+  </TLDR>
 
-      <h2>攻擊原理</h2>
+  <h2>被隔離之後會怎樣</h2>
+  <p>
+    節點對世界的認識完全來自對等節點。若所有連線都在攻擊者手上，攻擊者就能決定受害者看到哪些區塊、哪些交易。它<strong
+      >不能</strong
+    >偽造合法的工作量證明，但可以讓受害者看不到真正的最長鏈：
+  </p>
+  <ul>
+    <li>
+      <strong>雙花商家</strong
+      >：讓商家只看到付款交易，同時在真網路上確認衝突的交易。若要給商家「假確認」，攻擊者得自己挖出那些區塊——被隔離的節點看不到別的鏈，攻擊者只需要比平常少得多的算力就能讓它累積確認。
+    </li>
+    <li>
+      <strong>浪費礦工算力</strong
+      >：讓礦工在過時的鏈尖上挖礦，或延遲它的區塊傳出去，可配合自私挖礦。
+    </li>
+    <li><strong>閃電網路</strong>：讓通道對手看不到撤銷或過期交易被廣播，錯過反應時限。</li>
+    <li><strong>審查與去匿名</strong>：攔下受害者的交易，或確定交易就是從它發出的。</li>
+  </ul>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>正常情況:
-                    ┌─────────────┐
-                    │ 比特幣網路  │
-                    └──────┬──────┘
-                           │
-              ┌────────────┼────────────┐
-              │            │            │
-          ┌───▼───┐    ┌───▼───┐    ┌───▼───┐
-          │Node A │    │Node B │    │Node C │
-          └───────┘    └───────┘    └───────┘
-                           │
-                     真實區塊鏈視圖
+  <h2>攻擊怎麼進行</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="經典的日蝕攻擊（Heilman 等，2015）"
+    actors={['攻擊者', '受害節點', '真實網路']}
+    messages={[
+      {
+        from: '攻擊者',
+        to: '受害節點',
+        label: '大量入站連線',
+        note: '從許多 IP 連進受害者，佔用入站槽位。',
+        kind: 'fail',
+      },
+      {
+        from: '攻擊者',
+        to: '受害節點',
+        label: 'addr（灌地址）',
+        note: '送出大量自己控制、或根本不存在的地址，擠掉 AddrMan 裡的誠實地址。tried 表也可能被「曾經連上過的攻擊者節點」佔據。',
+        kind: 'fail',
+      },
+      {
+        from: '受害節點',
+        to: '受害節點',
+        label: '重啟',
+        note: '軟體更新、當機或被 DoS 打掛。重啟後所有出站連線都要重新挑選——這是攻擊者等待的時刻。',
+      },
+      {
+        from: '受害節點',
+        to: '攻擊者',
+        label: '出站全連到攻擊者',
+        note: '從被污染的 AddrMan 挑出的出站對象全是攻擊者；入站槽位也早被佔滿，真實節點連不進來。',
+        kind: 'fail',
+      },
+      {
+        from: '真實網路',
+        to: '受害節點',
+        label: '（連不上）',
+        note: '真實網路的新區塊與交易無法抵達。受害者被「日蝕」了。',
+        kind: 'fail',
+      },
+    ]}
+    caption="Heilman 等人的論文 <a href='https://eprint.iacr.org/2015/263' target='_blank' rel='noopener noreferrer'>Eclipse Attacks on Bitcoin’s Peer-to-Peer Network</a>（USENIX Security 2015）顯示，以當時的 Bitcoin Core，掌握數千個 IP 的殭屍網路就有不小的成功機率；論文提出的對策大多已被採用。"
+  />
 
-日蝕攻擊:
-                    ┌─────────────┐
-                    │ 比特幣網路  │
-                    └─────────────┘
-                           ✕ 隔離
-          ┌────────────────────────────────┐
-          │         攻擊者節點群            │
-          │  ┌───┐ ┌───┐ ┌───┐ ┌───┐      │
-          │  │ M │ │ M │ │ M │ │ M │      │
-          │  └─┬─┘ └─┬─┘ └─┬─┘ └─┬─┘      │
-          └────┼─────┼─────┼─────┼────────┘
-               │     │     │     │
-               └─────┼─────┼─────┘
-                     │
-                ┌────▼────┐
-                │ 受害節點 │ ← 只看到攻擊者提供的資料
-                └─────────┘</code></pre>
+  <h2>攻擊者能佔滿出站嗎？</h2>
+  <p>
+    出站連線由受害者自己挑，是攻擊者最難掌控的部分。下圖用一個簡化模型估算：攻擊者佔 AddrMan
+    的比例、能使用多少個不同網段，以及有沒有錨點連線，如何影響完全日蝕的機率。
+  </p>
 
-      <h2>攻擊目標</h2>
+  <Bc7OutboundOdds label="Fig. 2" />
 
-      <h3>1. 雙重支付</h3>
+  <h2>Bitcoin Core 的防線</h2>
+  <Steps
+    steps={[
+      {
+        title: 'AddrMan 分桶與秘密金鑰',
+        body: '同一來源網段只能碰到 64 個 new bucket，位置由本機秘密 <code>nKey</code> 決定；tried 表碰撞時先測舊地址還在不在，再決定要不要換（見 <a href="/tech/bitcoin-core/addrman">AddrMan</a>）。',
+      },
+      {
+        title: 'Feeler 連線',
+        body: '約每 2 分鐘測試一個 new 表的地址，讓 tried 表充滿真正在線的誠實節點。',
+      },
+      {
+        title: '出站不重複網路群組',
+        body: '每個 /16（或 ASMap 下的 AS）最多一條自動出站連線，攻擊者需要很多不同網段。',
+      },
+      {
+        title: 'Block-relay-only 連線',
+        body: '2 條只轉發區塊、不參與交易與地址轉發的出站連線，外界很難察覺它們的存在（0.19，PR #15759）。',
+      },
+      {
+        title: '錨點連線',
+        body: '關機時把 block-relay-only 對象存進 <code>anchors.dat</code>，重啟後優先連回，讓「等重啟」的策略失效（0.21，PR #17428）。',
+      },
+      {
+        title: '入站驅逐策略',
+        body: '入站滿了時，保護低延遲、有送新交易與新區塊、連線最久的對象，從最擁擠的網段踢人（見 <a href="/tech/bitcoin-core/peer-management">Peer Management</a>）。',
+      },
+      {
+        title: '鏈停滯偵測與額外連線',
+        body: '一段時間沒有新區塊時，多開一條出站連線檢查是否被隔離；也會定期試開額外的 block-relay-only 連線。',
+      },
+      {
+        title: 'ASMap（可選）',
+        body: '以自治系統取代 /16 分組，讓「同一家雲端商的很多網段」只算一個群組（0.20 起，PR #16702；31.0 起內建資料）。',
+      },
+    ]}
+  />
+  <Callout type="info" title="不只是 IP 層">
+    <p>
+      2017 年 IEEE S&amp;P 的〈Hijacking Bitcoin: Routing Attacks on Cryptocurrencies〉（Apostolaki
+      等）指出，能操縱 BGP 路由的網路業者可以在路由層把節點隔離，這超出 Bitcoin Core
+      本身的防護範圍。混用 Tor、I2P、CJDNS 等不同網路，多一條路就多一分保障。
+    </p>
+  </Callout>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>攻擊流程:
-1. 攻擊者日蝕商家節點
-2. 向商家發送支付 TX1（支付商品）
-3. 向真實網路發送 TX2（回到自己地址）
-4. TX2 被真實礦工確認
-5. 攻擊者向商家顯示偽造的確認
-6. 商家發貨
-7. 商家重連真實網路後發現 TX1 無效</code></pre>
+  <h2>節點運營者能做什麼</h2>
+  <ul>
+    <li>
+      <strong>連到多種網路</strong>：同時用 IPv4／IPv6 與 Tor、I2P，攻擊者得在每個網路都佈局。
+    </li>
+    <li>
+      <strong>加幾個可信節點</strong>：<code>addnode</code> 連到自己或朋友的節點，它們不佔自動出站名額。
+    </li>
+    <li><strong>保護好錨點檔與 peers.dat</strong>：不要隨意刪除；它們是重啟時的連續性。</li>
+    <li>
+      <strong>收款前多看一眼</strong
+      >：大額付款時用不同來源（另一台節點、區塊瀏覽器）核對區塊高度與確認數。
+    </li>
+  </ul>
+  <pre><code is:raw># 連線分布在多少個網路群組？（有啟用 ASMap 時看 mapped_as）
+bitcoin-cli getpeerinfo | jq '[.[] | select(.inbound == false) | .network] | group_by(.) | map({net: .[0], n: length})'
+bitcoin-cli getpeerinfo | jq '[.[].mapped_as] | unique | length'
 
-      <h3>2. 0-conf 攻擊</h3>
+# 鏈尖是不是很久沒動了？
+bitcoin-cli getblockchaininfo | jq '{blocks, headers, time}'
+bitcoin-cli getchaintips</code></pre>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>攻擊流程:
-1. 日蝕商家節點
-2. 向商家廣播 TX1（支付）
-3. 隱藏 TX2（衝突的雙重支付）
-4. 商家接受 0-conf
-5. TX2 在真實網路被確認
-6. 商家損失商品和資金</code></pre>
-
-      <h3>3. 算力竊取（針對礦工）</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>攻擊流程:
-1. 日蝕目標礦池或礦工
-2. 向目標提供陳舊的區塊鏈視圖
-3. 礦工在舊區塊上浪費算力
-4. 攻擊者在真實網路挖礦
-5. 受害者的有效區塊無法傳播
-
-結果:
-- 攻擊者獲得更多區塊獎勵
-- 受害礦工浪費電力和算力</code></pre>
-
-      <h2>攻擊實施方法</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 階段 1: 地址污染
-攻擊者運行大量節點，向目標 ADDR 表注入惡意地址
-
-for each attacker_node:
-    connect_to_target()
-    send_addr_message(attacker_addresses)
-    disconnect()
-
-// 目標的 AddrMan 逐漸被惡意地址填滿
-
-// 階段 2: 等待重啟
-當目標節點重啟時:
-- 從 AddrMan 選擇地址連接
-- 大部分是攻擊者的地址
-- 所有 8 個出站連接都連到攻擊者
-
-// 階段 3: 入站連接控制
-攻擊者快速佔據目標的所有入站槽位
-- 預設 125 個連接（117 入站 + 8 出站）
-- 攻擊者需要約 4,600 個 IP 地址</code></pre>
-
-      <h2>Bitcoin Core 防護措施</h2>
-
-      <h3>AddrMan 改進</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 地址儲存桶設計
-AddrMan 使用兩個表:
-- tried: 成功連接過的地址
-- new: 新學習到的地址
-
-// 桶隨機化
-桶選擇 = hash(source_ip, addr) % num_buckets
-
-// 這使得:
-- 單一來源無法填滿所有桶
-- 攻擊者需要大量不同 IP
-- 地址分佈更均勻</code></pre>
-
-      <h3>連接多樣性</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// Bitcoin Core 的保護
-
-1. 出站連接保護
-   - 8 個全中繼出站連接
-   - 2 個僅區塊中繼連接（隱蔽）
-   - 從不同 /16 網段選擇
-
-2. 錨點連接 (Anchor Connections)
-   - 記住最後成功連接的節點
-   - 重啟時優先重連
-   - 防止冷啟動時被日蝕
-
-3. Feeler 連接
-   - 定期嘗試連接新地址
-   - 驗證地址有效性
-   - 更新 tried 表
-
-4. 網路群組限制
-   - 同一 /16 網段最多 2 個連接
-   - 增加地址多樣性</code></pre>
-
-      <h3>入站連接保護</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 入站連接驅逐策略
-當入站槽位滿時:
-1. 保護最後發送區塊的連接
-2. 保護最後發送交易的連接
-3. 保護低延遲連接
-4. 保護長時間連接
-5. 保護本地網路連接
-
-驅逐評分考慮:
-- 網路群組多樣性
-- 連接時長
-- 有用性（區塊/交易貢獻）</code></pre>
-
-      <h2>配置建議</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># bitcoin.conf
-
-# 添加可信節點
-addnode=trusted-node.example.com:8333
-
-# 手動指定節點（優先連接）
-connect=my-other-node.example.com:8333
-
-# 使用 Tor 增加多樣性
-proxy=127.0.0.1:9050
-listen=1
-
-# 增加出站連接（需要更多資源）
-maxconnections=150
-
-# 白名單可信 IP
-whitelist=192.168.1.0/24
-
-# 啟用僅區塊中繼連接
-blocksonly=0  # 不要啟用，會減少保護</code></pre>
-
-      <h2>檢測日蝕攻擊</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 檢查連接多樣性
-bitcoin-cli getpeerinfo | jq '[.[].addr | split(":")[0] | split(".")[0:2] | join(".")] | unique | length'
-
-# 如果結果遠小於連接數，可能存在問題
-
-# 檢查區塊時間戳
-bitcoin-cli getblockchaininfo | jq '.time - .mediantime'
-
-# 如果差異異常大，可能收到陳舊區塊
-
-# 驗證區塊鏈高度
-# 與多個獨立來源比較
-bitcoin-cli getblockcount
-
-# 對比公開的區塊瀏覽器高度</code></pre>
-
-      <h2>節點運營者建議</h2>
-
-      <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg my-6">
-        <ul class="text-blue-800 dark:text-blue-200 space-y-2 mb-0">
-          <li><strong>多個連接源：</strong>使用 addnode 添加可信節點</li>
-          <li><strong>多網路連接：</strong>同時使用 IPv4、IPv6、Tor</li>
-          <li><strong>監控區塊鏈：</strong>定期與外部來源比較</li>
-          <li><strong>避免頻繁重啟：</strong>重啟是最脆弱的時刻</li>
-          <li><strong>使用錨點：</strong>確保 anchors.dat 未被篡改</li>
-          <li><strong>更新軟體：</strong>使用最新版 Bitcoin Core</li>
-        </ul>
-      </div>
-
-      <h2>相關研究</h2>
-
-      <ul>
-        <li>
-          <a href="https://eprint.iacr.org/2015/263.pdf"
-            >Eclipse Attacks on Bitcoin's Peer-to-Peer Network (2015)</a
-          >
-        </li>
-        <li>
-          <a href="https://www.usenix.org/conference/usenixsecurity18/presentation/apostolaki"
-            >Hijacking Bitcoin (2018)</a
-          >
-        </li>
-        <li>Bitcoin Core PR #8282: 錨點連接</li>
-        <li>Bitcoin Core PR #16702: 僅區塊中繼連接</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/sybil-attack">Sybil Attack</a>：日蝕攻擊的前置手段</li>
+    <li><a href="/tech/bitcoin-core/addrman">AddrMan</a>：地址表如何抵抗污染</li>
+    <li><a href="/tech/bitcoin-core/asmap">ASMap</a>：以自治系統分組</li>
+    <li><a href="/tech/bitcoin-core/block-relay-only">Block-Relay-Only</a>：隱蔽的區塊通道</li>
+  </ul>
 </ArticleLayout>

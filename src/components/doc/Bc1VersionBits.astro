@@ -1,0 +1,282 @@
+---
+/**
+ * Soft-fork activation simulator, one retarget period (2016 blocks) per step.
+ *  bip9 : 95 % threshold, signalling periods 1–5, then FAILED (original BIP 9).
+ *  st   : Speedy Trial — 90 %, signalling periods 1–3, ACTIVE no earlier than period 6.
+ *  bip8 : BIP 8 with lockinontimeout=true — 90 %, periods 1–4, period 5 is MUST_SIGNAL.
+ * Lock-in is checked before timeout, as Bitcoin Core's versionbits.cpp does.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+type Mode = 'bip9' | 'st' | 'bip8';
+interface Props {
+  label?: string;
+  title?: string;
+  modes?: Mode[];
+  initialMode?: Mode;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '軟分叉啟用模擬：一次走一個 2016 塊的週期',
+  modes = ['bip9', 'st', 'bip8'],
+  initialMode = 'bip9',
+  caption = '以抽象的週期編號示意：週期 0 還在 DEFINED。狀態在每個週期的邊界才會改變，判斷依據是上一個週期的信號數。Bitcoin Core 的實作先檢查是否達到門檻、再檢查是否逾時，所以「最後一個週期剛好達標」仍會鎖定。',
+} = Astro.props;
+const modeName: Record<Mode, string> = {
+  bip9: 'BIP 9（95%）',
+  st: 'Speedy Trial（90%）',
+  bip8: 'BIP 8 LOT=true',
+};
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="設定信號比例，結束週期"
+  caption={caption}
+  tone="bitcoin"
+>
+  <div data-bc1-vbits data-mode={initialMode}>
+    {
+      modes.length > 1 && (
+        <div class="mb-4 flex flex-wrap gap-2">
+          {modes.map((m) => (
+            <button
+              type="button"
+              class="v-btn"
+              data-mode-btn={m}
+              aria-pressed={m === initialMode ? 'true' : 'false'}
+            >
+              {modeName[m]}
+            </button>
+          ))}
+        </div>
+      )
+    }
+    <p class="text-sm leading-relaxed text-[var(--text-secondary)]" data-rules></p>
+
+    <ol class="mt-4 flex list-none flex-wrap gap-1.5 !pl-0" data-timeline aria-label="各週期狀態">
+    </ol>
+
+    <div class="mt-5 rounded-xl border border-[var(--border-default)] p-4">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <p class="text-sm text-[var(--text-secondary)]">
+          目前：<strong class="text-[var(--text-primary)]" data-period></strong>，狀態 <strong
+            class="font-mono text-[var(--accent-ink)]"
+            data-state></strong>
+        </p>
+        <p class="font-mono text-xs text-[var(--text-secondary)]" data-version></p>
+      </div>
+      <label class="mt-4 block">
+        <span class="flex items-baseline justify-between text-sm text-[var(--text-secondary)]">
+          <span data-sig-title>本週期發信號的區塊</span>
+          <span class="v-stat text-[var(--text-primary)]" data-sig-label></span>
+        </span>
+        <input
+          data-sig
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          value="80"
+          class="mt-3"
+          aria-label="本週期發信號的區塊比例"
+        />
+      </label>
+      <div class="mt-4 flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-next>結束這個週期 →</button>
+        <button type="button" class="v-btn" data-reset>重設</button>
+      </div>
+      <p
+        class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+        data-msg
+        aria-live="polite"
+      >
+      </p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc1-vbits] :global(button:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  [data-bc1-vbits] :global(.vb-chip) {
+    display: flex;
+    min-width: 4.6rem;
+    flex-direction: column;
+    gap: 2px;
+    border-radius: 10px;
+    border: 1px solid var(--border-default);
+    padding: 6px 8px;
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--text-secondary);
+  }
+  [data-bc1-vbits] :global(.vb-chip b) {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-primary);
+  }
+  [data-bc1-vbits] :global(.vb-now) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc1-vbits] :global(.vb-active) {
+    border-color: var(--ok);
+    box-shadow: inset 3px 0 0 var(--ok);
+  }
+  [data-bc1-vbits] :global(.vb-failed) {
+    border-color: var(--danger);
+    box-shadow: inset 3px 0 0 var(--danger);
+  }
+</style>
+
+<script>
+  type Mode = 'bip9' | 'st' | 'bip8';
+  type S = 'DEFINED' | 'STARTED' | 'MUST_SIGNAL' | 'LOCKED_IN' | 'ACTIVE' | 'FAILED';
+  const CFG: Record<
+    Mode,
+    { thr: number; last: number; minAct: number; lot: boolean; rules: string }
+  > = {
+    bip9: {
+      thr: 1916,
+      last: 5,
+      minAct: 0,
+      lot: false,
+      rules:
+        '原始 BIP 9：週期 1 起開始計票，任一週期有 ≥ 1916 / 2016（95%）的區塊發信號就 LOCKED_IN，再過一個週期 ACTIVE；週期 5 結束仍未達標就 FAILED。SegWit 就是用這套（門檻 95%、期限一年）。',
+    },
+    st: {
+      thr: 1815,
+      last: 3,
+      minAct: 6,
+      lot: false,
+      rules:
+        'Speedy Trial（Taproot 2021）：門檻降到 1815 / 2016（90%），只給 3 個週期的短窗口；鎖定後要等到最低啟用高度（這裡是週期 6）才 ACTIVE，給節點與礦工升級時間。窗口結束沒達標就 FAILED，可以再提別的方案。',
+    },
+    bip8: {
+      thr: 1815,
+      last: 5,
+      minAct: 0,
+      lot: true,
+      rules:
+        'BIP 8（lockinontimeout=true）：以高度計，門檻 90%。若到最後一個週期還沒達標，就進入 MUST_SIGNAL——這個週期裡不發信號的區塊一律無效，等於強制鎖定。它從未在主網使用，但說明了「礦工沒有否決權」的設計。',
+    },
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    let mode = root.dataset.mode as Mode;
+    let period = 0;
+    let state: S = 'DEFINED';
+    let hist: { p: number; s: S; pct?: number }[] = [];
+    const sig = root.querySelector<HTMLInputElement>('[data-sig]')!;
+    const next = root.querySelector<HTMLButtonElement>('[data-next]')!;
+    const tl = root.querySelector<HTMLElement>('[data-timeline]')!;
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+    let msg = '';
+
+    const reset = () => {
+      period = 0;
+      state = 'DEFINED';
+      hist = [];
+      msg = '週期 0：部署已定義但尚未到開始時間，區塊發不發信號都不算數。';
+      render();
+    };
+
+    function advance() {
+      const c = CFG[mode];
+      const pct = Number(sig.value);
+      const count = state === 'MUST_SIGNAL' ? 2016 : Math.round((2016 * pct) / 100);
+      hist.push({
+        p: period,
+        s: state,
+        pct:
+          state === 'STARTED' || state === 'MUST_SIGNAL'
+            ? state === 'MUST_SIGNAL'
+              ? 100
+              : pct
+            : undefined,
+      });
+      let nextS: S = state;
+      if (state === 'DEFINED') {
+        nextS = 'STARTED';
+        msg = '到了開始時間：從下一個週期起，礦工把 version 的對應位元設為 1 就算一票。';
+      } else if (state === 'STARTED') {
+        if (count >= c.thr) {
+          nextS = 'LOCKED_IN';
+          msg = `${count} / 2016 塊發信號，達到門檻 ${c.thr}：鎖定！規則已確定會生效。`;
+        } else if (period >= c.last) {
+          if (c.lot) {
+            nextS = 'MUST_SIGNAL';
+            msg = `只有 ${count} 塊發信號，但這是 LOT=true：下一個週期進入 MUST_SIGNAL。`;
+          } else {
+            nextS = 'FAILED';
+            msg = `只有 ${count} 塊發信號，而且已經逾時：部署失敗，這個位元之後可以留給別的提案。`;
+          }
+        } else {
+          msg = `${count} / 2016 塊發信號，沒到 ${c.thr}，下一個週期重新計票。`;
+        }
+      } else if (state === 'MUST_SIGNAL') {
+        nextS = 'LOCKED_IN';
+        msg = '沒發信號的區塊都被升級節點拒絕，留在鏈上的區塊 100% 發信號：鎖定。';
+      } else if (state === 'LOCKED_IN') {
+        if (period + 1 >= c.minAct) {
+          nextS = 'ACTIVE';
+          msg = '新規則從下一個區塊起強制執行，部署進入終態。';
+        } else msg = `已鎖定，但還沒到最低啟用高度（週期 ${c.minAct}），繼續等。`;
+      }
+      period++;
+      state = nextS;
+      render();
+    }
+
+    function render() {
+      const c = CFG[mode];
+      $('[data-rules]').textContent = c.rules;
+      $('[data-period]').textContent = `週期 ${period}`;
+      $('[data-state]').textContent = state;
+      const counting = state === 'STARTED' || state === 'MUST_SIGNAL';
+      $('[data-version]').textContent = counting ? '發信號的區塊 version：0x20000004（bit 2）' : '';
+      sig.disabled = state !== 'STARTED';
+      $('[data-sig-label]').textContent =
+        state === 'MUST_SIGNAL'
+          ? '必須 100%'
+          : state === 'STARTED'
+            ? `${sig.value}%（≈ ${Math.round((2016 * Number(sig.value)) / 100)} 塊）`
+            : '不計票';
+      const terminal = state === 'ACTIVE' || state === 'FAILED';
+      next.disabled = terminal;
+      $('[data-msg]').textContent = msg;
+      const chips = [...hist, { p: period, s: state }];
+      tl.innerHTML = chips
+        .map(
+          (h, i) =>
+            `<li class="vb-chip${i === chips.length - 1 ? ' vb-now' : ''}${h.s === 'ACTIVE' ? ' vb-active' : ''}${h.s === 'FAILED' ? ' vb-failed' : ''}"><span>週期 ${h.p}</span><b>${h.s}</b>${'pct' in h && h.pct !== undefined ? `<span>${h.pct}% 信號</span>` : ''}</li>`
+        )
+        .join('');
+      root
+        .querySelectorAll<HTMLButtonElement>('[data-mode-btn]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.modeBtn === mode)));
+    }
+
+    next.addEventListener('click', advance);
+    root.querySelector('[data-reset]')!.addEventListener('click', reset);
+    sig.addEventListener('input', render);
+    root.querySelectorAll<HTMLButtonElement>('[data-mode-btn]').forEach((b) =>
+      b.addEventListener('click', () => {
+        mode = b.dataset.modeBtn as Mode;
+        reset();
+      })
+    );
+    reset();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc1-vbits]').forEach(mount)
+  );
+</script>

@@ -1,0 +1,275 @@
+---
+/**
+ * BIP 37 bloom filter playground. Uses the real BIP 37 hash:
+ * MurmurHash3 (x86, 32-bit) with seed = i * 0xFBA4C795 + nTweak, mod filter bits.
+ * Items are hashed as UTF-8 text so readers can type anything.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const presets = ['錢包地址 1', '錢包地址 2', '錢包公鑰 3'];
+const inputCls =
+  'h-10 min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="布隆過濾器：插入與查詢"
+  hint="輸入任意字串"
+  caption="雜湊函數與 BIP 37 相同：第 i 個雜湊是 <code>MurmurHash3(i × 0xFBA4C795 + nTweak, 資料) mod 位元數</code>（此處 nTweak = 0，資料以 UTF-8 編碼）。真實過濾器最多 36,000 bytes、50 個雜湊函數。"
+  tone="bitcoin"
+>
+  <div data-bc7-bloom data-presets={JSON.stringify(presets)}>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label">過濾器大小 m：<span class="v-stat" data-m-out>64</span> bits</span>
+        <input type="range" min="16" max="128" step="16" value="64" data-m class="mt-3" />
+      </label>
+      <label class="block">
+        <span class="v-label">雜湊函數數量 k：<span class="v-stat" data-k-out>3</span></span>
+        <input type="range" min="1" max="8" step="1" value="3" data-k class="mt-3" />
+      </label>
+    </div>
+
+    <div
+      class="mt-4 grid grid-cols-8 gap-1 sm:grid-cols-16"
+      data-bits
+      role="img"
+      aria-label="位元陣列"
+    >
+    </div>
+
+    <div class="mt-4 flex flex-wrap gap-2">
+      <input
+        type="text"
+        maxlength="40"
+        placeholder="要插入的資料"
+        data-ins
+        class={inputCls}
+        aria-label="要插入的資料"
+      />
+      <button type="button" class="v-btn v-btn-primary" data-act="insert">插入</button>
+    </div>
+    <div class="mt-2 flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-act="presets">插入範例三筆</button>
+      <button type="button" class="v-btn" data-act="clear">清空</button>
+    </div>
+    <p class="mt-2 text-xs text-[var(--text-secondary)]">已插入：<span data-items>（無）</span></p>
+
+    <div class="mt-4 flex flex-wrap gap-2">
+      <input
+        type="text"
+        maxlength="40"
+        placeholder="要查詢的資料"
+        value="陌生地址 X"
+        data-q
+        class={inputCls}
+        aria-label="要查詢的資料"
+      />
+      <button type="button" class="v-btn" data-act="query">查詢</button>
+    </div>
+
+    <div
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-out
+    >
+    </div>
+    <p class="mt-2 font-mono text-xs text-[var(--text-secondary)]" data-fpr></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc7-bloom] :global(span.v-label) {
+    color: var(--text-secondary);
+  }
+  [data-bc7-bloom] :global(.bf-bit) {
+    display: grid;
+    place-items: center;
+    height: 1.9rem;
+    border-radius: 5px;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    transition: background-color 200ms var(--ease-out);
+  }
+  [data-bc7-bloom] :global(.bf-bit.is-on) {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  [data-bc7-bloom] :global(.bf-bit.is-probe) {
+    outline: 2px solid var(--quantum);
+    outline-offset: 1px;
+  }
+  @media (min-width: 640px) {
+    [data-bc7-bloom] :global(.sm\:grid-cols-16) {
+      grid-template-columns: repeat(16, minmax(0, 1fr));
+    }
+  }
+</style>
+
+<script>
+  /** MurmurHash3 x86_32, as used by BIP 37. */
+  function murmur3(data: Uint8Array, seed: number): number {
+    const c1 = 0xcc9e2d51;
+    const c2 = 0x1b873593;
+    let h = seed >>> 0;
+    const nblocks = data.length >> 2;
+    for (let i = 0; i < nblocks; i++) {
+      let k =
+        data[4 * i] | (data[4 * i + 1] << 8) | (data[4 * i + 2] << 16) | (data[4 * i + 3] << 24);
+      k = Math.imul(k, c1);
+      k = (k << 15) | (k >>> 17);
+      k = Math.imul(k, c2);
+      h ^= k;
+      h = (h << 13) | (h >>> 19);
+      h = (Math.imul(h, 5) + 0xe6546b64) | 0;
+    }
+    let k1 = 0;
+    const t = nblocks << 2;
+    switch (data.length & 3) {
+      case 3:
+        k1 ^= data[t + 2] << 16;
+      // falls through
+      case 2:
+        k1 ^= data[t + 1] << 8;
+      // falls through
+      case 1:
+        k1 ^= data[t];
+        k1 = Math.imul(k1, c1);
+        k1 = (k1 << 15) | (k1 >>> 17);
+        k1 = Math.imul(k1, c2);
+        h ^= k1;
+    }
+    h ^= data.length;
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+    return h >>> 0;
+  }
+
+  const enc = new TextEncoder();
+  const positions = (s: string, k: number, m: number) => {
+    const d = enc.encode(s);
+    return Array.from(
+      { length: k },
+      (_, i) => murmur3(d, (Math.imul(i, 0xfba4c795) + 0) >>> 0) % m
+    );
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets: string[] = JSON.parse(root.dataset.presets || '[]');
+    const mI = root.querySelector<HTMLInputElement>('[data-m]')!;
+    const kI = root.querySelector<HTMLInputElement>('[data-k]')!;
+    const bitsEl = root.querySelector<HTMLElement>('[data-bits]')!;
+    const ins = root.querySelector<HTMLInputElement>('[data-ins]')!;
+    const q = root.querySelector<HTMLInputElement>('[data-q]')!;
+    const out = root.querySelector<HTMLElement>('[data-out]')!;
+    let items: string[] = [];
+    let probe: number[] = [];
+    let msg = '先插入幾筆資料，再查詢看看。';
+
+    const render = () => {
+      const m = Number(mI.value);
+      const k = Number(kI.value);
+      root.querySelector('[data-m-out]')!.textContent = String(m);
+      root.querySelector('[data-k-out]')!.textContent = String(k);
+      const on = new Set<number>();
+      items.forEach((it) => positions(it, k, m).forEach((p) => on.add(p)));
+      bitsEl.innerHTML = '';
+      for (let i = 0; i < m; i++) {
+        const b = document.createElement('span');
+        b.className = 'bf-bit';
+        if (on.has(i)) b.classList.add('is-on');
+        if (probe.includes(i)) b.classList.add('is-probe');
+        b.textContent = on.has(i) ? '1' : '0';
+        b.title = `bit ${i}`;
+        bitsEl.appendChild(b);
+      }
+      root.querySelector('[data-items]')!.textContent = items.length ? items.join('、') : '（無）';
+      out.innerHTML = msg;
+      const n = items.length;
+      const fpr = n ? Math.pow(1 - Math.exp((-k * n) / m), k) : 0;
+      root.querySelector('[data-fpr]')!.textContent =
+        `n = ${n}：已設為 1 的位元 ${on.size}/${m}，理論誤判率 (1 − e^(−kn/m))^k ≈ ${(fpr * 100).toFixed(2)}%`;
+    };
+
+    const add = (s: string) => {
+      s = s.trim();
+      if (!s || items.includes(s) || items.length >= 12) return;
+      items.push(s);
+      const k = Number(kI.value);
+      const m = Number(mI.value);
+      probe = positions(s, k, m);
+      msg = `插入「${s}」：把位元 ${probe.join('、')} 設為 1（紫框）。`;
+    };
+
+    root.querySelector('[data-act="insert"]')!.addEventListener('click', () => {
+      add(ins.value);
+      ins.value = '';
+      render();
+    });
+    root.querySelector('[data-act="presets"]')!.addEventListener('click', () => {
+      presets.forEach(add);
+      msg = `插入 ${presets.length} 筆範例資料。`;
+      probe = [];
+      render();
+    });
+    root.querySelector('[data-act="clear"]')!.addEventListener('click', () => {
+      items = [];
+      probe = [];
+      msg = '過濾器已清空。';
+      render();
+    });
+    const query = () => {
+      const s = q.value.trim();
+      if (!s) return;
+      const k = Number(kI.value);
+      const m = Number(mI.value);
+      probe = positions(s, k, m);
+      const on = new Set<number>();
+      items.forEach((it) => positions(it, k, m).forEach((p) => on.add(p)));
+      const hits = probe.filter((p) => on.has(p)).length;
+      if (hits < probe.length) {
+        msg = `查詢「${s}」：位元 ${probe.join('、')} 中有 ${probe.length - hits} 個是 0 → <strong class="text-[var(--ok)]">一定不在集合裡</strong>。`;
+      } else if (items.includes(s)) {
+        msg = `查詢「${s}」：位元 ${probe.join('、')} 全是 1 → <strong class="text-[var(--accent-ink)]">可能在集合裡</strong>（它確實被插入過）。`;
+      } else {
+        msg = `查詢「${s}」：位元 ${probe.join('、')} 全是 1，但它從沒被插入 → <strong class="text-[var(--danger)]">誤判（false positive）</strong>。誤判正是 BIP 37 想用來「混淆」的雜訊。`;
+      }
+      render();
+    };
+    root.querySelector('[data-act="query"]')!.addEventListener('click', query);
+    q.addEventListener('keydown', (e) => e.key === 'Enter' && query());
+    ins.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      add(ins.value);
+      ins.value = '';
+      render();
+    });
+    mI.addEventListener('input', () => {
+      probe = [];
+      render();
+    });
+    kI.addEventListener('input', () => {
+      probe = [];
+      render();
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc7-bloom]').forEach(mount)
+  );
+</script>

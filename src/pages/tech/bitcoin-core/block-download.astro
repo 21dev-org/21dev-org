@@ -1,420 +1,165 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc7DownloadWindow from '@/components/doc/Bc7DownloadWindow.astro';
 ---
 
 <ArticleLayout
   title="Block Download"
-  description="深入了解 Bitcoin Core 的區塊下載策略，並行下載和 IBD 最佳化。"
+  description="Bitcoin Core 在鏈尖後 1,024 塊的視窗內向多個對等節點平行請求區塊，並用停滯計時器踢掉拖住整條鏈的慢節點。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Block Download' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['P2P', 'BIP 152']}
   prevPage={{ title: 'Chain State', href: '/tech/bitcoin-core/chain-state' }}
   nextPage={{ title: 'Headers First', href: '/tech/bitcoin-core/headers-first' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">區塊下載概覽</h2>
-    <p class="text-[var(--text-secondary)]">
-      Bitcoin Core 使用 Headers-First 同步策略，先下載所有區塊頭，
-      然後並行從多個節點下載區塊資料。這大大加快了初始區塊下載（IBD）速度。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 有了區塊頭鏈之後，區塊可以<strong>向多個節點平行下載</strong>，但必須<strong
+        >依序驗證</strong
+      >。
     </p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">同步階段</h3>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">階段</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">描述</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">並行</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">1. Headers</td>
-              <td class="py-2">下載所有區塊頭</td>
-              <td class="py-2">單一節點</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">2. Blocks</td>
-              <td class="py-2">下載區塊資料</td>
-              <td class="py-2">多節點並行</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">3. Validation</td>
-              <td class="py-2">驗證和處理區塊</td>
-              <td class="py-2">順序處理</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="headers-first" class="text-2xl font-bold text-[var(--text-primary)]">
-      Headers-First 同步
-    </h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Headers-First 流程：
-
-1. 請求區塊頭
-   Node A ──getheaders──▶ Peer
-   Node A ◀──headers────── Peer   # 最多 2000 個區塊頭
-
-2. 驗證區塊頭鏈
-   - 檢查 PoW
-   - 檢查時間戳
-   - 建立區塊樹
-
-3. 選擇最佳鏈
-   - 累積工作量最大的鏈
-
-4. 並行下載區塊
-   Node A ──getdata(block1)──▶ Peer1
-   Node A ──getdata(block2)──▶ Peer2
-   Node A ──getdata(block3)──▶ Peer3
-   ...
-
-優點：
-✓ 可以驗證鏈的有效性再下載資料
-✓ 可以並行從多個節點下載
-✓ 防止惡意節點浪費頻寬</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="parallel-download" class="text-2xl font-bold text-[var(--text-primary)]">並行下載</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>class BlockDownloadManager {
-  // 每個節點的飛行中請求
-  private mapBlocksInFlight: Map<NodeId, Set<BlockHash>>;
-
-  // 下載窗口大小
-  private readonly BLOCK_DOWNLOAD_WINDOW = 1024;
-
-  // 每個節點最大並行請求
-  private readonly MAX_BLOCKS_IN_TRANSIT_PER_PEER = 16;
-
-  // 請求區塊
-  requestBlocks(nodeId: NodeId, headers: BlockHeader[]): void {
-    const inFlight = this.mapBlocksInFlight.get(nodeId) || new Set();
-
-    // 檢查節點容量
-    if (inFlight.size >= this.MAX_BLOCKS_IN_TRANSIT_PER_PEER) {
-      return;
-    }
-
-    // 選擇要請求的區塊
-    const toRequest: BlockHash[] = [];
-
-    for (const header of headers) {
-      // 跳過已有的區塊
-      if (this.hasBlock(header.hash)) continue;
-
-      // 跳過已在飛行中的請求
-      if (this.isInFlight(header.hash)) continue;
-
-      // 檢查是否在下載窗口內
-      if (!this.withinDownloadWindow(header.height)) continue;
-
-      toRequest.push(header.hash);
-      inFlight.add(header.hash);
-
-      if (inFlight.size >= this.MAX_BLOCKS_IN_TRANSIT_PER_PEER) {
-        break;
-      }
-    }
-
-    if (toRequest.length > 0) {
-      this.sendGetData(nodeId, toRequest);
-    }
-
-    this.mapBlocksInFlight.set(nodeId, inFlight);
-  }
-
-  // 下載窗口檢查
-  withinDownloadWindow(height: number): boolean {
-    const currentHeight = this.chainTip.height;
-    return height <= currentHeight + this.BLOCK_DOWNLOAD_WINDOW;
-  }
-}</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">並行下載可視化</h4>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>區塊下載窗口：
-
-已處理    │ 下載中/待下載                     │ 超出窗口
-──────────┼───────────────────────────────────┼──────────
-[✓][✓][✓] │ [↓][↓][↓][·][·][·][·][·][·][·][·] │ [?][?][?]
-   ↑      │  ↑  ↑  ↑                          │
-鏈尖端    │ 從不同節點並行下載                 │ 等待窗口移動
-
-節點分配示例：
-Peer 1: Block 100, 101, 102, 103 (4 blocks in flight)
-Peer 2: Block 104, 105, 106, 107 (4 blocks in flight)
-Peer 3: Block 108, 109, 110, 111 (4 blocks in flight)
-...</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="stall-detection" class="text-2xl font-bold text-[var(--text-primary)]">停滯檢測</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>class StallDetection {
-  // 停滯超時時間（秒）
-  private readonly BLOCK_STALLING_TIMEOUT = 2;
-
-  // 下載超時（秒）
-  private readonly BLOCK_DOWNLOAD_TIMEOUT_BASE = 60;
-  private readonly BLOCK_DOWNLOAD_TIMEOUT_PER_PEER = 5;
-
-  // 檢查停滯的節點
-  checkStalling(): void {
-    const now = Date.now();
-
-    // 找到需要的下一個區塊
-    const nextBlock = this.getNextBlockToProcess();
-
-    for (const [nodeId, blocks] of this.mapBlocksInFlight) {
-      for (const blockHash of blocks) {
-        const request = this.getBlockRequest(nodeId, blockHash);
-        const elapsed = (now - request.timestamp) / 1000;
-
-        // 計算超時時間
-        const peerCount = this.connectedPeers.length;
-        const timeout = this.BLOCK_DOWNLOAD_TIMEOUT_BASE +
-                        this.BLOCK_DOWNLOAD_TIMEOUT_PER_PEER * peerCount;
-
-        if (elapsed > timeout) {
-          // 超時，斷開節點
-          this.disconnectNode(nodeId, 'block download timeout');
-          break;
-        }
-
-        // 檢查停滯（下一個需要的區塊長時間未到）
-        if (blockHash === nextBlock &&
-            elapsed > this.BLOCK_STALLING_TIMEOUT) {
-          // 標記為停滯，從其他節點請求
-          this.markStalling(nodeId);
-          this.requestFromOtherPeer(blockHash);
-        }
-      }
-    }
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="compact-blocks" class="text-2xl font-bold text-[var(--text-primary)]">緊湊區塊</h2>
-    <p class="text-[var(--text-secondary)]">BIP-152 緊湊區塊用於快速傳播新區塊，減少頻寬使用。</p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// 緊湊區塊格式
-interface CompactBlock {
-  header: BlockHeader;      // 80 bytes
-  nonce: bigint;           // 8 bytes
-  shortids: ShortTxId[];   // 6 bytes each
-  prefilledtxn: PrefilledTx[]; // 預填充的交易（如 coinbase）
-}
-
-// 接收緊湊區塊
-async onCompactBlock(cmpctblock: CompactBlock): Promise<void> {
-  // 1. 使用 mempool 交易重建區塊
-  const block = new Block();
-  block.header = cmpctblock.header;
-
-  // 2. 從 mempool 匹配交易
-  const missing: number[] = [];
-
-  for (let i = 0; i < cmpctblock.shortids.length; i++) {
-    const shortid = cmpctblock.shortids[i];
-    const tx = this.mempool.findByShortId(shortid, cmpctblock.nonce);
-
-    if (tx) {
-      block.transactions[i] = tx;
-    } else {
-      missing.push(i);
-    }
-  }
-
-  // 3. 請求缺少的交易
-  if (missing.length > 0) {
-    this.sendGetBlockTxn(cmpctblock.header.hash, missing);
-  } else {
-    // 區塊完整，可以處理
-    this.processBlock(block);
-  }
-}</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>緊湊區塊 vs 完整區塊：
-
-完整區塊：~1-2 MB
-┌────────────────────────────────────┐
-│ Header (80 bytes)                  │
-│ TX Count                           │
-│ TX 1 (完整交易資料)                 │
-│ TX 2 (完整交易資料)                 │
-│ TX 3 (完整交易資料)                 │
-│ ...（約 2000-3000 筆交易）          │
-└────────────────────────────────────┘
-
-緊湊區塊：~20-30 KB
-┌────────────────────────────────────┐
-│ Header (80 bytes)                  │
-│ Nonce (8 bytes)                    │
-│ ShortID 1 (6 bytes)                │
-│ ShortID 2 (6 bytes)                │
-│ ShortID 3 (6 bytes)                │
-│ ...                                │
-│ Prefilled: Coinbase TX             │
-└────────────────────────────────────┘
-
-節省頻寬：~98%（大多數交易已在 mempool）</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="configuration" class="text-2xl font-bold text-[var(--text-primary)]">配置選項</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf
-
-# 最大連接數（影響並行下載）
-maxconnections=125
-
-# 最大上傳流量（MB/天）
-maxuploadtarget=5000
-
-# 禁用 compact blocks（調試用）
-# blocksonly=1
-
-# assumevalid（跳過舊區塊的腳本驗證）
-# 大幅加速 IBD
-assumevalid=000000000000000000...
-
-# 設置 dbcache（MB）
-# 更大的快取 = 更快的 IBD
-dbcache=4096
-
-# 並行腳本驗證線程
-par=4</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="monitoring" class="text-2xl font-bold text-[var(--text-primary)]">監控下載進度</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看同步進度
-bitcoin-cli getblockchaininfo | jq '{
-  blocks: .blocks,
-  headers: .headers,
-  progress: .verificationprogress,
-  ibd: .initialblockdownload
-}'
-
-# 查看節點連接和下載狀態
-bitcoin-cli getpeerinfo | jq '.[] | {
-  addr: .addr,
-  synced_headers: .synced_headers,
-  synced_blocks: .synced_blocks,
-  inflight: .inflight | length
-}'
-
-# 查看網路資訊
-bitcoin-cli getnettotals
-
-# 查看 debug.log 中的下載進度
-tail -f ~/.bitcoin/debug.log | grep "UpdateTip"
-
-# 輸出示例
-# UpdateTip: new best=000000... height=800000 version=0x20000000
-#   log2_work=94.123456 tx=876543210 date='2023-07-25T12:00:00Z'
-#   progress=0.999999 cache=450.0MiB(3456789txo)</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="optimization" class="text-2xl font-bold text-[var(--text-primary)]">IBD 最佳化技巧</h2>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-        <h4 class="font-semibold text-green-400 mb-2">建議配置</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>dbcache=4096 或更高</li>
-          <li>使用 SSD 存儲</li>
-          <li>確保穩定網路連接</li>
-          <li>保持預設 assumevalid</li>
-        </ul>
-      </div>
-      <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-        <h4 class="font-semibold text-yellow-400 mb-2">避免事項</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>不要頻繁重啟節點</li>
-          <li>避免低 dbcache 設置</li>
-          <li>不要使用 blocksonly（除非必要）</li>
-          <li>避免在 HDD 上運行</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">Headers-First：</strong
-            >先下載區塊頭，再並行下載區塊</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">並行下載：</strong
-            >從多個節點同時下載不同區塊</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">緊湊區塊：</strong>BIP-152
-            大幅減少新區塊傳播頻寬</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">最佳化：</strong>增加 dbcache 和使用 SSD
-            加速 IBD</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+    <p>
+      ② 只請求鏈尖之後 <strong>1,024 塊</strong>以內的區塊，每個對等節點最多 <strong>16 個</strong
+      >同時在途。
+    </p>
+    <p>③ 某個慢節點卡住整個視窗時，<strong>停滯偵測</strong>會在數秒內斷開它，把區塊改向別人要。</p>
+  </TLDR>
+
+  <h2>先有區塊頭，才能平行</h2>
+  <Compare
+    options={[
+      {
+        title: '舊做法：blocks-first',
+        tag: '0.10 以前',
+        tone: 'bad',
+        points: [
+          '用 <code>getblocks</code> 拿到區塊清單，向同一個節點依序下載',
+          '下載到才知道下一塊是誰，無法平行',
+          '對方若很慢或給了一條弱鏈，要很久才發現',
+        ],
+      },
+      {
+        title: 'headers-first',
+        tag: '現行',
+        tone: 'good',
+        points: [
+          '先用 <code>getheaders</code> 拿到整條區塊頭鏈並驗證工作量',
+          '知道每一塊的雜湊，就能把不同高度分給不同節點',
+          '收到的區塊立刻能檢查是否符合區塊頭',
+        ],
+      },
+    ]}
+  />
+
+  <h2>下載視窗與停滯</h2>
+  <p>
+    區塊必須一塊接一塊接上鏈尖。如果第 101 塊遲遲不到，102
+    之後就算都下載好了也只能先存著。為了不讓磁碟堆滿暫時無法驗證的資料，節點只請求視窗內的區塊；而視窗被一個慢節點卡住時，就輪到停滯偵測出場。逐步看看：
+  </p>
+
+  <Bc7DownloadWindow label="Fig. 1" />
+
+  <KeyFacts
+    facts={[
+      { label: 'BLOCK_DOWNLOAD_WINDOW', value: '1,024', note: '只請求鏈尖後這麼多塊以內的區塊' },
+      { label: 'MAX_BLOCKS_IN_TRANSIT_PER_PEER', value: '16', note: '每個對等節點同時在途的上限' },
+      {
+        label: '停滯時限',
+        value: '2 → 64 秒',
+        note: '預設 2 秒；觸發後加倍，順利時每次乘 0.85 調回',
+      },
+      {
+        label: '單一區塊逾時',
+        value: '10 分 × (1 + 0.5n)',
+        note: 'n = 其他同時在下載的對等節點數',
+      },
+    ]}
+  />
+  <p>兩種「太慢」的處理方式不同：</p>
+  <ul>
+    <li>
+      <strong>停滯</strong
+      >：視窗已經沒有可請求的區塊，而擋住視窗最前端的正是某個節點手上的請求。開始計時，超過停滯時限就斷線，區塊改向其他人要。時限每觸發一次就加倍（最多
+      64 秒），避免整體網路變慢時把正常節點一個個誤殺。
+    </li>
+    <li>
+      <strong>下載逾時</strong>：某節點的第一個在途區塊，超過「一個區塊間隔 × (1 + 0.5 ×
+      其他下載中的節點數)」還沒送到，就斷線。這是較寬鬆的保險，針對完全不回應的對象。
+    </li>
+  </ul>
+
+  <h2>同步完成之後：新區塊怎麼來</h2>
+  <p>
+    跟上鏈尖後，新區塊不再靠視窗批次下載，而是對方一挖到就推過來。大多數情況用 BIP 152 的 <a
+      href="/tech/bitcoin-core/compact-blocks">compact blocks</a
+    >：只傳區塊頭和每筆交易 6 bytes 的短 ID，接收方用自己 mempool
+    裡的交易重建區塊，只補要缺的那幾筆。
+  </p>
+  <table>
+    <thead>
+      <tr><th>方式</th><th>內容</th><th>何時使用</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>headers</code> → <code>getdata</code> → <code>block</code></td><td
+          >先公告區塊頭，再要整個區塊</td
+        ><td>IBD、或對方不支援 compact blocks</td></tr
+      >
+      <tr
+        ><td><code>cmpctblock</code>（高頻寬）</td><td>直接推送短 ID 版本的區塊</td><td
+          >最多 3 個被選為高頻寬模式的對等節點</td
+        ></tr
+      >
+      <tr
+        ><td><code>cmpctblock</code>（低頻寬）</td><td>先公告，對方要了才送短 ID 版本</td><td
+          >其餘支援 compact blocks 的對象</td
+        ></tr
+      >
+      <tr
+        ><td><code>getblocktxn</code> / <code>blocktxn</code></td><td>補齊 mempool 裡沒有的交易</td
+        ><td>重建時缺交易</td></tr
+      >
+    </tbody>
+  </table>
+  <Callout type="info" title="blocksonly 下沒有 compact blocks 的好處">
+    <p>
+      compact block 靠 mempool 重建區塊；<code>-blocksonly</code> 不收交易，mempool 幾乎是空的，所以只能整塊下載，新區塊的取得也會慢一點。
+    </p>
+  </Callout>
+
+  <h2>觀察下載狀態</h2>
+  <pre><code is:raw># 整體進度
+bitcoin-cli getblockchaininfo | jq '{blocks, headers, verificationprogress, initialblockdownload}'
+
+# 每個對等節點同步到哪、手上有哪些在途區塊
+bitcoin-cli getpeerinfo | jq '.[] | {id, addr, synced_headers, synced_blocks, inflight}'
+
+# 停滯與逾時的紀錄（需要 debug=net）
+grep -E "Stall started|stalling block download|Timeout downloading block" ~/.bitcoin/debug.log
+
+# 鏈尖推進
+tail -f ~/.bitcoin/debug.log | grep UpdateTip</code></pre>
+  <p>
+    下載速度很少是單純頻寬問題；若 <code>inflight</code> 經常是空的、鏈尖卻走得慢，瓶頸多半在驗證（CPU）或
+    UTXO 讀寫（磁碟與 <code>dbcache</code>），見 <a href="/tech/bitcoin-core/ibd"
+      >Initial Block Download</a
+    >。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/headers-first">Headers-First Sync</a>：為什麼先同步區塊頭</li>
+    <li><a href="/tech/bitcoin-core/block-locator">Block Locator</a>：如何找到與對方的共同祖先</li>
+    <li><a href="/tech/bitcoin-core/compact-blocks">Compact Blocks</a>：新區塊的快速傳播</li>
+    <li><a href="/tech/bitcoin-core/ibd">Initial Block Download</a>：整個同步流程</li>
+  </ul>
 </ArticleLayout>

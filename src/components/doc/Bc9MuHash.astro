@@ -1,0 +1,153 @@
+---
+/**
+ * Toy MuHash: each coin maps to a number mod a small prime; adding multiplies
+ * the numerator, removing multiplies the denominator. The final value
+ * numerator / denominator equals the product over the current set, whatever
+ * order the coins were added or removed in.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+  coins?: string[];
+}
+const {
+  title = 'MuHash 玩具版：順序不重要',
+  label = '互動圖',
+  caption = '玩具版用質數 p = 1,000,003 與簡單雜湊；真正的 MuHash3072 用 3072 位元的質數 2³⁰⁷² − 1103717，元素先經 SHA256 與 ChaCha20 展開成 3072 位元的數，最後輸出再取一次 SHA256。',
+  coins = ['a1c4:0', '7be0:1', 'f93d:0', '2d8a:0', '5c17:0'],
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="點 coin 加入／移除" caption={caption} tone="bitcoin">
+  <div data-bc9-muhash data-coins={JSON.stringify(coins)}>
+    <p class="v-label mb-2">UTXO（按下＝在集合裡）</p>
+    <div class="flex flex-wrap gap-2" data-mh-coins></div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="text-xs text-[var(--text-secondary)]">分子（加入時乘上）</p>
+        <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-mh-num>1</p>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="text-xs text-[var(--text-secondary)]">分母（移除時乘上）</p>
+        <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-mh-den>1</p>
+      </div>
+      <div class="rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-3">
+        <p class="text-xs text-[var(--accent-ink)]">結果＝分子 ÷ 分母 mod p</p>
+        <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-mh-res>1</p>
+      </div>
+    </div>
+
+    <p
+      class="mt-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-mh-msg
+    >
+    </p>
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <button type="button" class="v-btn" data-mh="reset">重設</button>
+      <span class="v-stat text-xs text-[var(--text-secondary)]" data-mh-ops>0 次更新</span>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc9-muhash] :global(.mh-coin[aria-pressed='true']) {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const P = 1_000_003n;
+  const modpow = (b: bigint, e: bigint) => {
+    let r = 1n;
+    b %= P;
+    while (e > 0n) {
+      if (e & 1n) r = (r * b) % P;
+      b = (b * b) % P;
+      e >>= 1n;
+    }
+    return r;
+  };
+  const inv = (a: bigint) => modpow(a, P - 2n);
+  const h = (s: string) => {
+    let x = 2166136261;
+    for (const c of s) x = Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0;
+    return (BigInt(x) % (P - 1n)) + 1n;
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const coins: string[] = JSON.parse(root.dataset.coins ?? '[]');
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+    const wrap = $('[data-mh-coins]');
+    const reset = root.querySelector<HTMLButtonElement>('[data-mh="reset"]')!;
+    let num = 1n;
+    let den = 1n;
+    let ops = 0;
+    const inSet = new Set<string>();
+
+    const buttons = coins.map((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'v-btn mh-coin font-mono';
+      b.setAttribute('aria-pressed', 'false');
+      b.textContent = c;
+      b.addEventListener('click', () => toggle(c, b));
+      wrap.append(b);
+      return b;
+    });
+
+    const render = (note: string) => {
+      const res = (num * inv(den)) % P;
+      const direct = [...inSet].reduce((a, c) => (a * h(c)) % P, 1n);
+      $('[data-mh-num]').textContent = num.toString();
+      $('[data-mh-den]').textContent = den.toString();
+      $('[data-mh-res]').textContent = res.toString();
+      $('[data-mh-ops]').textContent = `${ops} 次更新`;
+      $('[data-mh-msg]').textContent =
+        `${note} 直接把目前集合（${inSet.size} 顆）的雜湊值相乘：${direct}——${direct === res ? '和增量計算的結果相同。' : '不一致！'}`;
+    };
+
+    const toggle = (c: string, b: HTMLButtonElement) => {
+      const v = h(c);
+      ops++;
+      if (inSet.has(c)) {
+        inSet.delete(c);
+        den = (den * v) % P;
+        b.setAttribute('aria-pressed', 'false');
+        render(`移除 ${c}：分母乘上 H(${c}) = ${v}，不必重算其他元素。`);
+      } else {
+        inSet.add(c);
+        num = (num * v) % P;
+        b.setAttribute('aria-pressed', 'true');
+        render(`加入 ${c}：分子乘上 H(${c}) = ${v}。`);
+      }
+    };
+
+    const onReset = () => {
+      num = 1n;
+      den = 1n;
+      ops = 0;
+      inSet.clear();
+      buttons.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+      render('集合是空的，分子分母都是 1。試著用不同順序加入、移除同一批 coin。');
+    };
+    reset.addEventListener('click', onReset);
+    onTeardown(() => reset.removeEventListener('click', onReset));
+    onReset();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc9-muhash]').forEach(mount)
+  );
+</script>

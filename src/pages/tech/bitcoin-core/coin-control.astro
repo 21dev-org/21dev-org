@@ -1,10 +1,14 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc8CoinSelect from '@/components/doc/Bc8CoinSelect.astro';
 ---
 
 <ArticleLayout
   title="Coin Control"
-  description="深入了解 Bitcoin Core 的 Coin Control 功能，手動選擇交易輸入以最佳化隱私和手續費。"
+  description="不交給自動選幣，自己決定花哪些 UTXO：用 send、sendall、PSBT 指定輸入，搭配標籤與 avoid_reuse 保護隱私。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,319 +19,183 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'Coin Selection', href: '/tech/bitcoin-core/coin-selection' }}
   nextPage={{ title: 'Transaction Fees', href: '/tech/bitcoin-core/fees' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 Coin Control？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      Coin Control 允許用戶手動選擇哪些 UTXO 作為交易輸入，而不是讓錢包自動選擇。
-      這對於最佳化隱私、管理手續費和整合零散 UTXO 非常有用。
+  <TLDR tone="bitcoin">
+    <p>① Coin control 是<strong>手動指定交易輸入</strong>，取代錢包的自動選幣。</p>
+    <p>② 主要目的是隱私：同一筆交易的輸入會被視為同一人，不該混在一起的來源就別一起花。</p>
+    <p>
+      ③ Core 的 <code>send</code>、<code>sendall</code>、<code>walletcreatefundedpsbt</code> 都能指定輸入；GUI
+      也有 Coin Control 視窗。
     </p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">
-        為什麼使用 Coin Control？
-      </h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">隱私保護</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>避免混合不同來源的幣</li>
-            <li>防止關聯不同地址</li>
-            <li>控制找零地址</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">費用最佳化</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>選擇合適大小的 UTXO</li>
-            <li>整合小額 UTXO</li>
-            <li>避免不必要的找零</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
+  <h2>自己挑輸入</h2>
+  <p>
+    錢包裡的 UTXO 來源各不相同：有綁定身分的交易所提款、有 CoinJoin
+    後的輸出、有薪水。自動選幣只看金額與費率，不知道哪些不該放在一起。點選下圖的 UTXO
+    組成一筆付款，留意出現的警告：
+  </p>
+  <Bc8CoinSelect mode="manual" label="Fig. 1" />
+  <Compare
+    options={[
+      {
+        title: '為了隱私',
+        points: [
+          '不把不同來源的幣放進同一筆交易',
+          '不讓 CoinJoin 輸出與混幣前的幣碰面',
+          '控制找零去哪、要不要有找零',
+        ],
+        tone: 'good',
+      },
+      {
+        title: '為了手續費',
+        points: [
+          '挑大小剛好的 UTXO，避免找零',
+          '低費率時整合小額 UTXO',
+          '高費率時避免動用 dust 等級的幣',
+        ],
+        tone: 'neutral',
+      },
+    ]}
+  />
 
-  <section class="space-y-6">
-    <h2 id="list-utxos" class="text-2xl font-bold text-[var(--text-primary)]">列出可用 UTXO</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 列出所有未花費輸出
+  <h2>列出與標記 UTXO</h2>
+  <pre><code>{`# 列出所有可花費的 UTXO
 bitcoin-cli listunspent
+# [
+#   {
+#     "txid": "abc123...", "vout": 0,
+#     "address": "bc1q...", "label": "savings",
+#     "scriptPubKey": "0014...",
+#     "amount": 0.50000000,
+#     "confirmations": 1000,
+#     "spendable": true, "solvable": true, "safe": true,
+#     "desc": "wpkh([d34db33f/84h/0h/0h/0/5]02...)#..."
+#   }
+# ]
 
-# 輸出示例
-[
-  {
-    "txid": "abc123...",
-    "vout": 0,
-    "address": "bc1q...",
-    "label": "savings",
-    "scriptPubKey": "0014...",
-    "amount": 0.5,
-    "confirmations": 1000,
-    "spendable": true,
-    "solvable": true,
-    "desc": "wpkh([d34db33f/84'/0'/0'/0/5]02...)#...",
-    "safe": true
-  },
-  ...
-]
+# 只列出至少 6 確認的
+bitcoin-cli listunspent 6
 
-# 過濾特定確認數
-bitcoin-cli listunspent 6 9999999
-
-# 過濾特定地址
+# 只列出特定地址的
 bitcoin-cli listunspent 1 9999999 '["bc1q..."]'
 
-# 查看詳細資訊
-bitcoin-cli listunspent | jq '.[] | {txid, vout, amount, confirmations, label}'</code></pre>
-    </div>
-  </section>
+# 收款時就打上來源標籤，之後才好分辨
+bitcoin-cli setlabel "bc1q..." "exchange-withdrawal"
+bitcoin-cli listlabels
+bitcoin-cli listunspent | jq '.[] | select(.label == "exchange-withdrawal") | {txid, vout, amount}'
 
-  <section class="space-y-6">
-    <h2 id="manual-selection" class="text-2xl font-bold text-[var(--text-primary)]">
-      手動選擇輸入
-    </h2>
+# 暫時鎖住某個 UTXO，讓自動選幣不碰它
+bitcoin-cli lockunspent false '[{"txid": "abc123...", "vout": 0}]'`}</code></pre>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 方法 1: 使用 createrawtransaction + fundrawtransaction
-
-# 創建原始交易（指定輸入）
-bitcoin-cli createrawtransaction '[
-  {"txid": "abc123...", "vout": 0},
-  {"txid": "def456...", "vout": 1}
-]' '[
-  {"bc1qrecipient...": 0.8},
-  {"bc1qchange...": 0.19}
-]'
-
-# 方法 2: 使用 send 命令（更簡單）
-bitcoin-cli send '[{"bc1q...": 0.5}]' null "unset" null '{
-  "inputs": [
-    {"txid": "abc123...", "vout": 0}
-  ]
+  <h2>指定輸入的三種方式</h2>
+  <pre><code>{`# 1. send：最直接。add_inputs=false 表示只能用指定的輸入
+bitcoin-cli send '[{"bc1qrecipient...": 0.5}]' null "unset" 10 '{
+  "inputs": [{"txid": "abc123...", "vout": 0}],
+  "add_inputs": false,
+  "change_address": "bc1qmychange...",
+  "replaceable": true
 }'
 
-# 方法 3: 使用 walletcreatefundedpsbt
-bitcoin-cli walletcreatefundedpsbt '[
-  {"txid": "abc123...", "vout": 0}
-]' '[
-  {"bc1q...": 0.5}
-]' 0 '{
-  "add_inputs": false
-}'</code></pre>
-    </div>
-  </section>
+# 2. walletcreatefundedpsbt：產生 PSBT，交給硬體錢包或其他簽名者
+bitcoin-cli walletcreatefundedpsbt \\
+  '[{"txid": "abc123...", "vout": 0}]' \\
+  '[{"bc1qrecipient...": 0.5}]' \\
+  0 '{"add_inputs": false, "fee_rate": 10}'
 
-  <section class="space-y-6">
-    <h2 id="send-options" class="text-2xl font-bold text-[var(--text-primary)]">Send 命令選項</h2>
+# 3. createrawtransaction：完全手工，連找零輸出與金額都要自己算
+bitcoin-cli createrawtransaction \\
+  '[{"txid": "abc123...", "vout": 0}, {"txid": "def456...", "vout": 1}]' \\
+  '[{"bc1qrecipient...": 0.8}, {"bc1qmychange...": 0.19}]'`}</code></pre>
+  <p>
+    <code>send</code> 的位置參數依序是 outputs、conf_target、estimate_mode、fee_rate（sat/vB）、options。常用選項：
+  </p>
+  <table>
+    <thead>
+      <tr><th>選項</th><th>作用</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>inputs</code></td><td>指定要用的輸入（可帶 <code>sequence</code>）</td></tr>
+      <tr><td><code>add_inputs</code></td><td>false：不足時不自動補輸入，直接報錯</td></tr>
+      <tr
+        ><td><code>change_address</code> / <code>change_position</code></td><td
+          >指定找零地址與輸出位置</td
+        ></tr
+      >
+      <tr
+        ><td><code>subtract_fee_from_outputs</code></td><td
+          >從指定輸出扣手續費，常用來「整顆花完、不要找零」</td
+        ></tr
+      >
+      <tr
+        ><td><code>include_unsafe</code></td><td
+          >允許使用他人付來、尚未確認的輸入（有被替換的風險）</td
+        ></tr
+      >
+      <tr><td><code>replaceable</code></td><td>是否標記為可 RBF</td></tr>
+    </tbody>
+  </table>
+  <Callout type="warning" title="createrawtransaction 不會幫你找零">
+    <p>
+      輸入總額減去輸出總額，全部都是手續費。忘了寫找零輸出，差額就整筆送給礦工。除非真的需要，優先用 <code
+        >send</code
+      > 或 PSBT 流程。
+    </p>
+  </Callout>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># send 命令的完整選項
-bitcoin-cli send \
-  '[{"bc1qrecipient...": 0.5}]' \
-  6 \                    # conf_target（確認目標區塊數）
-  "economical" \         # estimate_mode
-  null \                 # fee_rate（或指定具體費率）
-  '{
-    "inputs": [
-      {"txid": "abc123...", "vout": 0, "sequence": 4294967293}
-    ],
-    "add_inputs": false,           # 不自動添加輸入
-    "include_watching": false,     # 不包含 watch-only
-    "change_address": "bc1q...",   # 指定找零地址
-    "change_position": 1,          # 找零輸出位置
-    "fee_rate": 10,                # sat/vB
-    "include_unsafe": false,       # 不包含未確認輸入
-    "subtract_fee_from_outputs": [0], # 從輸出扣除手續費
-    "replaceable": true            # 啟用 RBF
-  }'</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="privacy" class="text-2xl font-bold text-[var(--text-primary)]">隱私考慮</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>Coin Control 隱私策略：
-
-1. 避免混合不同來源
-   ┌─────────────────────────────────────────────────────┐
-   │ 不推薦：                                            │
-   │ ├── 輸入 1: 交易所提款 (KYC)                        │
-   │ ├── 輸入 2: Coinjoin 輸出 (匿名)                   │
-   │ └── 結果: 匿名性被破壞                             │
-   ├─────────────────────────────────────────────────────┤
-   │ 推薦：                                              │
-   │ ├── 只使用相同來源的 UTXO                          │
-   │ └── 保持資金池隔離                                 │
-   └─────────────────────────────────────────────────────┘
-
-2. 找零地址管理
-   - 使用新地址接收找零
-   - 避免找零回到已公開的地址
-   - 考慮使用 "subtract_fee_from_outputs" 消除找零
-
-3. UTXO 整合時機
-   - 在低手續費時期整合
-   - 使用 Coinjoin 整合以增強隱私
-   - 避免在交易時整合無關的 UTXO</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">隱私提示：</strong>
-        使用同一交易中的多個輸入會將這些地址關聯起來，這是鏈分析的基礎。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="consolidation" class="text-2xl font-bold text-[var(--text-primary)]">UTXO 整合</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 整合小額 UTXO
-
-# 1. 找出小額 UTXO
-bitcoin-cli listunspent | jq '[.[] | select(.amount < 0.001)] | length'
-
-# 2. 創建整合交易（所有輸入到一個地址）
-INPUTS=$(bitcoin-cli listunspent | jq '[.[] | select(.amount < 0.001) | {txid, vout}]')
-TOTAL=$(bitcoin-cli listunspent | jq '[.[] | select(.amount < 0.001) | .amount] | add')
-
-# 3. 使用 send 整合
-bitcoin-cli send "[{\"$(bitcoin-cli getnewaddress)\": $TOTAL}]" null "unset" null "{
-  \"inputs\": $INPUTS,
-  \"subtract_fee_from_outputs\": [0]
-}"
-
-# 或使用 sendall（v24.0+）
-bitcoin-cli sendall '["bc1qconsolidation..."]' null "unset" null '{
-  "inputs": [...],
-  "send_max": true
-}'</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="labels" class="text-2xl font-bold text-[var(--text-primary)]">標籤管理</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 為地址設置標籤
-bitcoin-cli setlabel "bc1q..." "exchange-deposit"
-
-# 查看特定標籤的 UTXO
-bitcoin-cli listunspent | jq '.[] | select(.label == "exchange-deposit")'
-
-# 列出所有標籤
-bitcoin-cli listlabels
-
-# 按標籤選擇 UTXO 創建交易
-INPUTS=$(bitcoin-cli listunspent | jq '[.[] | select(.label == "savings") | {txid, vout}]')
-bitcoin-cli send '[{"bc1q...": 1.0}]' null "unset" null "{\"inputs\": $INPUTS}"</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="avoid-reuse" class="text-2xl font-bold text-[var(--text-primary)]">避免地址重用</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 啟用避免重用功能
-bitcoin-cli createwallet "privacy-wallet" false false "" false false true
-#                                                              ^^ avoid_reuse
-
-# 或對現有錢包
-bitcoin-cli setwalletflag "avoid_reuse" true
-
-# 查看錢包標誌
-bitcoin-cli getwalletinfo | jq '.avoid_reuse'
-
-# 效果：
-# - 已使用過的地址會被標記為 "dirty"
-# - 這些地址的 UTXO 不會被自動選中
-# - 需要手動使用 Coin Control 才能花費</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="example" class="text-2xl font-bold text-[var(--text-primary)]">完整範例</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 場景：從特定來源發送精確金額，無找零
-
-# 1. 列出符合條件的 UTXO
-bitcoin-cli listunspent | jq '.[] | select(.label == "salary" and .amount >= 0.5)'
-
-# 2. 選擇最接近目標金額的 UTXO
-# 假設找到一個 0.502 BTC 的 UTXO
-
-# 3. 計算手續費（假設 141 vB，10 sat/vB）
-# 手續費 = 141 * 10 = 1410 satoshis = 0.0000141 BTC
-
-# 4. 發送金額 + 手續費 ≈ UTXO 金額
-# 0.5 + 0.002 = 0.502 BTC（剛好用完，無找零）
-
-# 5. 創建交易
-bitcoin-cli send '[{"bc1qrecipient...": 0.50198590}]' null "unset" null '{
+  <h2>整合與「整顆花完」</h2>
+  <pre><code>{`# 把一個 UTXO 整顆付給對方、不留找零：金額填 UTXO 面額，手續費從這個輸出扣
+bitcoin-cli send '[{"bc1qrecipient...": 0.502}]' null "unset" 10 '{
   "inputs": [{"txid": "abc123...", "vout": 0}],
   "add_inputs": false,
   "subtract_fee_from_outputs": [0]
 }'
 
-# 或使用 PSBT 進行更精細控制
-bitcoin-cli walletcreatefundedpsbt '[
-  {"txid": "abc123...", "vout": 0}
-]' '[
-  {"bc1qrecipient...": 0.502}
-]' 0 '{
-  "add_inputs": false,
-  "subtractFeeFromOutputs": [0],
-  "fee_rate": 10
-}'</code></pre>
-    </div>
-  </section>
+# sendall：把指定（或全部）UTXO 掃到一個地址，天生沒有找零
+bitcoin-cli sendall '["bc1qconsolidation..."]' null "unset" 3 '{
+  "inputs": [{"txid": "abc123...", "vout": 0}, {"txid": "def456...", "vout": 1}]
+}'
 
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
+# 不帶 inputs 時，sendall 會花掉錢包所有可用的 UTXO
+bitcoin-cli sendall '["bc1qnewwallet..."]'`}</code></pre>
+  <p>
+    <code>sendall</code> 的 <code>send_max</code> 選項會略過那些「花掉不划算」的 UTXO，只花有正有效價值的；它不能和
+    <code>inputs</code> 同時使用。整合最好挑低費率時期，並且只整合同一來源的幣。
+  </p>
 
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span><strong class="text-[var(--text-primary)]">手動選擇：</strong>精確控制交易輸入</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">隱私增強：</strong
-            >避免不必要的地址關聯</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">費用最佳化：</strong>選擇合適大小的 UTXO</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">注意：</strong>需要理解 UTXO 模型和隱私影響</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>avoid_reuse：自動避開用過的地址</h2>
+  <pre><code>{`# 建立時開啟
+bitcoin-cli -named createwallet wallet_name="privacy-wallet" avoid_reuse=true
+
+# 或對現有錢包開啟
+bitcoin-cli -rpcwallet=privacy-wallet setwalletflag avoid_reuse true
+
+bitcoin-cli -rpcwallet=privacy-wallet getwalletinfo | jq '.avoid_reuse'
+# true
+
+# 查看被標為 used 的餘額
+bitcoin-cli -rpcwallet=privacy-wallet getbalances`}</code></pre>
+  <ul>
+    <li>已經被花費過的地址若又收到錢，這些幣會被標成 used（dirty），自動選幣不會使用它們。</li>
+    <li>
+      同一地址上的多個 UTXO 會被一起花掉（avoid partial spends），避免分批花費而洩露更多關聯。
+    </li>
+    <li>
+      要動用 used 的幣，可以在 <code>sendtoaddress</code> 傳入 <code>avoid_reuse=false</code>，或用
+      coin control 明確指定輸入。
+    </li>
+  </ul>
+  <Callout type="danger" title="最常見的隱私錯誤">
+    <p>
+      把交易所提款（已實名）與 CoinJoin
+      輸出放在同一筆交易裡花，等於親手把混幣的效果抵銷。替每個來源打上標籤，花錢前先看一眼輸入列表。
+    </p>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/coin-selection">Coin Selection</a>：自動選幣怎麼運作</li>
+    <li><a href="/tech/bitcoin-core/address-reuse">Address Reuse</a>：共同輸入與地址重用</li>
+    <li><a href="/tech/bitcoin-core/coinjoin">Coinjoin</a>：打破共同輸入假設</li>
+    <li><a href="/tech/bitcoin-core/psbt">PSBT</a>：把指定好輸入的交易交給別人簽</li>
+  </ul>
 </ArticleLayout>

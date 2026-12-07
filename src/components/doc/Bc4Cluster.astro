@@ -1,0 +1,363 @@
+---
+/**
+ * Step-through cluster builder.
+ * Transactions arrive one by one; the figure shows the dependency graph,
+ * the connected components (clusters), each tx's ancestor / descendant counts,
+ * and the optimal chunking of every cluster (repeatedly take the
+ * highest-feerate ancestor-closed subset — exact for these small examples).
+ *
+ *  txs: { id, fee (sat), vsize (vB), parents: id[], x, y, note? } in arrival order
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Tx {
+  id: string;
+  fee: number;
+  vsize: number;
+  parents: string[];
+  x: number;
+  y: number;
+  note?: string;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  txs?: Tx[];
+  caption?: string;
+}
+const {
+  title = 'Cluster 怎麼長出來、怎麼切 chunk',
+  label = '互動圖',
+  txs = [
+    {
+      id: 'A',
+      fee: 300,
+      vsize: 150,
+      parents: [],
+      x: 90,
+      y: 70,
+      note: 'A 單獨一筆：自己就是一個 cluster、一個 chunk（2 sat/vB）。',
+    },
+    {
+      id: 'B',
+      fee: 2000,
+      vsize: 100,
+      parents: ['A'],
+      x: 90,
+      y: 200,
+      note: 'B 花費 A 的輸出，兩筆連成同一個 cluster。B 的費率很高，會把 A 一起「拉」進同一個 chunk（CPFP）。',
+    },
+    {
+      id: 'C',
+      fee: 1500,
+      vsize: 150,
+      parents: [],
+      x: 300,
+      y: 70,
+      note: 'C 與 A、B 無關，自成另一個 cluster。',
+    },
+    {
+      id: 'D',
+      fee: 150,
+      vsize: 150,
+      parents: ['C'],
+      x: 230,
+      y: 200,
+      note: 'D 是 C 的低費率子交易：它拉低不了 C，自己單獨成為排在後面的 chunk。',
+    },
+    {
+      id: 'F',
+      fee: 100,
+      vsize: 200,
+      parents: [],
+      x: 510,
+      y: 70,
+      note: 'F 是一筆 0.5 sat/vB 的低費率交易，暫時自成一個 cluster。',
+    },
+    {
+      id: 'E',
+      fee: 3000,
+      vsize: 120,
+      parents: ['C', 'F'],
+      x: 380,
+      y: 200,
+      note: 'E 同時花費 C 與 F：兩個 cluster 被 E 黏成一個。E 的高手續費足以把 F 也一起拉上來，D 仍單獨排在最後。',
+    },
+  ],
+  caption = '每個圓是一筆交易，下方數字是它自己的費率（sat/vB），箭頭從父指向子。右側列出每個 cluster 的最佳 chunk 切法：每次挑出「連同所需祖先後費率最高」的一組，依序排列。',
+} = Astro.props;
+// Arrival order must list parents before children.
+const order = [...txs];
+const W = 600;
+const H = Math.max(...txs.map((t) => t.y)) + 60;
+---
+
+<VizFrame label={label} title={title} hint="逐筆加入" caption={caption} tone="bitcoin">
+  <div data-bc4-cluster data-txs={JSON.stringify(order)}>
+    <div class="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        class="block h-auto w-full"
+        role="img"
+        aria-label="交易依賴圖"
+        data-cl-svg></svg>
+      <div class="min-w-0">
+        <p class="v-label">Cluster 與 chunk</p>
+        <div class="mt-2 space-y-3" data-cl-chunks></div>
+      </div>
+    </div>
+    <div class="mt-4 overflow-x-auto">
+      <table class="w-full min-w-[300px] text-left text-xs" data-cl-table>
+        <thead>
+          <tr class="text-[var(--text-secondary)]">
+            <th class="py-1 pr-2 font-medium">交易</th>
+            <th class="py-1 pr-2 font-medium">費率</th>
+            <th class="py-1 pr-2 font-medium">祖先數</th>
+            <th class="py-1 pr-2 font-medium">後代數</th>
+            <th class="py-1 font-medium">所在 cluster</th>
+          </tr>
+        </thead>
+        <tbody class="font-mono text-[var(--text-primary)]"></tbody>
+      </table>
+      <p class="mt-1 text-[11px] text-[var(--text-secondary)]">祖先數、後代數都包含交易自己。</p>
+    </div>
+    <p
+      class="mt-3 min-h-[3rem] rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-cl-note
+    >
+    </p>
+    <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="v-btn" data-cl="prev">← 上一筆</button>
+        <button type="button" class="v-btn v-btn-primary" data-cl="next">加入下一筆 →</button>
+      </div>
+      <span class="v-stat text-xs text-[var(--text-secondary)]" data-cl-pos></span>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc4-cluster] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Tx = {
+    id: string;
+    fee: number;
+    vsize: number;
+    parents: string[];
+    x: number;
+    y: number;
+    note?: string;
+  };
+  const NS = 'http://www.w3.org/2000/svg';
+  const COLORS = ['var(--accent)', 'var(--quantum-2)', 'var(--quantum)', 'var(--ok)'];
+  const f = (n: number) => (Math.round(n * 10) / 10).toString();
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const txs = JSON.parse(root.dataset.txs || '[]') as Tx[];
+    const svg = root.querySelector<SVGSVGElement>('[data-cl-svg]')!;
+    const chunksEl = root.querySelector<HTMLElement>('[data-cl-chunks]')!;
+    const tbody = root.querySelector<HTMLElement>('[data-cl-table] tbody')!;
+    const note = root.querySelector<HTMLElement>('[data-cl-note]')!;
+    const pos = root.querySelector<HTMLElement>('[data-cl-pos]')!;
+    const prev = root.querySelector<HTMLButtonElement>('[data-cl="prev"]')!;
+    const next = root.querySelector<HTMLButtonElement>('[data-cl="next"]')!;
+    let k = 1;
+
+    const mk = (tag: string, a: Record<string, string | number>, text?: string) => {
+      const el = document.createElementNS(NS, tag);
+      for (const [key, v] of Object.entries(a)) el.setAttribute(key, String(v));
+      if (text !== undefined) el.textContent = text;
+      svg.appendChild(el);
+      return el;
+    };
+
+    const render = () => {
+      const present = txs.slice(0, k);
+      const ids = new Set(present.map((t) => t.id));
+      const byId = new Map(present.map((t) => [t.id, t]));
+      const par = (id: string) => byId.get(id)!.parents.filter((p) => ids.has(p));
+      const kids = (id: string) => present.filter((t) => t.parents.includes(id)).map((t) => t.id);
+      const closure = (id: string, step: (x: string) => string[]) => {
+        const seen = new Set([id]);
+        const st = [id];
+        while (st.length)
+          for (const n of step(st.pop()!)) {
+            if (!seen.has(n)) {
+              seen.add(n);
+              st.push(n);
+            }
+          }
+        return seen;
+      };
+      // clusters = connected components
+      const comp = new Map<string, number>();
+      const clusters: string[][] = [];
+      for (const t of present) {
+        if (comp.has(t.id)) continue;
+        const c = closure(t.id, (x) => [...par(x), ...kids(x)]);
+        const idx = clusters.length;
+        clusters.push(present.filter((p) => c.has(p.id)).map((p) => p.id));
+        c.forEach((x) => comp.set(x, idx));
+      }
+
+      // draw graph
+      svg.replaceChildren();
+      const defs = document.createElementNS(NS, 'defs');
+      defs.innerHTML =
+        '<marker id="bc4cl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--text-secondary)"/></marker>';
+      svg.appendChild(defs);
+      const R = 30;
+      for (const t of present)
+        for (const p of par(t.id)) {
+          const a = byId.get(p)!;
+          const dx = t.x - a.x,
+            dy = t.y - a.y,
+            d = Math.hypot(dx, dy);
+          mk('line', {
+            x1: a.x + (dx / d) * R,
+            y1: a.y + (dy / d) * R,
+            x2: t.x - (dx / d) * (R + 3),
+            y2: t.y - (dy / d) * (R + 3),
+            stroke: 'var(--text-secondary)',
+            'stroke-width': 2,
+            'marker-end': 'url(#bc4cl-arrow)',
+          });
+        }
+      present.forEach((t, i) => {
+        const col = COLORS[comp.get(t.id)! % COLORS.length];
+        const isNew = i === k - 1;
+        mk('circle', {
+          cx: t.x,
+          cy: t.y,
+          r: R,
+          fill: `color-mix(in srgb, ${col} 18%, var(--surface-elevated))`,
+          stroke: col,
+          'stroke-width': isNew ? 4 : 2,
+        });
+        mk(
+          'text',
+          {
+            x: t.x,
+            y: t.y + 7,
+            'text-anchor': 'middle',
+            'font-size': 22,
+            'font-weight': 600,
+            fill: 'var(--text-primary)',
+          },
+          t.id
+        );
+        mk(
+          'text',
+          {
+            x: t.x,
+            y: t.y + R + 20,
+            'text-anchor': 'middle',
+            'font-size': 19,
+            fill: 'var(--text-secondary)',
+            'font-family': 'var(--font-mono)',
+          },
+          f(t.fee / t.vsize)
+        );
+      });
+
+      // chunking per cluster
+      chunksEl.replaceChildren();
+      clusters.forEach((cl, ci) => {
+        let rem = [...cl];
+        const chunks: { ids: string[]; fee: number; vsize: number }[] = [];
+        while (rem.length) {
+          let best: { ids: string[]; fee: number; vsize: number } | null = null;
+          const n = rem.length;
+          for (let m = 1; m < 1 << n; m++) {
+            const S = rem.filter((_, j) => m & (1 << j));
+            const set = new Set(S);
+            if (!S.every((x) => par(x).every((p) => !rem.includes(p) || set.has(p)))) continue;
+            const fee = S.reduce((s, x) => s + byId.get(x)!.fee, 0);
+            const vs = S.reduce((s, x) => s + byId.get(x)!.vsize, 0);
+            if (
+              !best ||
+              fee * best.vsize > best.fee * vs ||
+              (fee * best.vsize === best.fee * vs && vs > best.vsize)
+            )
+              best = { ids: S, fee, vsize: vs };
+          }
+          chunks.push(best!);
+          rem = rem.filter((x) => !best!.ids.includes(x));
+        }
+        const box = document.createElement('div');
+        box.className = 'rounded-xl border border-[var(--border-default)] p-2.5';
+        box.style.borderLeft = `4px solid ${COLORS[ci % COLORS.length]}`;
+        const vs = cl.reduce((s, x) => s + byId.get(x)!.vsize, 0);
+        const h = document.createElement('p');
+        h.className = 'text-xs text-[var(--text-secondary)]';
+        h.textContent = `Cluster ${ci + 1}：${cl.length} 筆、${vs} vB（上限 64 筆／101,000 vB）`;
+        box.appendChild(h);
+        const ol = document.createElement('ol');
+        ol.className = 'mt-1.5 flex list-none flex-wrap gap-1.5';
+        ol.style.paddingLeft = '0';
+        ol.style.margin = '6px 0 0';
+        chunks.forEach((c) => {
+          const li = document.createElement('li');
+          li.className =
+            'rounded-md border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]';
+          li.style.padding = '4px 8px';
+          li.textContent = `[${c.ids.join(' ')}] ${f(c.fee / c.vsize)} sat/vB`;
+          ol.appendChild(li);
+        });
+        box.appendChild(ol);
+        chunksEl.appendChild(box);
+      });
+
+      // table
+      tbody.replaceChildren();
+      for (const t of present) {
+        const tr = document.createElement('tr');
+        tr.className = 'border-t border-[var(--border-default)]';
+        const cells = [
+          t.id,
+          f(t.fee / t.vsize),
+          String(closure(t.id, par).size),
+          String(closure(t.id, kids).size),
+          String(comp.get(t.id)! + 1),
+        ];
+        for (const c of cells) {
+          const td = document.createElement('td');
+          td.className = 'whitespace-nowrap py-1.5 pr-2';
+          td.textContent = c;
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+
+      note.textContent = present[k - 1]?.note ?? '';
+      pos.textContent = `第 ${k} / ${txs.length} 筆`;
+      prev.disabled = k <= 1;
+      next.disabled = k >= txs.length;
+    };
+    const onPrev = () => ((k = Math.max(1, k - 1)), render());
+    const onNext = () => ((k = Math.min(txs.length, k + 1)), render());
+    prev.addEventListener('click', onPrev);
+    next.addEventListener('click', onNext);
+    onTeardown(() => {
+      prev.removeEventListener('click', onPrev);
+      next.removeEventListener('click', onNext);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc4-cluster]').forEach(mount)
+  );
+</script>

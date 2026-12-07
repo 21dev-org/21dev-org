@@ -1,0 +1,174 @@
+---
+/**
+ * nBits (compact target) decoder.
+ * target = mantissa × 256^(exponent − 3); difficulty = target(0x1d00ffff) / target.
+ * Readers pick a preset or type any 8-hex-digit nBits value.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  initial?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = 'nBits 解碼器：4 bytes 怎麼變成 256-bit 目標值',
+  initial = '1d00ffff',
+  caption = '<code>target = 係數 × 256^(指數 − 3)</code>；係數的最高位元（0x00800000）是符號位，有效的目標值不會設它。難度以創世區塊的 <code>0x1d00ffff</code> 為 1。平均需要的雜湊次數約為 2²⁵⁶ ÷ (target + 1)。',
+} = Astro.props;
+const presets = [
+  { bits: '1d00ffff', name: '創世區塊' },
+  { bits: '1903a30c', name: '0x1903a30c' },
+  { bits: '207fffff', name: 'regtest' },
+];
+---
+
+<VizFrame label={label} title={title} hint="選預設或自己輸入" caption={caption} tone="bitcoin">
+  <div data-bc1-bits data-initial={initial}>
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="v-label">預設</span>
+      {
+        presets.map((p) => (
+          <button type="button" class="v-btn" data-preset={p.bits} aria-pressed="false">
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <label class="mt-4 flex flex-wrap items-center gap-3 text-sm text-[var(--text-secondary)]">
+      <span>nBits（hex）</span>
+      <span class="flex items-center gap-1 font-mono text-[var(--text-primary)]">
+        0x<input
+          data-input
+          type="text"
+          inputmode="text"
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="8"
+          class="min-h-[2.5rem] w-32 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 font-mono text-[var(--text-primary)]"
+        />
+      </span>
+    </label>
+    <p data-err class="mt-2 hidden text-sm text-[var(--danger)]" role="status"></p>
+
+    <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">指數（第 1 byte）</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-exp>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">係數（後 3 bytes）</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-man>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">難度</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-diff>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">平均要試的雜湊次數</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-work>—</p>
+      </div>
+    </div>
+
+    <div class="mt-4 rounded-xl border border-[var(--border-default)] p-4">
+      <p class="v-label">展開後的 target（64 個十六進位字元）</p>
+      <p
+        class="mt-2 break-all font-mono text-[13px] leading-relaxed"
+        data-target
+        aria-live="polite"
+      >
+      </p>
+      <p class="mt-2 text-sm text-[var(--text-secondary)]" data-zeros></p>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  const MAX = 0xffffn << 208n; // target of 0x1d00ffff
+  const TWO256 = 1n << 256n;
+
+  function sci(x: number) {
+    if (!isFinite(x)) return '—';
+    if (x === 0) return '0';
+    if (x >= 1e-3 && x < 1e12) return x.toLocaleString('en-US', { maximumSignificantDigits: 6 });
+    const e = Math.floor(Math.log10(x));
+    const m = x / 10 ** e;
+    return `${m.toFixed(2)} × 10<sup>${e}</sup>`;
+  }
+
+  function decode(hex: string) {
+    const n = parseInt(hex, 16);
+    const exp = n >>> 24;
+    const neg = (n & 0x00800000) !== 0;
+    const man = n & 0x007fffff;
+    let target =
+      exp <= 3 ? BigInt(man) >> BigInt(8 * (3 - exp)) : BigInt(man) << BigInt(8 * (exp - 3));
+    const overflow = target >= TWO256;
+    return { exp, man, neg, target, overflow };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLInputElement>('[data-input]')!;
+    const err = root.querySelector<HTMLElement>('[data-err]')!;
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-preset]')];
+
+    function render(hex: string) {
+      presets.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === hex)));
+      if (!/^[0-9a-f]{1,8}$/.test(hex)) {
+        err.textContent = '請輸入 1–8 個十六進位字元。';
+        err.classList.remove('hidden');
+        return;
+      }
+      const { exp, man, neg, target, overflow } = decode(hex.padStart(8, '0'));
+      const problems: string[] = [];
+      if (neg && man !== 0) problems.push('符號位被設定：這是「負數」目標值，區塊不可能有效。');
+      if (overflow) problems.push('超出 256 bits：目標值溢位，視為無效。');
+      if (target === 0n) problems.push('目標值為 0：沒有任何雜湊能小於等於它。');
+      err.textContent = problems.join(' ');
+      err.classList.toggle('hidden', problems.length === 0);
+
+      $('[data-exp]').textContent = `0x${exp.toString(16).padStart(2, '0')} = ${exp}`;
+      $('[data-man]').textContent = `0x${man.toString(16).padStart(6, '0')}`;
+      const ok = !overflow && target > 0n && !(neg && man !== 0);
+      $('[data-diff]').innerHTML = ok ? sci(Number((MAX * 10n ** 18n) / target) / 1e18) : '—';
+      $('[data-work]').innerHTML = ok ? sci(Number(TWO256 / (target + 1n))) : '—';
+
+      const t = overflow ? '' : target.toString(16).padStart(64, '0');
+      const lead = t.match(/^0*/)?.[0].length ?? 0;
+      const box = $('[data-target]');
+      box.textContent = '';
+      if (t) {
+        const z = document.createElement('span');
+        z.className = 'text-[var(--text-secondary)]';
+        z.textContent = t.slice(0, lead);
+        const s = document.createElement('span');
+        s.className = 'font-semibold text-[var(--accent-ink)]';
+        s.textContent = t.slice(lead);
+        box.append(z, s);
+      }
+      const bits = overflow ? 0 : 256 - target.toString(2).length;
+      $('[data-zeros]').textContent = t
+        ? `區塊雜湊（當成 256-bit 整數）必須 ≤ 這個值：前面至少要有 ${bits} 個 0 bit（${lead} 個十六進位 0）。`
+        : '';
+    }
+
+    const set = (hex: string) => {
+      input.value = hex;
+      render(hex);
+    };
+    presets.forEach((b) => b.addEventListener('click', () => set(b.dataset.preset!)));
+    input.addEventListener('input', () =>
+      render(input.value.trim().toLowerCase().replace(/^0x/, ''))
+    );
+    set(root.dataset.initial || '1d00ffff');
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc1-bits]').forEach(mount)
+  );
+</script>

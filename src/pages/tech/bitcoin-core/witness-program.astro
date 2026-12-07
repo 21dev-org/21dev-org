@@ -1,270 +1,177 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Bc2SpkSolver from '@/components/doc/Bc2SpkSolver.astro';
+
+const W = '751e76e8199196d454941c45d1b3a323f1433bd6';
 ---
 
 <ArticleLayout
   title="Witness Program"
-  description="深入了解 SegWit 見證程式的結構、版本和執行規則。"
+  description="見證程式是版本號加 2–40 bytes 的程式；貼上 scriptPubKey，看共識如何依版本與長度分派驗證。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Witness Program' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BIP 141', 'BIP 341', 'BIP 350']}
   prevPage={{ title: 'SegWit', href: '/tech/bitcoin-core/segwit' }}
   nextPage={{ title: 'Taproot', href: '/tech/bitcoin-core/taproot' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Witness Program（見證程式）是 SegWit 輸出的核心組成部分。它定義了如何驗證
-        花費該輸出的見證資料。不同版本的見證程式支持不同的功能。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① 見證輸出的 scriptPubKey 只有兩部分：<strong>版本</strong>（OP_0–OP_16）與一次 push 的<strong
+        >程式</strong
+      >（2–40 bytes）。
+    </p>
+    <p>② 共識依版本與長度決定規則：v0 只認 20 或 32 bytes，v1 的 32 bytes 是 Taproot。</p>
+    <p>③ 其餘組合目前「任何人都能花」，保留給未來的軟分叉；Bitcoin Core 不中繼花費它們的交易。</p>
+  </TLDR>
 
-      <h2>見證程式結構</h2>
-      <p>見證程式由版本號和資料組成：</p>
+  <h2>結構</h2>
+  <pre><code>{`scriptPubKey = <版本 opcode> <push N> <N bytes 程式>
+  版本：OP_0（0x00）或 OP_1–OP_16（0x51–0x60）
+  N   ：2–40，整個 scriptPubKey 因此是 4–42 bytes
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>scriptPubKey 格式:
-[version] [witness_program]
+v0 P2WPKH ：00 14 <20 bytes HASH160(pubkey)>
+v0 P2WSH  ：00 20 <32 bytes SHA256(witnessScript)>
+v1 P2TR   ：51 20 <32 bytes 調整後的 x-only 公鑰>
+v1 P2A    ：51 02 4e73`}</code></pre>
+  <p>選幾個範例，或自己改 hex，看 Bitcoin Core 怎麼分類、共識怎麼處理：</p>
 
-version: OP_0 到 OP_16 (0-16)
-witness_program: 2-40 bytes
+  <Bc2SpkSolver
+    label="Fig. 1"
+    title="見證程式分派"
+    presets={[
+      { name: 'v0・20 B', hex: `0014${W}` },
+      {
+        name: 'v0・32 B',
+        hex: '00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262',
+      },
+      { name: 'v0・21 B', hex: `0015${W}aa` },
+      {
+        name: 'v1・32 B',
+        hex: '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
+      },
+      { name: 'v1・P2A', hex: '51024e73' },
+      { name: 'v1・20 B', hex: `5114${W}` },
+      { name: 'v2・16 B', hex: '5210751e76e8199196d454941c45d1b3a323' },
+    ]}
+  />
 
-示例:
-v0 P2WPKH: OP_0 [20-byte pubkey_hash]
-v0 P2WSH:  OP_0 [32-byte script_hash]
-v1 Taproot: OP_1 [32-byte tweaked_pubkey]</code></pre>
-
-      <h2>版本 0：P2WPKH 和 P2WSH</h2>
-
-      <h3>P2WPKH（Pay to Witness Public Key Hash）</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>scriptPubKey:
-OP_0 [20-byte hash160(pubkey)]
-
-witness:
-[signature] [pubkey]
-
-驗證過程:
-1. 檢查 witness 有 2 個元素
-2. 構建隱式腳本: OP_DUP OP_HASH160 &lt;hash&gt; OP_EQUALVERIFY OP_CHECKSIG
-3. 用 witness 資料執行腳本
-
-地址格式: bc1q... (bech32)</code></pre>
-
-      <h3>P2WSH（Pay to Witness Script Hash）</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>scriptPubKey:
-OP_0 [32-byte sha256(script)]
-
-witness:
-[...script_args] [script]
-
-驗證過程:
-1. 取 witness 最後一個元素作為 script
-2. 檢查 SHA256(script) == witness_program
-3. 用其他 witness 元素執行 script
-
-地址格式: bc1q... (bech32, 更長)</code></pre>
-
-      <h2>版本 1：Taproot</h2>
-      <p>Taproot（BIP-341）引入了版本 1 見證程式：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>scriptPubKey:
-OP_1 [32-byte tweaked_pubkey]
-
-// Key path spend (僅簽名)
-witness:
-[schnorr_signature]
-
-// Script path spend
-witness:
-[...script_args] [script] [control_block]
-
-control_block:
-[leaf_version | parity] [internal_pubkey] [merkle_path...]
-
-地址格式: bc1p... (bech32m)</code></pre>
-
-      <h2>見證程式驗證規則</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>bool VerifyWitnessProgram(
-    const CScriptWitness& witness,
-    int witversion,
-    const std::vector<unsigned char>& program,
-    unsigned int flags,
-    const BaseSignatureChecker& checker,
-    ScriptError* serror
-) {
-    if (witversion == 0) {
-        if (program.size() == 20) {
-            // P2WPKH
-            if (witness.stack.size() != 2) {
-                return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
-            }
-            // 構建並執行 P2PKH 腳本
-            CScript scriptPubKey;
-            scriptPubKey << OP_DUP << OP_HASH160 << program
-                         << OP_EQUALVERIFY << OP_CHECKSIG;
-            return ExecuteWitnessScript(witness.stack, scriptPubKey, ...);
-        }
-        else if (program.size() == 32) {
-            // P2WSH
-            if (witness.stack.empty()) {
-                return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_EMPTY);
-            }
-            // 驗證腳本雜湊
-            const std::vector<unsigned char>& script = witness.stack.back();
-            if (SHA256(script) != program) {
-                return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
-            }
-            return ExecuteWitnessScript(witness.stack, CScript(script), ...);
-        }
-        return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WRONG_LENGTH);
+  <h2>共識怎麼分派</h2>
+  <Steps
+    steps={[
+      {
+        title: 'v0，20 bytes：P2WPKH',
+        body: '見證必須正好兩項（簽名、公鑰）。節點隱含執行 <code>OP_DUP OP_HASH160 &lt;程式&gt; OP_EQUALVERIFY OP_CHECKSIG</code>，簽名雜湊用 BIP-143。',
+      },
+      {
+        title: 'v0，32 bytes：P2WSH',
+        body: '見證最後一項是 witnessScript，它的 <strong>SHA256</strong> 必須等於程式；再用其餘見證項目當初始堆疊執行它。',
+      },
+      {
+        title: 'v0，其他長度',
+        body: '直接失敗（<code>WITNESS_PROGRAM_WRONG_LENGTH</code>）。送到這種輸出的錢永遠花不掉。',
+      },
+      {
+        title: 'v1，32 bytes，且不是包在 P2SH 裡：Taproot',
+        body: '見證只有一項時走 key path（Schnorr 簽名）；兩項以上走 script path（腳本 + 控制區塊）。最後一項以 <code>0x50</code> 開頭時是 annex。',
+      },
+      {
+        title: '其他所有組合',
+        body: '共識上直接成功——包括 v1 的非 32 bytes 程式、包在 P2SH 裡的 v1、v2–v16。這是預留的升級空間；Core 以 <code>DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM</code> 政策拒絕轉發花費它們的交易（P2A 例外）。',
+      },
+    ]}
+  />
+  <pre><code>{`// 簡化自 Bitcoin Core src/script/interpreter.cpp 的 VerifyWitnessProgram()
+if (witversion == 0) {
+    if (program.size() == 32) {                       // P2WSH
+        if (stack.empty()) return WITNESS_PROGRAM_WITNESS_EMPTY;
+        script = stack.back(); stack.pop_back();
+        if (SHA256(script) != program) return WITNESS_PROGRAM_MISMATCH;
+        return ExecuteWitnessScript(stack, script, SigVersion::WITNESS_V0);
+    } else if (program.size() == 20) {                // P2WPKH
+        if (stack.size() != 2) return WITNESS_PROGRAM_MISMATCH;
+        script = OP_DUP OP_HASH160 <program> OP_EQUALVERIFY OP_CHECKSIG;
+        return ExecuteWitnessScript(stack, script, SigVersion::WITNESS_V0);
     }
-    else if (witversion == 1) {
-        // Taproot (BIP-341)
-        if (program.size() == 32) {
-            return VerifyTaprootCommitment(witness, program, ...);
-        }
-        return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WRONG_LENGTH);
-    }
-    else if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM) {
-        // 拒絕未知版本（可升級性）
-        return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM);
-    }
+    return WITNESS_PROGRAM_WRONG_LENGTH;
+} else if (witversion == 1 && program.size() == 32 && !is_p2sh) {
+    // BIP-341 / BIP-342：key path 或 script path
+} else if (!is_p2sh && IsPayToAnchor(witversion, program)) {
+    return true;                                      // P2A
+} else if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM) {
+    return DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM;     // 只在中繼政策中設定
+}
+return true;   // 未定義的組合：保留給未來的軟分叉`}</code></pre>
 
-    // 未知版本，任何人可花費（軟分叉升級空間）
-    return true;
-}</code></pre>
+  <h2>包在 P2SH 裡</h2>
+  <p>
+    為了讓只認識 <code>3…</code> 地址的舊錢包也能付款，見證程式可以當成 P2SH 的 redeemScript。花費時 scriptSig
+    必須<strong>只有</strong>一個 push，就是那段見證程式；其餘資料仍放在見證裡：
+  </p>
+  <pre><code>{`scriptPubKey : OP_HASH160 <HASH160(redeemScript)> OP_EQUAL
+scriptSig    : <0014{20-byte pubkey hash}>      ← 只能是這一個 push
+witness      : <sig> <pubkey>
 
-      <h2>嵌套 SegWit（P2SH-Wrapped）</h2>
-      <p>為了向後兼容，見證程式可以嵌套在 P2SH 中：</p>
+1. P2SH 規則：HASH160(redeemScript) 必須符合
+2. redeemScript 本身是見證程式 → 改用見證規則驗證
+3. 依 v0、20 bytes 的規則檢查 witness`}</code></pre>
+  <Callout type="info" title="為什麼 P2WSH 用 SHA256 而不是 HASH160">
+    <p>
+      P2SH 的 20 bytes 雜湊只有約 80 位元的<strong>碰撞</strong
+      >安全性：多方共同建立的腳本（例如多簽）裡，惡意的一方可以搜尋兩段雜湊相同的腳本。P2WSH 改用 32
+      bytes 的 SHA256，把碰撞安全性提高到約 128 位元。
+    </p>
+  </Callout>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// P2SH-P2WPKH
-scriptPubKey: OP_HASH160 [20-byte hash] OP_EQUAL
-redeemScript: OP_0 [20-byte pubkey_hash]
-witness: [signature] [pubkey]
-
-// 地址格式: 3... (傳統 P2SH 格式)
-
-// 驗證過程:
-1. P2SH 驗證: HASH160(redeemScript) == hash
-2. redeemScript 是見證程式，觸發 SegWit 驗證
-3. 按 v0 P2WPKH 規則驗證 witness</code></pre>
-
-      <h2>見證版本升級</h2>
-      <p>見證程式設計支持軟分叉升級：</p>
-
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">版本</th>
-                <th class="text-left py-2">狀態</th>
-                <th class="text-left py-2">用途</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">v0</td>
-                <td class="py-2">已啟用</td>
-                <td class="py-2">P2WPKH, P2WSH</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">v1</td>
-                <td class="py-2">已啟用</td>
-                <td class="py-2">Taproot</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">v2-v16</td>
-                <td class="py-2">保留</td>
-                <td class="py-2">未來升級</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg my-6">
-        <p class="text-blue-800 dark:text-blue-200 mb-0">
-          <strong>軟分叉機制：</strong>舊節點將未知版本視為「任何人可花費」，
-          因此新規則可以通過軟分叉添加，無需所有節點升級。
-        </p>
-      </div>
-
-      <h2>創建見證輸出</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>import hashlib
-
-def create_p2wpkh_script(pubkey_bytes):
-    """創建 P2WPKH 輸出腳本"""
-    pubkey_hash = hash160(pubkey_bytes)
-    return bytes([0x00, 0x14]) + pubkey_hash  # OP_0 PUSH20
-
-def create_p2wsh_script(witness_script):
-    """創建 P2WSH 輸出腳本"""
-    script_hash = hashlib.sha256(witness_script).digest()
-    return bytes([0x00, 0x20]) + script_hash  # OP_0 PUSH32
-
-def create_p2tr_script(tweaked_pubkey):
-    """創建 Taproot 輸出腳本"""
-    return bytes([0x51, 0x20]) + tweaked_pubkey  # OP_1 PUSH32
-
-def hash160(data):
-    """RIPEMD160(SHA256(data))"""
-    sha = hashlib.sha256(data).digest()
-    ripemd = hashlib.new('ripemd160', sha).digest()
-    return ripemd</code></pre>
-
-      <h2>RPC 查詢</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 解碼地址
+  <h2>版本與執行環境</h2>
+  <table>
+    <thead>
+      <tr><th>版本</th><th>狀態</th><th>簽名雜湊</th><th>腳本規則</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>v0</td>
+        <td>2017 年啟用</td>
+        <td>BIP-143（雙 SHA256）</td>
+        <td
+          >與傳統相同的操作碼；腳本最大 10,000 bytes、每個堆疊元素最大 520
+          bytes；見證中的公鑰須為壓縮格式（政策）</td
+        >
+      </tr>
+      <tr>
+        <td>v1</td>
+        <td>2021 年啟用</td>
+        <td>BIP-341（tagged hash）</td>
+        <td
+          >Tapscript（BIP-342）：Schnorr 簽名、<code>OP_CHECKSIGADD</code>、<code>OP_SUCCESSx</code
+          >，取消腳本大小與操作數上限，改用簽名預算</td
+        >
+      </tr>
+      <tr><td>v2–v16</td><td>未定義</td><td>—</td><td>保留給未來軟分叉</td></tr>
+    </tbody>
+  </table>
+  <p>v0 地址用 Bech32（BIP-173），v1 以上用 Bech32m（BIP-350）。用 RPC 檢查：</p>
+  <pre><code>{`# 回傳 iswitness、witness_version、witness_program
 bitcoin-cli validateaddress bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4
-# 返回 witness_version 和 witness_program
 
-# 獲取交易詳情
-bitcoin-cli getrawtransaction &lt;txid&gt; true | jq '.vout[].scriptPubKey'
+# 產生新地址
+bitcoin-cli getnewaddress "" bech32    # v0 P2WPKH
+bitcoin-cli getnewaddress "" bech32m   # v1 P2TR`}</code></pre>
 
-# 創建 SegWit 地址
-bitcoin-cli getnewaddress "" bech32    # v0
-bitcoin-cli getnewaddress "" bech32m   # v1 (Taproot)</code></pre>
-
-      <h2>腳本執行環境</h2>
-      <p>不同見證版本有不同的腳本執行規則：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// v0 見證程式
-- 使用 BIP-143 簽名雜湊
-- 腳本大小限制: 10,000 bytes
-- 堆棧元素限制: 520 bytes
-- SigOps 按見證規則計算
-
-// v1 Taproot
-- 使用 BIP-341 簽名雜湊 (tagged hash)
-- Schnorr 簽名 (64 bytes，無 sighash 標誌時)
-- 腳本路徑使用 Tapscript (BIP-342)
-- OP_SUCCESS 操作碼 (未來升級)
-- 更高效的批量驗證</code></pre>
-
-      <h2>安全考慮</h2>
-
-      <ul>
-        <li><strong>程式長度：</strong>v0 必須是 20 或 32 bytes，否則無效</li>
-        <li><strong>P2WPKH 驗證：</strong>必須恰好提供 2 個 witness 元素</li>
-        <li><strong>腳本雜湊：</strong>P2WSH 使用 SHA256（不是 HASH160）以防止長度擴展攻擊</li>
-        <li><strong>壓縮公鑰：</strong>v0 要求使用壓縮格式的公鑰</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/scriptpubkey-types">scriptPubKey 類型</a>：所有標準輸出的對照
+    </li>
+    <li><a href="/tech/bitcoin-core/taproot">Taproot</a>：v1 的 key path 與 script path</li>
+    <li><a href="/tech/bitcoin-core/pay-to-anchor">Pay-to-Anchor</a>：最短的見證輸出</li>
+    <li><a href="/tech/bitcoin-core/bech32">Bech32</a>：見證地址的編碼</li>
+  </ul>
 </ArticleLayout>

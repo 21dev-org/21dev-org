@@ -1,312 +1,211 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
   title="Mining RPC"
-  description="了解 Bitcoin Core 提供的挖礦相關 RPC 命令，包括區塊模板和區塊提交。"
+  description="Bitcoin Core 的挖礦相關 RPC：取模板、提交區塊、查算力、調整交易優先權，以及 regtest 裡用來瞬間產生區塊的命令。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Mining RPC' },
   ]}
   difficulty="advanced"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
+  tags={['RPC', 'regtest']}
   prevPage={{ title: 'Mining', href: '/tech/bitcoin-core/mining' }}
   nextPage={{ title: 'GetBlockTemplate', href: '/tech/bitcoin-core/getblocktemplate' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Bitcoin Core 提供了多個 RPC 命令用於挖礦操作，從獲取區塊模板到提交新區塊。
-        這些接口主要供礦池和獨立礦工使用。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>① 正式挖礦：<code>getblocktemplate</code> 取模板、<code>submitblock</code> 交回區塊。</p>
+    <p>
+      ② 監控與調整：<code>getmininginfo</code>、<code>getnetworkhashps</code>、<code
+        >prioritisetransaction</code
+      >。
+    </p>
+    <p>
+      ③ 測試用：<code>generatetoaddress</code>、<code>generateblock</code> 在 regtest 上瞬間出塊。
+    </p>
+  </TLDR>
 
-      <h2>getblocktemplate</h2>
-      <p>獲取區塊模板，包含待打包的交易和區塊頭資訊。</p>
+  <h2>命令總覽</h2>
+  <table>
+    <thead>
+      <tr><th>命令</th><th>用途</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>getblocktemplate</code></td><td
+          >取得區塊模板；也有 proposal 模式可驗證自組區塊</td
+        ></tr
+      >
+      <tr><td><code>submitblock</code></td><td>提交完整區塊</td></tr>
+      <tr
+        ><td><code>submitheader</code></td><td>只提交區塊頭（會被驗證並記錄，但不需要整個區塊）</td
+        ></tr
+      >
+      <tr><td><code>getmininginfo</code></td><td>目前高度、難度、估計算力、mempool 交易數等</td></tr
+      >
+      <tr><td><code>getnetworkhashps</code></td><td>以最近若干區塊估算全網算力</td></tr>
+      <tr
+        ><td><code>prioritisetransaction</code> / <code>getprioritisedtransactions</code></td><td
+          >人為調整交易在模板中的費用、查看已調整的清單</td
+        ></tr
+      >
+      <tr
+        ><td
+          ><code>generatetoaddress</code>、<code>generatetodescriptor</code>、<code
+            >generateblock</code
+          ></td
+        ><td>測試網路用的出塊命令（說明文件中列為隱藏命令）</td></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    模板與提交的完整流程見 <a href="/tech/bitcoin-core/getblocktemplate">getblocktemplate</a
+    >；以下聚焦在其他命令。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 獲取區塊模板
-bitcoin-cli getblocktemplate '{"rules": ["segwit"]}'
+  <h2>提交與監控</h2>
+  <pre><code>{`$ bitcoin-cli submitblock "<block hex>"
+# null = 接受；其他字串為原因，例如 "duplicate"、"inconclusive"、"high-hash"
+# 第二個參數 dummy 只為相容 BIP-22，會被忽略
 
-{
-  "capabilities": ["proposal"],
-  "version": 536870912,
-  "rules": ["csv", "segwit", "taproot"],
-  "vbavailable": {},
-  "vbrequired": 0,
-  "previousblockhash": "000000000000000000...",
-  "transactions": [
-    {
-      "data": "02000000...",
-      "txid": "abc123...",
-      "hash": "def456...",      // wtxid
-      "depends": [],
-      "fee": 12500,             // satoshis
-      "sigops": 4,
-      "weight": 561
-    },
-    ...
-  ],
-  "coinbaseaux": {},
-  "coinbasevalue": 625012500,   // 獎勵 + 手續費
-  "longpollid": "000000000000000000...123",
-  "target": "0000000000000000000a1b2c3d...",
-  "mintime": 1700000000,
-  "mutable": ["time", "transactions", "prevblock"],
-  "noncerange": "00000000ffffffff",
-  "sigoplimit": 80000,
-  "sizelimit": 4000000,
-  "weightlimit": 4000000,
-  "curtime": 1700000100,
-  "bits": "1703c8f9",
-  "height": 840001,
-  "default_witness_commitment": "6a24aa21a9ed..."
-}</code></pre>
-
-      <h2>submitblock</h2>
-      <p>提交新挖到的區塊到網路。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 提交區塊
-bitcoin-cli submitblock "0200000000000000000..."
-
-# 返回值:
-# null - 成功
-# "duplicate" - 區塊已存在
-# "duplicate-invalid" - 區塊已知無效
-# "inconclusive" - 驗證未完成
-# "rejected" - 區塊被拒絕
-
-# 提交區塊並獲取詳細結果
-bitcoin-cli submitblock "0200000..." '{"dummy": true}'</code></pre>
-
-      <h2>getmininginfo</h2>
-      <p>獲取當前挖礦狀態資訊。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>bitcoin-cli getmininginfo
-
+$ bitcoin-cli getmininginfo
 {
   "blocks": 840000,
-  "currentblockweight": 3998456,
-  "currentblocktx": 2345,
-  "difficulty": 72006146478567.06,
-  "networkhashps": 5.234e+20,
-  "pooledtx": 45678,
+  "difficulty": …,
+  "networkhashps": …,
+  "pooledtx": …,
   "chain": "main",
-  "warnings": ""
-}</code></pre>
-
-      <h2>getnetworkhashps</h2>
-      <p>估算網路的總算力。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 使用最近 120 個區塊估算
-bitcoin-cli getnetworkhashps
-
-# 指定區塊數量和結束高度
-bitcoin-cli getnetworkhashps 2016 840000
-
-# 返回: 5.234567890123456e+20 (哈希/秒)</code></pre>
-
-      <h2>prioritisetransaction</h2>
-      <p>調整交易在區塊模板中的優先級。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 增加交易優先級（增加虛擬費用）
-bitcoin-cli prioritisetransaction &lt;txid&gt; 0 10000
-
-# 參數:
-# 1. txid - 交易 ID
-# 2. dummy - 已棄用，填 0
-# 3. fee_delta - 調整量（satoshis）
-
-# 降低優先級
-bitcoin-cli prioritisetransaction &lt;txid&gt; 0 -5000
-
-# 用途:
-# - 礦池優先打包自己的交易
-# - 加速重要交易
-# - 測試目的</code></pre>
-
-      <h2>generateblock (Regtest)</h2>
-      <p>在 regtest 模式下立即生成區塊。</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 生成包含指定交易的區塊
-bitcoin-cli -regtest generateblock &lt;address&gt; '["&lt;txid1&gt;", "&lt;txid2&gt;"]'
-
-# 返回
-{
-  "hash": "abc123..."
+  …
 }
 
-# 生成空區塊
-bitcoin-cli -regtest generateblock &lt;address&gt; '[]'</code></pre>
+$ bitcoin-cli getnetworkhashps              # 預設用最近 120 個區塊估算
+$ bitcoin-cli getnetworkhashps 2016 840000  # 指定區塊數與結束高度；-1 表示從上次難度調整算起`}</code></pre>
+  <p>
+    29.0 起 <code>getmininginfo</code> 也回傳 <code>bits</code>、<code>target</code
+    >，以及描述下一個區塊高度、bits、難度與目標的
+    <code>next</code> 物件；30.0 起另含 <code>blockmintxfee</code>。欄位會隨版本增減，請以 <code
+      >bitcoin-cli help getmininginfo</code
+    > 為準。
+  </p>
 
-      <h2>generatetoaddress (Regtest)</h2>
-      <p>生成多個區塊並將獎勵發送到指定地址。</p>
+  <h2>調整交易優先權</h2>
+  <pre><code>{`# 把某筆交易在本節點的「有效手續費」加上 10,000 sat（只影響本地模板與 mempool 排序）
+$ bitcoin-cli prioritisetransaction "<txid>" 0 10000
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 生成 100 個區塊
-bitcoin-cli -regtest generatetoaddress 100 &lt;address&gt;
+# 參數：txid、dummy（舊的 priority 參數，必須為 0 或 null）、fee_delta（sat，可為負）
+$ bitcoin-cli prioritisetransaction "<txid>" 0 -5000
 
-# 返回區塊雜湊列表
-[
-  "block_hash_1",
-  "block_hash_2",
-  ...
-]
+$ bitcoin-cli getprioritisedtransactions   # 列出目前有調整的交易`}</code></pre>
+  <Compare
+    options={[
+      {
+        title: '常見用途',
+        tone: 'good',
+        points: [
+          '礦池優先打包自己的或付費加速的交易',
+          '讓某筆交易在自己的 mempool 中免於被驅逐',
+          '測試模板排序邏輯',
+        ],
+      },
+      {
+        title: '不會做的事',
+        tone: 'neutral',
+        points: [
+          '不改變交易本身，也不廣播任何東西',
+          '其他節點看不到這個調整',
+          '預設隨 mempool.dat 保存，重啟後仍有效；關閉 -persistmempool 則會遺失',
+        ],
+      },
+    ]}
+  />
 
-# 指定最大嘗試次數
-bitcoin-cli -regtest generatetoaddress 1 &lt;address&gt; 1000000</code></pre>
+  <h2>在 regtest 上自己出塊</h2>
+  <p>測試錢包、腳本或閃電網路時，regtest 讓你隨時產生區塊。按「下一步」看一次完整的測試流程：</p>
+  <SeqFlow
+    label="Fig. 1"
+    title="regtest：從零到一筆已確認交易"
+    actors={['你', 'bitcoind']}
+    messages={[
+      {
+        from: '你',
+        to: 'bitcoind',
+        label: 'generatetoaddress 101 <addr>',
+        note: '產生 101 個區塊，獎勵都付到你的地址。coinbase 要等 100 個確認才能花，所以第 1 個區塊的獎勵要到第 101 個區塊後才可用。',
+        kind: 'onchain',
+      },
+      {
+        from: '你',
+        to: 'bitcoind',
+        label: 'sendtoaddress <addr2> 1',
+        note: '從成熟的 coinbase 付款，交易進入 mempool。',
+      },
+      {
+        from: '你',
+        to: 'bitcoind',
+        label: 'generateblock <addr> ["<txid>"]',
+        note: '只把指定的交易（可以是 mempool 中的 txid 或原始交易 hex）放進新區塊，適合精準控制區塊內容；不指定時就是空區塊。',
+        kind: 'onchain',
+      },
+      {
+        from: 'bitcoind',
+        to: '你',
+        label: '{ "hash": "…" }',
+        note: '回傳新區塊雜湊；若設定 <code>submit=false</code>，會另外回傳區塊 hex 而不提交，讓你自己決定何時送出。',
+      },
+      {
+        from: '你',
+        to: 'bitcoind',
+        label: 'generatetodescriptor 1 "<desc>"',
+        note: '獎勵付到描述符導出的腳本，例如測試多簽：<code>wsh(multi(2,…))</code>。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="虛線：產生新區塊。這些命令在主網上也存在，但主網難度下實際上不可能挖到區塊。"
+  />
+  <pre><code>{`$ bitcoin-cli -regtest generatetoaddress 101 "$(bitcoin-cli -regtest getnewaddress)"
+$ bitcoin-cli -regtest generateblock "<addr>" '["<txid 或 raw tx>"]'
+$ bitcoin-cli -regtest generatetoaddress 1 "<addr>" 1000000   # 第三個參數 maxtries，預設 1,000,000`}</code></pre>
 
-      <h2>generatetodescriptor (Regtest)</h2>
-      <p>生成區塊並使用描述符指定輸出。</p>
+  <h2>注意事項</h2>
+  <ul>
+    <li>
+      <strong>RPC 只開在信任的網路</strong>：挖礦 RPC 能影響你的節點出什麼區塊，連同其他 RPC
+      都應以認證與防火牆保護。
+    </li>
+    <li>
+      <strong>模板會過期</strong>：鏈頂一變就要換新模板，搭配長輪詢或 ZMQ 的 <code>hashblock</code> 通知。
+    </li>
+    <li>
+      <strong>時間戳</strong>：使用模板的 <code>curtime</code> 或至少 <code>mintime</code>；29.0
+      起這兩個值已考慮 BIP-94 的 timewarp 修正。
+    </li>
+    <li>
+      <strong>見證承諾</strong>：含 SegWit 交易的區塊必須在 coinbase 放正確的承諾，可直接用 <code
+        >default_witness_commitment</code
+      >。
+    </li>
+  </ul>
+  <Callout type="info" title="不只 JSON-RPC">
+    <p>
+      Bitcoin Core 30.0 起有實驗性的 IPC 挖礦介面（<code>-ipcbind</code>），供 Stratum V2
+      等外部軟體直接取得模板與提交區塊。
+    </p>
+  </Callout>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 使用描述符生成區塊
-bitcoin-cli -regtest generatetodescriptor 10 "wpkh([...]/0/*)"
-
-# 支持複雜描述符
-bitcoin-cli -regtest generatetodescriptor 1 \
-  "wsh(multi(2,[...]/0/*,[...]/0/*))"</code></pre>
-
-      <h2>挖礦工作流程</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>import hashlib
-import struct
-import json
-import requests
-
-def mine_block():
-    # 1. 獲取區塊模板
-    template = rpc_call("getblocktemplate", [{"rules": ["segwit"]}])
-
-    # 2. 構建 coinbase 交易
-    coinbase = build_coinbase(
-        height=template["height"],
-        reward=template["coinbasevalue"],
-        witness_commitment=template["default_witness_commitment"]
-    )
-
-    # 3. 構建交易列表
-    txids = [coinbase.txid()] + [tx["txid"] for tx in template["transactions"]]
-
-    # 4. 計算 Merkle Root
-    merkle_root = compute_merkle_root(txids)
-
-    # 5. 構建區塊頭
-    header = struct.pack("&lt;I", template["version"])
-    header += bytes.fromhex(template["previousblockhash"])[::-1]
-    header += merkle_root[::-1]
-    header += struct.pack("&lt;I", template["curtime"])
-    header += bytes.fromhex(template["bits"])[::-1]
-
-    # 6. 挖礦（找 nonce）
-    target = int(template["target"], 16)
-    for nonce in range(0xffffffff):
-        candidate = header + struct.pack("&lt;I", nonce)
-        hash_result = hashlib.sha256(hashlib.sha256(candidate).digest()).digest()
-        if int.from_bytes(hash_result, 'little') &lt; target:
-            # 找到有效區塊!
-            block = serialize_block(header + struct.pack("&lt;I", nonce), txs)
-            return rpc_call("submitblock", [block.hex()])
-
-    return None  # 需要更新模板重試</code></pre>
-
-      <h2>Long Polling</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 使用 longpollid 等待新工作
-bitcoin-cli getblocktemplate '{
-  "rules": ["segwit"],
-  "longpollid": "000000000000000000...123"
-}'
-
-# 當以下情況發生時返回:
-# - 新區塊到達
-# - mempool 顯著變化
-# - 超時（約 5 分鐘）
-
-# 這允許礦工及時獲取新工作
-# 而不需要持續輪詢</code></pre>
-
-      <h2>區塊模板模式</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 標準模式（獲取模板）
-bitcoin-cli getblocktemplate '{"rules": ["segwit"]}'
-
-# 提案模式（驗證區塊）
-bitcoin-cli getblocktemplate '{
-  "mode": "proposal",
-  "data": "02000000..."
-}'
-
-# 返回:
-# null - 區塊有效
-# "rejected" - 區塊無效
-# "inconclusive" - 需要更多檢查</code></pre>
-
-      <h2>安全注意事項</h2>
-
-      <div class="bg-orange-50 dark:bg-orange-900/20 p-4 rounded-lg my-6">
-        <ul class="text-orange-800 dark:text-orange-200 space-y-2 mb-0">
-          <li><strong>RPC 安全：</strong>挖礦 RPC 應該只在安全網路中暴露</li>
-          <li><strong>區塊模板緩存：</strong>不要過度緩存，區塊鏈狀態會變化</li>
-          <li><strong>時間戳：</strong>使用合理的時間戳，過大會被拒絕</li>
-          <li><strong>交易選擇：</strong>確保選擇的交易有效且無衝突</li>
-          <li><strong>Witness Commitment：</strong>SegWit 區塊必須包含正確的 commitment</li>
-        </ul>
-      </div>
-
-      <h2>相關 RPC 命令</h2>
-
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">命令</th>
-                <th class="text-left py-2">用途</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">getblocktemplate</td>
-                <td class="py-2">獲取區塊模板</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">submitblock</td>
-                <td class="py-2">提交新區塊</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">submitheader</td>
-                <td class="py-2">提交區塊頭</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">getmininginfo</td>
-                <td class="py-2">挖礦狀態</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">getnetworkhashps</td>
-                <td class="py-2">網路算力</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">prioritisetransaction</td>
-                <td class="py-2">調整交易優先級</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">getblockstats</td>
-                <td class="py-2">區塊統計</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/getblocktemplate">getblocktemplate</a>：模板欄位與長輪詢</li>
+    <li>
+      <a href="/tech/bitcoin-core/test-networks">測試網路</a>：regtest、signet、testnet 的差異
+    </li>
+    <li><a href="/tech/bitcoin-core/zmq">ZMQ</a>：新區塊與新交易的即時通知</li>
+    <li><a href="/tech/bitcoin-core/stratum-v2">Stratum V2</a>：透過 IPC 取得模板的新做法</li>
+  </ul>
 </ArticleLayout>

@@ -1,10 +1,14 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc9Picker from '@/components/doc/Bc9Picker.astro';
 ---
 
 <ArticleLayout
   title="Data Directory"
-  description="深入了解 Bitcoin Core 的資料目錄結構，包括區塊、索引和錢包文件。"
+  description="逐一認識 Bitcoin Core 資料目錄裡的檔案：哪些可以重建、哪些必須備份，以及各網路的子目錄怎麼分。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,426 +19,228 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'LevelDB', href: '/tech/bitcoin-core/leveldb' }}
   nextPage={{ title: 'Block Files', href: '/tech/bitcoin-core/block-files' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">資料目錄概覽</h2>
-    <p class="text-[var(--text-secondary)]">
-      Bitcoin Core 在資料目錄中存儲區塊鏈、索引、錢包和配置文件。
-      了解這些文件的結構對於節點管理、備份和故障排除至關重要。
+  <TLDR tone="bitcoin">
+    <p>① 資料目錄存放區塊、UTXO 集合、索引、錢包與設定；每個測試網路各有自己的子目錄。</p>
+    <p>
+      ② <code>blocks/</code>、<code>chainstate/</code>、<code>indexes/</code> 都能從網路<strong
+        >重新下載或重建</strong
+      >。
     </p>
+    <p>③ 真正無法重建的只有<strong>錢包</strong>：備份 <code>wallets/</code>（或描述符與種子）。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">預設位置</h3>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw># Linux
-~/.bitcoin/
-
-# macOS
-~/Library/Application Support/Bitcoin/
-
-# Windows
-%APPDATA%\Bitcoin\
-
-# 自定義位置
-bitcoind -datadir=/path/to/data</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="structure" class="text-2xl font-bold text-[var(--text-primary)]">目錄結構</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>~/.bitcoin/
-├── bitcoin.conf          # 配置文件
-├── debug.log             # 日誌文件
-├── .cookie               # RPC 認證 cookie
-├── fee_estimates.dat     # 手續費估算資料
-├── peers.dat             # 已知節點地址
-├── banlist.json          # 封禁節點列表
-├── mempool.dat           # Mempool 持久化
-├── anchors.dat           # 錨定連接
-│
-├── blocks/               # 區塊資料
-│   ├── blk00000.dat     # 區塊文件（~128 MB）
-│   ├── blk00001.dat
-│   ├── ...
-│   ├── rev00000.dat     # Undo 資料
-│   ├── rev00001.dat
-│   └── index/           # 區塊索引（LevelDB）
-│       ├── CURRENT
-│       ├── LOCK
-│       ├── LOG
-│       ├── MANIFEST-*
-│       └── *.ldb
-│
-├── chainstate/           # UTXO 集（LevelDB）
-│   ├── CURRENT
-│   ├── LOCK
-│   ├── LOG
-│   ├── MANIFEST-*
-│   └── *.ldb
-│
-├── indexes/              # 可選索引
-│   ├── txindex/         # 交易索引
-│   ├── blockfilter/     # 區塊過濾器
-│   └── coinstats/       # UTXO 統計
-│
-└── wallets/              # 錢包目錄
-    ├── wallet.dat       # 舊格式錢包
-    └── mywallet/        # 描述符錢包
-        └── wallet.dat</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="blocks" class="text-2xl font-bold text-[var(--text-primary)]">區塊文件</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>blocks/ 目錄結構：
-
-blk*.dat - 原始區塊資料
-├── 每個文件最大 ~128 MB
-├── 包含完整的原始區塊
-├── 區塊按接收順序存儲（非高度順序）
-└── 當前約 600+ 個文件（~600 GB）
-
-rev*.dat - Undo 資料
-├── 對應每個 blk 文件
-├── 包含被花費的 UTXO 資訊
-└── 用於區塊鏈重組
-
-index/ - 區塊索引
-├── 使用 LevelDB 存儲
-├── 區塊哈希 → 文件位置映射
-├── 區塊高度 → 區塊哈希映射
-└── 區塊頭鏈資訊</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看區塊文件
-ls -lh ~/.bitcoin/blocks/blk*.dat | head -10
-ls -lh ~/.bitcoin/blocks/rev*.dat | head -10
-
-# 計算總大小
-du -sh ~/.bitcoin/blocks/
-
-# 查看最新區塊文件
-ls -lt ~/.bitcoin/blocks/blk*.dat | head -1</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="chainstate" class="text-2xl font-bold text-[var(--text-primary)]">Chainstate</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>chainstate/ - UTXO 集資料庫
-
-存儲內容：
-├── 所有未花費交易輸出（UTXO）
-├── 當前約 8000 萬個 UTXO
-├── 大小約 5-8 GB
-└── 使用 LevelDB 存儲
-
-鍵值對格式：
-├── 'C' + txid + vout → coin 資料
-│   ├── 高度（壓縮）
-│   ├── 是否 coinbase
-│   ├── 金額（壓縮）
-│   └── scriptPubKey（壓縮）
-│
-├── 'B' → 最佳區塊哈希
-└── 其他元資料</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">警告：</strong>
-        絕對不要手動修改 chainstate 目錄。如果損壞，需要使用 -reindex-chainstate 重建。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="wallets" class="text-2xl font-bold text-[var(--text-primary)]">錢包文件</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>錢包存儲位置：
-
-舊版（v0.20 前）：
-~/.bitcoin/wallet.dat
-
-新版描述符錢包：
-~/.bitcoin/wallets/錢包名稱/
-├── wallet.dat      # SQLite 資料庫
-└── database/       # BDB 文件（如適用）
-
-多錢包支持：
-~/.bitcoin/wallets/
-├── default/
-├── savings/
-├── trading/
-└── coldwallet/</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 列出錢包
-bitcoin-cli listwalletdir
-
-# 載入錢包
-bitcoin-cli loadwallet "mywallet"
-
-# 創建新錢包
-bitcoin-cli createwallet "newwallet" false false "" false true true
-#                                    disable_private_keys
-#                                          blank
-#                                               passphrase
-#                                                   avoid_reuse
-#                                                        descriptors
-#                                                             load_on_startup</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="config-files" class="text-2xl font-bold text-[var(--text-primary)]">配置文件</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf 示例
-
-# 網路設置
-server=1
-listen=1
-maxconnections=125
-
-# RPC 設置
-rpcuser=myuser
-rpcpassword=mypassword
-rpcallowip=127.0.0.1
-
-# 索引
-txindex=1
-blockfilterindex=1
-
-# 性能
-dbcache=4096
-
-# 網路選擇
-#testnet=1
-#signet=1
-#regtest=1</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>其他重要文件：
-
-debug.log
-├── 運行時日誌
-├── 自動輪換（10 MB）
-└── 可用 -debuglogfile 自定義
-
-.cookie
-├── RPC 認證
-├── 格式：__cookie__:隨機值
-└── 每次啟動重新生成
-
-peers.dat
-├── 已知節點地址
-├── 二進制格式
-└── 包含上次連接時間
-
-banlist.json
-├── 封禁的節點
-└── JSON 格式（v22.0+）
-
-mempool.dat
-├── 關閉時保存 mempool
-├── 啟動時載入
-└── -persistmempool 控制</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="indexes" class="text-2xl font-bold text-[var(--text-primary)]">可選索引</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>indexes/ 目錄：
-
-txindex/（-txindex=1）
-├── 交易哈希 → 區塊位置
-├── 允許查詢任意交易
-└── 增加約 30 GB 存儲
-
-blockfilter/（-blockfilterindex=1）
-├── BIP-157/158 區塊過濾器
-├── 支持輕客戶端
-└── basic 類型約 3 GB
-
-coinstats/（-coinstatsindex=1）
-├── UTXO 集統計
-├── 支持 gettxoutsetinfo
-└── 約 2 GB</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看索引大小
-du -sh ~/.bitcoin/indexes/txindex/
-du -sh ~/.bitcoin/indexes/blockfilter/
-du -sh ~/.bitcoin/indexes/coinstats/
-
-# 檢查索引狀態
-bitcoin-cli getindexinfo</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="disk-space" class="text-2xl font-bold text-[var(--text-primary)]">磁盤空間</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">組件</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">大小（約）</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">必需</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">blocks/</td>
-              <td class="py-2">600+ GB</td>
-              <td class="py-2">是（可修剪）</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">chainstate/</td>
-              <td class="py-2">5-8 GB</td>
-              <td class="py-2">是</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">txindex</td>
-              <td class="py-2">~30 GB</td>
-              <td class="py-2">否</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">blockfilterindex</td>
-              <td class="py-2">~3 GB</td>
-              <td class="py-2">否</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">coinstatsindex</td>
-              <td class="py-2">~2 GB</td>
-              <td class="py-2">否</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">修剪模式</td>
-              <td class="py-2">~10-15 GB</td>
-              <td class="py-2">替代方案</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="backup" class="text-2xl font-bold text-[var(--text-primary)]">備份策略</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 必須備份
-~/.bitcoin/wallets/          # 錢包文件！
-
-# 建議備份
-~/.bitcoin/bitcoin.conf      # 配置
-~/.bitcoin/peers.dat         # 節點列表
-
-# 不需要備份（可重建）
-~/.bitcoin/blocks/           # 可重新下載
-~/.bitcoin/chainstate/       # 可重建
-~/.bitcoin/indexes/          # 可重建
-
-# 安全備份錢包
-bitcoin-cli backupwallet "/path/to/backup/wallet.dat"
-
-# 導出描述符（推薦）
-bitcoin-cli listdescriptors true > descriptors_backup.json</code></pre>
-    </div>
-
-    <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-green-400">最佳實踐：</strong>
-        定期備份錢包文件，並將備份存儲在多個安全位置。描述符錢包建議同時備份描述符。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="networks" class="text-2xl font-bold text-[var(--text-primary)]">測試網路目錄</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>不同網路的資料目錄：
-
-主網（Mainnet）
-~/.bitcoin/
-
-測試網（Testnet3）
-~/.bitcoin/testnet3/
-
-Signet
-~/.bitcoin/signet/
-
-Regtest
-~/.bitcoin/regtest/
-
-每個網路目錄包含相同結構：
+  <h2>在哪裡</h2>
+  <table>
+    <thead>
+      <tr><th>作業系統</th><th>預設位置</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Linux</td><td><code>~/.bitcoin/</code></td></tr>
+      <tr><td>macOS</td><td><code>~/Library/Application Support/Bitcoin/</code></td></tr>
+      <tr
+        ><td>Windows</td><td
+          ><code>%LOCALAPPDATA%\Bitcoin\</code>（舊版為 <code>%APPDATA%\Bitcoin\</code>）</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    用 <code>-datadir=&lt;路徑&gt;</code> 指定其他位置；只想把區塊檔放到另一顆硬碟，可用 <code
+      >-blocksdir</code
+    >。主網資料直接放在根目錄，其他網路各有子目錄：<code>testnet3/</code>、<code>testnet4/</code
+    >、<code>signet/</code>、<code>regtest/</code>，結構都相同。
+  </p>
+  <pre><code>{`~/.bitcoin/
+├── bitcoin.conf        # 你寫的設定檔（節點不會改它）
+├── settings.json       # 節點自己寫的動態設定
+├── debug.log
+├── .cookie             # 執行中才存在
+├── peers.dat  anchors.dat  banlist.json
+├── mempool.dat  fee_estimates.dat
 ├── blocks/
-├── chainstate/
+│   ├── blk00000.dat …  # 區塊
+│   ├── rev00000.dat …  # 撤銷資料
+│   ├── xor.dat         # 區塊檔的混淆金鑰（較新版本）
+│   └── index/          # 區塊索引（LevelDB）
+├── chainstate/         # UTXO 集合（LevelDB）
+├── indexes/            # 選用索引：txindex/、blockfilter/basic/、coinstats/
 ├── wallets/
-└── ...</code></pre>
-    </div>
-  </section>
+│   └── <錢包名>/wallet.dat
+├── testnet4/  signet/  regtest/ …   # 各網路的同構子目錄`}</code></pre>
 
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
+  <h2>每個檔案是什麼</h2>
+  <Bc9Picker
+    label="Fig. 1"
+    title="資料目錄逐項說明"
+    hint="點選檔案或目錄"
+    options={[
+      {
+        key: 'blocks/',
+        title: '原始區塊與撤銷資料',
+        body: '<code>blk*.dat</code> 依收到順序存放區塊，每檔最多 128 MiB；<code>rev*.dat</code> 是對應的撤銷資料，重組時用來復原被花掉的 UTXO；<code>index/</code> 記錄每個區塊在哪個檔、哪個位置。佔最多空間的就是這裡。',
+        rows: [
+          ['可重建？', '可（重新下載）'],
+          ['可修剪？', '可，見 -prune'],
+          ['要備份？', '不需要'],
+        ],
+      },
+      {
+        key: 'chainstate/',
+        title: 'UTXO 集合',
+        body: '目前所有未花費輸出，用 LevelDB 儲存並以 XOR 金鑰混淆。驗證每一筆新交易都要查它。損壞時用 <code>-reindex-chainstate</code> 從區塊檔重建。',
+        rows: [
+          ['可重建？', '可'],
+          ['要備份？', '不需要'],
+          ['不可', '手動修改或與其他節點混用'],
+        ],
+      },
+      {
+        key: 'indexes/',
+        title: '選用索引',
+        body: '<code>txindex/</code>（-txindex）、<code>blockfilter/basic/</code>（-blockfilterindex）、<code>coinstats/</code>（-coinstatsindex）。每個索引都在背景從區塊檔建出來，刪掉後重新啟用會自動重建。',
+        rows: [
+          ['可重建？', '可'],
+          ['查看狀態', 'getindexinfo'],
+        ],
+      },
+      {
+        key: 'wallets/',
+        title: '錢包',
+        body: '每個錢包一個子目錄，裡面的 <code>wallet.dat</code> 在描述符錢包中是 SQLite 資料庫，存有私鑰（或加密後的私鑰）、描述符、地址標籤與交易紀錄。<strong>唯一不能從網路重建的資料。</strong>',
+        rows: [
+          ['可重建？', '不能；靠種子或描述符備份可救回資金，但標籤與備註會遺失'],
+          ['要備份？', '必須'],
+        ],
+        code: `bitcoin-cli -rpcwallet=hot backupwallet /backup/hot-$(date +%F).dat`,
+      },
+      {
+        key: 'bitcoin.conf',
+        title: '設定檔',
+        body: '你手寫的啟動選項，節點只讀不寫。可以用 <code>[test]</code>、<code>[signet]</code> 等區段為不同網路寫不同設定。',
+        rows: [['要備份？', '建議']],
+        code: `# 主網
+dbcache=2000
+[signet]
+rpcport=38332`,
+      },
+      {
+        key: 'settings.json',
+        title: '動態設定',
+        body: '節點執行中改變、要在下次啟動保留的設定，例如 <code>createwallet … load_on_startup=true</code> 記下的開機自動載入錢包清單。優先於 bitcoin.conf。',
+        rows: [
+          ['誰寫的', '節點'],
+          ['可刪除？', '可，但會遺失這些設定'],
+        ],
+      },
+      {
+        key: 'debug.log',
+        title: '日誌',
+        body: '節點的執行紀錄。不會自動輪替；啟動時若檔案過大，預設會截短成只保留最後約 10 MB（<code>-shrinkdebugfile</code>）。',
+        rows: [
+          ['可刪除？', '可'],
+          ['相關頁面', 'Debug Logging'],
+        ],
+      },
+      {
+        key: '.cookie',
+        title: 'RPC cookie',
+        body: '啟動時產生的隨機 RPC 憑證，關機時刪除。能讀這個檔就能控制節點，權限要設好。',
+        rows: [
+          ['格式', '__cookie__:隨機值'],
+          ['要備份？', '不需要（每次都換）'],
+        ],
+      },
+      {
+        key: 'peers.dat',
+        title: '地址簿（addrman）',
+        body: '已知節點的地址與連線紀錄，讓重啟後不必重新問 DNS seed。另有 <code>anchors.dat</code> 記下關機前的「只中繼區塊」連線，重啟時優先重連。',
+        rows: [
+          ['可刪除？', '可，會重新探索'],
+          ['格式', '二進位'],
+        ],
+      },
+      {
+        key: 'banlist.json',
+        title: '封鎖清單',
+        body: '<code>setban</code> 手動封鎖的位址與期限。舊版本用的是 <code>banlist.dat</code>。',
+        rows: [['可刪除？', '可（等於解除所有封鎖）']],
+      },
+      {
+        key: 'mempool.dat',
+        title: 'mempool 存檔',
+        body: '關機時把交易池寫下來、啟動時載回，避免重啟後交易池是空的。由 <code>-persistmempool</code> 控制（預設開啟）。',
+        rows: [['可刪除？', '可']],
+      },
+      {
+        key: 'fee_estimates.dat',
+        title: '手續費估算資料',
+        body: '<code>estimatesmartfee</code> 用的歷史統計。刪掉後要累積一段時間才能重新給出估算；資料太舊時節點也會捨棄它。',
+        rows: [['可刪除？', '可，但估算暫時不可用']],
+      },
+    ]}
+  />
 
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">blocks/：</strong>原始區塊和 undo 資料</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span><strong class="text-[var(--text-primary)]">chainstate/：</strong>UTXO 集資料庫</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">wallets/：</strong
-            >錢包文件（必須備份）</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">注意：</strong>完整節點需要 600+ GB 空間</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>哪些要備份</h2>
+  <Compare
+    options={[
+      {
+        title: '必須／建議備份',
+        tone: 'good',
+        points: [
+          '<code>wallets/</code>：每個錢包（或用 <code>backupwallet</code> 匯出）',
+          '描述符或種子（離線保存，見 <a href="/tech/bitcoin-core/wallet-backup">錢包備份</a>）',
+          '<code>bitcoin.conf</code>：重建環境時省事',
+        ],
+      },
+      {
+        title: '不需要備份',
+        tone: 'neutral',
+        points: [
+          '<code>blocks/</code>、<code>chainstate/</code>：可重新下載、驗證',
+          '<code>indexes/</code>：會自動重建',
+          '<code>peers.dat</code>、<code>mempool.dat</code>、<code>fee_estimates.dat</code>、<code>debug.log</code>',
+        ],
+      },
+    ]}
+  />
+  <Callout type="warning" title="複製 wallet.dat 的時機">
+    <p>
+      節點執行中直接複製 <code>wallet.dat</code> 可能拿到不一致的檔案。請先 <code>unloadwallet</code
+      > 或停止節點，或直接用 <code>backupwallet</code> RPC，它會產生一致的副本。
+    </p>
+  </Callout>
+
+  <h2>磁碟空間</h2>
+  <table>
+    <thead>
+      <tr><th>項目</th><th>量級</th><th>必要？</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>blocks/</code></td><td>數百 GB，持續成長</td><td>是；可用修剪壓到數 GB</td></tr>
+      <tr><td><code>chainstate/</code></td><td>約十 GB 量級</td><td>是，修剪也要保留</td></tr>
+      <tr><td><code>indexes/txindex</code></td><td>數十 GB</td><td>否，與修剪不相容</td></tr>
+      <tr
+        ><td><code>indexes/blockfilter</code>、<code>coinstats</code></td><td>數 GB 量級</td><td
+          >否</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    確切數字隨鏈成長變動，用 <code>du -sh ~/.bitcoin/*/</code> 或 <code>getblockchaininfo</code> 的 <code
+      >size_on_disk</code
+    > 查看自己的節點。
+  </p>
+  <pre><code>{`du -sh ~/.bitcoin/blocks ~/.bitcoin/chainstate ~/.bitcoin/indexes/*
+bitcoin-cli getblockchaininfo | jq '{size_on_disk, pruned}'
+bitcoin-cli getindexinfo
+bitcoin-cli listwalletdir`}</code></pre>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/block-files">Block Files</a>：blk／rev 檔的格式</li>
+    <li><a href="/tech/bitcoin-core/leveldb">LevelDB</a>：chainstate 與區塊索引的鍵值格式</li>
+    <li><a href="/tech/bitcoin-core/pruning">Pruning</a>：讓 blocks/ 只保留最近的區塊</li>
+    <li><a href="/tech/bitcoin-core/wallet-backup">錢包備份</a></li>
+  </ul>
 </ArticleLayout>

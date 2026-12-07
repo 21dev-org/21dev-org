@@ -1,384 +1,184 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
   title="I2P Integration"
-  description="深入了解 Bitcoin Core 的 I2P（Invisible Internet Project）整合，增強網路隱私。"
+  description="Bitcoin Core 22.0 起可透過 I2P 路由器的 SAM v3.1 介面收發連線；看持久與臨時地址、埠號 0 與設定方式。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'I2P Integration' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
+  tags={['P2P', 'BIP 155']}
   prevPage={{ title: 'ZeroMQ', href: '/tech/bitcoin-core/zmq' }}
   nextPage={{ title: 'Chain State', href: '/tech/bitcoin-core/chain-state' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">什麼是 I2P？</h2>
-    <p class="text-[var(--text-secondary)]">
-      I2P（Invisible Internet Project）是一個匿名網路層，類似於 Tor，但採用不同的架構。 Bitcoin Core
-      從 v22.0 開始支持 I2P，提供額外的網路隱私選項。
+  <TLDR tone="bitcoin">
+    <p>
+      ① I2P 是與 Tor 平行的匿名網路，Bitcoin Core 經路由器的 <strong>SAM v3.1</strong> 介面使用它。
     </p>
+    <p>
+      ② 預設產生一個<strong>持久</strong>的 <code>.b32.i2p</code> 地址；不接受入站時，每條出站連線改用<strong
+        >臨時</strong
+      >地址。
+    </p>
+    <p>③ 和 Tor 不同，I2P 的接收方看得到發起方的 I2P 地址；搭配其他網路一起用最穩。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">I2P vs Tor</h3>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">特性</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">I2P</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">Tor</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">路由類型</td>
-              <td class="py-2">大蒜路由</td>
-              <td class="py-2">洋蔥路由</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">連接方向</td>
-              <td class="py-2">雙向隧道</td>
-              <td class="py-2">單向電路</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">地址格式</td>
-              <td class="py-2">.b32.i2p</td>
-              <td class="py-2">.onion</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">延遲</td>
-              <td class="py-2">較高</td>
-              <td class="py-2">較低</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">適用場景</td>
-              <td class="py-2">內部服務</td>
-              <td class="py-2">出口流量</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
+  <h2>I2P 和 Tor 差在哪</h2>
+  <Compare
+    options={[
+      {
+        title: 'Tor',
+        tag: '.onion',
+        points: [
+          '電路式的洋蔥路由，雙向流量走同一條電路',
+          '可經出口節點連到一般網際網路',
+          '被連線方不知道是誰連進來',
+          '使用者多、較成熟，但目錄權威相對集中',
+        ],
+      },
+      {
+        title: 'I2P',
+        tag: '.b32.i2p',
+        points: [
+          '大蒜路由，進出各走<strong>單向</strong>隧道',
+          '主要設計給網路內部的服務互連',
+          '<strong>被連線方看得到發起方的 I2P 地址</strong>',
+          '完全分散的網路資料庫；建隧道較慢，延遲通常較高',
+        ],
+      },
+    ]}
+  />
 
-  <section class="space-y-6">
-    <h2 id="setup" class="text-2xl font-bold text-[var(--text-primary)]">設置 I2P</h2>
+  <h2>設定</h2>
+  <p>
+    需要一個開啟 SAM 介面的 I2P 路由器。i2pd（C++）預設就開 SAM；官方的 Java 路由器要在控制台的
+    Clients 頁手動啟用。SAM 通常在 <code>127.0.0.1:7656</code>。
+  </p>
+  <pre><code is:raw># bitcoin.conf
+i2psam=127.0.0.1:7656     # 透過這個 SAM 代理連 I2P 節點並接受 I2P 入站
+i2pacceptincoming=1       # 預設 1；設 0 則不接受入站，出站改用臨時地址
 
-    <h3 id="install-i2p" class="text-xl font-semibold text-[var(--text-primary)]">
-      安裝 I2P Router
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># Ubuntu/Debian - 安裝 i2pd（C++ 實現）
-sudo apt-get install i2pd
-
-# 或使用官方 Java 實現
-# 下載：https://geti2p.net/en/download
-
-# macOS
-brew install i2pd
-
-# 啟動 i2pd
-sudo systemctl start i2pd
-sudo systemctl enable i2pd
-
-# 檢查狀態
-sudo systemctl status i2pd
-
-# 確認 SAM 端口運行（預設 7656）
-ss -tlnp | grep 7656</code></pre>
-    </div>
-
-    <h3 id="configure-i2pd" class="text-xl font-semibold text-[var(--text-primary)]">配置 i2pd</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># /etc/i2pd/i2pd.conf
-
-# 啟用 SAM（Simple Anonymous Messaging）接口
-# Bitcoin Core 使用 SAM 與 I2P 通訊
-
-[sam]
-enabled = true
-address = 127.0.0.1
-port = 7656
-
-# 隧道配置
-[ntcp2]
-enabled = true
-published = true
-
-[ssu2]
-enabled = true
-published = true</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="bitcoin-config" class="text-2xl font-bold text-[var(--text-primary)]">
-      配置 Bitcoin Core
-    </h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf
-
-# I2P SAM 代理地址
-i2psam=127.0.0.1:7656
-
-# 接受 I2P 入站連接
-i2pacceptincoming=1
-
-# 可選：只使用 I2P（最大隱私）
-# onlynet=i2p
-
-# 可選：同時使用多個網路
-# onlynet=i2p
-# onlynet=onion
-# onlynet=ipv4
-
-# Debug 日誌
-debug=i2p</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">注意：</strong>
-        首次連接 I2P 網路需要一些時間來建立隧道。請耐心等待。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="verification" class="text-2xl font-bold text-[var(--text-primary)]">驗證連接</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 檢查網路資訊
-bitcoin-cli getnetworkinfo
-
-# 輸出中應該看到 I2P 網路
-{
-  "networks": [
-    {
-      "name": "ipv4",
-      "limited": false,
-      "reachable": true
-    },
-    {
-      "name": "i2p",
-      "limited": false,
-      "reachable": true,
-      "proxy": "127.0.0.1:7656",
-      "proxy_randomize_credentials": false
-    }
-  ],
-  "localaddresses": [
-    {
-      "address": "ukeu3k5oycgaauneqgtnvselmt4yemvoilkln7jpvamvfx7dnkdq.b32.i2p",
-      "port": 0,
-      "score": 4
-    }
-  ]
-}
-
-# 查看 I2P 連接的節點
-bitcoin-cli getpeerinfo | jq '.[] | select(.network == "i2p") | {addr, network}'
-
-# 查看本地 I2P 地址
-bitcoin-cli getnetworkinfo | jq '.localaddresses[] | select(.address | endswith(".b32.i2p"))'</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="architecture" class="text-2xl font-bold text-[var(--text-primary)]">技術架構</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>I2P 連接流程：
-
-┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│  Bitcoin Core   │────▶│   I2P Router    │────▶│  I2P Network    │
-│                 │     │   (i2pd/i2p)    │     │                 │
-│  - SAM Client   │     │  - SAM Server   │     │  - 隧道路由     │
-│  - Port 7656    │     │  - 隧道管理     │     │  - 加密傳輸     │
-└─────────────────┘     └─────────────────┘     └─────────────────┘
-                                                         │
-                                                         ▼
-                                                ┌─────────────────┐
-                                                │  遠端 Bitcoin   │
-                                                │     Node        │
-                                                │  xxx.b32.i2p    │
-                                                └─────────────────┘
-
-地址格式：
-Base32 編碼的 256-bit 目的地雜湊
-例如：ukeu3k5oycgaauneqgtnvselmt4yemvoilkln7jpvamvfx7dnkdq.b32.i2p</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// SAM 協議簡化實現
-interface SAMSession {
-  // 創建會話
-  async createSession(style: 'STREAM'): Promise<string>;
-
-  // 連接到遠端目的地
-  async connect(destination: string): Promise<Socket>;
-
-  // 接受入站連接
-  async accept(): Promise<{socket: Socket, from: string}>;
-}
-
-// Bitcoin Core 使用 SAM 3.1 協議
-class I2PConnection {
-  private samSocket: Socket;
-
-  async connect(destination: string): Promise<void> {
-    // HELLO VERSION
-    await this.send('HELLO VERSION MIN=3.1 MAX=3.1\n');
-
-    // SESSION CREATE
-    await this.send('SESSION CREATE STYLE=STREAM ID=Bitcoin...\n');
-
-    // STREAM CONNECT
-    await this.send(`STREAM CONNECT ID=Bitcoin DESTINATION=${destination}\n`);
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="privacy" class="text-2xl font-bold text-[var(--text-primary)]">隱私考慮</h2>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-        <h4 class="font-semibold text-green-400 mb-2">優點</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>IP 地址完全隱藏</li>
-          <li>抗流量分析</li>
-          <li>分散式網路</li>
-          <li>雙向隧道更高效</li>
-        </ul>
-      </div>
-      <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-        <h4 class="font-semibold text-yellow-400 mb-2">考慮事項</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>延遲較高</li>
-          <li>I2P 節點較少</li>
-          <li>初始連接慢</li>
-          <li>需要額外運行 i2pd</li>
-        </ul>
-      </div>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">最大隱私配置</h4>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf - 最大隱私模式
-
-# 只使用匿名網路
-onlynet=i2p
+# 可選
+onlynet=i2p               # 自動出站只連 I2P（可與 onion 等並列）
 onlynet=onion
+debug=i2p</code></pre>
+  <Callout type="warning" title="只用 I2P 的代價">
+    <p>
+      網路上的 I2P 比特幣節點比 Tor 或 IP 少，只用 I2P 會讓節點更容易被 <a
+        href="/tech/bitcoin-core/sybil-attack">Sybil 攻擊</a
+      >，初始區塊下載也可能非常慢。可以同時開 <code>onlynet=onion</code> 等其他網路分散風險。
+    </p>
+  </Callout>
 
-# I2P 配置
-i2psam=127.0.0.1:7656
-i2pacceptincoming=1
+  <h2>連線是怎麼建立的</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="bitcoind 經 SAM 建立 I2P 連線"
+    actors={['bitcoind', 'I2P 路由器', 'I2P 網路']}
+    messages={[
+      {
+        from: 'bitcoind',
+        to: 'I2P 路由器',
+        label: 'HELLO VERSION',
+        note: '<code>HELLO VERSION MIN=3.1 MAX=3.1</code>：Bitcoin Core 固定使用 SAM v3.1。',
+      },
+      {
+        from: 'bitcoind',
+        to: 'I2P 路由器',
+        label: 'DEST GENERATE',
+        note: '第一次使用且要接受入站時，請路由器產生目的地金鑰（<code>SIGNATURE_TYPE=7</code>，即 Ed25519），私鑰存成資料目錄的 <code>i2p_private_key</code>。',
+        kind: 'secret',
+      },
+      {
+        from: 'bitcoind',
+        to: 'I2P 路由器',
+        label: 'SESSION CREATE',
+        note: '<code>STYLE=STREAM</code>，帶上持久私鑰；若 <code>i2pacceptincoming=0</code> 則用 <code>DESTINATION=TRANSIENT</code>，每次產生用完即丟的地址。路由器開始建立進出隧道，可能要幾十秒到數分鐘。',
+      },
+      {
+        from: 'bitcoind',
+        to: 'I2P 網路',
+        label: 'STREAM CONNECT',
+        note: '出站：<code>STREAM CONNECT ID=… DESTINATION=…</code>。成功後這條 socket 就是一般的位元組串流，上面照常跑比特幣 P2P 協議。',
+      },
+      {
+        from: 'I2P 網路',
+        to: 'bitcoind',
+        label: 'STREAM ACCEPT',
+        note: '入站：bitcoind 持續送 <code>STREAM ACCEPT</code> 等人連進來，路由器回報對方的目的地，所以我們看得到是哪個 I2P 地址連入。',
+      },
+    ]}
+    caption="I2P 地址是目的地公鑰的 SHA-256，以 Base32 寫成 52 字元再加 <code>.b32.i2p</code>；在 addrv2 裡以 networkID 0x05、32 bytes 傳遞。"
+  />
 
-# Tor 配置
-proxy=127.0.0.1:9050
-listen=1
+  <h2>地址與埠號</h2>
+  <h3>持久地址 vs 臨時地址</h3>
+  <table>
+    <thead>
+      <tr><th></th><th>持久（預設）</th><th>臨時（<code>i2pacceptincoming=0</code>）</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>地址來源</td><td><code>i2p_private_key</code>，重啟不變</td><td
+          >每條出站連線各自產生</td
+        ></tr
+      >
+      <tr><td>入站</td><td>接受，並向網路廣播自己的地址</td><td>不接受</td></tr>
+      <tr><td>可辨識性</td><td>對方可能長期認出同一個地址</td><td>較難被指紋化</td></tr>
+      <tr><td>速度</td><td>隧道重複使用，連線較快</td><td>每次都要等新隧道，連線較慢</td></tr>
+    </tbody>
+  </table>
+  <p>
+    官方文件建議除非真的需要，不要關掉 I2P 監聽：地址本來就設計成長期使用，而且多一個可連入的 I2P
+    節點也幫助整個網路。
+  </p>
 
-# 禁用 DNS
-dnsseed=0
-dns=0
+  <h3>為什麼埠號是 0</h3>
+  <p>
+    SAM v3.1 不支援埠號，在支援埠號的新版 SAM 看來，v3.1 的對象就是從 0 埠連到 0
+    埠。為了未來升級的相容性，Bitcoin Core 把自己的 I2P 監聽埠設為 0、廣播地址時也帶 0，並且<strong
+      >不會嘗試連線到埠號非 0 的 I2P 地址</strong
+    >。在 <code>getnodeaddresses</code> 或 <code>addnode</code> 裡看到 <code>:0</code> 是正常的。
+  </p>
+  <Callout type="info" title="頻寬分享">
+    <p>
+      I2P 路由器預設會替別人轉發流量（transit
+      tunnels），這是匿名性的一部分——你的流量混在別人的流量裡。i2pd 可用 <code>bandwidth</code
+      >、<code>share</code>、<code>transittunnels</code> 限制，但官方不建議壓得太低。
+    </p>
+  </Callout>
 
-# 手動添加種子節點
-addnode=xxx.b32.i2p
-addnode=yyy.onion</code></pre>
-    </div>
-  </section>
+  <h2>檢查與排錯</h2>
+  <pre><code is:raw># I2P 是否可達、代理位址
+bitcoin-cli getnetworkinfo | jq '.networks[] | select(.name == "i2p")'
 
-  <section class="space-y-6">
-    <h2 id="troubleshooting" class="text-2xl font-bold text-[var(--text-primary)]">故障排除</h2>
+# 自己的 I2P 地址（接受入站時才有）
+bitcoin-cli getnetworkinfo | jq '.localaddresses[] | select(.address | endswith(".b32.i2p"))'
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 檢查 i2pd 是否運行
-pgrep -a i2pd
+# 已知的 I2P 地址數、連線中的 I2P 對象
+bitcoin-cli -addrinfo
+bitcoin-cli -netinfo 4
 
-# 檢查 SAM 端口
+# SAM 是否在監聽
 ss -tlnp | grep 7656
+grep -i i2p ~/.bitcoin/debug.log | tail</code></pre>
+  <p>剛啟動時看到 I2P 不可達或連不上，多半只是隧道還沒建好，等幾分鐘再看。</p>
 
-# 查看 i2pd 日誌
-sudo journalctl -u i2pd -f
-
-# 查看 Bitcoin Core I2P 日誌
-tail -f ~/.bitcoin/debug.log | grep -i i2p
-
-# 常見錯誤：
-# "SAM session failed" - i2pd 未運行或 SAM 未啟用
-# "I2P not reachable" - 隧道尚未建立，等待幾分鐘
-
-# 重啟服務
-sudo systemctl restart i2pd
-bitcoin-cli stop && sleep 5 && bitcoind</code></pre>
-    </div>
-
-    <div class="bg-red-500/10 p-6 rounded-lg border border-red-500/30">
-      <h4 class="font-semibold text-red-400 mb-3">常見問題</h4>
-      <ul class="space-y-2 text-sm text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-red-500">1.</span>
-          <span><strong>無法連接：</strong>確認 i2pd 運行並啟用 SAM</span>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-red-500">2.</span>
-          <span><strong>節點很少：</strong>I2P 網路上的 Bitcoin 節點有限，正常現象</span>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-red-500">3.</span>
-          <span><strong>延遲高：</strong>I2P 設計優先考慮隱私而非速度</span>
-        </li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span><strong class="text-[var(--text-primary)]">隱私增強：</strong>隱藏真實 IP 地址</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">SAM 協議：</strong>透過 i2pd 的 SAM 接口連接</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">補充 Tor：</strong>可與 Tor
-            同時使用增加多樣性</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span><strong class="text-[var(--text-primary)]">注意：</strong>延遲較高，節點較少</span>
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/tor">Tor Integration</a>：最常用的匿名網路</li>
+    <li><a href="/tech/bitcoin-core/cjdns">CJDNS Integration</a>：第三種替代網路</li>
+    <li>
+      <a href="/tech/bitcoin-core/getaddr">Getaddr 與 Addr 訊息</a>：I2P 地址如何在 addrv2 中傳遞
+    </li>
+  </ul>
 </ArticleLayout>

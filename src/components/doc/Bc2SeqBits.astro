@@ -1,0 +1,211 @@
+---
+/**
+ * nSequence bit explorer: click bits or type a value, read what each consumer
+ * of the field (nLockTime finality, BIP-125 signalling, BIP-68 relative lock) sees.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  value?: number;
+  caption?: string;
+}
+const {
+  title = 'nSequence 位元解碼器',
+  label = '互動圖',
+  value = 0xfffffffd,
+  caption = '橘色是 BIP-68 會讀的位元：bit 31 禁用旗標、bit 22 型別旗標、bit 0–15 數值；其餘位元目前沒有共識意義。數值顯示時最高位在左。',
+} = Astro.props;
+const presets = [
+  ['0xffffffff', 'final'],
+  ['0xfffffffe', '只啟用 nLockTime'],
+  ['0xfffffffd', '常見錢包預設'],
+  ['0x00000090', '144 區塊'],
+  ['0x004000a9', '169 × 512 秒'],
+];
+const bytes = [3, 2, 1, 0];
+const meaningful = (b: number) => b === 31 || b === 22 || b <= 15;
+---
+
+<VizFrame label={label} title={title} hint="點位元或輸入數值" caption={caption} tone="bitcoin">
+  <div data-bc2-seq data-value={value}>
+    <div class="flex flex-wrap items-end gap-3">
+      <label class="block min-w-0 flex-1">
+        <span class="text-[12px] text-[var(--text-secondary)]">nSequence（十六進位或十進位）</span>
+        <input
+          type="text"
+          spellcheck="false"
+          data-seq-in
+          class="mt-1 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+        />
+      </label>
+      <div class="flex gap-2" role="group" aria-label="交易版本">
+        <button type="button" class="v-btn" data-ver="1" aria-pressed="false">version 1</button>
+        <button type="button" class="v-btn" data-ver="2" aria-pressed="true">version 2</button>
+      </div>
+    </div>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="常見值">
+      {
+        presets.map(([v, n]) => (
+          <button type="button" class="v-btn" data-seq-preset={v}>
+            {n}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="mt-4 space-y-1.5" role="group" aria-label="32 個位元">
+      {
+        bytes.map((by) => (
+          <div class="grid grid-cols-8 gap-1">
+            {Array.from({ length: 8 }, (_, j) => 8 * by + 7 - j).map((bit) => (
+              <button
+                type="button"
+                class:list={['sq-bit', meaningful(bit) && 'is-key']}
+                data-bit={bit}
+                aria-pressed="false"
+                aria-label={`bit ${bit}`}
+              >
+                <span class="sq-v block font-mono text-sm">0</span>
+                <span class="block font-mono text-[10px] text-[var(--text-secondary)]">{bit}</span>
+              </button>
+            ))}
+          </div>
+        ))
+      }
+    </div>
+
+    <dl class="mt-4 grid gap-2 sm:grid-cols-3" aria-live="polite">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="text-[12px] text-[var(--text-secondary)]">nLockTime</dt>
+        <dd class="mt-1 text-sm text-[var(--text-primary)]" data-o-lt></dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="text-[12px] text-[var(--text-secondary)]">BIP-125 替換信號</dt>
+        <dd class="mt-1 text-sm text-[var(--text-primary)]" data-o-rbf></dd>
+      </div>
+      <div class="rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-3">
+        <dt class="text-[12px] text-[var(--text-secondary)]">BIP-68 相對時間鎖</dt>
+        <dd class="mt-1 text-sm text-[var(--text-primary)]" data-o-rel></dd>
+      </div>
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc2-seq] .sq-bit {
+    min-height: 2.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    transition: background-color 120ms var(--ease-out);
+  }
+  [data-bc2-seq] .sq-bit.is-key {
+    border-color: var(--accent);
+  }
+  [data-bc2-seq] .sq-bit[aria-pressed='true'] {
+    background: var(--text-primary);
+    color: var(--bg-primary);
+  }
+  [data-bc2-seq] .sq-bit[aria-pressed='true'] span:last-child {
+    color: var(--bg-primary);
+  }
+  [data-bc2-seq] .sq-bit.is-key[aria-pressed='true'] {
+    background: var(--accent-ink);
+    border-color: var(--accent-ink);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-bc2-seq] .sq-bit {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    let val = Number(root.dataset.value) >>> 0;
+    let ver = 2;
+    const input = root.querySelector<HTMLInputElement>('[data-seq-in]')!;
+    const bits = [...root.querySelectorAll<HTMLButtonElement>('[data-bit]')];
+    const verBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-ver]')];
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-seq-preset]')];
+    const q = (s: string) => root.querySelector<HTMLElement>(s)!;
+    const hex = (n: number) => '0x' + n.toString(16).padStart(8, '0');
+    const dur = (sec: number) =>
+      sec >= 172800 ? `約 ${(sec / 86400).toFixed(1)} 天` : `約 ${(sec / 3600).toFixed(1)} 小時`;
+
+    const render = (fromInput = false) => {
+      if (!fromInput) input.value = hex(val);
+      bits.forEach((b) => {
+        const on = ((val >>> Number(b.dataset.bit)) & 1) === 1;
+        b.setAttribute('aria-pressed', String(on));
+        b.querySelector('.sq-v')!.textContent = on ? '1' : '0';
+      });
+      verBtns.forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.ver) === ver)));
+      presets.forEach((b) =>
+        b.setAttribute('aria-pressed', String(Number(b.dataset.seqPreset) >>> 0 === val))
+      );
+      q('[data-o-lt]').textContent =
+        val === 0xffffffff
+          ? 'final：若所有輸入都是這個值，nLockTime 被忽略'
+          : '非 final：這筆交易的 nLockTime 會生效';
+      q('[data-o-rbf]').textContent =
+        val < 0xfffffffe ? `有（${hex(val)} < 0xfffffffe）` : '沒有（≥ 0xfffffffe）';
+      const rel = q('[data-o-rel]');
+      if (ver < 2) rel.textContent = '不適用：交易 version 必須 ≥ 2';
+      else if (val & 0x80000000) rel.textContent = '停用：bit 31 禁用旗標為 1';
+      else {
+        const v = val & 0xffff;
+        if (val & 0x400000) {
+          const s = v * 512;
+          rel.textContent = `時間型：${v} × 512 = ${s.toLocaleString('en-US')} 秒（${dur(s)}）`;
+        } else
+          rel.textContent = `區塊型：UTXO 之後至少 ${v} 個區塊（以每塊 10 分鐘計${dur(v * 600)}）`;
+      }
+    };
+    const onInput = () => {
+      const t = input.value.trim().toLowerCase();
+      const n = t.startsWith('0x') ? parseInt(t.slice(2), 16) : Number(t);
+      if (Number.isFinite(n) && n >= 0 && n <= 0xffffffff) {
+        val = n >>> 0;
+        render(true);
+      }
+    };
+    const handlers: [HTMLElement, string, (e: Event) => void][] = [];
+    const listen = (el: HTMLElement, ev: string, fn: (e: Event) => void) => {
+      el.addEventListener(ev, fn);
+      handlers.push([el, ev, fn]);
+    };
+    listen(input, 'input', onInput);
+    bits.forEach((b) =>
+      listen(b, 'click', () => {
+        val = (val ^ (1 << Number(b.dataset.bit))) >>> 0;
+        render();
+      })
+    );
+    verBtns.forEach((b) =>
+      listen(b, 'click', () => {
+        ver = Number(b.dataset.ver);
+        render();
+      })
+    );
+    presets.forEach((b) =>
+      listen(b, 'click', () => {
+        val = Number(b.dataset.seqPreset) >>> 0;
+        render();
+      })
+    );
+    onTeardown(() => handlers.forEach(([el, ev, fn]) => el.removeEventListener(ev, fn)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc2-seq]').forEach(mount)
+  );
+</script>

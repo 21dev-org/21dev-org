@@ -1,498 +1,186 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc4PackageRate from '@/components/doc/Bc4PackageRate.astro';
 ---
 
 <ArticleLayout
   title="Package Relay"
-  description="Package Relay：交易包中繼與驗證機制"
+  description="把低費率父交易與高費率子交易當成一包評估與轉發：1p1c 中繼、submitpackage 與套件規則。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Package Relay' },
   ]}
   difficulty="advanced"
-  readingTime="16 分鐘"
+  readingTime="12 分鐘"
+  tags={['BIP 331']}
   prevPage={{ title: 'Mempool', href: '/tech/bitcoin-core/mempool' }}
   nextPage={{ title: 'Fees', href: '/tech/bitcoin-core/fees' }}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR tone="bitcoin">
+    <p>① 父交易費率低於 mempoolminfee 會被拒絕，子交易又因找不到輸入成了孤兒——CPFP 卡死。</p>
+    <p>② 套件驗證把父子一起看，用<strong>整包費率</strong>過門檻。</p>
+    <p>③ 28.0 起支援「一父一子」（1p1c）的機會式 P2P 中繼；完整的 BIP 331 協定尚未部署。</p>
+  </TLDR>
+
+  <h2>CPFP 的死結</h2>
   <p>
-    Package Relay 允許將多筆相關交易作為一個「包」(package) 一起提交和驗證，
-    而不是單獨處理每筆交易。這解決了 CPFP（子付父）場景中的手續費問題，
-    對閃電網路等二層協議的安全性至關重要。
+    預簽交易（例如閃電網路的承諾交易）在簽署時就固定了手續費。等到要廣播時，若網路擁擠、<code
+      >mempoolminfee</code
+    >
+    已高於它的費率，各節點會直接拒絕它。準備用來加速的子交易花費的是一個「不存在」的輸出，也進不了 mempool。子交易付再多都幫不上忙。
+  </p>
+  <p>
+    套件驗證的規則是：先<strong>逐筆</strong
+    >驗證，個別就能通過的直接接受；失敗的才以套件費率（總修正手續費 ÷ 總虛擬大小，已在 mempool
+    中的交易不重複計入）重新判斷。這樣父交易的手續費不會幫子交易，子交易的低費率也不會害到父交易。
   </p>
 
-  <div class="not-prose my-6 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>開發狀態：</strong>
-      Package Relay 正在積極開發中。部分功能已在 Bitcoin Core 中實現， 完整的 P2P 協議仍在進行中。
+  <Bc4PackageRate
+    label="Fig. 1"
+    title="父交易過不了門檻，整包可以"
+    parentFee={200}
+    parentVsize={200}
+    childVsize={100}
+    target={17.3}
+    minFee={5}
+    parentName="父交易（預簽）"
+    childName="子交易（CPFP）"
+  />
+
+  <h2>1p1c：機會式的 P2P 中繼</h2>
+  <p>
+    Bitcoin Core 28.0 沒有新增 P2P 訊息，而是改造<a href="/tech/bitcoin-core/orphan-transactions"
+      >孤兒交易</a
+    >處理：收到一筆缺父交易的子交易時，向宣告者要回父交易，並試著把兩者當作「一父一子」套件驗證。
+  </p>
+
+  <SeqFlow
+    label="Fig. 2"
+    title="節點 B 怎麼收下一對 1p1c 交易"
+    actors={['節點 A', '節點 B']}
+    messages={[
+      {
+        from: '節點 A',
+        to: '節點 B',
+        label: 'inv（父 wtxid）→ tx',
+        note: '父交易費率 1 sat/vB，低於 B 的 mempoolminfee。B 拒絕它，但記為「之後可能可以重新考慮」。',
+        kind: 'fail',
+      },
+      {
+        from: '節點 A',
+        to: '節點 B',
+        label: 'inv（子 wtxid）→ tx',
+        note: 'B 收到子交易，發現輸入不存在，暫存到孤兒池。',
+      },
+      {
+        from: '節點 B',
+        to: '節點 A',
+        label: 'getdata（父 txid）',
+        note: 'B 向宣告這個孤兒的節點要缺少的父交易（29.0 起會向所有宣告者要）。',
+      },
+      { from: '節點 A', to: '節點 B', label: 'tx（父）', note: '父交易再次送達。' },
+      {
+        from: '節點 B',
+        to: '節點 B',
+        label: '1p1c 套件驗證',
+        note: '父交易單獨仍不夠；與孤兒池中的子交易配成一對，以整包費率檢查——通過，兩筆一起進 mempool。',
+      },
+      {
+        from: '節點 B',
+        to: '節點 A',
+        label: '繼續轉發',
+        note: 'B 再向其他鄰居宣告這兩筆交易，它們用同樣的方式往外擴散。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="28.0 起：TRUC（v3）父交易可以是 0 手續費。31.0 起：非 TRUC 的 1p1c 父交易也可以低於 -minrelaytxfee，甚至 0 手續費。30.0 起：子交易可以另有已在 mempool 中的父交易。"
+  />
+  <Callout type="warning" title="還不是萬無一失">
+    <p>
+      28.0 的 release notes 明言這個 P2P
+      機制有限制（子交易若有多個未確認父交易則不支援），且在對抗性情況下尚不可靠。孤兒池有資源上限，攻擊者可以嘗試擠掉你的孤兒交易。
     </p>
-  </div>
-
-  <h2 id="problem">問題背景</h2>
-
-  <h3>CPFP 的困境</h3>
-  <pre><code class="language-text" is:raw>當前交易接受邏輯的問題:
-
-場景: 父交易手續費太低
-┌─────────────────────────────────────────────┐
-│ Parent TX                                   │
-│ - Fee: 1 sat/vB (低於 mempool 最低)         │
-│ - 狀態: 被拒絕 ✗                            │
-└─────────────────────────────────────────────┘
-           │
-           ▼ (花費 parent 的輸出)
-┌─────────────────────────────────────────────┐
-│ Child TX                                    │
-│ - Fee: 100 sat/vB (很高)                    │
-│ - 狀態: 無法驗證 (parent 不在 mempool)      │
-└─────────────────────────────────────────────┘
-
-問題:
-1. Parent 手續費太低，被節點拒絕
-2. Child 引用了不存在的輸入
-3. 即使 child 願意付高費用，也無法幫助 parent
-4. 形成死鎖
-
-這對閃電網路很危險:
-- 強制關閉交易可能手續費不足
-- 無法及時確認可能導致資金損失</code></pre>
-
-  <h3>閃電網路場景</h3>
-  <pre><code class="language-text" is:raw>閃電網路承諾交易:
-
-問題場景:
-1. Alice 和 Bob 有通道
-2. Bob 廣播過時的承諾交易
-3. Alice 需要廣播懲罰交易
-4. 但承諾交易手續費太低
-
-傳統解決方案 - Anchor Outputs:
-- 在承諾交易中添加小額錨定輸出
-- 允許任一方使用 CPFP 加速
-
-問題仍存在:
-- 承諾交易必須先進入 mempool
-- 如果完全被拒絕，錨定輸出無法使用
-
-Package Relay 解決方案:
-- 將承諾交易和 CPFP 交易一起提交
-- 以包的總手續費率評估
-- 確保時間敏感的交易能被處理</code></pre>
-
-  <h2 id="design">設計原理</h2>
-
-  <h3>Package 定義</h3>
-  <pre><code class="language-text" is:raw>什麼是 Package:
-
-定義: 有依賴關係的交易集合
-
-規則:
-1. 拓撲排序 (父交易在前)
-2. 連通 (形成 DAG)
-3. 大小限制 (通常 <= 25 交易)
-4. 總大小限制
-
-Package 類型:
-┌─────────────────────────────────────────────┐
-│ 1. Child-With-Unconfirmed-Parents (CWUP)   │
-│                                             │
-│    Parent1    Parent2                       │
-│       \         /                           │
-│        \       /                            │
-│         Child                               │
-│                                             │
-│ 最常見的場景                                │
-└─────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────┐
-│ 2. Package CPFP                             │
-│                                             │
-│    Low-fee Parent                           │
-│         │                                   │
-│         ▼                                   │
-│    High-fee Child                           │
-│                                             │
-│ 子交易為父交易提供手續費                    │
-└─────────────────────────────────────────────┘</code></pre>
-
-  <h3>費率計算</h3>
-  <pre><code class="language-text" is:raw>Package 費率計算:
-
-單交易費率:
-fee_rate = fee / vsize
-
-Package 費率:
-package_fee_rate = total_fees / total_vsize
-
-範例:
-Parent: 200 vB, 200 sat (1 sat/vB)
-Child:  100 vB, 5000 sat (50 sat/vB)
-Package: 300 vB, 5200 sat (17.3 sat/vB)
-
-驗收規則:
-1. Package 費率 >= mempool 最低費率
-2. 不低於增量費率 (如果替換)
-3. 符合 mempool 限制
-
-與單獨評估對比:
-單獨: Parent 被拒 (1 sat/vB 太低)
-Package: 接受 (17.3 sat/vB 足夠)</code></pre>
-
-  <h2 id="implementation">實作細節</h2>
-
-  <h3>驗證流程</h3>
-  <pre><code class="language-typescript" is:raw>interface Package {
-  transactions: Transaction[];
-  // 必須拓撲排序
-}
-
-interface PackageValidation {
-  valid: boolean;
-  accepted: Transaction[];
-  rejected: Array&lt;{ tx: Transaction; reason: string }&gt;;
-}
-
-async function validatePackage(
-  pkg: Package,
-  mempool: Mempool
-): Promise&lt;PackageValidation&gt; {
-  const accepted: Transaction[] = [];
-  const rejected: Array&lt;{ tx: Transaction; reason: string }&gt; = [];
-
-  // 創建臨時 UTXO 視圖
-  const tempUtxoSet = mempool.getUtxoSnapshot();
-
-  // 計算 package 總費用和大小
-  let totalFees = 0n;
-  let totalVsize = 0;
-
-  for (const tx of pkg.transactions) {
-    // 驗證交易結構
-    const structureResult = validateTransactionStructure(tx);
-    if (!structureResult.valid) {
-      rejected.push({ tx, reason: structureResult.error! });
-      continue;
-    }
-
-    // 驗證輸入 (可以來自 mempool、區塊鏈或 package 內)
-    const inputsResult = await validateInputs(tx, tempUtxoSet);
-    if (!inputsResult.valid) {
-      rejected.push({ tx, reason: inputsResult.error! });
-      continue;
-    }
-
-    // 計算費用
-    const fee = inputsResult.totalInput - getTotalOutput(tx);
-    totalFees += fee;
-    totalVsize += getVirtualSize(tx);
-
-    // 更新臨時 UTXO 集合
-    for (const input of tx.inputs) {
-      tempUtxoSet.spend(input.txid, input.vout);
-    }
-    for (let i = 0; i &lt; tx.outputs.length; i++) {
-      tempUtxoSet.add(tx.txid, i, tx.outputs[i]);
-    }
-
-    accepted.push(tx);
-  }
-
-  // 檢查 package 費率
-  const packageFeeRate = Number(totalFees) / totalVsize;
-  if (packageFeeRate &lt; mempool.getMinFeeRate()) {
-    return {
-      valid: false,
-      accepted: [],
-      rejected: accepted.map(tx => ({
-        tx,
-        reason: 'Package fee rate too low'
-      }))
-    };
-  }
-
-  // 提交到 mempool
-  for (const tx of accepted) {
-    mempool.add(tx);
-  }
-
-  return { valid: true, accepted, rejected };
-}</code></pre>
-
-  <h3>Package RBF</h3>
-  <pre><code class="language-typescript" is:raw>// Package 替換 (Package RBF)
-interface PackageRBFResult {
-  success: boolean;
-  replaced: Transaction[];
-  error?: string;
-}
-
-async function packageRBF(
-  pkg: Package,
-  mempool: Mempool
-): Promise&lt;PackageRBFResult&gt; {
-  // 找出被替換的交易
-  const toReplace: Transaction[] = [];
-
-  for (const tx of pkg.transactions) {
-    for (const input of tx.inputs) {
-      const conflicting = mempool.findConflicting(input.txid, input.vout);
-      if (conflicting) {
-        toReplace.push(conflicting);
-        // 也需要移除其所有後代
-        toReplace.push(...mempool.getDescendants(conflicting.txid));
-      }
-    }
-  }
-
-  if (toReplace.length === 0) {
-    // 不是 RBF，普通添加
-    return { success: true, replaced: [] };
-  }
-
-  // 計算被替換交易的總費用
-  const replacedFees = toReplace.reduce(
-    (sum, tx) => sum + mempool.getFee(tx.txid),
-    0n
-  );
-
-  // 計算新 package 的總費用
-  let packageFees = 0n;
-  for (const tx of pkg.transactions) {
-    packageFees += calculateFee(tx);
-  }
-
-  // RBF 規則: 新費用必須足夠高
-  const incrementalFee = mempool.getIncrementalRelayFee() *
-    BigInt(getTotalVsize(pkg.transactions));
-
-  if (packageFees &lt; replacedFees + incrementalFee) {
-    return {
-      success: false,
-      replaced: [],
-      error: 'Insufficient fee for replacement'
-    };
-  }
-
-  // 執行替換
-  for (const tx of toReplace) {
-    mempool.remove(tx.txid);
-  }
-
-  for (const tx of pkg.transactions) {
-    mempool.add(tx);
-  }
-
-  return { success: true, replaced: toReplace };
-}</code></pre>
-
-  <h2 id="p2p-protocol">P2P 協議</h2>
-
-  <h3>新訊息類型</h3>
-  <pre><code class="language-text" is:raw>Package Relay P2P 訊息 (提案中):
-
-1. sendpackages
-   - 在連接時協商
-   - 表示支持 package relay
-
-2. getpkgtxns
-   - 請求 package 中的交易
-   - 包含祖先 TXIDs
-
-3. pkgtxns
-   - 回覆 package 交易
-   - 拓撲排序的交易列表
-
-4. pkginfo
-   - package 元資料
-   - 包含費用、大小等資訊
-
-訊息流程:
-┌────────────────────────────────────────────────┐
-│ Node A                         Node B          │
-│    │                              │            │
-│    │ ─── sendpackages ──▶         │            │
-│    │ ◀── sendpackages ───         │            │
-│    │                              │            │
-│    │ (收到孤立交易 child)          │            │
-│    │                              │            │
-│    │ ── getpkgtxns(child) ──▶     │            │
-│    │                              │            │
-│    │ ◀── pkgtxns(parent, child)── │            │
-│    │                              │            │
-│    │ (驗證並接受 package)          │            │
-└────────────────────────────────────────────────┘</code></pre>
-
-  <h3>孤立交易處理</h3>
-  <pre><code class="language-text" is:raw>孤立交易與 Package Relay:
-
-當前行為:
-1. 收到交易，輸入不存在
-2. 存入 orphan pool
-3. 等待父交易到達
-4. 如果父交易手續費低，可能永遠不到
-
-Package Relay 改進:
-1. 收到交易，輸入不存在
-2. 請求缺失的祖先 (作為 package)
-3. 收到完整 package
-4. 以 package 費率評估
-5. 接受或拒絕整個 package
-
-優勢:
-- 不依賴單獨交易的費率
-- 更快解決孤立狀態
-- 支持 CPFP 場景</code></pre>
-
-  <h2 id="use-cases">應用場景</h2>
-
-  <h3>閃電網路</h3>
-  <pre><code class="language-text" is:raw>閃電網路安全改進:
-
-1. 承諾交易 + CPFP
-   ┌─────────────────────────────────────────┐
-   │ Commitment TX (低費率)                  │
-   │ - 雙方預簽名                           │
-   │ - 費率可能過時                          │
-   └─────────────────────────────────────────┘
-              │
-              ▼
-   ┌─────────────────────────────────────────┐
-   │ Anchor Spend TX (高費率)                │
-   │ - 廣播時創建                           │
-   │ - 補足手續費                           │
-   └─────────────────────────────────────────┘
-
-   Package Relay 確保:
-   - 即使承諾 TX 費率過低
-   - 可以與 anchor TX 一起接受
-
-2. HTLC 超時
-   - 必須在時間鎖前確認
-   - Package Relay 提供保障
-
-3. 懲罰交易
-   - 需要及時確認以防資金損失
-   - 可以用 CPFP 加速</code></pre>
-
-  <h3>錢包應用</h3>
-  <pre><code class="language-text" is:raw>錢包使用場景:
-
-1. 加速卡住的交易
-   - 原交易費率不足
-   - 創建花費它的高費 CPFP 交易
-   - 作為 package 提交
-
-2. 批量支付
-   - 多筆相關交易一起提交
-   - 更可預測的確認行為
-
-3. 依賴交易
-   - 需要特定順序的交易
-   - Package 確保一起處理
-
-API 設計 (概念):
-submitpackage([
-  { tx: parentTxHex, fee: 200 },
-  { tx: childTxHex, fee: 5000 }
-])
-// 返回: 整體接受或拒絕</code></pre>
-
-  <h2 id="mempool-policy">Mempool 策略</h2>
-
-  <h3>限制與規則</h3>
-  <pre><code class="language-text" is:raw>Package 接受規則:
-
-1. 大小限制
-   - 最多 25 筆交易
-   - 總大小 <= 101 KB
-   - 與祖先/後代限制一致
-
-2. 費率要求
-   - Package 費率 >= mempool 最低
-   - 個別交易可以低於最低
-   - RBF 需要額外增量
-
-3. 拓撲要求
-   - 必須拓撲排序
-   - 所有依賴在 package 內或已確認
-   - 不能有循環
-
-4. 標準性
-   - 所有交易必須是標準交易
-   - 腳本必須符合標準規則
-
-失敗處理:
-- 單個交易失敗: 整個 package 失敗
-- 驗證按順序進行
-- 返回首個失敗原因</code></pre>
-
-  <h3>實作狀態</h3>
-  <pre><code class="language-text" is:raw>Bitcoin Core 實作進度:
-
-已完成:
-- submitpackage RPC (v24.0)
-- Package 驗證邏輯
-- Package CPFP 評估
-
-進行中:
-- P2P package relay
-- 動態 package 構建
-- 最佳化孤立處理
-
-RPC 使用:
-$ bitcoin-cli submitpackage '["parent_hex", "child_hex"]'
+  </Callout>
+
+  <h2>套件規則</h2>
+  <KeyFacts
+    facts={[
+      { label: '最多筆數', value: '25', note: 'MAX_PACKAGE_COUNT' },
+      { label: '最大總重量', value: '404,000 WU', note: 'MAX_PACKAGE_WEIGHT' },
+      { label: '套件 RBF', value: '1p1c', note: '一父一子，且套件沒有池內祖先' },
+    ]}
+  />
+  <ul>
+    <li>必須依拓撲排序（父在子之前），且彼此不能互相衝突、不能重複。</li>
+    <li>
+      送進 mempool 的套件必須是 <strong>child-with-parents</strong
+      >：一個子交易加上它的部分或全部未確認父交易。
+    </li>
+    <li>與 mempool 中已有的交易相同 txid 的成員會被略過（去重），不重複計費。</li>
+    <li>
+      套件替換只支援
+      1p1c：替換後要付更多總手續費與增量費、父交易費率須低於套件費率、費率圖必須改善，牽涉的 cluster
+      不超過 100 個。
+    </li>
+  </ul>
+
+  <h2>submitpackage</h2>
+  <pre><code>{`bitcoin-cli submitpackage '["<parent_hex>", "<child_hex>"]'
 {
   "package_msg": "success",
   "tx-results": {
-    "txid1": { "vsize": 200, "fees": {...} },
-    "txid2": { "vsize": 100, "fees": {...} }
-  }
+    "<parent_wtxid>": { "txid": "...", "vsize": 200, "fees": { "base": 0.00000200, ... } },
+    "<child_wtxid>":  { "txid": "...", "vsize": 100, "fees": { "base": 0.00005000, ... } }
+  },
+  "replaced-transactions": []
 }
 
-限制:
-- 目前只支持 1 parent + 1 child
-- 未來將擴展</code></pre>
+# 28.0 起可加上保護參數
+bitcoin-cli submitpackage '[...]' 0.10 0    # maxfeerate（BTC/kvB）、maxburnamount`}</code></pre>
+  <p>
+    RPC 接受多個父交易的 child-with-parents 套件，但 P2P 只會轉發 1p1c。測試用的 <a
+      href="/tech/bitcoin-core/testmempoolaccept">testmempoolaccept</a
+    > 也能接受多筆交易，但只做驗證、不送出。
+  </p>
 
-  <h2 id="future">未來發展</h2>
-  <pre><code class="language-text" is:raw>Package Relay 路線圖:
+  <h2>完整的套件中繼還在路上</h2>
+  <Compare
+    options={[
+      {
+        title: '已部署',
+        points: [
+          '1p1c 機會式中繼（28.0）',
+          'TRUC 交易與兄弟替換（28.0）',
+          'Ephemeral dust（29.0）',
+          'Cluster mempool 與費率圖 RBF（31.0）',
+        ],
+        tone: 'good',
+      },
+      {
+        title: '提案中（BIP 331）',
+        points: [
+          '<code>sendpackages</code> 協商支援',
+          '<code>ancpkginfo</code> 宣告祖先套件',
+          '<code>getpkgtxns</code> / <code>pkgtxns</code> 成批索取與回覆',
+          '支援多父交易、更穩健地對抗攻擊',
+        ],
+      },
+    ]}
+  />
 
-近期:
-1. 完善 CPFP package 支持
-2. P2P 協議標準化
-3. 更多交易類型支持
-
-中期:
-1. 多 parent 支持
-2. Package RBF 完善
-3. 與 Erlay 整合
-
-長期:
-1. 動態 package 大小
-2. 更複雜的 DAG 結構
-3. 跨節點 package 協調
-
-相關提案:
-- v3 交易 (限制性 package 策略)
-- Ephemeral anchors
-- Cluster mempool</code></pre>
-
-  <h2 id="resources">相關資源</h2>
+  <h2>延伸閱讀</h2>
   <ul>
     <li>
-      <a
-        href="https://github.com/bitcoin/bitcoin/issues/27463"
-        target="_blank"
-        rel="noopener noreferrer">Package Relay Tracking Issue</a
-      >
+      <a href="/tech/bitcoin-core/v3-transactions">TRUC（v3）交易</a>：讓套件中繼更可靠的拓撲限制
     </li>
-    <li>
-      <a href="https://github.com/bitcoin/bips/pull/1382" target="_blank" rel="noopener noreferrer"
-        >Package Relay BIP Draft</a
-      >
-    </li>
-    <li><a href="/tech/bitcoin-core/mempool">Mempool</a></li>
-    <li><a href="/tech/bitcoin-core/fees">Transaction Fees</a></li>
-    <li><a href="/tech/lightning/anchor-outputs">Anchor Outputs</a></li>
+    <li><a href="/tech/bitcoin-core/orphan-transactions">孤兒交易</a>：1p1c 建立在它之上</li>
+    <li><a href="/tech/bitcoin-core/cpfp">CPFP</a>：套件中繼要解決的問題</li>
+    <li><a href="/tech/bitcoin-core/anchor-outputs">Anchor Outputs</a>：閃電網路的使用情境</li>
   </ul>
 </ArticleLayout>

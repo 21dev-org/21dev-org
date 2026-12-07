@@ -1,0 +1,129 @@
+---
+/**
+ * AddrMan new-table coverage: addresses learned from one source netgroup can
+ * only land in 64 of the 1,024 new buckets (ADDRMAN_NEW_BUCKETS_PER_SOURCE_GROUP),
+ * chosen by a hash keyed with the node's secret nKey. The reader picks how many
+ * source netgroups an attacker can gossip from and sees how much of the table
+ * they could ever reach.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="一個來源能碰到多少個 new bucket？"
+  hint="拖動滑桿"
+  caption="每格是一個 new bucket（共 1,024 個，每個 64 格位）。某個來源網路群組傳來的地址，只會被雜湊進固定的 64 個 bucket；是哪 64 個由節點自己的秘密金鑰 nKey 決定，外人無法預測。圖中的分布是隨機示意。"
+  tone="bitcoin"
+>
+  <div data-bc7-buckets>
+    <label class="block">
+      <span class="v-label"
+        >攻擊者能從幾個不同的來源群組（/16 或 AS）散播地址：<span class="v-stat" data-s-out
+        ></span></span
+      >
+      <input type="range" min="1" max="24" step="1" value="2" data-s class="mt-3" />
+    </label>
+
+    <div
+      class="mt-4 grid gap-px"
+      style="grid-template-columns:repeat(32,minmax(0,1fr))"
+      data-grid
+      role="img"
+      aria-label="new table 1024 個 bucket"
+    >
+      {Array.from({ length: 1024 }, () => <span class="ab-cell" />)}
+    </div>
+
+    <div class="mt-4 grid grid-cols-3 gap-2 text-center">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-stat text-lg text-[var(--text-primary)]" data-reach>—</p>
+        <p class="text-xs text-[var(--text-secondary)]">可觸及的 bucket</p>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-stat text-lg text-[var(--text-primary)]" data-pct>—</p>
+        <p class="text-xs text-[var(--text-secondary)]">占 new table</p>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <p class="v-stat text-lg text-[var(--text-primary)]" data-slots>—</p>
+        <p class="text-xs text-[var(--text-secondary)]">最多可佔格位</p>
+      </div>
+    </div>
+    <p
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-note
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc7-buckets] :global(span.v-label) {
+    color: var(--text-secondary);
+  }
+  [data-bc7-buckets] :global(.ab-cell) {
+    aspect-ratio: 1;
+    border-radius: 1px;
+    background: var(--border-default);
+    transition: background-color 200ms var(--ease-out);
+  }
+  [data-bc7-buckets] :global(.ab-cell.is-hit) {
+    background: var(--danger);
+  }
+</style>
+
+<script>
+  /** Deterministic pseudo-random stand-in for the keyed bucket hash. */
+  function bucketsFor(group: number): number[] {
+    let x = (group * 2654435761 + 0x9e3779b9) >>> 0;
+    const out = new Set<number>();
+    while (out.size < 64) {
+      x ^= x << 13;
+      x >>>= 0;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      x >>>= 0;
+      out.add(x % 1024);
+    }
+    return [...out];
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const sI = root.querySelector<HTMLInputElement>('[data-s]')!;
+    const cells = [...root.querySelectorAll<HTMLElement>('.ab-cell')];
+    const cache: number[][] = [];
+
+    const render = () => {
+      const S = Number(sI.value);
+      root.querySelector('[data-s-out]')!.textContent = String(S);
+      const hit = new Set<number>();
+      for (let g = 0; g < S; g++) {
+        cache[g] ??= bucketsFor(g + 1);
+        cache[g].forEach((b) => hit.add(b));
+      }
+      cells.forEach((c, i) => c.classList.toggle('is-hit', hit.has(i)));
+      root.querySelector('[data-reach]')!.textContent = `${hit.size} / 1024`;
+      root.querySelector('[data-pct]')!.textContent = `${((hit.size / 1024) * 100).toFixed(1)}%`;
+      root.querySelector('[data-slots]')!.textContent = (hit.size * 64).toLocaleString('en-US');
+      const need = Math.ceil(Math.log(1 - 0.9) / Math.log(1 - 64 / 1024));
+      root.querySelector('[data-note]')!.innerHTML =
+        S === 1
+          ? '攻擊者只從一個網路群組散播時，再多地址也只能擠進 64 個 bucket（6.25%），其餘 bucket 裡的誠實地址動不到。'
+          : `${S} 個來源群組最多覆蓋 ${S * 64} 個 bucket，但彼此會重疊。要碰到約 90% 的 bucket，大約需要 ${need} 個不同來源群組，而且每個群組都得真的連上受害者、送出 <code>addr</code>。`;
+    };
+    sI.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc7-buckets]').forEach(mount)
+  );
+</script>

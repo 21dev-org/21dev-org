@@ -1,0 +1,274 @@
+---
+/**
+ * Toy model of Bitcoin Core's coins cache (CCoinsViewCache) in front of the
+ * LevelDB chainstate. New coins are DIRTY|FRESH; spending a FRESH coin just
+ * erases it from memory (it never touches disk); a flush writes every DIRTY
+ * entry in one batch and empties the cache.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  capacity?: number;
+  caption?: string;
+}
+const {
+  title = 'UTXO 快取與 flush',
+  label = '互動圖',
+  capacity = 6,
+  caption = '簡化模型：真實的快取以位元組計算容量，flush 也會在定期寫入、關機時發生。點一顆 coin 代表「有交易花掉它」。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="點 coin 花費它" caption={caption} tone="bitcoin">
+  <div data-bc9-coins data-cap={capacity}>
+    <div class="grid gap-4 md:grid-cols-2">
+      <section
+        class="min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <p class="text-sm font-semibold text-[var(--text-primary)]">記憶體快取（dbcache）</p>
+          <span class="v-stat text-xs text-[var(--text-secondary)]" data-cc-use></span>
+        </div>
+        <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
+          <div class="cc-bar h-full rounded-full bg-[var(--accent)]" data-cc-bar></div>
+        </div>
+        <div class="mt-3 flex min-h-[2.75rem] flex-wrap gap-2" data-cc-cache></div>
+      </section>
+      <section
+        class="min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
+        <p class="text-sm font-semibold text-[var(--text-primary)]">磁碟 chainstate/（LevelDB）</p>
+        <div class="mt-5 flex min-h-[2.75rem] flex-wrap gap-2" data-cc-disk></div>
+      </section>
+    </div>
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-cc="add">新區塊產生 coin</button>
+        <button type="button" class="v-btn" data-cc="flush">寫入磁碟（flush）</button>
+        <button type="button" class="v-btn" data-cc="reset">重設</button>
+      </div>
+      <span class="v-stat text-xs text-[var(--text-secondary)]" data-cc-stat></span>
+    </div>
+
+    <p
+      class="mt-4 min-h-[3.5rem] rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-cc-msg
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc9-coins] :global(.cc-chip) {
+    display: inline-flex;
+    min-height: 2.5rem;
+    align-items: center;
+    gap: 0.4rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-elevated);
+    padding: 0 0.7rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--text-primary);
+  }
+  [data-bc9-coins] :global(.cc-chip.is-fresh) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc9-coins] :global(.cc-chip.is-spent) {
+    border-color: var(--danger);
+    border-style: dashed;
+    color: var(--text-secondary);
+    text-decoration: line-through;
+  }
+  [data-bc9-coins] :global(.cc-flag) {
+    font-size: 0.65rem;
+    color: var(--text-secondary);
+    text-decoration: none;
+  }
+  [data-bc9-coins] :global(.cc-chip.is-fresh .cc-flag) {
+    color: var(--accent-ink);
+  }
+  [data-bc9-coins] :global(button.cc-chip:hover) {
+    background: var(--bg-tertiary);
+  }
+  [data-bc9-coins] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+  .cc-bar {
+    transition: width 240ms var(--ease-out);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cc-bar {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Entry = { spent: boolean; dirty: boolean; fresh: boolean };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const CAP = Number(root.dataset.cap) || 6;
+    const MAX_NEW = 24;
+    const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const cacheEl = $('[data-cc-cache]');
+    const diskEl = $('[data-cc-disk]');
+    const msg = $('[data-cc-msg]');
+    const stat = $('[data-cc-stat]');
+    const use = $('[data-cc-use]');
+    const bar = $('[data-cc-bar]');
+    const addB = $<HTMLButtonElement>('[data-cc="add"]');
+    const flushB = $<HTMLButtonElement>('[data-cc="flush"]');
+    const resetB = $<HTMLButtonElement>('[data-cc="reset"]');
+
+    let cache = new Map<string, Entry>();
+    let disk = new Set<string>();
+    let next = 1;
+    let writes = 0;
+    let saved = 0;
+
+    const reset = () => {
+      cache = new Map();
+      disk = new Set(['a7f3:0', 'a7f3:1', 'c210:0', '9e4b:2']);
+      next = 1;
+      writes = 0;
+      saved = 0;
+      msg.textContent =
+        '磁碟上已有 4 顆 coin，快取是空的。按「新區塊產生 coin」，或直接點磁碟上的 coin 花掉它。';
+      render();
+    };
+
+    const chip = (id: string, e: Entry | null) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cc-chip';
+      const name = document.createElement('span');
+      name.textContent = id;
+      b.append(name);
+      if (e) {
+        if (e.fresh) b.classList.add('is-fresh');
+        if (e.spent) b.classList.add('is-spent');
+        const flags = [e.dirty && 'DIRTY', e.fresh && 'FRESH', e.spent && '已花費'].filter(Boolean);
+        if (flags.length) {
+          const f = document.createElement('span');
+          f.className = 'cc-flag';
+          f.textContent = flags.join(' · ');
+          b.append(f);
+        }
+      }
+      if (e?.spent) {
+        b.disabled = true;
+        b.setAttribute('aria-label', `${id}，已花費，等待寫入磁碟`);
+      } else {
+        b.setAttribute('aria-label', `花費 ${id}`);
+        b.addEventListener('click', () => spend(id));
+      }
+      return b;
+    };
+
+    const render = () => {
+      cacheEl.replaceChildren(...[...cache].map(([id, e]) => chip(id, e)));
+      if (!cache.size) {
+        const s = document.createElement('span');
+        s.className = 'self-center text-xs text-[var(--text-secondary)]';
+        s.textContent = '（空）';
+        cacheEl.append(s);
+      }
+      diskEl.replaceChildren(
+        ...[...disk].filter((id) => !cache.has(id)).map((id) => chip(id, null))
+      );
+      [...disk]
+        .filter((id) => cache.has(id))
+        .forEach((id) => {
+          const s = document.createElement('span');
+          s.className = 'cc-chip';
+          s.style.opacity = '1';
+          s.style.borderStyle = 'dotted';
+          s.textContent = `${id}（已載入快取）`;
+          diskEl.append(s);
+        });
+      use.textContent = `${cache.size} / ${CAP} 筆`;
+      bar.style.width = `${Math.min(100, (cache.size / CAP) * 100)}%`;
+      stat.textContent = `磁碟寫入 ${writes} 筆・省下 ${saved} 筆`;
+      const dirty = [...cache.values()].some((e) => e.dirty);
+      flushB.disabled = !dirty;
+      addB.disabled = next > MAX_NEW;
+    };
+
+    const flush = (why: string) => {
+      let put = 0;
+      let del = 0;
+      for (const [id, e] of cache) {
+        if (!e.dirty) continue;
+        if (e.spent) {
+          disk.delete(id);
+          del++;
+        } else {
+          disk.add(id);
+          put++;
+        }
+      }
+      writes += put + del;
+      cache.clear();
+      msg.textContent = `${why}：一次批次寫入 ${put} 筆新增、${del} 筆刪除，然後清空快取。`;
+      render();
+    };
+
+    const add = () => {
+      const id = `n${String(next++).padStart(3, '0')}:0`;
+      cache.set(id, { spent: false, dirty: true, fresh: true });
+      msg.textContent = `區塊產生 ${id}：只寫進記憶體，標成 DIRTY（要寫回）＋ FRESH（磁碟上沒有它）。`;
+      if (cache.size > CAP) return flush('快取超過 dbcache 上限，觸發 flush');
+      render();
+    };
+
+    const spend = (id: string) => {
+      const e = cache.get(id);
+      if (e) {
+        if (e.fresh) {
+          cache.delete(id);
+          saved += 2;
+          msg.textContent = `${id} 是 FRESH：磁碟上從沒有它，直接從記憶體刪掉——新增和刪除兩次磁碟寫入都省了。`;
+        } else {
+          e.spent = true;
+          e.dirty = true;
+          msg.textContent = `${id} 在快取但磁碟上也有，標成已花費＋DIRTY，等 flush 時刪除。`;
+        }
+      } else if (disk.has(id)) {
+        cache.set(id, { spent: true, dirty: true, fresh: false });
+        msg.textContent = `${id} 只在磁碟上：先從 LevelDB 讀進快取（一次磁碟讀取），再標成已花費＋DIRTY。`;
+        if (cache.size > CAP) return flush('快取超過 dbcache 上限，觸發 flush');
+      }
+      render();
+    };
+
+    const onAdd = () => add();
+    const onFlush = () => flush('手動 flush');
+    addB.addEventListener('click', onAdd);
+    flushB.addEventListener('click', onFlush);
+    resetB.addEventListener('click', reset);
+    onTeardown(() => {
+      addB.removeEventListener('click', onAdd);
+      flushB.removeEventListener('click', onFlush);
+      resetB.removeEventListener('click', reset);
+    });
+    reset();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc9-coins]').forEach(mount)
+  );
+</script>

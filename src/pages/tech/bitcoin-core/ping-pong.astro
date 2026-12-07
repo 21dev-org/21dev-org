@@ -1,338 +1,179 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
   title="Ping & Pong Messages"
-  description="了解 P2P 協議中的 ping/pong 消息，用於測量延遲和保持連接活躍。"
+  description="ping 帶一個隨機 nonce、pong 原樣送回：節點靠它量往返延遲、確認對方還活著，逾時就斷線。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Ping Pong' },
   ]}
   difficulty="beginner"
-  readingTime="6 分鐘"
+  readingTime="7 分鐘"
+  tags={['BIP31']}
   prevPage={{ title: 'Message Types', href: '/tech/bitcoin-core/message-types' }}
   nextPage={{ title: 'Version Handshake', href: '/tech/bitcoin-core/version-handshake' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Ping 和 Pong 消息是比特幣 P2P 協議中用於連接保活和延遲測量的簡單機制。 節點定期發送
-        ping，對方必須回應 pong，這有助於檢測斷開的連接和測量網路延遲。
-      </p>
-
-      <h2>Ping/Pong 概述</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Ping/Pong 的作用:
-
-1. 連接保活
-   - 檢測無回應的連接
-   - 避免防火牆超時斷開
-   - 清理死連接
-
-2. 延遲測量
-   - 測量往返時間 (RTT)
-   - 用於節點評分
-   - 最佳化連接選擇
-
-3. 存活確認
-   - 確認對方仍在運行
-   - 節點可能崩潰但連接未關閉
-
-交互流程:
-┌─────────┐    ping(nonce)   ┌─────────┐
-│ Node A  │ ──────────────→  │ Node B  │
-│         │    pong(nonce)   │         │
-│         │ ←──────────────  │         │
-└─────────┘                  └─────────┘
-
-RTT = pong_received_time - ping_sent_time</code></pre>
-
-      <h2>消息格式</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Ping 消息格式:
-
-┌─────────────────────────────────────────┐
-│ nonce (8 bytes, uint64)                 │
-└─────────────────────────────────────────┘
-
-Pong 消息格式:
-
-┌─────────────────────────────────────────┐
-│ nonce (8 bytes, uint64)                 │
-└─────────────────────────────────────────┘
-
-nonce:
-- 隨機生成的 64 位值
-- pong 必須返回相同的 nonce
-- 用於匹配 ping/pong 對
-
-完整 P2P 消息 (ping):
-┌──────────────────────────────────────────────┐
-│ magic (4 bytes)                              │
-│ command: "ping" (12 bytes, padded)           │
-│ length: 8 (4 bytes)                          │
-│ checksum (4 bytes)                           │
-│ payload: nonce (8 bytes)                     │
-└──────────────────────────────────────────────┘
-
-總大小: 32 bytes (header + payload)</code></pre>
-
-      <h2>Ping 發送策略</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>何時發送 ping:
-
-定時器:
-PING_INTERVAL = 2 分鐘
-
-條件:
-1. 距離上次成功 ping > PING_INTERVAL
-2. 沒有待處理的 ping
-3. 連接處於活躍狀態
-
-Bitcoin Core 邏輯:
-void SendPing(CNode& node) {
-    if (now() - node.m_ping_start > PING_INTERVAL) {
-        if (!node.m_ping_nonce_sent) {
-            uint64_t nonce = GetRand64();
-            node.m_ping_nonce_sent = nonce;
-            node.m_ping_start = now();
-
-            connman.PushMessage(&node,
-                CNetMsgMaker(node.GetCommonVersion())
-                    .Make(NetMsgType::PING, nonce));
-        }
-    }
-}
-
-// 每 2 分鐘發送一次 ping
-// 如果前一個 ping 未回應，不發送新的</code></pre>
-
-      <h2>Pong 處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>處理收到的 ping:
-
-void ProcessPing(CNode& node, uint64_t nonce) {
-    // 立即回應相同的 nonce
-    connman.PushMessage(&node,
-        CNetMsgMaker(node.GetCommonVersion())
-            .Make(NetMsgType::PONG, nonce));
-}
-
-處理收到的 pong:
-
-void ProcessPong(CNode& node, uint64_t nonce) {
-    // 檢查 nonce 是否匹配
-    if (nonce != node.m_ping_nonce_sent) {
-        // 不匹配，可能是舊的或惡意的
-        return;
-    }
-
-    // 計算 RTT
-    int64_t rtt = now() - node.m_ping_start;
-    node.m_ping_time = rtt;
-
-    // 重置狀態
-    node.m_ping_nonce_sent = 0;
-}
-
-nonce 不匹配的情況:
-1. 延遲到達的舊 pong
-2. 惡意節點發送假 pong
-3. 實現錯誤
-
-// 只接受匹配的 pong</code></pre>
-
-      <h2>超時處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Ping 超時機制:
-
-超時時間:
-TIMEOUT_INTERVAL = 20 分鐘
-
-檢測邏輯:
-void CheckPingTimeout(CNode& node) {
-    if (node.m_ping_nonce_sent != 0) {
-        // 有待處理的 ping
-        int64_t elapsed = now() - node.m_ping_start;
-
-        if (elapsed > TIMEOUT_INTERVAL) {
-            // 超時，斷開連接
-            LogPrint("Ping timeout: peer=%d\n", node.GetId());
-            node.fDisconnect = true;
-        }
-    }
-}
-
-超時後果:
-1. 連接被標記為斷開
-2. 資源被釋放
-3. 嘗試連接其他節點
-
-為什麼需要超時？
-- 對方可能已崩潰
-- 網路可能已斷開
-- TCP 可能未正確關閉</code></pre>
-
-      <h2>延遲統計</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>使用 ping 測量延遲:
-
-節點資訊:
-bitcoin-cli getpeerinfo
-[
-  {
-    "id": 1,
-    "pingtime": 0.123,      // 最後一次 ping RTT（秒）
-    "minping": 0.098,       // 最小 ping 時間
-    "pingwait": 0.0,        // 等待 pong 的時間
-    ...
-  }
-]
-
-延遲的用途:
-
-1. 節點評分
-   - 低延遲節點更受青睞
-   - 區塊中繼優先使用快速節點
-
-2. 連接選擇
-   - 斷開慢速連接
-   - 保持高品質連接
-
-3. 調試網路問題
-   - 識別網路瓶頸
-   - 檢測路由問題
-
-統計:
-class NodeStats {
-    double m_ping_time;       // 最後一次 RTT
-    double m_min_ping;        // 歷史最小 RTT
-    std::deque&lt;double&gt; m_ping_samples;  // 歷史樣本
-};
-
-// pingtime 的單位是秒</code></pre>
-
-      <h2>歷史演進</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Ping/Pong 的演進:
-
-早期版本 (BIP-31 之前):
-- ping 消息沒有 payload
-- 無法可靠測量 RTT
-- 只能確認連接存活
-
-BIP-31 改進:
-- 添加 nonce 欄位
-- pong 消息回傳 nonce
-- 可以精確測量 RTT
-- 可以匹配請求和回應
-
-協議版本:
-- 版本 &lt; 60001: ping 無 payload
-- 版本 >= 60001: ping 有 8 字節 nonce
-
-現代節點:
-- 總是使用帶 nonce 的 ping
-- 舊格式已很少見
-
-// 所有現代節點都支持 nonce</code></pre>
-
-      <h2>調試與監控</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 監控 ping/pong
-
-# 查看所有節點的 ping 時間
-bitcoin-cli getpeerinfo | jq '.[] | {
-  id: .id,
-  addr: .addr,
-  pingtime: .pingtime,
-  minping: .minping,
-  pingwait: .pingwait
-}'
-
-# 找出最快的節點
-bitcoin-cli getpeerinfo | jq 'sort_by(.minping) | .[0:5] | .[] | {
-  addr: .addr,
-  minping: .minping
-}'
-
-# 找出有問題的連接 (ping 超過 1 秒)
-bitcoin-cli getpeerinfo | jq '.[] | select(.pingtime > 1) | {
-  id: .id,
-  addr: .addr,
-  pingtime: .pingtime
-}'
-
-# 日誌設置
-# bitcoin.conf
-debug=net
-
-# 日誌輸出:
-# "Sending ping to peer=5"
-# "Received pong from peer=5 (123ms)"
-# "Ping timeout on peer=3"</code></pre>
-
-      <h2>實現細節</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Bitcoin Core 中的實現:
-
-// 發送 ping
-void PeerManager::MaybeSendPing(CNode& node) {
-    // 檢查是否該發送 ping
-    bool pingSend = false;
-    if (node.m_ping_nonce_sent == 0 &&
-        node.m_ping_start + PING_INTERVAL &lt; GetTime&lt;std::chrono::seconds&gt;()) {
-        pingSend = true;
-    }
-
-    if (pingSend) {
-        uint64_t nonce = GetRand(std::numeric_limits&lt;uint64_t&gt;::max());
-        node.m_ping_nonce_sent = nonce;
-        node.m_ping_start = GetTime&lt;std::chrono::microseconds&gt;();
-
-        if (node.GetCommonVersion() > BIP0031_VERSION) {
-            connman.PushMessage(&node,
-                CNetMsgMaker(node.GetCommonVersion())
-                    .Make(NetMsgType::PING, nonce));
-        } else {
-            // 舊版本無 nonce
-            connman.PushMessage(&node,
-                CNetMsgMaker(node.GetCommonVersion())
-                    .Make(NetMsgType::PING));
-        }
-    }
-}
-
-// 處理 pong
-void PeerManager::ProcessPong(CNode& node, uint64_t nonce) {
-    if (node.m_ping_nonce_sent != 0 && nonce == node.m_ping_nonce_sent) {
-        auto ping_time = GetTime&lt;std::chrono::microseconds&gt;() - node.m_ping_start;
-        node.m_ping_time = ping_time.count() / 1e6;
-        node.m_min_ping = std::min(node.m_min_ping, node.m_ping_time);
-        node.m_ping_nonce_sent = 0;
-    }
-}</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Version Handshake：</strong>版本握手</li>
-        <li><strong>Message Types：</strong>P2P 消息類型</li>
-        <li><strong>Peer Management：</strong>節點管理</li>
-        <li><strong>P2P Protocol：</strong>點對點協議</li>
-        <li><strong>Node Security：</strong>節點安全</li>
-      </ul>
-    </div>
-  </section>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>ping</code> 的 payload 只有一個 8 位元組的隨機 nonce，<code>pong</code> 必須原樣送回。
+    </p>
+    <p>② Bitcoin Core 每 2 分鐘對每個對等節點送一次 ping，同時間最多只有一個在等回應。</p>
+    <p>③ 量到的延遲顯示在 <code>getpeerinfo</code>；超過 20 分鐘沒等到 pong 就斷線。</p>
+  </TLDR>
+
+  <h2>一來一回</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="ping / pong 量延遲"
+    actors={['節點 A', '節點 B']}
+    messages={[
+      {
+        from: '節點 A',
+        to: '節點 A',
+        label: '產生 nonce',
+        note: '隨機產生一個非 0 的 64 位元 nonce，記下送出時間 <code>m_ping_start</code>。',
+      },
+      {
+        from: '節點 A',
+        to: '節點 B',
+        label: 'ping(nonce)',
+        note: '這時 A 有一個「等待中的 ping」，在它結束前不會再自動送新的。',
+      },
+      {
+        from: '節點 B',
+        to: '節點 A',
+        label: 'pong(nonce)',
+        note: 'B 收到 ping 就立刻回 pong，payload 原封不動。',
+      },
+      {
+        from: '節點 A',
+        to: '節點 A',
+        label: '算出延遲',
+        note: 'nonce 相符：延遲 = 收到 pong 的時間 − m_ping_start。更新 <code>pingtime</code> 與 <code>minping</code>，清掉等待中的 ping。',
+      },
+    ]}
+    caption="延遲包含網路往返與對方處理佇列的時間；對方忙著處理大量訊息時，ping 也會變慢。"
+  />
+
+  <p>
+    整則 <code>ping</code> 訊息只有 32 位元組：24 位元組標頭加 8 位元組 nonce。<code>pong</code> 只差在指令名稱。
+  </p>
+
+  <ByteLayout
+    label="Fig. 2"
+    title="主網上一則完整的 ping 訊息"
+    fields={[
+      { name: 'magic', bytes: 4, desc: '主網識別碼。', hex: 'f9 be b4 d9' },
+      {
+        name: 'command',
+        bytes: 12,
+        desc: '<code>"ping"</code> 補 0 到 12 位元組。',
+        hex: '70 69 6e 67 00 00 00 00 00 00 00 00',
+      },
+      { name: 'length', bytes: 4, desc: 'payload 長度 8。', hex: '08 00 00 00' },
+      {
+        name: 'checksum',
+        bytes: 4,
+        desc: 'nonce 的雙重 SHA-256 前 4 位元組。',
+        hex: 'a4 e7 7e 3a',
+      },
+      {
+        name: 'nonce',
+        bytes: 8,
+        desc: '隨機 uint64。pong 的 payload 必須是同一個值，A 才能把回應對上自己的請求。',
+        hex: '1f 8b 0c 3a 5e 7d 90 42',
+      },
+    ]}
+    total="24 + 8 = 32 bytes"
+    caption="範例 nonce 為隨意挑選的值，checksum 依此計算。"
+  />
+
+  <h2>什麼時候送 ping</h2>
+
+  <KeyFacts
+    facts={[
+      { label: '自動 ping 間隔', value: '2 分鐘', note: 'PING_INTERVAL' },
+      { label: '等不到 pong 就斷線', value: '20 分鐘', note: 'TIMEOUT_INTERVAL' },
+      { label: '同時等待中的 ping', value: '最多 1 個' },
+    ]}
+  />
+
+  <Steps
+    steps={[
+      {
+        title: '檢查逾時',
+        body: '若有等待中的 ping、而且已超過 20 分鐘，直接斷線——對方可能已當機，或 TCP 連線早已失效卻沒正常關閉。',
+      },
+      {
+        title: '決定要不要送',
+        body: '沒有等待中的 ping、且距上次送出超過 2 分鐘；或使用者執行了 <code>bitcoin-cli ping</code>，要求對所有對等節點立刻量一次。',
+      },
+      {
+        title: '送出新 ping',
+        body: '產生非 0 的隨機 nonce、記下時間後送出。共同協議版本若不高於 60000（BIP31 之前），只能送不帶 nonce 的舊式 ping，也不會有 pong。',
+      },
+    ]}
+  />
+
+  <h2>收到 pong 時的判斷</h2>
+  <table>
+    <thead>
+      <tr><th scope="col">情況</th><th scope="col">Bitcoin Core 的處理</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>nonce 相符</td><td>記錄延遲，這次 ping 結束。</td></tr>
+      <tr
+        ><td>nonce 不符</td><td
+          >只記在除錯日誌、繼續等。ping 交錯時（例如 RPC 觸發的 ping 與自動 ping 前後腳）這很正常。</td
+        ></tr
+      >
+      <tr><td>nonce 為 0</td><td>多半是對方實作有 bug：取消這次 ping。</td></tr>
+      <tr><td>沒有等待中的 ping</td><td>視為不請自來的 pong，忽略。</td></tr>
+      <tr><td>payload 不足 8 位元組</td><td>取消這次 ping。</td></tr>
+    </tbody>
+  </table>
+
+  <Callout type="info" title="不符就斷線？不會">
+    <p>
+      pong 的 nonce 對不上不會受罰，也不會斷線；真正會斷線的只有「20 分鐘都等不到相符的 pong」。
+    </p>
+  </Callout>
+
+  <h2>延遲數字拿來做什麼</h2>
+  <ul>
+    <li>
+      <code>getpeerinfo</code> 的 <code>pingtime</code>（最近一次）、<code>minping</code
+      >（歷來最小）與
+      <code>pingwait</code>（目前等待中的 ping 已等多久），單位都是秒。
+    </li>
+    <li>
+      連入名額滿了需要踢人時，Bitcoin Core 會保護 <code>minping</code> 最低的 8 個 inbound 連線，讓延遲低的好鄰居不容易被擠掉。
+    </li>
+  </ul>
+  <pre><code>{`# 每個對等節點的延遲
+bitcoin-cli getpeerinfo | jq '.[] | {id, addr, pingtime, minping, pingwait}'
+
+# minping 最低的 5 個
+bitcoin-cli getpeerinfo | jq 'sort_by(.minping) | .[0:5] | .[] | {addr, minping}'
+
+# 立刻對所有對等節點送一次 ping（結果稍後出現在 getpeerinfo）
+bitcoin-cli ping`}</code></pre>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/version-handshake">Version Handshake</a>：連線建立時的版本協商
+    </li>
+    <li><a href="/tech/bitcoin-core/peer-management">對等節點管理</a>：連線名額與踢除策略</li>
+    <li><a href="/tech/bitcoin-core/message-types">訊息類型</a>：其他 P2P 訊息一覽</li>
+  </ul>
 </ArticleLayout>

@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Bc9Picker from '@/components/doc/Bc9Picker.astro';
 ---
 
 <ArticleLayout
   title="LevelDB"
-  description="深入了解 Bitcoin Core 使用的 LevelDB 鍵值資料庫，儲存區塊索引和 UTXO 集。"
+  description="Bitcoin Core 用 LevelDB 存區塊索引與 UTXO 集合；拆解一筆 coin 的鍵值位元組、腳本壓縮與 XOR 混淆。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,308 +20,220 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'Block-Relay-Only', href: '/tech/bitcoin-core/block-relay-only' }}
   nextPage={{ title: 'Orphan Transactions', href: '/tech/bitcoin-core/orphan-transactions' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 LevelDB？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      LevelDB 是 Google 開發的快速鍵值儲存庫，Bitcoin Core 用它來儲存區塊索引和 UTXO
-      集（chainstate）。 它使用 LSM-tree（Log-Structured
-      Merge-tree）結構，針對寫入密集型工作負載最佳化。
+  <TLDR tone="bitcoin">
+    <p>
+      ① LevelDB 是排序過的鍵值資料庫；Bitcoin Core 用兩個：<code>blocks/index/</code> 與 <code
+        >chainstate/</code
+      >。
     </p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">
-        Bitcoin Core 中的 LevelDB
-      </h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">blocks/index/</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>區塊頭索引</li>
-            <li>區塊在 blk*.dat 中的位置</li>
-            <li>區塊元資料</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">chainstate/</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>UTXO 集</li>
-            <li>當前最佳區塊哈希</li>
-            <li>資料庫版本</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="structure" class="text-2xl font-bold text-[var(--text-primary)]">資料結構</h2>
-
-    <h3 id="block-index" class="text-xl font-semibold text-[var(--text-primary)]">區塊索引格式</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// blocks/index 的鍵值格式
-
-// 區塊索引條目
-// Key: 'b' + block_hash (33 bytes)
-// Value: CDiskBlockIndex 序列化
-interface BlockIndexEntry {
-  version: number;
-  height: number;
-  status: number;        // 驗證狀態
-  nTx: number;           // 交易數量
-  nFile: number;         // blk*.dat 檔案編號
-  nDataPos: number;      // 區塊在檔案中的位置
-  nUndoPos: number;      // undo 資料位置
-  header: BlockHeader;   // 區塊頭
-}
-
-// 檔案資訊
-// Key: 'f' + file_number (5 bytes)
-// Value: 檔案統計資訊
-interface FileInfo {
-  blocks: number;        // 區塊數量
-  size: number;          // 檔案大小
-  undoSize: number;      // undo 檔案大小
-  heightFirst: number;   // 最低區塊高度
-  heightLast: number;    // 最高區塊高度
-  timeFirst: number;     // 最早時間戳
-  timeLast: number;      // 最晚時間戳
-}
-
-// 最後一個區塊檔案編號
-// Key: 'l' (1 byte)
-// Value: 最後的檔案編號
-
-// 重新索引標記
-// Key: 'R' (1 byte)
-// Value: 1 表示需要重新索引
-
-// 區塊標誌
-// Key: 'F' + flag_name
-// Value: 布林值</code></pre>
-    </div>
-
-    <h3 id="chainstate" class="text-xl font-semibold text-[var(--text-primary)]">
-      Chainstate 格式
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// chainstate 的鍵值格式
-
-// UTXO 條目
-// Key: 'C' + txid (33 bytes)
-// Value: 壓縮的 UTXO 資料
-interface UTXOEntry {
-  // Varint 編碼的高度和 coinbase 標誌
-  // 最低位 = coinbase，其餘位 = height
-  heightAndCoinbase: number;
-
-  // 每個未花費輸出
-  outputs: Array<{
-    // Varint: 與上一個輸出的索引差
-    // 0 = 輸出 0，1 = 輸出 1，...
-    // 如果輸出已花費則跳過
-    index: number;
-
-    // 壓縮的金額（特殊編碼節省空間）
-    amount: CompressedAmount;
-
-    // 壓縮的腳本
-    script: CompressedScript;
-  }>;
-}
-
-// 最佳區塊哈希
-// Key: 'B' (1 byte)
-// Value: 32 字節區塊哈希
-
-// 資料庫版本
-// Key: 'D' + 'b' (2 bytes)
-// Value: 版本號
-
-// Obfuscation key
-// Key: 14 bytes (固定)
-// Value: XOR 混淆密鑰</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="lsm-tree" class="text-2xl font-bold text-[var(--text-primary)]">LSM-Tree 結構</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>LevelDB LSM-Tree 結構：
-
-┌─────────────────────────────────────────────────────┐
-│                    MemTable                          │
-│            （記憶體中的寫入緩衝）                      │
-│                  ↓ 滿了後刷新                         │
-├─────────────────────────────────────────────────────┤
-│                 Immutable MemTable                   │
-│               （等待寫入磁碟）                         │
-│                  ↓ 寫入                              │
-├─────────────────────────────────────────────────────┤
-│  Level 0: SSTable SSTable SSTable ...               │
-│           （剛從 MemTable 刷新，可能重疊）             │
-│                  ↓ 合併                              │
-├─────────────────────────────────────────────────────┤
-│  Level 1: SSTable SSTable SSTable ...               │
-│           （已排序，不重疊）                           │
-│                  ↓ 合併                              │
-├─────────────────────────────────────────────────────┤
-│  Level 2: SSTable SSTable SSTable SSTable ...       │
-│                  ↓                                   │
-│  ...更多層級...                                      │
-└─────────────────────────────────────────────────────┘
-
-SSTable = Sorted String Table（已排序的字符串表）</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">讀寫特性</h4>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">操作</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">特性</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">寫入</td>
-              <td class="py-2">O(1) - 先寫入 MemTable</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">讀取</td>
-              <td class="py-2">O(log N) - 可能需要查詢多個層級</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">範圍掃描</td>
-              <td class="py-2">高效 - 資料已排序</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">刪除</td>
-              <td class="py-2">寫入 tombstone 標記</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="obfuscation" class="text-2xl font-bold text-[var(--text-primary)]">資料混淆</h2>
-    <p class="text-[var(--text-secondary)]">
-      Bitcoin Core 使用 XOR 混淆來防止殺毒軟體誤報（區塊鏈資料可能包含看起來像惡意內容的模式）：
+    <p>
+      ② chainstate 裡<strong>每個未花費輸出一筆紀錄</strong>：鍵是 <code>'C' + txid + 輸出編號</code
+      >，值是壓縮過的 coin。
     </p>
+    <p>③ chainstate 的值會和一把隨機金鑰做 <strong>XOR 混淆</strong>，避免防毒軟體誤刪。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>class ObfuscatedDB {
-  private obfuscateKey: Buffer;
+  <h2>兩個資料庫，各存什麼</h2>
+  <table>
+    <thead>
+      <tr><th>資料庫</th><th>主要內容</th><th>混淆</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>blocks/index/</code></td>
+        <td
+          >每個區塊頭的中繼資料與在 blk／rev 檔中的位置（鍵 <code>'b'</code
+          >），每個區塊檔的統計（<code>'f'</code>），旗標（<code>'R'</code>、<code>'F'</code>、<code
+            >'l'</code
+          >）</td
+        >
+        <td>否</td>
+      </tr>
+      <tr>
+        <td><code>chainstate/</code></td>
+        <td
+          >UTXO 集合（<code>'C'</code>）、目前鏈頂雜湊（<code>'B'</code>）、flush 進行中的標記（<code
+            >'H'</code
+          >）、混淆金鑰</td
+        >
+        <td>是</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    選用索引（txindex、blockfilterindex、coinstatsindex）在 <code>indexes/</code> 下各有自己的 LevelDB。區塊格式見
+    <a href="/tech/bitcoin-core/block-files">Block Files</a>。
+  </p>
 
-  constructor() {
-    // 首次創建時生成隨機密鑰
-    // 或從資料庫讀取現有密鑰
-    this.obfuscateKey = this.getOrCreateKey();
-  }
+  <h2>一筆 coin 的位元組</h2>
+  <p>
+    0.15 版之後，chainstate 改為每個輸出一筆紀錄（之前是每筆交易一筆、內含所有未花費輸出，鍵用小寫 <code
+      >'c'</code
+    >）。下圖是一個 P2WPKH 輸出：高度 840,000、非 coinbase、金額 1,250,000 sats、輸出編號 1。
+  </p>
+  <ByteLayout
+    label="Fig. 1"
+    title="chainstate 的一筆 coin（鍵 + 值）"
+    fields={[
+      { name: "鍵 'C'", bytes: 1, desc: '前綴，代表這是一筆 coin。', hex: '43' },
+      {
+        name: '鍵 txid',
+        bytes: 32,
+        desc: '產生這個輸出的交易 ID（內部位元組順序）。同一筆交易的輸出在 LevelDB 中排在一起。',
+        hex: '9b1f…（32 bytes）',
+      },
+      {
+        name: '鍵 vout',
+        bytes: 'var',
+        desc: '輸出編號，用 Bitcoin Core 內部的 VARINT（每 byte 7 位元、MSB 表示續接）。',
+        hex: '01',
+      },
+      {
+        name: '值 code',
+        bytes: 'var',
+        desc: '<code>高度 × 2 + 是否 coinbase</code> 的 VARINT。840000 × 2 + 0 = 1,680,000。',
+        hex: 'e5 c4 00',
+      },
+      {
+        name: '值 amount',
+        bytes: 'var',
+        desc: '壓縮金額的 VARINT：先去掉結尾的 0（最多 9 個）並記下個數，讓整數金額變短。1,250,000 → 1125。',
+        hex: '87 65',
+      },
+      {
+        name: '值 script',
+        bytes: 'var',
+        desc: '壓縮後的 scriptPubKey。P2WPKH 不屬於特殊模板，所以先寫 <code>長度 + 6</code>（22 + 6 = 28 = 0x1c），再接完整腳本。',
+        hex: '1c 0014 <20 bytes 公鑰雜湊>',
+      },
+    ]}
+    total="鍵 34 bytes；值 3 + 2 + 1 + 22 = 28 bytes（寫入磁碟前再做 XOR 混淆）"
+  />
 
-  write(key: Buffer, value: Buffer): void {
-    const obfuscated = this.xor(value, this.obfuscateKey);
-    this.db.put(key, obfuscated);
-  }
+  <Bc9Picker
+    label="Fig. 2"
+    title="scriptPubKey 壓縮：常見模板只存關鍵資料"
+    hint="切換腳本類型"
+    groupLabel="第一個 byte（nSize）決定格式"
+    options={[
+      {
+        key: 'P2PKH',
+        body: '<code>OP_DUP OP_HASH160 &lt;20&gt; OP_EQUALVERIFY OP_CHECKSIG</code> 只存 20 bytes 雜湊。',
+        rows: [
+          ['nSize', '0x00'],
+          ['儲存', '20 bytes 雜湊'],
+          ['原始長度', '25 bytes'],
+          ['壓縮後', '21 bytes'],
+        ],
+      },
+      {
+        key: 'P2SH',
+        body: '<code>OP_HASH160 &lt;20&gt; OP_EQUAL</code> 只存 20 bytes 雜湊。',
+        rows: [
+          ['nSize', '0x01'],
+          ['儲存', '20 bytes 雜湊'],
+          ['原始長度', '23 bytes'],
+          ['壓縮後', '21 bytes'],
+        ],
+      },
+      {
+        key: 'P2PK（壓縮公鑰）',
+        body: '<code>&lt;33-byte 公鑰&gt; OP_CHECKSIG</code>：nSize 就是公鑰前綴 02／03，後面存 x 座標。',
+        rows: [
+          ['nSize', '0x02 / 0x03'],
+          ['儲存', '32 bytes x 座標'],
+          ['原始長度', '35 bytes'],
+          ['壓縮後', '33 bytes'],
+        ],
+      },
+      {
+        key: 'P2PK（未壓縮）',
+        body: '<code>&lt;65-byte 公鑰&gt; OP_CHECKSIG</code>：只存 x 座標，y 的奇偶記在 nSize（0x04／0x05），讀取時再解壓。早期的挖礦輸出多是這種。',
+        rows: [
+          ['nSize', '0x04 / 0x05'],
+          ['儲存', '32 bytes x 座標'],
+          ['原始長度', '67 bytes'],
+          ['壓縮後', '33 bytes'],
+        ],
+      },
+      {
+        key: '其他（P2WPKH、P2TR…）',
+        body: '不符合上述模板的腳本，nSize 寫成 <code>長度 + 6</code>（避開 0x00–0x05），後面接原始腳本。',
+        rows: [
+          ['nSize', '長度 + 6（VARINT）'],
+          ['P2WPKH', '1 + 22 bytes'],
+          ['P2TR', '1 + 34 bytes'],
+        ],
+      },
+    ]}
+    caption="SegWit 與 Taproot 輸出出現在這套壓縮格式之後，所以走「其他」分支；它們本身已經很短。"
+  />
 
-  read(key: Buffer): Buffer {
-    const obfuscated = this.db.get(key);
-    return this.xor(obfuscated, this.obfuscateKey);
-  }
+  <h2>LSM-tree：寫入快、讀取看層數</h2>
+  <Steps
+    steps={[
+      {
+        title: '寫進 log 與 MemTable',
+        body: '新寫入先追加到日誌檔（防當機遺失），再放進記憶體中排序好的 MemTable。寫入幾乎只有循序 I/O。',
+      },
+      {
+        title: 'MemTable 滿了就落地',
+        body: '轉成不可變的 MemTable，寫成 Level 0 的 SSTable（排序好的檔案）。Level 0 的檔案之間鍵範圍可能重疊。',
+      },
+      {
+        title: '背景壓縮（compaction）',
+        body: '把上一層的檔案與下一層合併、去掉被覆蓋或刪除的舊值，往下推到 Level 1、2…，較低層的檔案彼此不重疊。',
+      },
+      {
+        title: '讀取由新到舊查找',
+        body: '先查 MemTable，再依層查 SSTable；靠每層的索引與布隆過濾器減少磁碟讀取。刪除是寫一筆墓碑（tombstone），壓縮時才真正移除。',
+      },
+    ]}
+  />
+  <p>
+    這個特性正好配合 <a href="/tech/bitcoin-core/dbcache">dbcache</a>：節點在記憶體累積大量 UTXO
+    變更，再一次批次寫入，盡量讓 LevelDB 做它擅長的循序寫入。Bitcoin Core 內含一份 LevelDB 原始碼（<code
+      >src/leveldb</code
+    >），不依賴系統安裝的版本。
+  </p>
 
-  private xor(data: Buffer, key: Buffer): Buffer {
-    const result = Buffer.alloc(data.length);
-    for (let i = 0; i < data.length; i++) {
-      result[i] = data[i] ^ key[i % key.length];
-    }
-    return result;
-  }
-}</code></pre>
-    </div>
-  </section>
+  <h2>XOR 混淆</h2>
+  <p>
+    UTXO 裡的 scriptPubKey 可以是任意位元組，有人刻意放入會被防毒軟體辨識為病毒特徵的資料，導致
+    chainstate 檔案被隔離或刪除。所以 chainstate 建立時產生一把隨機的 8 bytes 金鑰，存在固定的鍵（<code
+      >\000obfuscate_key</code
+    >）下，之後每個值寫入前都與它循環 XOR，讀出時再 XOR 回來。
+  </p>
+  <pre><code>{`// 概念：值的第 i 個 byte 與金鑰第 (i mod 8) 個 byte 做 XOR
+for (size_t i = 0; i < value.size(); ++i)
+    value[i] ^= obfuscate_key[i % obfuscate_key.size()];`}</code></pre>
+  <p>
+    這不是加密，只是讓磁碟上的位元組不等於原始內容。區塊檔在較新版本也有類似的 <code>xor.dat</code> 機制。
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="maintenance" class="text-2xl font-bold text-[var(--text-primary)]">維護與診斷</h2>
+  <h2>維護與錯誤處理</h2>
+  <pre><code>{`du -sh ~/.bitcoin/blocks/index ~/.bitcoin/chainstate
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 資料庫位置
-~/.bitcoin/blocks/index/    # 區塊索引
-~/.bitcoin/chainstate/      # UTXO 集
+# 常見的損壞訊息
+#   Corruption: block checksum mismatch
+#   Error opening block database / Fatal LevelDB error
+bitcoind -reindex-chainstate    # 只重建 UTXO 集合（區塊索引完好時）
+bitcoind -reindex               # 連區塊索引一起重建`}</code></pre>
+  <Callout type="warning" title="不要手動修改">
+    <p>
+      不要直接編輯、複製到正在執行的節點，或在兩個節點之間共用這些資料庫。LevelDB
+      同時只能被一個程序開啟（<code>LOCK</code> 檔）。損壞多半來自斷電或硬碟問題；先檢查硬體，再用
+      <a href="/tech/bitcoin-core/reindex">reindex</a> 重建。
+    </p>
+  </Callout>
 
-# 檢查資料庫大小
-du -sh ~/.bitcoin/blocks/index/
-du -sh ~/.bitcoin/chainstate/
-
-# 常見錯誤處理
-# "Corruption: block checksum mismatch"
-# "LevelDB read failure"
-# → 通常需要 -reindex 或 -reindex-chainstate
-
-# 重建區塊索引
-bitcoind -reindex
-
-# 僅重建 chainstate
-bitcoind -reindex-chainstate
-
-# 增加 dbcache 可以減少 LevelDB I/O
-bitcoind -dbcache=4096</code></pre>
-    </div>
-
-    <div class="bg-red-500/10 p-4 rounded-lg border border-red-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-red-400">警告：</strong>
-        不要直接修改 LevelDB 文件。資料庫損壞可能導致節點無法啟動。 如果懷疑資料庫損壞，使用 -reindex
-        重建。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">用途：</strong>儲存區塊索引和 UTXO 集</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">LSM-Tree：</strong
-            >針對寫入密集型工作最佳化</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">混淆：</strong>XOR 加密防止殺毒軟體誤報</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">維護：</strong>損壞時使用 -reindex 重建</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/dbcache">DbCache</a>：LevelDB 前面的記憶體快取</li>
+    <li><a href="/tech/bitcoin-core/utxo-set">UTXO Set</a>：chainstate 存的是什麼</li>
+    <li>
+      <a href="/tech/bitcoin-core/compact-serialization">緊湊序列化</a>：VARINT 與 CompactSize
+    </li>
+    <li><a href="/tech/bitcoin-core/data-directory">Data Directory</a></li>
+  </ul>
 </ArticleLayout>

@@ -1,0 +1,229 @@
+---
+/**
+ * BIP-32/44 path builder: pick purpose, account, chain and index; see which
+ * levels are hardened, which part an account-level xpub can still derive, and
+ * the matching descriptor / address prefix.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '組一條推導路徑',
+  label = '互動圖',
+  caption = '帳戶層（第三層）以上都是硬化推導，需要私鑰；帳戶 xpub 只能往下推 <code>change/index</code> 兩層。地址前綴依腳本類型而定，與路徑本身無關——路徑只是慣例。',
+} = Astro.props;
+
+const purposes = [
+  { p: 44, bip: 'BIP-44', script: 'P2PKH', fn: 'pkh', prefix: '1…' },
+  { p: 49, bip: 'BIP-49', script: 'P2SH-P2WPKH', fn: 'sh(wpkh', prefix: '3…' },
+  { p: 84, bip: 'BIP-84', script: 'P2WPKH', fn: 'wpkh', prefix: 'bc1q…' },
+  { p: 86, bip: 'BIP-86', script: 'P2TR', fn: 'tr', prefix: 'bc1p…' },
+];
+---
+
+<VizFrame label={label} title={title} hint="點選調整" caption={caption} tone="bitcoin">
+  <div data-bc8-path data-purposes={JSON.stringify(purposes)}>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        <p class="v-label mb-2">purpose（腳本類型）</p>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="purpose">
+          {
+            purposes.map((x, i) => (
+              <button
+                type="button"
+                class="v-btn"
+                data-purpose={i}
+                aria-pressed={i === 2 ? 'true' : 'false'}
+              >
+                {x.p}′ · {x.script}
+              </button>
+            ))
+          }
+        </div>
+      </div>
+      <div>
+        <p class="v-label mb-2">change（鏈）</p>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="change">
+          <button type="button" class="v-btn" data-chain="0" aria-pressed="true">0 · 接收</button>
+          <button type="button" class="v-btn" data-chain="1" aria-pressed="false">1 · 找零</button>
+        </div>
+      </div>
+      <div>
+        <p class="v-label mb-2">account′</p>
+        <div class="flex items-center gap-2">
+          <button type="button" class="v-btn" data-step="acct" data-d="-1" aria-label="帳戶減一"
+            >−</button
+          >
+          <span class="v-stat min-w-[3ch] text-center text-[var(--text-primary)]" data-acct>0</span>
+          <button type="button" class="v-btn" data-step="acct" data-d="1" aria-label="帳戶加一"
+            >+</button
+          >
+        </div>
+      </div>
+      <div>
+        <p class="v-label mb-2">address_index</p>
+        <div class="flex items-center gap-2">
+          <button type="button" class="v-btn" data-step="idx" data-d="-1" aria-label="索引減一"
+            >−</button
+          >
+          <span class="v-stat min-w-[3ch] text-center text-[var(--text-primary)]" data-idx>0</span>
+          <button type="button" class="v-btn" data-step="idx" data-d="1" aria-label="索引加一"
+            >+</button
+          >
+        </div>
+      </div>
+    </div>
+
+    <ol
+      class="mt-6 flex flex-wrap items-stretch gap-1.5 font-mono text-sm"
+      data-segs
+      aria-label="推導路徑"
+    >
+    </ol>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-2">
+      <div
+        class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      >
+        <p class="font-semibold text-[var(--text-primary)]">誰能推出這把金鑰？</p>
+        <p class="mt-1" data-who></p>
+      </div>
+      <div
+        class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      >
+        <p class="font-semibold text-[var(--text-primary)]">對應的描述符與地址</p>
+        <p class="mt-1 break-all font-mono text-xs text-[var(--text-primary)]" data-desc></p>
+        <p class="mt-1" data-addr></p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc8-path] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+  [data-bc8-path] :global(.seg) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 3.25rem;
+    padding: 0.35rem 0.6rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    color: var(--text-primary);
+  }
+  [data-bc8-path] :global(.seg.hard) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc8-path] :global(.seg.pub) {
+    border-style: dashed;
+    border-color: var(--quantum);
+    background: var(--quantum-soft);
+  }
+  [data-bc8-path] :global(.seg small) {
+    font-family: var(--font-sans, inherit);
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  interface Purpose {
+    p: number;
+    bip: string;
+    script: string;
+    fn: string;
+    prefix: string;
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const P: Purpose[] = JSON.parse(root.dataset.purposes || '[]');
+    const st = { pu: 2, chain: 0, acct: 0, idx: 0 };
+    const MAX_ACCT = 4;
+    const MAX_IDX = 19;
+    const segs = root.querySelector<HTMLElement>('[data-segs]')!;
+    const who = root.querySelector<HTMLElement>('[data-who]')!;
+    const desc = root.querySelector<HTMLElement>('[data-desc]')!;
+    const addr = root.querySelector<HTMLElement>('[data-addr]')!;
+    const acctEl = root.querySelector<HTMLElement>('[data-acct]')!;
+    const idxEl = root.querySelector<HTMLElement>('[data-idx]')!;
+    const stepBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-step]')];
+    const puBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-purpose]')];
+    const chBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-chain]')];
+
+    const render = () => {
+      const pu = P[st.pu];
+      const levels = [
+        { v: 'm', note: '主金鑰', hard: false, pub: false },
+        { v: `${pu.p}′`, note: `purpose · ${pu.bip}`, hard: true, pub: false },
+        { v: '0′', note: 'coin_type · 主網', hard: true, pub: false },
+        { v: `${st.acct}′`, note: 'account', hard: true, pub: false },
+        {
+          v: String(st.chain),
+          note: st.chain ? 'change · 找零' : 'change · 接收',
+          hard: false,
+          pub: true,
+        },
+        { v: String(st.idx), note: 'address_index', hard: false, pub: true },
+      ];
+      segs.innerHTML = levels
+        .map(
+          (l, i) =>
+            `${i ? '<li aria-hidden="true" class="self-center text-[var(--text-tertiary)]">/</li>' : ''}<li class="seg ${l.hard ? 'hard' : ''} ${l.pub ? 'pub' : ''}"><span>${l.v}</span><small>${l.note}</small></li>`
+        )
+        .join('');
+      who.innerHTML = `持有 <strong class="text-[var(--text-primary)]">xprv</strong> 的人可以推出整條路徑。只拿到帳戶層 <code>m/${pu.p}′/0′/${st.acct}′</code> 的 <strong class="text-[var(--text-primary)]">xpub</strong>，仍能推出 <code>/${st.chain}/${st.idx}</code> 的<em>公鑰</em>（虛線框），但推不出任何私鑰，也推不出其他帳戶。`;
+      const close = pu.fn.includes('(') ? '))' : ')';
+      desc.textContent = `${pu.fn}([fp/${pu.p}h/0h/${st.acct}h]xpub…/${st.chain}/*${close}`;
+      addr.innerHTML = `第 ${st.idx} 個${st.chain ? '找零' : '接收'}地址：<span class="font-mono text-[var(--text-primary)]">${pu.prefix}</span>（${pu.script}）`;
+      acctEl.textContent = String(st.acct);
+      idxEl.textContent = String(st.idx);
+      puBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === st.pu)));
+      chBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === st.chain)));
+      stepBtns.forEach((b) => {
+        const k = b.dataset.step === 'acct' ? 'acct' : 'idx';
+        const max = k === 'acct' ? MAX_ACCT : MAX_IDX;
+        const d = Number(b.dataset.d);
+        const off = (d < 0 && st[k] === 0) || (d > 0 && st[k] === max);
+        b.disabled = off;
+        b.setAttribute('aria-disabled', String(off));
+      });
+    };
+
+    const handlers: [HTMLElement, () => void][] = [];
+    puBtns.forEach((b, i) => handlers.push([b, () => ((st.pu = i), render())]));
+    chBtns.forEach((b, i) => handlers.push([b, () => ((st.chain = i), render())]));
+    stepBtns.forEach((b) =>
+      handlers.push([
+        b,
+        () => {
+          const k = b.dataset.step === 'acct' ? 'acct' : 'idx';
+          const max = k === 'acct' ? MAX_ACCT : MAX_IDX;
+          st[k] = Math.max(0, Math.min(max, st[k] + Number(b.dataset.d)));
+          render();
+        },
+      ])
+    );
+    handlers.forEach(([el, fn]) => el.addEventListener('click', fn));
+    onTeardown(() => handlers.forEach(([el, fn]) => el.removeEventListener('click', fn)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc8-path]').forEach(mount)
+  );
+</script>

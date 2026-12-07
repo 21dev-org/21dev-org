@@ -1,369 +1,174 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Bc4PackageRate from '@/components/doc/Bc4PackageRate.astro';
 ---
 
 <ArticleLayout
   title="Pay-to-Anchor (P2A)"
-  description="了解 Pay-to-Anchor 輸出類型，為 CPFP 提供標準化的費用追加機制。"
+  description="只有 4 bytes、不需簽名、任何人都能花的 P2A 錨點，搭配 TRUC 與粉塵例外替預簽交易加速。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Pay-to-Anchor' },
   ]}
   difficulty="advanced"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
+  tags={['BIP 433']}
   prevPage={{ title: 'Anchor Outputs', href: '/tech/bitcoin-core/anchor-outputs' }}
   nextPage={{ title: 'V3 Transactions', href: '/tech/bitcoin-core/v3-transactions' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Pay-to-Anchor（P2A）是一種新的標準輸出類型，專為 CPFP（Child Pays For Parent）
-        費用追加設計。它提供了一個任何人都可以花費的輸出，使交易費用調整更加靈活。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① P2A 是 scriptPubKey 為 <code>OP_1 &lt;4e73&gt;</code> 的輸出（地址 <code
+        >bc1pfeessrawgf</code
+      >），花費時<strong>不需要任何見證</strong>。
+    </p>
+    <p>② 它是為 CPFP 預留的「掛鉤」：預簽交易留一個 P2A，廣播時誰都能接一筆子交易付手續費。</p>
+    <p>③ Bitcoin Core 28.0 起花費 P2A 是標準的；搭配 29.0 的 ephemeral dust，金額可以是 0。</p>
+  </TLDR>
 
-      <h2>P2A 概述</h2>
+  <h2>長什麼樣子</h2>
+  <ByteLayout
+    label="Fig. 1"
+    title="一個 0 sat 的 P2A 輸出（13 bytes）"
+    total="8 + 1 + 4 = 13 bytes"
+    fields={[
+      {
+        name: 'value',
+        bytes: 8,
+        desc: '金額（little-endian）。可以是任意值；0 sat 時需符合 ephemeral dust 條件。',
+        hex: '0000000000000000',
+      },
+      { name: 'script_len', bytes: 1, desc: 'scriptPubKey 長度：4 bytes。', hex: '04' },
+      {
+        name: 'OP_1',
+        bytes: 1,
+        desc: '見證版本 1（與 Taproot 同版本，但程式長度不同）。',
+        hex: '51',
+      },
+      { name: 'push 2', bytes: 1, desc: '推入 2 bytes 的見證程式。', hex: '02' },
+      {
+        name: 'program',
+        bytes: 2,
+        desc: '<code>4e73</code>：這兩個 byte 經 bech32m 編碼後拼出「fees」，因此主網地址是 bc1pfeessrawgf。',
+        hex: '4e73',
+      },
+    ]}
+    caption="見證程式至少要 2 bytes；P2A 選了最短的長度。花費它的輸入 scriptSig 與見證都必須是空的，否則不算標準。"
+  />
+  <p>
+    建立 P2A 輸出從 SegWit
+    啟用起就是標準的（它屬於「未知見證版本」輸出）；花費它則一直被保留為升級用途而非標準，直到 28.0
+    才放行。共識規則沒有任何改變。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Pay-to-Anchor 輸出:
+  <h2>為什麼要無金鑰的錨點</h2>
+  <Compare
+    options={[
+      {
+        title: '有金鑰的錨點（例：閃電網路）',
+        points: [
+          'P2WSH，要對應的公鑰簽名才能花（16 個區塊後任何人可清掉）',
+          '每個錨點 330 sat，雙方各一個',
+          '輸出 43 bytes、花費需簽名見證',
+        ],
+      },
+      {
+        title: 'P2A',
+        points: [
+          '任何人都能花，不需簽名',
+          '可以是 0 sat（ephemeral dust），否則門檻 240 sat',
+          '輸出 13 bytes、花費的見證為空',
+          '瞭望塔等第三方也能代為加速',
+        ],
+        tone: 'good',
+      },
+    ]}
+  />
 
-scriptPubKey:
-OP_1 &lt;4e73&gt;  (4 bytes total)
+  <h2>用 P2A 加速</h2>
+  <Steps
+    steps={[
+      { title: '預簽父交易', body: '版本 3（TRUC），手續費 0，帶一個 0 sat 的 P2A 輸出。' },
+      {
+        title: '需要上鏈時建子交易',
+        body: '輸入：父交易的 P2A（空見證）＋ 自己的一個 UTXO；輸出：找零。子交易付全部手續費，且必須 ≤ 1,000 vB。',
+      },
+      {
+        title: '以套件送出',
+        body: '父交易 0 費無法單獨進池，用 <code>submitpackage</code> 或靠 1p1c 中繼父子一起送。整包費率過門檻就被接受。',
+      },
+    ]}
+  />
 
-結構:
-- OP_1 (0x51): SegWit 版本 1
-- 0x024e73: 推送 2 字節資料 "N" + "s"
-- 4e73 = "Ns" (anchor 的縮寫)
+  <Bc4PackageRate
+    label="Fig. 2"
+    title="P2A 子交易要付多少"
+    parentFee={0}
+    parentVsize={300}
+    childVsize={160}
+    target={10}
+    minFee={2}
+    parentName="父交易（0 費，含 P2A）"
+    childName="子交易（花費 P2A + 自己的 UTXO）"
+  />
 
-特點:
-1. 任何人都可以花費
-2. 金額必須為 0（粉塵免除）
-3. 不需要簽名或證明
-4. 專為 CPFP 設計
-
-花費方式:
-witness = []  # 空見證即可花費</code></pre>
-
-      <h2>為什麼需要 P2A？</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>傳統 Anchor Output 的問題:
-
-1. 需要特定密鑰
-   - 閃電網路 anchor 需要參與者簽名
-   - 限制了誰可以追加費用
-
-2. 粉塵問題
-   - 傳統 anchor 需要 330+ satoshis
-   - 浪費區塊空間和資金
-
-3. 複雜性
-   - 需要預定義花費條件
-   - 增加協議複雜度
-
-P2A 的解決方案:
-
-1. 無需密鑰
-   - 任何人都可以花費
-   - 簡化費用追加流程
-
-2. 零金額
-   - 允許 0 satoshi 輸出
-   - 無粉塵限制
-
-3. 標準化
-   - 統一的 CPFP anchor 格式
-   - 減少協議複雜度</code></pre>
-
-      <h2>技術規格</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>P2A 輸出規則:
-
-scriptPubKey 格式:
-51 02 4e73
-│  │  └── 資料: "Ns" (0x4e = 'N', 0x73 = 's')
-│  └── 推送 2 字節
-└── OP_1 (SegWit v1)
-
-交易規則:
-1. 金額必須為 0
-2. 每筆交易最多一個 P2A 輸出
-3. 必須與 TRUC (v3) 交易一起使用
-4. 子交易必須花費此 anchor
-
-見證規則:
-- 花費時見證為空
-- 不需要任何簽名
-- 任何人都可以花費
-
-scriptPubKey 大小:
-- 總共 4 字節
-- 最小可能的輸出腳本之一</code></pre>
-
-      <h2>與 TRUC 交易的關係</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>P2A 與 V3/TRUC 交易:
-
-TRUC (Topologically Restricted Until Confirmation):
-- 新的交易版本 (nVersion = 3)
-- 限制拓撲結構
-- 解決交易釘住問題
-
-P2A 在 TRUC 中的角色:
-
-父交易 (v3):
-┌─────────────────────────────────────────┐
-│ Input: 原始 UTXO                        │
-│ Output 0: 主要輸出 (1 BTC)              │
-│ Output 1: P2A anchor (0 sat)            │
-└─────────────────────────────────────────┘
-
-子交易 (v3):
-┌─────────────────────────────────────────┐
-│ Input 0: P2A anchor from parent         │
-│ Input 1: 費用來源 UTXO                   │
-│ Output: 找零 (扣除費用)                  │
-└─────────────────────────────────────────┘
-
-優勢:
-- 父交易可以 0 費率
-- 子交易提供全部費用
-- 解決預簽名交易的費率問題</code></pre>
-
-      <h2>閃電網路應用</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>LN 承諾交易中的 P2A:
-
-傳統方式 (複雜):
-Commitment TX:
-├── to_local output
-├── to_remote output
-├── HTLC outputs
-├── anchor_local (330 sat, 需要 local 簽名)
-└── anchor_remote (330 sat, 需要 remote 簽名)
-
-P2A 方式 (簡化):
-Commitment TX:
-├── to_local output
-├── to_remote output
-├── HTLC outputs
-└── P2A anchor (0 sat, 任何人可花費)
-
-優勢:
-1. 節省 660 satoshis 的 anchor 資金
-2. 減少輸出數量
-3. 雙方都可以追加費用
-4. 簡化錢包實現
-
-使用場景:
-- 單方關閉時追加費用
-- HTLC 超時交易追加費用
-- 懲罰交易追加費用</code></pre>
-
-      <h2>交易範例</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 創建帶 P2A 的交易
-
-# 父交易 (v3, 低費率或零費率)
+  <pre><code>{`// 父交易：v3、0 手續費，第 1 個輸出是 P2A
 {
   "version": 3,
-  "vin": [{
-    "txid": "abc...",
-    "vout": 0
-  }],
+  "vin": [{ "txid": "abc...", "vout": 0 }],
   "vout": [
-    {
-      "value": 0.01000000,
-      "scriptPubKey": {
-        "type": "witness_v1_taproot",
-        "address": "bc1p..."
-      }
-    },
-    {
-      "value": 0.00000000,
-      "scriptPubKey": {
-        "type": "anchor",
-        "asm": "1 4e73",
-        "hex": "5102ae73"
-      }
-    }
+    { "value": 0.01000000, "scriptPubKey": { "type": "witness_v1_taproot", "address": "bc1p..." } },
+    { "value": 0.00000000, "scriptPubKey": { "type": "anchor", "hex": "51024e73", "address": "bc1pfeessrawgf" } }
   ]
 }
 
-# 子交易 (花費 P2A，提供費用)
+// 子交易：花費 P2A（空見證）+ 付費用的 UTXO
 {
   "version": 3,
   "vin": [
-    {
-      "txid": "parent_txid",
-      "vout": 1,  // P2A output
-      "scriptSig": "",
-      "txinwitness": []  // 空見證
-    },
-    {
-      "txid": "fee_source",
-      "vout": 0
-    }
+    { "txid": "<parent_txid>", "vout": 1, "txinwitness": [] },
+    { "txid": "<fee_utxo>", "vout": 0 }
   ],
-  "vout": [{
-    "value": 0.00099000,  // 費用 1000 sat
-    "scriptPubKey": {...}
-  }]
-}</code></pre>
+  "vout": [{ "value": 0.00095400, "scriptPubKey": { ... } }]
+}`}</code></pre>
 
-      <h2>安全考量</h2>
+  <h2>安全考量</h2>
+  <ul>
+    <li>
+      <strong>沒有東西可偷：</strong>0 sat 的 P2A 沒有價值；花費它的人必須自己帶 UTXO
+      付手續費，等於幫你加速。
+    </li>
+    <li>
+      <strong>但可能被拿來釘住：</strong>任何人都能在 P2A 上接一筆又大又便宜的子交易。不用 TRUC
+      時就有這個風險；BIP 433 建議若不確定就搭配 <a href="/tech/bitcoin-core/v3-transactions"
+        >TRUC</a
+      > 使用，子交易被限制在 1,000 vB，並可透過兄弟替換搶回。
+    </li>
+    <li>
+      <strong>粉塵不會殘留：</strong>0 sat 的 P2A 只能以 ephemeral dust 的形式存在——父交易必須 0
+      費，任何花費它的子交易都必須同時花掉 P2A，否則以
+      <code>missing-ephemeral-spends</code> 拒絕。
+    </li>
+  </ul>
+  <Callout type="info" title="名詞整理">
+    <p>
+      「Ephemeral anchors」原本是 P2A 與 ephemeral dust 的合稱。兩者後來分開：P2A 是輸出類型（BIP
+      433），ephemeral dust 是允許一個粉塵輸出的政策；有金鑰的錨點也可以搭配 ephemeral dust。P2A
+      也不一定要搭配 TRUC，兩者沒有強制依賴。
+    </p>
+  </Callout>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>P2A 的安全性:
-
-為什麼任何人可花費是安全的？
-
-1. 零金額
-   - 輸出沒有價值可偷
-   - 花費它只是為了追加費用
-
-2. 必須追加費用
-   - 花費者必須提供費用來源
-   - 沒有免費獲利的方式
-
-3. TRUC 規則保護
-   - 父子關係受限
-   - 防止惡意替換
-
-潛在攻擊:
-Q: 攻擊者能搶先花費 P2A 嗎？
-A: 可以，但：
-   - 他們必須支付費用
-   - 這實際上幫助了交易確認
-   - 沒有經濟激勵進行攻擊
-
-Q: 如果沒人花費 P2A 怎麼辦？
-A:
-   - 父交易可能永遠不確認
-   - 設計上父交易應該有足夠費用
-   - P2A 是備用機制</code></pre>
-
-      <h2>與傳統 Anchor 比較</h2>
-
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">特性</th>
-                <th class="text-left py-2">傳統 Anchor</th>
-                <th class="text-left py-2">P2A</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">最小金額</td>
-                <td class="py-2">330+ sat</td>
-                <td class="py-2">0 sat</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">花費條件</td>
-                <td class="py-2">需要特定簽名</td>
-                <td class="py-2">任何人</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">腳本大小</td>
-                <td class="py-2">~34 bytes</td>
-                <td class="py-2">4 bytes</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">見證大小</td>
-                <td class="py-2">~64+ bytes</td>
-                <td class="py-2">0 bytes</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">複雜度</td>
-                <td class="py-2">較高</td>
-                <td class="py-2">簡單</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <h2>實現狀態</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Bitcoin Core 實現:
-
-版本要求:
-- Bitcoin Core 28.0+
-- 需要啟用 TRUC (v3) 交易
-
-相關 BIP:
-- BIP-431: Pay to Anchor
-
-策略規則:
-- P2A 輸出不受粉塵規則限制
-- 必須與 v3 交易一起使用
-- 每筆交易最多一個 P2A
-
-# 檢查節點是否支持
-bitcoin-cli getnetworkinfo
-# 查看 localservicesnames 中是否有相關服務
-
-# 創建 P2A 輸出的原始交易
-# 目前需要手動構建十六進制</code></pre>
-
-      <h2>開發者指南</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>使用 P2A 的最佳實踐:
-
-1. 創建父交易
-   - 使用 nVersion = 3
-   - 添加一個 P2A 輸出
-   - 設置合理的基礎費率
-
-2. 監控確認
-   - 如果父交易未確認
-   - 創建子交易花費 P2A
-   - 提供足夠的費用
-
-3. 費用計算
-   - 計算父交易的 vsize
-   - 計算子交易的 vsize
-   - 子交易費用 = (父 vsize + 子 vsize) × 目標費率
-
-4. 錢包集成
-   - 追蹤未確認的 P2A 父交易
-   - 準備 UTXO 用於追加費用
-   - 自動創建 CPFP 子交易
-
-偽代碼:
-def bump_with_p2a(parent_tx, target_feerate):
-    p2a_outpoint = find_p2a_output(parent_tx)
-    fee_utxo = select_utxo_for_fee()
-
-    child_tx = create_transaction(
-        version=3,
-        inputs=[p2a_outpoint, fee_utxo],
-        outputs=[change_output]
-    )
-
-    required_fee = (parent_tx.vsize + child_tx.vsize) * target_feerate
-    child_tx.adjust_change(required_fee)
-
-    return sign_and_broadcast(child_tx)</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Anchor Outputs：</strong>閃電網路錨點輸出</li>
-        <li><strong>V3 Transactions：</strong>TRUC 交易策略</li>
-        <li><strong>CPFP：</strong>子交易支付父交易費用</li>
-        <li><strong>Transaction Pinning：</strong>交易釘住攻擊</li>
-        <li><strong>Package Relay：</strong>交易包中繼</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/anchor-outputs">Anchor Outputs</a>：有金鑰錨點的前身</li>
+    <li><a href="/tech/bitcoin-core/dust">Dust</a>：ephemeral dust 與 240 sat 門檻</li>
+    <li><a href="/tech/bitcoin-core/package-relay">套件中繼</a>：0 費父交易怎麼傳出去</li>
+    <li><a href="/tech/bitcoin-core/witness-program">Witness Program</a>：見證版本與程式</li>
+  </ul>
 </ArticleLayout>

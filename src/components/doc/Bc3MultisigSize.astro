@@ -1,0 +1,194 @@
+---
+/**
+ * Input size of an m-of-n multisig spend under different script types.
+ *  P2SH      : scriptSig = OP_0 + m·(push+sig) + push(redeemScript)   (all non-witness, ×4)
+ *  P2WSH     : witness   = dummy + m sigs + witnessScript
+ *  P2TR (sc) : witness   = n items (m sigs, n−m empty) + multi_a script + 33-byte control block
+ *  P2TR (key): witness   = one 64-byte Schnorr signature (MuSig2 needs m = n)
+ * Each input also has 41 non-witness bytes: outpoint 36 + scriptSig length + nSequence 4.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  m?: number;
+  n?: number;
+}
+const { title = '花費一個 m-of-n 輸入要多少 vbytes', label = '互動圖', m = 2, n = 3 } = Astro.props;
+const rows = [
+  { id: 'p2sh', name: 'P2SH（OP_CHECKMULTISIG）', reveal: '花費時公開全部 n 把公鑰與門檻' },
+  { id: 'p2wsh', name: 'P2WSH（OP_CHECKMULTISIG）', reveal: '花費時公開全部 n 把公鑰與門檻' },
+  {
+    id: 'tr-script',
+    name: 'P2TR 腳本路徑（multi_a）',
+    reveal: '只公開這一片葉子；看起來仍是腳本花費',
+  },
+  { id: 'tr-key', name: 'P2TR key path（MuSig2／FROST）', reveal: '只有一個簽名，外觀與單簽相同' },
+];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="調整 m 與 n"
+  tone="bitcoin"
+  caption="ECDSA 簽名以 72 bytes（含 sighash 位元組）估算，實際 71–73 bytes 不等；Schnorr 簽名固定 64 bytes。P2TR 腳本路徑假設只有一片葉子、內部公鑰用無人知道私鑰的 NUMS 點。只計算這一個輸入，不含交易其餘部分。"
+>
+  <div data-bc3-msig>
+    <div class="grid gap-5 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >需要的簽名數 m：<span class="v-stat text-[var(--text-primary)]" data-m-out></span></span
+        >
+        <input
+          type="range"
+          min="1"
+          max="15"
+          step="1"
+          value={m}
+          data-m
+          aria-label="需要的簽名數 m"
+          class="mt-2"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >公鑰總數 n：<span class="v-stat text-[var(--text-primary)]" data-n-out></span></span
+        >
+        <input
+          type="range"
+          min="1"
+          max="20"
+          step="1"
+          value={n}
+          data-n
+          aria-label="公鑰總數 n"
+          class="mt-2"
+        />
+      </label>
+    </div>
+
+    <div class="mt-5 space-y-4">
+      {
+        rows.map((r) => (
+          <div data-row={r.id}>
+            <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+              <p class="text-sm font-semibold text-[var(--text-primary)]">{r.name}</p>
+              <p class="v-stat text-sm text-[var(--text-primary)]" data-vb />
+            </div>
+            <div
+              class="relative mt-1.5 h-3 overflow-hidden rounded-full bg-[var(--border-default)]"
+              aria-hidden="true"
+            >
+              <span class="ms-bar absolute inset-y-0 left-0 rounded-full" data-bar />
+            </div>
+            <p class="mt-1 text-xs text-[var(--text-secondary)]" data-note>
+              {r.reveal}
+            </p>
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc3-msig] :global(.ms-bar) {
+    background: var(--accent);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-bc3-msig] :global(.ms-bar) {
+      transition: width var(--transition-fast);
+    }
+  }
+  [data-bc3-msig] :global([data-row].is-na .ms-bar) {
+    background: transparent;
+  }
+</style>
+
+<script>
+  const varint = (n: number) => (n < 253 ? 1 : n <= 0xffff ? 3 : 5);
+  const pushLen = (len: number) => (len <= 75 ? 1 : len <= 255 ? 2 : 3);
+  const ECDSA = 72;
+  const BASE = 36 + 4; // outpoint + nSequence
+
+  function sizes(m: number, n: number) {
+    const ms = 34 * n + 2 + (n <= 16 ? 1 : 2); // OP_m <33B key>×n OP_n OP_CHECKMULTISIG
+    // P2SH
+    const scriptSig = 1 + m * (1 + ECDSA) + pushLen(ms) + ms;
+    const p2sh = ms > 520 ? null : (BASE + varint(scriptSig) + scriptSig) * 4;
+    // P2WSH
+    const wsh = varint(m + 2) + 1 + m * (1 + ECDSA) + varint(ms) + ms;
+    const p2wsh = (BASE + 1) * 4 + wsh;
+    // P2TR script path, single leaf, multi_a
+    const leaf = 34 * n + (m <= 16 ? 1 : 2) + 1;
+    const trw = varint(n + 2) + m * (1 + 64) + (n - m) * 1 + varint(leaf) + leaf + 1 + 33;
+    const trScript = (BASE + 1) * 4 + trw;
+    // P2TR key path
+    const trKey = (BASE + 1) * 4 + 1 + 1 + 64;
+    return { p2sh, p2wsh, trScript, trKey };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const mIn = root.querySelector<HTMLInputElement>('[data-m]')!;
+    const nIn = root.querySelector<HTMLInputElement>('[data-n]')!;
+    const row = (id: string) => root.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
+    const notes = new Map(
+      [...root.querySelectorAll<HTMLElement>('[data-row]')].map((r) => [
+        r.dataset.row!,
+        r.querySelector('[data-note]')!.textContent!.trim(),
+      ])
+    );
+
+    const set = (id: string, wu: number | null, max: number, na?: string) => {
+      const r = row(id);
+      r.classList.toggle('is-na', wu === null);
+      r.querySelector('[data-vb]')!.textContent =
+        wu === null ? '不適用' : `${(wu / 4).toFixed(2).replace(/\.?0+$/, '')} vB（${wu} WU）`;
+      (r.querySelector('[data-bar]') as HTMLElement).style.width =
+        wu === null ? '0' : `${(wu / max) * 100}%`;
+      r.querySelector('[data-note]')!.textContent = na ?? notes.get(id)!;
+    };
+
+    const calc = () => {
+      let m = Number(mIn.value);
+      const n = Number(nIn.value);
+      if (m > n) {
+        m = n;
+        mIn.value = String(n);
+      }
+      root.querySelector('[data-m-out]')!.textContent = String(m);
+      root.querySelector('[data-n-out]')!.textContent = String(n);
+      const s = sizes(m, n);
+      const max = Math.max(s.p2sh ?? 0, s.p2wsh, s.trScript, s.trKey);
+      set(
+        'p2sh',
+        s.p2sh,
+        max,
+        s.p2sh === null
+          ? 'redeemScript 超過 520 bytes，P2SH 放不下（壓縮公鑰最多 15 把）。'
+          : undefined
+      );
+      set('p2wsh', s.p2wsh, max);
+      set('tr-script', s.trScript, max);
+      set(
+        'tr-key',
+        s.trKey,
+        max,
+        m === n
+          ? 'MuSig2 聚合 n 把公鑰：只有一個簽名，外觀與單簽相同。'
+          : `MuSig2 只能做 ${n}-of-${n}；${m}-of-${n} 要靠 FROST 之類的門檻簽名（多輪互動、尚未普及），否則只能走腳本路徑。`
+      );
+    };
+    mIn.addEventListener('input', calc);
+    nIn.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc3-msig]').forEach(mount)
+  );
+</script>

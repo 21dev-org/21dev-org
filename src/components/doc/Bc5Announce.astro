@@ -1,0 +1,176 @@
+---
+/**
+ * How Bitcoin Core announces new blocks to one peer. Mirrors the
+ * fRevertToInv logic in PeerManagerImpl::SendMessages (net_processing.cpp):
+ * a high-bandwidth compact-block peer gets cmpctblock for a single new block,
+ * a peer that sent sendheaders gets up to 8 headers, everything else falls
+ * back to an inv for the tip only.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '新區塊要用哪種訊息通告？',
+  label = '互動圖',
+  caption = '依 Bitcoin Core <code>SendMessages()</code> 的判斷順序重現。高頻寬 compact 對等節點另外還會在區塊「只驗完工作量證明、尚未完整驗證」時就先收到 <code>cmpctblock</code>，圖中不另外畫出。',
+} = Astro.props;
+const MAX = 10;
+---
+
+<VizFrame label={label} title={title} hint="切換條件" caption={caption} tone="bitcoin">
+  <div data-bc5-announce data-max={MAX}>
+    <div class="grid gap-3 sm:grid-cols-3">
+      <button type="button" class="v-btn justify-center" data-an="headers" aria-pressed="true">
+        對方送過 sendheaders
+      </button>
+      <button type="button" class="v-btn justify-center" data-an="hb" aria-pressed="false">
+        對方要求高頻寬 compact
+      </button>
+      <button type="button" class="v-btn justify-center" data-an="connect" aria-pressed="true">
+        對方已有前一個區塊頭
+      </button>
+    </div>
+
+    <div class="mt-4 flex flex-wrap items-center gap-3">
+      <span class="v-label">待通告的新區塊數</span>
+      <button type="button" class="v-btn" data-an-step="-1" aria-label="減少一個區塊">−</button>
+      <span class="v-stat min-w-[2ch] text-center text-lg text-[var(--text-primary)]" data-an-n
+        >1</span
+      >
+      <button type="button" class="v-btn" data-an-step="1" aria-label="增加一個區塊">＋</button>
+    </div>
+
+    <div
+      class="mt-5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+      aria-live="polite"
+    >
+      <p class="v-label">送出的訊息</p>
+      <p class="mt-1 font-mono text-xl font-medium text-[var(--accent-ink)]" data-an-out>headers</p>
+      <ol class="mt-3 list-none space-y-1.5 !pl-0 text-sm leading-relaxed" data-an-why></ol>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc5-announce] :global(.v-btn:disabled) {
+    cursor: not-allowed;
+    color: var(--text-tertiary);
+    background: var(--bg-secondary);
+    border-color: var(--border-default);
+  }
+  [data-bc5-announce] :global(.an-why) {
+    display: flex;
+    gap: 0.5rem;
+    color: var(--text-secondary);
+  }
+  [data-bc5-announce] :global(.an-why b) {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const MAX_BLOCKS_TO_ANNOUNCE = 8;
+
+  function decide(prefers: boolean, hb: boolean, connects: boolean, n: number) {
+    const why: [string, string][] = [];
+    let revert = (!prefers && (!hb || n > 1)) || n > MAX_BLOCKS_TO_ANNOUNCE;
+    if (n > MAX_BLOCKS_TO_ANNOUNCE) {
+      why.push(['✗', `新區塊有 ${n} 個，超過 MAX_BLOCKS_TO_ANNOUNCE = 8。`]);
+    } else if (!prefers && !hb) {
+      why.push(['✗', '對方沒送過 sendheaders，也沒要求高頻寬 compact。']);
+    } else if (!prefers && n > 1) {
+      why.push(['✗', '只有高頻寬 compact、沒有 sendheaders，而新區塊不只一個。']);
+    } else if (!prefers) {
+      why.push(['✓', '對方沒送過 sendheaders，但要求高頻寬 compact，而且只有 1 個新區塊。']);
+    } else {
+      why.push(['✓', `${n} 個新區塊 ≤ 8，且對方送過 sendheaders、接受 header 形式的通告。`]);
+    }
+    if (!revert && !connects) {
+      revert = true;
+      why.push(['✗', '第一個新 header 接不上對方已知的鏈，送了也無法驗證。']);
+    } else if (!revert) {
+      why.push(['✓', '第一個新 header 的父區塊對方已經有了，可以接上。']);
+    }
+    let out: string;
+    if (revert) {
+      out = 'inv（只含鏈尖雜湊）';
+      why.push(['→', '退回 inv，而且只通告最新的那個區塊雜湊；對方再用 getheaders 補齊中間缺的。']);
+    } else if (n === 1 && hb) {
+      out = 'cmpctblock';
+      why.push([
+        '→',
+        '剛好一個新區塊、對方要求高頻寬：直接推送 compact block（header + 短交易 ID）。',
+      ]);
+    } else {
+      out = n === 1 ? 'headers（1 個）' : `headers（${n} 個）`;
+      why.push(['→', '用一則 headers 訊息送出所有新的區塊頭；對方驗過工作量證明再決定下載。']);
+    }
+    return { out, why };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const max = Number(root.dataset.max);
+    const toggles = [...root.querySelectorAll<HTMLButtonElement>('[data-an]')];
+    const steps = [...root.querySelectorAll<HTMLButtonElement>('[data-an-step]')];
+    const nOut = root.querySelector<HTMLElement>('[data-an-n]')!;
+    const out = root.querySelector<HTMLElement>('[data-an-out]')!;
+    const whyList = root.querySelector<HTMLElement>('[data-an-why]')!;
+    let n = 1;
+
+    const on = (k: string) =>
+      root.querySelector(`[data-an="${k}"]`)!.getAttribute('aria-pressed') === 'true';
+
+    const render = () => {
+      nOut.textContent = String(n);
+      steps.forEach((b) => {
+        const d = Number(b.dataset.anStep);
+        b.disabled = d < 0 ? n <= 1 : n >= max;
+      });
+      const r = decide(on('headers'), on('hb'), on('connect'), n);
+      out.textContent = r.out;
+      whyList.replaceChildren(
+        ...r.why.map(([mark, text]) => {
+          const li = document.createElement('li');
+          li.className = 'an-why';
+          const b = document.createElement('b');
+          b.textContent = mark;
+          const s = document.createElement('span');
+          s.textContent = text;
+          li.append(b, s);
+          return li;
+        })
+      );
+    };
+    const onToggle = (ev: Event) => {
+      const b = ev.currentTarget as HTMLButtonElement;
+      b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+      render();
+    };
+    const onStep = (ev: Event) => {
+      n = Math.max(1, Math.min(max, n + Number((ev.currentTarget as HTMLElement).dataset.anStep)));
+      render();
+    };
+    toggles.forEach((b) => b.addEventListener('click', onToggle));
+    steps.forEach((b) => b.addEventListener('click', onStep));
+    onTeardown(() => {
+      toggles.forEach((b) => b.removeEventListener('click', onToggle));
+      steps.forEach((b) => b.removeEventListener('click', onStep));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc5-announce]').forEach(mount)
+  );
+</script>

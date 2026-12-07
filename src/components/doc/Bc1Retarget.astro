@@ -1,0 +1,164 @@
+---
+/**
+ * Difficulty retarget calculator (pow.cpp CalculateNextWorkRequired).
+ * actual timespan is clamped to [3.5, 56] days; new target = old × clamped / 14 days.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '難度調整計算器：這 2016 個區塊花了多久？',
+  caption = '依 Bitcoin Core <code>CalculateNextWorkRequired</code>：實際耗時取週期第一塊與最後一塊的時間戳差（只有 2015 個間隔），先夾在 3.5～56 天之間，新 target = 舊 target × 夾限後耗時 ÷ 14 天，且不得超過 <code>powLimit</code>。「若算力不變」一欄假設全網算力維持本週期的水準。',
+} = Astro.props;
+const presets = [
+  { d: 7, name: '算力翻倍（7 天）' },
+  { d: 14, name: '剛好（14 天）' },
+  { d: 28, name: '算力腰斬（28 天）' },
+  { d: 70, name: '極端（70 天）' },
+];
+---
+
+<VizFrame label={label} title={title} hint="拖曳或選情境" caption={caption} tone="bitcoin">
+  <div data-bc1-retarget>
+    <div class="flex flex-wrap gap-2">
+      {
+        presets.map((p) => (
+          <button type="button" class="v-btn" data-days={p.d} aria-pressed="false">
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <label class="mt-5 block">
+      <span class="flex items-baseline justify-between gap-3 text-sm text-[var(--text-secondary)]">
+        <span>實際耗時</span>
+        <span class="v-stat text-base text-[var(--text-primary)]" data-actual>14 天</span>
+      </span>
+      <input
+        data-range
+        type="range"
+        min="1"
+        max="70"
+        step="0.5"
+        value="14"
+        class="mt-3"
+        aria-label="這 2016 個區塊實際花了幾天"
+      />
+    </label>
+
+    <div class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">平均出塊間隔</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-interval>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">計算用的耗時</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-clamped>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">難度變化</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-change>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">若算力不變，下一週期間隔</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-next>—</p>
+      </div>
+    </div>
+
+    <div class="mt-5 space-y-3" aria-hidden="true">
+      <div>
+        <p class="v-label">本週期難度</p>
+        <div class="mt-1 h-3 rounded-full bg-[var(--bg-tertiary)]">
+          <div class="h-3 rounded-full bg-[var(--border-strong)]" data-bar-old></div>
+        </div>
+      </div>
+      <div>
+        <p class="v-label">下一週期難度</p>
+        <div class="mt-1 h-3 rounded-full bg-[var(--bg-tertiary)]">
+          <div class="rt-bar h-3 rounded-full bg-[var(--accent)]" data-bar-new></div>
+        </div>
+      </div>
+    </div>
+    <p
+      class="mt-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-note
+      aria-live="polite"
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  .rt-bar {
+    transition: width var(--transition-base);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rt-bar {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  const T = 14;
+  const fmtMin = (min: number) =>
+    min >= 90 ? `${(min / 60).toFixed(1)} 小時` : `${min.toFixed(1)} 分鐘`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const range = root.querySelector<HTMLInputElement>('[data-range]')!;
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-days]')];
+
+    function render() {
+      const actual = Number(range.value);
+      const clamped = Math.min(T * 4, Math.max(T / 4, actual));
+      const factor = T / clamped; // difficulty multiplier
+      const interval = (actual * 24 * 60) / 2016;
+      const next = interval * factor;
+      $('[data-actual]').textContent = `${actual} 天`;
+      $('[data-interval]').textContent = fmtMin(interval);
+      $('[data-clamped]').textContent =
+        clamped === actual ? `${clamped} 天` : `${clamped} 天（已夾限）`;
+      const pct = (factor - 1) * 100;
+      $('[data-change]').textContent =
+        Math.abs(pct) < 0.05
+          ? '不變'
+          : `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%（×${factor.toFixed(3)}）`;
+      $('[data-next]').textContent = fmtMin(next);
+      $('[data-bar-old]').style.width = `${(1 / 4) * 100}%`;
+      $('[data-bar-new]').style.width = `${(factor / 4) * 100}%`;
+      $('[data-note]').textContent =
+        clamped !== actual
+          ? actual < clamped
+            ? '比 3.5 天還快：一次最多只能把難度調高 4 倍，下一週期出塊仍會偏快，要再調整一次才追得上。'
+            : '比 56 天還慢：一次最多只能把難度降到 1/4，下一週期出塊仍會偏慢。'
+          : actual < T
+            ? '出塊比預期快：target 變小、難度變高，算力不變時下一週期回到約 10 分鐘。'
+            : actual > T
+              ? '出塊比預期慢：target 變大、難度變低，算力不變時下一週期回到約 10 分鐘。'
+              : '剛好兩週：target 不變。';
+      presets.forEach((b) =>
+        b.setAttribute('aria-pressed', String(Number(b.dataset.days) === actual))
+      );
+    }
+    presets.forEach((b) =>
+      b.addEventListener('click', () => {
+        range.value = b.dataset.days!;
+        render();
+      })
+    );
+    range.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc1-retarget]').forEach(mount)
+  );
+</script>

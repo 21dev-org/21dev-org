@@ -1,296 +1,206 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
   title="節點發現"
-  description="了解比特幣節點如何找到並連接其他節點，包括 DNS Seeds 和地址管理。"
+  description="新節點靠錨點、peers.dat、DNS seed 與內建固定種子找到第一批對等節點，再用 addr 訊息持續補充地址。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: '節點發現' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['P2P', 'BIP 155']}
   prevPage={{ title: '訊息類型', href: '/tech/bitcoin-core/message-types' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">節點發現機制</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    新節點需要找到其他節點才能加入網路。比特幣使用多種機制確保節點能夠發現對等方，
-    同時保持去中心化和抗審查特性。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">DNS Seeds</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    DNS Seeds 是新節點啟動時的首選發現方式。這些是由社群成員運營的 DNS 伺服器， 返回活躍節點的 IP
-    地址列表。
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# Bitcoin Core 預設的 DNS Seeds (mainnet)
-seed.bitcoin.sipa.be          # Pieter Wuille
-dnsseed.bluematt.me           # Matt Corallo
-dnsseed.bitcoin.dashjr.org    # Luke Dashjr
-seed.bitcoinstats.com         # Christian Decker
-seed.bitcoin.jonasschnelli.ch # Jonas Schnelli
-seed.btc.petertodd.org        # Peter Todd
-seed.bitcoin.sprovoost.nl     # Sjors Provoost
-dnsseed.emzy.de               # Stephan Oeste
-seed.bitcoin.wiz.biz          # Jason Maurice
-
-# 查詢範例
-nslookup seed.bitcoin.sipa.be`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>隱私考量：</strong>
-      DNS 查詢可能被監控。Bitcoin Core 會嘗試使用多個 seeds， 並優先使用已知的 hardcoded 節點來減少依賴。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 節點先用手上已知的地址（<code>peers.dat</code>、<code>anchors.dat</code>）連線，不夠才查 DNS
+      seed。
     </p>
-  </div>
+    <p>② DNS seed 也失敗時，改用編譯進程式的<strong>固定種子</strong>當最後手段。</p>
+    <p>
+      ③ 連上之後，地址靠 <code>getaddr</code> / <code>addr</code> 在網路裡互相傳遞，存進 AddrMan。
+    </p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Hardcoded Seeds</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    如果 DNS Seeds 不可用，Bitcoin Core 有一份編譯時嵌入的節點列表作為備用：
+  <h2>第一次啟動：從零到八個出站連線</h2>
+  <p>
+    比特幣沒有中央名冊。一個全新的節點只知道幾個 DNS
+    名稱和一份內建清單，接下來全靠其他節點告訴它還有誰。按「下一步」看一次冷啟動：
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 位置: src/chainparamsseeds.h
-// 定期從網路爬取並更新
-static const uint8_t chainparams_seed_main[] = {
-    0x01,0x04,0x9d,0x42,0x28,0x34,0x20,0x8d,  // 157.66.40.52:8333
-    // ... 更多 IP 地址
-};
+  <SeqFlow
+    label="Fig. 1"
+    title="冷啟動的地址來源"
+    actors={['新節點', 'DNS seed', '對等節點', '固定種子']}
+    messages={[
+      {
+        from: '新節點',
+        to: '新節點',
+        label: '讀取本地檔案',
+        note: '先載入 <code>peers.dat</code>（AddrMan 的存檔）與 <code>anchors.dat</code>（上次關機時的 block-relay-only 對象）。全新節點這兩個都是空的。',
+      },
+      {
+        from: '新節點',
+        to: 'DNS seed',
+        label: 'DNS 查詢',
+        note: 'AddrMan 是空的就立刻查 DNS seed；AddrMan 已有地址時會先等一下（地址少約 11 秒、多約 5 分鐘），連不上足夠的出站對象才查。每次最多同時查 3 個 seed。',
+      },
+      {
+        from: 'DNS seed',
+        to: '新節點',
+        label: 'A / AAAA 記錄',
+        note: 'seed 回應一批它最近爬到、仍在線的節點 IP。DNS 只傳得了 IP，所以 Tor、I2P 地址要靠後面的 <code>addr</code> 訊息。',
+      },
+      {
+        from: '新節點',
+        to: '對等節點',
+        label: 'version / verack',
+        note: '挑選地址建立出站連線並完成握手（詳見 <a href="/tech/bitcoin-core/version-handshake">Version Handshake</a>）。',
+      },
+      {
+        from: '新節點',
+        to: '對等節點',
+        label: 'getaddr',
+        note: '對每個 full-relay 出站對象只送一次 <code>getaddr</code>。block-relay-only 連線不送，避免洩漏它的存在。',
+      },
+      {
+        from: '對等節點',
+        to: '新節點',
+        label: 'addr / addrv2',
+        note: '對方回一批最多 1,000 個地址（約占它 AddrMan 的 23% 以內），存進我們的 AddrMan 的 new 表。',
+      },
+      {
+        from: '固定種子',
+        to: '新節點',
+        label: '最後手段',
+        note: '若啟動 60 秒後某個可連的網路在 AddrMan 裡仍然沒有地址，就把內建的固定種子加進來；若停用了 DNS seed 又沒設 <code>-addnode</code> / <code>-seednode</code>，則立即使用。',
+        kind: 'fail',
+      },
+    ]}
+    caption="DNS seed 只是「起步」：一旦 AddrMan 有了足夠地址，節點就不再依賴它們。"
+  />
 
-# 使用條件
-- DNS Seeds 全部失敗
-- 沒有已知的對等方
-- 啟動時作為最後手段`}</pre>
-  </div>
+  <h2>地址從哪裡來</h2>
+  <Compare
+    options={[
+      {
+        title: 'DNS seed',
+        tag: '啟動用',
+        points: [
+          '由社群成員運營的 DNS 伺服器，回傳在線節點的 IP',
+          '可用子網域要求特定服務位元（如 <code>x9</code>），各 seed 支援程度不同',
+          'DNS 查詢預設走作業系統，可能洩漏給 ISP；設 <code>-proxy</code> 後才會經代理',
+        ],
+      },
+      {
+        title: '固定種子',
+        tag: '備援',
+        points: [
+          '編譯時嵌入 <code>chainparamsseeds.h</code> 的地址清單，含 IPv4、IPv6、Tor、I2P、CJDNS',
+          '每次發版前由爬蟲資料重新產生',
+          '只在 AddrMan 對某網路仍是空的時候使用',
+        ],
+      },
+      {
+        title: 'addr 訊息',
+        tag: '主要來源',
+        points: [
+          '連上之後的常態來源：對方回應 <code>getaddr</code>，或轉發新廣播的地址',
+          'BIP 155 的 <code>addrv2</code> 能傳 Tor v3、I2P、CJDNS 地址',
+          '有速率限制，大約每 10 秒處理 1 個主動廣播的地址',
+        ],
+      },
+    ]}
+  />
+  <p>
+    主網目前內建的 DNS seed（以 Bitcoin Core 31.0 的 <code>kernel/chainparams.cpp</code> 為準，清單會隨版本更動）：
+  </p>
+  <pre><code is:raw>seed.bitcoin.sipa.be.            # Pieter Wuille
+dnsseed.bluematt.me.             # Matt Corallo
+seed.bitcoin.jonasschnelli.ch.   # Jonas Schnelli
+seed.btc.petertodd.net.          # Peter Todd
+seed.bitcoin.sprovoost.nl.       # Sjors Provoost
+dnsseed.emzy.de.                 # Stephan Oeste
+seed.bitcoin.wiz.biz.            # Jason Maurice
+seed.mainnet.achownodes.xyz.     # Ava Chow
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">地址管理 (AddrMan)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Bitcoin Core 使用 AddrMan 資料結構管理已知的節點地址，設計用於抵抗各種攻擊。
+# 自己查查看
+dig +short seed.bitcoin.sipa.be</code></pre>
+
+  <h2>地址怎麼在網路裡流動</h2>
+  <p>
+    收到地址後，節點把它交給 <a href="/tech/bitcoin-core/addrman">AddrMan</a> 保存。少量、新鮮的地址還會被轉發出去，讓新上線的節點被更多人知道：
+  </p>
+  <KeyFacts
+    facts={[
+      { label: '一則 addr 最多', value: '1,000 個', note: '超過視為違規' },
+      { label: 'getaddr 回應', value: '每連線 1 次', note: '只回應入站連線，且使用快取' },
+      {
+        label: '轉發條件',
+        value: '≤ 10 個 / 則',
+        note: '時間戳在 10 分鐘內、可路由，且不是 getaddr 的回應',
+      },
+      { label: '每個地址轉給', value: '1–2 個節點', note: '自己可連的網路轉給 2 個' },
+    ]}
+  />
+  <p>
+    節點也會大約每 24 小時向對方廣播一次自己的可連線地址。詳細的訊息格式與轉發規則見 <a
+      href="/tech/bitcoin-core/getaddr">Getaddr 與 Addr 訊息</a
+    >。
   </p>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">兩個地址表</h3>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">New Table (新表)</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>存儲從其他節點收到的地址</li>
-        <li>1024 個 bucket，每個 64 個地址</li>
-        <li>地址按來源 IP 分組</li>
-        <li>尚未驗證是否可達</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Tried Table (已驗證表)</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>存儲成功連接過的地址</li>
-        <li>256 個 bucket，每個 64 個地址</li>
-        <li>地址按其自身 IP 分組</li>
-        <li>已驗證可達</li>
-      </ul>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">地址選擇算法</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`建立新連線時:
-1. 隨機決定從 New 還是 Tried 表選擇
-2. 隨機選擇一個 bucket
-3. 從 bucket 中隨機選擇地址
-4. 考慮地址的「新鮮度」權重
-
-權重因素:
-- 最後嘗試時間（越近越好）
-- 最後成功時間（越近越好）
-- 嘗試次數（越少越好）`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">地址傳播</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">getaddr / addr 訊息</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 請求地址
-節點 A 發送 getaddr 到節點 B
-節點 B 回應 addr 訊息（最多 1000 個地址）
-
-# addr 訊息內容
-{
-  count: 地址數量,
-  addr_list: [
-    {
-      time: 最後活躍時間,
-      services: 服務標誌,
-      IP: 地址,
-      port: 端口
-    },
-    ...
-  ]
-}
-
-# addrv2 (BIP-155) 支持更多網路類型
-IPv4, IPv6, Tor v2/v3, I2P, CJDNS`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">地址中繼</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    節點會主動中繼收到的地址給其他對等方：
+  <h2>重啟時的防線：錨點連線</h2>
+  <p>
+    重啟是節點最脆弱的時刻：若 AddrMan 已被攻擊者灌滿，重啟後挑出的出站對象可能全是攻擊者（見 <a
+      href="/tech/bitcoin-core/eclipse-attack">Eclipse Attack</a
+    >）。因此 Bitcoin Core 關機時把當下的 block-relay-only 出站對象寫進 <code>anchors.dat</code
+    >，最多 2 個，下次啟動優先連回去。
   </p>
+  <Callout type="info" title="錨點只用一次">
+    <p>
+      <code>anchors.dat</code> 在啟動讀取後就會刪除，避免一份過期的錨點清單被反覆使用；下一次正常關機再重新寫入。
+    </p>
+  </Callout>
 
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>隨機選擇 1-2 個對等方轉發每個新地址</li>
-    <li>限制轉發速率防止 DoS</li>
-    <li>只轉發近期活躍的地址（過去 10 分鐘內）</li>
-    <li>定期主動廣播自己的地址</li>
-  </ul>
+  <h2>手動控制連線</h2>
+  <pre><code is:raw># bitcoin.conf
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
+# 額外維持連線的節點（不佔自動出站名額，另有 8 個上限）
+addnode=192.0.2.10:8333
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Eclipse Attack</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    攻擊者試圖控制受害節點的所有連線，使其與真實網路隔離：
-  </p>
+# 只連這些節點、不自動找人（會同時關閉 dnsseed 與 listen）
+connect=192.0.2.10:8333
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`攻擊方式:
-1. 大量惡意節點連接到受害者（inbound）
-2. 污染受害者的地址表
-3. 等待受害者重啟
-4. 受害者所有 outbound 連到惡意節點
+# 連上後只拿一批地址就斷線的「種子節點」
+seednode=192.0.2.20
 
-後果:
-- 看到虛假的區塊鏈
-- 雙重支付攻擊
-- 交易被審查`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">防護措施</h3>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">AddrMan 設計</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>地址分散到多個 bucket</li>
-        <li>同一來源的地址不會填滿整個 bucket</li>
-        <li>隨機選擇減少可預測性</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">Outbound 連線保護</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>保證不同 /16 網段的連線</li>
-        <li>Block-relay-only 連線不接受交易</li>
-        <li>Anchor 連線在重啟後重連</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">連線多樣性</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>使用多種網路類型（IPv4、IPv6、Tor）</li>
-        <li>避免所有連線來自同一 ISP</li>
-        <li>手動添加可信節點</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Anchor 連線</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Bitcoin Core 會記住上次成功連接的 outbound 節點，重啟後優先嘗試重連：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# anchors.dat 文件
-- 存儲 2 個 block-relay-only 連線
-- 重啟後立即嘗試連接
-- 防止重啟時被 eclipse
-
-# 位置
-~/.bitcoin/anchors.dat`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">手動配置</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# bitcoin.conf 配置
-
-# 手動添加節點
-addnode=192.168.1.100:8333
-addnode=mynode.example.com:8333
-
-# 只連接到指定節點（謹慎使用）
-connect=192.168.1.100:8333
-
-# 禁用 DNS seeds
+# 不查 DNS seed / 不用固定種子
 dnsseed=0
+fixedseeds=0
 
-# 禁用 DNS 查詢
-dns=0
-
-# 監聽端口
-port=8333
-bind=0.0.0.0:8333
-
-# 允許入站連線
-listen=1`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Tor 網路整合</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Bitcoin Core 原生支持 Tor，提供額外的隱私和抗審查能力：
+# 不對 -addnode / -seednode / -connect 的主機名做 DNS 解析
+dns=0</code></pre>
+  <p>
+    想透過 Tor、I2P 或 CJDNS
+    尋找節點，設定方式見各自的頁面。單獨使用某個匿名網路時，地址來源較少，建議至少再搭配一種網路。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# bitcoin.conf Tor 配置
-
-# 通過 Tor 連出
-proxy=127.0.0.1:9050
-
-# 創建 onion 服務接受入站
-listenonion=1
-
-# 只使用 Tor（最大隱私）
-onlynet=onion
-proxy=127.0.0.1:9050
-
-# 混合模式
-onlynet=onion
-onlynet=ipv4`}</pre>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>最佳實踐：</strong>
-      運行節點時，建議啟用 Tor 作為額外的出站連線，增加網路多樣性和隱私保護。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/addrman">AddrMan</a>：地址怎麼分桶、怎麼被挑選</li>
+    <li>
+      <a href="/tech/bitcoin-core/getaddr">Getaddr 與 Addr 訊息</a>：addr / addrv2 的格式與轉發
+    </li>
+    <li><a href="/tech/bitcoin-core/peer-management">Peer Management</a>：連線類型與驅逐</li>
+    <li><a href="/tech/bitcoin-core/eclipse-attack">Eclipse Attack</a>：為什麼地址來源要多樣</li>
+  </ul>
 </ArticleLayout>

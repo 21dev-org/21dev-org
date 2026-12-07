@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc9Picker from '@/components/doc/Bc9Picker.astro';
 ---
 
 <ArticleLayout
   title="ScanTxOutSet"
-  description="深入了解 Bitcoin Core 的 scantxoutset RPC，快速掃描 UTXO 集合查找特定輸出。"
+  description="scantxoutset 用描述符直接掃整個 UTXO 集合，不必建錢包或重掃區塊；看各種描述符與派生範圍怎麼寫。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,335 +20,184 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'UTXO', href: '/tech/bitcoin-core/utxo' }}
   nextPage={{ title: 'CoinStatsIndex', href: '/tech/bitcoin-core/coinstatsindex' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 ScanTxOutSet？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      <code>scantxoutset</code> 是一個強大的 RPC 命令，可以直接掃描 UTXO 集合 來查找屬於特定地址或描述符的未花費輸出，無需導入錢包或重新掃描區塊鏈。
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>scantxoutset</code> 給一組描述符，節點把它們展開成腳本，再<strong
+        >掃過整個 UTXO 集合</strong
+      >找出相符的輸出。
     </p>
+    <p>
+      ② 不需要錢包、不需要 txindex，修剪節點也能用；但只看得到<strong>目前未花費</strong>的輸出。
+    </p>
+    <p>③ 掃描時間主要花在走過 UTXO 集合，與要找多少個地址關係較小。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">使用場景</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">快速餘額查詢</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>無需導入地址</li>
-            <li>無需重新掃描區塊</li>
-            <li>即時獲取結果</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">錢包恢復驗證</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>驗證種子詞的餘額</li>
-            <li>查找丟失的資金</li>
-            <li>審計地址活動</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="usage" class="text-2xl font-bold text-[var(--text-primary)]">基本用法</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 掃描單個地址
-bitcoin-cli scantxoutset start '["addr(bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq)"]'
-
-# 掃描多個地址
-bitcoin-cli scantxoutset start '[
-  "addr(bc1q...)",
-  "addr(3J98...)",
-  "addr(1A1z...)"
-]'
-
-# 使用描述符掃描（推薦）
-bitcoin-cli scantxoutset start '[
-  "wpkh([d34db33f/84h/0h/0h]xpub.../0/*)",
-  "wpkh([d34db33f/84h/0h/0h]xpub.../1/*)"
-]'
-
-# 輸出示例
+  <h2>掃描怎麼進行</h2>
+  <Steps
+    steps={[
+      {
+        title: '展開描述符',
+        body: '每個描述符展開成一組 scriptPubKey。帶 <code>*</code> 的 HD 描述符依 <code>range</code> 派生（未指定時預設 0–999，共 1000 個）。',
+      },
+      {
+        title: '鎖定一個 UTXO 快照',
+        body: '以目前鏈頂的 chainstate 為準；同一時間只能有一個掃描在跑。',
+      },
+      {
+        title: '逐筆比對',
+        body: '依序讀出每一筆 UTXO，看它的腳本是否在要找的集合中。這一步佔掉大部分時間。',
+      },
+      { title: '回傳結果', body: '列出每個符合的 UTXO 與總額；mempool 裡的交易不在考慮範圍。' },
+    ]}
+  />
+  <pre><code>{`bitcoin-cli scantxoutset start '["addr(bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq)"]'
 {
   "success": true,
-  "txouts": 125000000,
-  "height": 800000,
-  "bestblock": "00000000000000000002...",
+  "txouts": …,            # 這次掃過的 UTXO 數
+  "height": …,            # 依據的鏈頂高度
+  "bestblock": "…",
   "unspents": [
     {
-      "txid": "abc123...",
-      "vout": 0,
-      "scriptPubKey": "0014...",
-      "desc": "wpkh([d34db33f/84'/0'/0'/0/5]02...)#...",
-      "amount": 0.5,
-      "height": 750000
+      "txid": "…", "vout": 0,
+      "scriptPubKey": "0014…",
+      "desc": "addr(bc1q…)#…",
+      "amount": 0.50000000,
+      "coinbase": false,
+      "height": …
     }
   ],
-  "total_amount": 1.23456789
-}</code></pre>
-    </div>
-  </section>
+  "total_amount": 0.50000000
+}
 
-  <section class="space-y-6">
-    <h2 id="descriptors" class="text-2xl font-bold text-[var(--text-primary)]">支持的描述符</h2>
+bitcoin-cli scantxoutset status    # 進度（百分比）；沒有掃描在跑時回傳空值
+bitcoin-cli scantxoutset abort`}</code></pre>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 地址
-addr(ADDRESS)
+  <h2>描述符怎麼寫</h2>
+  <Bc9Picker
+    label="Fig. 1"
+    title="常見的掃描描述符"
+    hint="切換情境"
+    options={[
+      {
+        key: 'addr()',
+        title: '單一地址',
+        body: '最直接。任何類型的地址都可以。',
+        code: `["addr(bc1q…)", "addr(3J98…)", "addr(1A1z…)"]`,
+      },
+      {
+        key: 'raw()',
+        title: '任意腳本',
+        body: '用 hex 給出完整的 scriptPubKey，適合沒有地址形式的輸出，例如裸多簽（OP_RETURN 輸出不在 UTXO 集合裡，掃不到）。',
+        code: `["raw(5121…33-byte 公鑰…51ae)"]`,
+      },
+      {
+        key: 'combo()',
+        title: '一把公鑰的所有常見形式',
+        body: '對一把公鑰同時找 P2PK、P2PKH，若是壓縮公鑰再加上 P2WPKH 與 P2SH-P2WPKH。適合不知道對方用哪種地址時。',
+        code: `["combo(02…33-byte 公鑰…)"]`,
+      },
+      {
+        key: 'BIP84',
+        title: '原生 SegWit HD 錢包',
+        body: '收款鏈 <code>/0/*</code> 與找零鏈 <code>/1/*</code> 都要掃。鑰匙來源 <code>[指紋/路徑]</code> 是選填的資訊，不影響派生出的腳本。',
+        code: `[
+  {"desc": "wpkh([d34db33f/84h/0h/0h]xpub6…/0/*)", "range": 200},
+  {"desc": "wpkh([d34db33f/84h/0h/0h]xpub6…/1/*)", "range": 200}
+]`,
+      },
+      {
+        key: 'BIP86',
+        title: 'Taproot HD 錢包',
+        body: '單鑰 Taproot（key path）。',
+        code: `[
+  {"desc": "tr([d34db33f/86h/0h/0h]xpub6…/0/*)", "range": 200},
+  {"desc": "tr([d34db33f/86h/0h/0h]xpub6…/1/*)", "range": 200}
+]`,
+      },
+      {
+        key: 'BIP44 / 49',
+        title: '舊式與巢狀 SegWit',
+        body: 'BIP44 是 P2PKH，BIP49 是包在 P2SH 裡的 P2WPKH。',
+        code: `[
+  {"desc": "pkh([d34db33f/44h/0h/0h]xpub6…/0/*)", "range": 200},
+  {"desc": "sh(wpkh([d34db33f/49h/0h/0h]xpub6…/0/*))", "range": 200}
+]`,
+      },
+      {
+        key: '多簽',
+        title: '2-of-3 多簽（P2WSH）',
+        body: '<code>sortedmulti</code> 會先把公鑰排序，與多數多簽協調工具的做法一致。',
+        code: `[{"desc": "wsh(sortedmulti(2,[aaaa0001/48h/0h/0h/2h]xpub1…/0/*,[bbbb0002/48h/0h/0h/2h]xpub2…/0/*,[cccc0003/48h/0h/0h/2h]xpub3…/0/*))", "range": 500}]`,
+      },
+      {
+        key: 'range',
+        title: '指定派生範圍',
+        body: '<code>range</code> 給一個數字表示 0 到該數；給 <code>[起, 迄]</code> 則掃一段。範圍越大，要比對的腳本越多。',
+        code: `{"desc": "wpkh(xpub6…/0/*)", "range": 100}         # 0–100
+{"desc": "wpkh(xpub6…/0/*)", "range": [500, 1500]}  # 500–1500`,
+      },
+    ]}
+    caption="描述符語法見 <a href='/tech/bitcoin-core/descriptors'>描述符</a>；可用 <code>getdescriptorinfo</code> 取得 checksum 並檢查語法。"
+  />
 
-# 原始腳本（十六進制）
-raw(HEX)
+  <h2>它能做、不能做的</h2>
+  <Compare
+    options={[
+      {
+        title: '適合',
+        tone: 'good',
+        points: [
+          '從種子或 xpub 快速確認還有多少餘額',
+          '恢復錢包前先確認資金在哪條派生路徑上',
+          '修剪節點查餘額（不需要歷史區塊）',
+          '一次性查詢，不想建立觀察錢包',
+        ],
+      },
+      {
+        title: '做不到',
+        tone: 'bad',
+        points: [
+          '交易歷史：已花掉的輸出不在 UTXO 集合裡',
+          '未確認的收款：不看 mempool',
+          '持續追蹤：每次都要重掃，長期使用請建觀察錢包',
+          '同時執行多個掃描',
+        ],
+      },
+    ]}
+  />
+  <Callout type="warning" title="不要把私鑰交給節點">
+    <p>
+      掃描只需要 xpub 或地址。描述符裡放 xprv 或 WIF 雖然也能派生出腳本，但會讓私鑰出現在 RPC
+      請求、shell 歷史與日誌中，沒有必要。
+    </p>
+  </Callout>
 
-# 公鑰
-pk(PUBKEY)
+  <h2>在腳本中使用</h2>
+  <pre><code>{`import json, subprocess
 
-# P2PKH
-pkh(PUBKEY)
+def scan(descs: list) -> dict:
+    out = subprocess.run(
+        ["bitcoin-cli", "scantxoutset", "start", json.dumps(descs)],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return json.loads(out)
 
-# P2SH
-sh(SCRIPT)
-
-# P2WPKH (Native SegWit)
-wpkh(PUBKEY)
-
-# P2WSH
-wsh(SCRIPT)
-
-# P2TR (Taproot)
-tr(PUBKEY)
-
-# 多簽
-multi(K, KEY1, KEY2, ...)
-sortedmulti(K, KEY1, KEY2, ...)
-
-# 組合
-sh(wpkh(PUBKEY))
-sh(wsh(multi(2, KEY1, KEY2, KEY3)))
-
-# 派生路徑（用於 HD 錢包）
-wpkh([fingerprint/path]xpub.../0/*)  # 外部地址
-wpkh([fingerprint/path]xpub.../1/*)  # 找零地址</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="range" class="text-2xl font-bold text-[var(--text-primary)]">派生範圍</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 指定派生範圍
-# 格式: "descriptor"#range(START, END)
-
-# 掃描前 100 個地址
-bitcoin-cli scantxoutset start '[
-  {"desc": "wpkh([d34db33f/84h/0h/0h]xpub.../0/*)", "range": 100}
-]'
-
-# 掃描索引 50-150
-bitcoin-cli scantxoutset start '[
-  {"desc": "wpkh([d34db33f/84h/0h/0h]xpub.../0/*)", "range": [50, 150]}
-]'
-
-# 大範圍掃描（尋找丟失資金）
-bitcoin-cli scantxoutset start '[
-  {"desc": "wpkh([d34db33f/84h/0h/0h]xpub.../0/*)", "range": 10000}
-]'</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">注意：</strong>
-        範圍越大，掃描時間越長。預設範圍是 1000。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="actions" class="text-2xl font-bold text-[var(--text-primary)]">掃描控制</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 開始掃描
-bitcoin-cli scantxoutset start '[...]'
-
-# 中止掃描
-bitcoin-cli scantxoutset abort
-
-# 查看掃描狀態
-bitcoin-cli scantxoutset status
-
-# 狀態輸出
-{
-  "progress": 0.456,   # 0-1 的進度
-  "scantype": "start"
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="examples" class="text-2xl font-bold text-[var(--text-primary)]">實用範例</h2>
-
-    <h3 id="verify-seed" class="text-xl font-semibold text-[var(--text-primary)]">
-      驗證種子詞餘額
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 從種子詞派生 xpub（使用其他工具）
-# 然後掃描所有標準派生路徑
-
-# BIP-44 (Legacy)
-bitcoin-cli scantxoutset start '[
-  {"desc": "pkh([fp/44h/0h/0h]xpub.../0/*)", "range": 100},
-  {"desc": "pkh([fp/44h/0h/0h]xpub.../1/*)", "range": 100}
-]'
-
-# BIP-49 (Nested SegWit)
-bitcoin-cli scantxoutset start '[
-  {"desc": "sh(wpkh([fp/49h/0h/0h]xpub.../0/*))", "range": 100},
-  {"desc": "sh(wpkh([fp/49h/0h/0h]xpub.../1/*))", "range": 100}
-]'
-
-# BIP-84 (Native SegWit)
-bitcoin-cli scantxoutset start '[
-  {"desc": "wpkh([fp/84h/0h/0h]xpub.../0/*)", "range": 100},
-  {"desc": "wpkh([fp/84h/0h/0h]xpub.../1/*)", "range": 100}
-]'
-
-# BIP-86 (Taproot)
-bitcoin-cli scantxoutset start '[
-  {"desc": "tr([fp/86h/0h/0h]xpub.../0/*)", "range": 100},
-  {"desc": "tr([fp/86h/0h/0h]xpub.../1/*)", "range": 100}
-]'</code></pre>
-    </div>
-
-    <h3 id="find-multisig" class="text-xl font-semibold text-[var(--text-primary)]">
-      查找多簽餘額
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 2-of-3 多簽
-bitcoin-cli scantxoutset start '[
-  "wsh(sortedmulti(2,[fp1/48h/0h/0h/2h]xpub1.../*,[fp2/48h/0h/0h/2h]xpub2.../*,[fp3/48h/0h/0h/2h]xpub3.../*))#checksum"
-]'</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="performance" class="text-2xl font-bold text-[var(--text-primary)]">性能考慮</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>掃描性能因素：
-
-1. UTXO 集大小
-   - 當前約 8000 萬個 UTXO
-   - 掃描需要遍歷整個集合
-
-2. 描述符複雜度
-   - 簡單地址：最快
-   - 單個描述符：快
-   - 帶範圍的描述符：需要更多計算
-
-3. 範圍大小
-   - 範圍 100：快（秒級）
-   - 範圍 1000：中等
-   - 範圍 10000+：慢（分鐘級）
-
-4. 硬體
-   - SSD vs HDD：顯著差異
-   - RAM：更多緩存更快
-
-典型掃描時間（SSD）：
-- 單個地址：1-5 秒
-- 100 個派生地址：5-15 秒
-- 1000 個派生地址：30-60 秒</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="scripting" class="text-2xl font-bold text-[var(--text-primary)]">腳本整合</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw>import subprocess
-import json
-
-def scan_utxos(descriptors: list) -> dict:
-    """掃描 UTXO 集合"""
-    cmd = [
-        'bitcoin-cli',
-        'scantxoutset',
-        'start',
-        json.dumps(descriptors)
+def xpub_balance(xpub: str, origin: str = "d34db33f/84h/0h/0h", gap: int = 200) -> float:
+    descs = [
+        {"desc": f"wpkh([{origin}]{xpub}/{chain}/*)", "range": gap}
+        for chain in (0, 1)
     ]
+    return scan(descs)["total_amount"]`}</code></pre>
+  <p>
+    找到資金後，要把它花掉仍需要私鑰：建立描述符錢包並 <code>importdescriptors</code>，或用 PSBT
+    交給持有私鑰的裝置簽署。
+  </p>
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    return json.loads(result.stdout)
-
-def check_balance(xpub: str, path: str = "84'/0'/0'") -> float:
-    """檢查 xpub 餘額"""
-    descriptors = [
-        {"desc": f"wpkh([{path}]{xpub}/0/*)", "range": 100},
-        {"desc": f"wpkh([{path}]{xpub}/1/*)", "range": 100},
-    ]
-
-    result = scan_utxos(descriptors)
-    return result.get('total_amount', 0)
-
-def find_utxos_for_address(address: str) -> list:
-    """查找地址的 UTXO"""
-    result = scan_utxos([f"addr({address})"])
-    return result.get('unspents', [])
-
-# 使用
-balance = check_balance("xpub6...")
-print(f"餘額: {balance} BTC")
-
-utxos = find_utxos_for_address("bc1q...")
-for utxo in utxos:
-    print(f"UTXO: {utxo['txid']}:{utxo['vout']} = {utxo['amount']} BTC")</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">即時查詢：</strong
-            >無需導入錢包或重新掃描</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">描述符支持：</strong
-            >支持所有標準描述符類型</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">範圍掃描：</strong>可掃描 HD 錢包的派生地址</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span><strong class="text-[var(--text-primary)]">注意：</strong>大範圍掃描耗時較長</span>
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/descriptors">描述符</a>：語法與 checksum</li>
+    <li><a href="/tech/bitcoin-core/utxo-set">UTXO Set</a>：被掃描的資料</li>
+    <li><a href="/tech/bitcoin-core/watchonly">觀察錢包</a>：需要持續追蹤時</li>
+    <li><a href="/tech/bitcoin-core/rescanblockchain">rescanblockchain</a>：要交易歷史時</li>
+  </ul>
 </ArticleLayout>

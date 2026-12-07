@@ -1,0 +1,231 @@
+---
+/**
+ * Block locator explorer. Ports Bitcoin Core's LocatorEntries() (src/chain.cpp):
+ * the first entries step back one block at a time, then the step doubles each
+ * entry, and the genesis block is always last. The reader moves the tip height
+ * and the fork point; the figure shows which entry the peer will match and
+ * which headers it sends back.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  tip?: number;
+  fork?: number;
+  caption?: string;
+}
+const {
+  title = 'Block locator：往回跳著取樣',
+  label = '互動圖',
+  tip = 100_000,
+  fork = 99_990,
+  caption = '演算法照搬 Bitcoin Core 的 <code>LocatorEntries()</code>：前 12 筆逐一往回取，之後每一步的距離加倍，最後一定附上創世區塊。對方從清單裡找出第一個「自己主鏈上也有」的雜湊，從它的下一個區塊開始回傳，最多 2000 個。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="拖動高度" caption={caption} tone="bitcoin">
+  <div data-bc5-locator data-tip={tip} data-fork={fork}>
+    <div class="grid gap-5 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label">我方鏈尖高度</span>
+        <span class="mt-1 block font-mono text-lg text-[var(--text-primary)]" data-loc-tip-out
+          >{tip.toLocaleString('en-US')}</span
+        >
+        <input
+          type="range"
+          min="0"
+          max="1000000"
+          step="1"
+          value={tip}
+          data-loc-tip
+          class="mt-3"
+          aria-label="我方鏈尖高度"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label">與對方的共同祖先（分叉點）</span>
+        <span class="mt-1 block font-mono text-lg text-[var(--text-primary)]" data-loc-fork-out
+          >{fork.toLocaleString('en-US')}</span
+        >
+        <input
+          type="range"
+          min="0"
+          max={tip}
+          step="1"
+          value={fork}
+          data-loc-fork
+          class="mt-3"
+          aria-label="與對方的共同祖先高度"
+        />
+      </label>
+    </div>
+
+    <div class="mt-4 flex flex-wrap gap-2" role="group" aria-label="快速設定">
+      <button type="button" class="v-btn" data-loc-preset="0,0">剛啟動（只有創世區塊）</button>
+      <button type="button" class="v-btn" data-loc-preset="100000,99990">淺分叉</button>
+      <button type="button" class="v-btn" data-loc-preset="100000,98000">深分叉</button>
+      <button type="button" class="v-btn" data-loc-preset="900000,900000">已同步</button>
+    </div>
+
+    <p class="mt-5 text-sm text-[var(--text-secondary)]">
+      locator 共 <strong class="font-mono text-[var(--text-primary)]" data-loc-count>—</strong> 個雜湊（Bitcoin
+      Core 收到超過 101 個會直接斷線）：
+    </p>
+    <ol
+      class="loc-list mt-3 flex list-none flex-wrap gap-1.5 !pl-0"
+      data-loc-list
+      aria-label="locator 內的區塊高度"
+    >
+    </ol>
+
+    <div
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-loc-result
+    >
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc5-locator] :global(.loc-chip) {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 4.5rem;
+    padding: 0.35rem 0.55rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.25;
+    color: var(--text-primary);
+  }
+  [data-bc5-locator] :global(.loc-chip small) {
+    font-size: 0.68rem;
+    color: var(--text-secondary);
+  }
+  [data-bc5-locator] :global(.loc-chip.is-miss) {
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  [data-bc5-locator] :global(.loc-chip.is-match) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  [data-bc5-locator] :global(.loc-chip.is-match small) {
+    color: var(--accent-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  /** Literal port of LocatorEntries() from Bitcoin Core src/chain.cpp (heights only). */
+  function locator(tip: number): { h: number; step: number }[] {
+    let step = 1;
+    let h = tip;
+    const out: { h: number; step: number }[] = [];
+    for (;;) {
+      out.push({ h, step });
+      if (h === 0) break;
+      h = Math.max(h - step, 0);
+      if (out.length > 10) step *= 2;
+    }
+    return out;
+  }
+  const fmt = (n: number) => n.toLocaleString('en-US');
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const tipIn = root.querySelector<HTMLInputElement>('[data-loc-tip]')!;
+    const forkIn = root.querySelector<HTMLInputElement>('[data-loc-fork]')!;
+    const tipOut = root.querySelector<HTMLElement>('[data-loc-tip-out]')!;
+    const forkOut = root.querySelector<HTMLElement>('[data-loc-fork-out]')!;
+    const list = root.querySelector<HTMLElement>('[data-loc-list]')!;
+    const count = root.querySelector<HTMLElement>('[data-loc-count]')!;
+    const result = root.querySelector<HTMLElement>('[data-loc-result]')!;
+
+    const render = () => {
+      const tip = Number(tipIn.value);
+      forkIn.max = String(tip);
+      if (Number(forkIn.value) > tip) forkIn.value = String(tip);
+      const fork = Number(forkIn.value);
+      tipOut.textContent = fmt(tip);
+      forkOut.textContent = fmt(fork);
+
+      const entries = locator(tip);
+      count.textContent = String(entries.length);
+      // Entries are in descending height; the peer matches the first one on its chain.
+      const matchIdx = entries.findIndex((e) => e.h <= fork);
+      list.replaceChildren(
+        ...entries.map((e, i) => {
+          const li = document.createElement('li');
+          li.className =
+            'loc-chip' + (i === matchIdx ? ' is-match' : i < matchIdx ? ' is-miss' : '');
+          const b = document.createElement('span');
+          b.textContent = fmt(e.h);
+          const s = document.createElement('small');
+          s.textContent =
+            i === matchIdx
+              ? '對方命中'
+              : i < matchIdx
+                ? '對方沒有'
+                : e.h === 0
+                  ? '創世'
+                  : `−${entries[i - 1].h - e.h}`;
+          li.append(b, s);
+          return li;
+        })
+      );
+
+      const m = entries[matchIdx].h;
+      const dup = fork - m;
+      const start = m + 1;
+      const parts: string[] = [];
+      parts.push(
+        `對方看到第 <strong class="text-[var(--text-primary)]">${matchIdx + 1}</strong> 個雜湊（高度 <code>${fmt(m)}</code>）在自己的主鏈上，於是從高度 <code>${fmt(start)}</code> 開始回傳 headers，一次最多 2000 個。`
+      );
+      if (tip === fork) {
+        parts.push(
+          '雙方鏈尖相同：第一個雜湊就命中；對方若沒有更新的區塊，就回傳空的 <code>headers</code>。'
+        );
+      } else if (dup === 0) {
+        parts.push('locator 剛好含有分叉點，沒有任何重複傳送。');
+      } else {
+        parts.push(
+          `真正的分叉點在 <code>${fmt(fork)}</code>，所以有 <strong class="text-[var(--text-primary)]">${fmt(dup)}</strong> 個我方早已有的 header 會被重送——這是用「少量雜湊」換來的代價，分叉越深、步距越大，重送越多。`
+        );
+      }
+      result.innerHTML = parts.join('<br />');
+    };
+
+    const onInput = () => render();
+    tipIn.addEventListener('input', onInput);
+    forkIn.addEventListener('input', onInput);
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-loc-preset]')];
+    const onPreset = (ev: Event) => {
+      const [t, f] = (ev.currentTarget as HTMLElement).dataset.locPreset!.split(',').map(Number);
+      tipIn.value = String(t);
+      forkIn.max = String(t);
+      forkIn.value = String(f);
+      render();
+    };
+    presets.forEach((b) => b.addEventListener('click', onPreset));
+    onTeardown(() => {
+      tipIn.removeEventListener('input', onInput);
+      forkIn.removeEventListener('input', onInput);
+      presets.forEach((b) => b.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc5-locator]').forEach(mount)
+  );
+</script>

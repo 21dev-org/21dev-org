@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
   title="Transaction Broadcast"
-  description="深入了解 Bitcoin Core 的交易廣播機制，包括傳播策略、隱私保護和故障排除。"
+  description="從 sendrawtransaction 到全網：Core 怎麼用隨機延遲公告交易、何時重試，以及被拒時怎麼診斷。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -12,413 +17,226 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['P2P', 'Mempool']}
   prevPage={{ title: 'Transaction', href: '/tech/bitcoin-core/transaction' }}
   nextPage={{ title: 'Mempool', href: '/tech/bitcoin-core/mempool' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">交易廣播概覽</h2>
-    <p class="text-[var(--text-secondary)]">
-      當你發送比特幣交易時，它需要被廣播到網路中的其他節點，最終被礦工打包進區塊。 Bitcoin Core
-      使用精心設計的廣播策略來平衡速度、可靠性和隱私。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 交易先通過本地 mempool 檢查，才會以 <code>inv</code> 公告；對方要了（<code>getdata</code
+      >）才傳完整交易。
     </p>
+    <p>
+      ② 公告不是立刻送出，而是在每條連線的<strong>隨機計時器</strong
+      >到點時成批送出，讓「誰先公告」更難推出交易來源。
+    </p>
+    <p>
+      ③ 本地送出的交易在有節點來要之前，每 10–15 分鐘重新公告一次；錢包另外每 12–36
+      小時重送未確認交易。
+    </p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">廣播流程</h3>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>交易廣播過程：
+  <h2>一筆交易怎麼離開你的節點</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="從 RPC 到第一個節點"
+    actors={['你（RPC）', '你的節點', 'Peer']}
+    messages={[
+      {
+        from: '你（RPC）',
+        to: '你的節點',
+        label: 'sendrawtransaction',
+        note: '節點做完整檢查：格式、簽名與腳本、輸入存在、標準性、手續費。預設還會拒絕費率高得離譜的交易（<code>maxfeerate</code>）。',
+      },
+      {
+        from: '你的節點',
+        to: '你的節點',
+        label: '進 mempool',
+        note: '交易加入 mempool，並放進「尚未送出」集合（<code>getmempoolentry</code> 的 <code>unbroadcast</code> 為 <code>true</code>）。',
+      },
+      {
+        from: '你的節點',
+        to: 'Peer',
+        label: 'inv(MSG_WTX, wtxid)',
+        note: '排進每條連線的待公告佇列，等該連線的隨機計時器到點才送出：outbound 平均 2 秒、inbound 平均 5 秒（所有 inbound 共用一個計時器）。若對方的 <code>feefilter</code> 比交易費率高，就不公告給它。',
+      },
+      {
+        from: 'Peer',
+        to: '你的節點',
+        label: 'getdata',
+        note: '對方沒看過這筆交易，用 wtxid 來要。',
+      },
+      {
+        from: '你的節點',
+        to: 'Peer',
+        label: 'tx',
+        note: '送出完整交易。第一次有節點來要，交易就從 unbroadcast 集合移除——代表至少有一個節點拿到了。',
+      },
+      {
+        from: 'Peer',
+        to: 'Peer',
+        label: '驗證、再公告',
+        note: '對方也做同樣的檢查，通過後在自己的計時器到點時公告給它的連線，如此一跳一跳擴散。',
+        kind: 'onchain',
+      },
+    ]}
+  />
+  <KeyFacts
+    facts={[
+      { label: 'outbound 公告間隔', value: '平均 2 秒', note: 'Poisson 隨機計時器' },
+      { label: 'inbound 公告間隔', value: '平均 5 秒', note: '所有 inbound 連線共用' },
+      { label: '每批公告上限', value: '1,000 筆', note: '依 mempool 中的優先順序挑選' },
+      { label: 'unbroadcast 重試', value: '10–15 分鐘', note: '直到有節點來要' },
+    ]}
+  />
 
-1. 本地驗證
-   ├── 檢查交易格式
-   ├── 驗證簽名
-   ├── 檢查輸入是否存在
-   └── 驗證手續費足夠
+  <h2>為什麼要先公告、再傳送</h2>
+  <Compare
+    options={[
+      {
+        title: 'inv → getdata → tx',
+        tag: '實際做法',
+        points: [
+          '對方已經有的交易，只花 36 bytes 的公告',
+          '接收方決定要不要、什麼時候下載，也能挑選從哪個節點下載',
+          '每筆交易只完整傳一次',
+        ],
+      },
+      {
+        title: '直接推送完整交易',
+        tag: '不這樣做',
+        points: [
+          '同一筆交易會從每條連線各收到一份完整內容',
+          '攻擊者可以塞大量交易消耗你的頻寬與驗證資源',
+        ],
+      },
+    ]}
+  />
+  <h3>隱私：觀察者想知道誰是第一個</h3>
+  <p>
+    如果節點一收到交易就立刻告訴所有人，連上大量節點的觀察者只要看「誰最早公告」就能猜出交易來源。Bitcoin
+    Core 的對策是隨機計時器與成批公告：每次送出的是一批交易，順序依 mempool
+    的費率優先順序而不是到達時間。
+  </p>
+  <Callout type="info" title="Bitcoin Core 沒有實作 Dandelion">
+    <p>
+      Dandelion／Dandelion++（BIP 156）曾被提出，讓交易先沿單一路徑「莖」傳遞再擴散，但沒有被
+      Bitcoin Core 採用。想隱藏來源，實際可用的做法是透過 <a href="/tech/bitcoin-core/tor">Tor</a> 或
+      I2P 連線，或交給其他節點廣播。
+    </p>
+  </Callout>
 
-2. 加入本地 Mempool
-   ├── 通過所有策略檢查
-   └── 存儲在記憶體中
+  <h2>送出交易的幾種方式</h2>
+  <pre><code>{`# 先試，不廣播
+bitcoin-cli testmempoolaccept '["0200000001..."]'
 
-3. 向節點公告
-   ├── 發送 inv 消息
-   ├── 包含交易 ID
-   └── 使用 Dandelion 隱私（可選）
-
-4. 節點請求交易
-   ├── 發送 getdata 消息
-   └── 接收完整交易
-
-5. 傳播到全網
-   └── 節點重複步驟 3-4</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="broadcast-methods" class="text-2xl font-bold text-[var(--text-primary)]">廣播方法</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 方法 1：使用錢包發送（最常用）
-bitcoin-cli sendtoaddress "bc1q..." 0.1
-
-# 方法 2：廣播已簽名的原始交易
+# 廣播已簽好的交易
 bitcoin-cli sendrawtransaction "0200000001..."
 
-# 方法 3：通過 PSBT 流程
-bitcoin-cli finalizepsbt "cHNidP8..." true
-# 返回 {"hex": "...", "complete": true}
-bitcoin-cli sendrawtransaction "hex..."
+# PSBT 簽完後取出 hex 再廣播
+bitcoin-cli finalizepsbt "cHNidP8..."        # 回傳 {"hex": "...", "complete": true}
+bitcoin-cli sendrawtransaction "<hex>"
 
-# 方法 4：使用 testmempoolaccept 先測試
-bitcoin-cli testmempoolaccept '["0200000001..."]'
-# 輸出
-[
-  {
-    "txid": "abc123...",
-    "wtxid": "def456...",
-    "allowed": true,
-    "vsize": 141,
-    "fees": {
-      "base": 0.00001410
-    }
-  }
-]
+# 錢包直接送
+bitcoin-cli sendtoaddress "bc1q..." 0.1`}</code></pre>
+  <p>
+    <code>-walletbroadcast</code> 是 <code>bitcoind</code> 的啟動選項（不是 <code>bitcoin-cli</code> 的參數）。設成
+    0 時錢包建好交易但不廣播，你可以取出 hex 從別的節點或管道送出：
+  </p>
+  <pre><code>{`# bitcoin.conf
+walletbroadcast=0
 
-# 確認可接受後再廣播
-bitcoin-cli sendrawtransaction "0200000001..."</code></pre>
-    </div>
-  </section>
+# 取出錢包交易的 hex
+bitcoin-cli gettransaction "txid" | jq -r '.hex'`}</code></pre>
 
-  <section class="space-y-6">
-    <h2 id="inv-mechanism" class="text-2xl font-bold text-[var(--text-primary)]">INV 機制</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>交易公告（INV）流程：
-
-發送節點                           接收節點
-    │                                  │
-    │──── inv (txid) ────────────────→│
-    │                                  │
-    │←─── getdata (txid) ─────────────│
-    │                                  │
-    │──── tx (完整交易) ──────────────→│
-    │                                  │
-
-為什麼使用 INV 而不是直接發送交易？
-├── 節省頻寬（可能已有該交易）
-├── 防止 DoS 攻擊
-└── 允許接收者控制下載時機
-
-INV 類型：
-├── MSG_TX (1)：交易
-├── MSG_BLOCK (2)：區塊
-├── MSG_FILTERED_BLOCK (3)：過濾區塊
-├── MSG_CMPCT_BLOCK (4)：緊湊區塊
-└── MSG_WTX (5)：witness 交易（v0.21+）</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="privacy" class="text-2xl font-bold text-[var(--text-primary)]">隱私保護</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>交易廣播隱私措施：
-
-1. 隨機延遲（Poisson Timer）
-   ├── 不立即廣播
-   ├── 平均延遲 ~5 秒
-   └── 防止時間分析
-
-2. 隨機節點選擇
-   ├── 不向所有節點同時公告
-   ├── 分批公告
-   └── 隱藏交易來源
-
-3. 交易來源保護
-   ┌─────────────────────────────────────────────────────────────┐
-   │ 問題：觀察者可以通過「誰先公告」推斷交易來源                   │
-   │                                                             │
-   │ 解決：                                                       │
-   │ ├── 隨機選擇首個公告節點                                     │
-   │ ├── 使用不同的 outbound 連接                                 │
-   │ └── 通過 Tor/I2P 增強匿名性                                  │
-   └─────────────────────────────────────────────────────────────┘
-
-4. INV 批處理
-   ├── 不單獨公告每筆交易
-   ├── 批量公告多筆交易
-   └── 混淆交易時間</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 增強隱私的廣播方式
-
-# 使用 Tor 連接
-# bitcoin.conf
-proxy=127.0.0.1:9050
-listen=0
-
-# 或使用 -walletbroadcast=0 禁用自動廣播
-# 然後手動通過其他方式廣播
-bitcoin-cli -walletbroadcast=0 sendtoaddress "bc1q..." 0.1
-# 獲取原始交易
-bitcoin-cli gettransaction "txid" | jq -r '.hex'
-# 通過其他節點/服務廣播</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="rebroadcast" class="text-2xl font-bold text-[var(--text-primary)]">重新廣播</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>錢包交易重新廣播：
-
-情況：交易發送後未被確認
-
-自動重廣播：
-├── 錢包定期重新廣播未確認交易
-├── 間隔約 10-15 分鐘
-├── 直到交易被確認或過期
-└── 可通過 -walletbroadcast=0 禁用
-
-手動重廣播：
-├── 使用 resendwallettransactions（已棄用）
-└── 使用 sendrawtransaction 重新發送
-
-注意事項：
-├── 重廣播可能暴露交易來源
-├── 如果交易被其他節點丟棄，需要提高手續費
-└── 使用 RBF 替換低手續費交易</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 交易卡住時的處理
-
-# 1. 檢查交易狀態
+  <h2>沒被確認時：重試與加速</h2>
+  <ul>
+    <li>
+      <strong>unbroadcast 重試</strong>：你用 RPC 或錢包送出的交易，在還沒有任何節點來要之前，節點每
+      10–15 分鐘（隨機）重新公告一次。<code>getmempoolinfo</code> 的 <code>unbroadcastcount</code> 顯示還有幾筆。
+    </li>
+    <li>
+      <strong>錢包重送</strong>：錢包每隔 12–36
+      小時（隨機）把自己還沒確認的交易重新提交一次，處理被其他節點從 mempool 丟掉的情況。舊的 <code
+        >resendwallettransactions</code
+      > RPC 已被移除。
+    </li>
+    <li>
+      <strong>加速</strong>：卡住多半是費率太低，重送沒用，要用 <a href="/tech/bitcoin-core/rbf"
+        >RBF</a
+      > 換一筆更高費率的交易，或用 <a href="/tech/bitcoin-core/cpfp">CPFP</a> 花費它的輸出。
+    </li>
+  </ul>
+  <pre><code>{`# 狀態
 bitcoin-cli gettransaction "txid"
+bitcoin-cli getmempoolentry "txid" | jq '{fees, vsize, unbroadcast}'
 
-# 2. 查看是否在 mempool
-bitcoin-cli getmempoolentry "txid"
-
-# 3. 如果支持 RBF，創建替換交易
+# RBF：錢包自動做一筆替換交易
 bitcoin-cli bumpfee "txid"
 
-# 4. 如果不支持 RBF，嘗試 CPFP
-# 找到交易的找零輸出，創建子交易花費它
-bitcoin-cli send '[{"bc1q...": 0.001}]' null "unset" null '{
-  "inputs": [{"txid": "parent_txid", "vout": 1}],
-  "fee_rate": 50
-}'
+# CPFP：花費父交易的找零輸出，用高費率帶它一起進區塊
+bitcoin-cli -named send outputs='[{"bc1q...": 0.001}]' fee_rate=50 \\
+  options='{"inputs": [{"txid": "parent_txid", "vout": 1}], "add_inputs": true}'`}</code></pre>
 
-# 5. 手動重新廣播
-bitcoin-cli getrawtransaction "txid" | xargs bitcoin-cli sendrawtransaction</code></pre>
-    </div>
-  </section>
+  <h2>被拒時看 reject-reason</h2>
+  <table>
+    <thead><tr><th>reject-reason</th><th>意思</th><th>怎麼辦</th></tr></thead>
+    <tbody>
+      <tr
+        ><td><code>min relay fee not met</code></td><td
+          >費率低於節點的 <code>minrelaytxfee</code></td
+        ><td>提高手續費</td></tr
+      >
+      <tr
+        ><td><code>mempool min fee not met</code></td><td>mempool 滿了，門檻暫時更高</td><td
+          >提高手續費，或等門檻下降</td
+        ></tr
+      >
+      <tr
+        ><td><code>missing-inputs</code></td><td>輸入不存在或已被花費</td><td
+          >確認父交易已廣播；檢查是否雙花</td
+        ></tr
+      >
+      <tr
+        ><td><code>txn-already-in-mempool</code></td><td>同一筆交易已在 mempool</td><td>不用再送</td
+        ></tr
+      >
+      <tr
+        ><td><code>insufficient fee</code> / <code>txn-mempool-conflict</code></td><td
+          >和 mempool 裡的交易衝突，替換條件不成立</td
+        ><td>依 RBF 規則提高總手續費與費率</td></tr
+      >
+      <tr
+        ><td><code>dust</code></td><td>有輸出金額低於 dust 門檻</td><td
+          >提高該輸出金額或併入其他輸出</td
+        ></tr
+      >
+      <tr
+        ><td><code>scriptpubkey</code>、<code>tx-size</code> 等</td><td>不符合標準性規則</td><td
+          >調整交易結構（見 <a href="/tech/bitcoin-core/standardness">Standardness</a>）</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <pre><code>{`# 觀察交易流動
+bitcoin-cli logging '["net", "mempool"]'
+bitcoin-cli getpeerinfo | jq '.[] | {id, addr, last_transaction}'   # 最後一次從該節點收到有效交易的時間
 
-  <section class="space-y-6">
-    <h2 id="propagation" class="text-2xl font-bold text-[var(--text-primary)]">傳播速度</h2>
+# ZMQ 即時通知（bitcoin.conf）
+zmqpubrawtx=tcp://127.0.0.1:28332`}</code></pre>
+  <Callout type="warning" title="交給第三方 API 廣播">
+    <p>
+      區塊瀏覽器（例如 mempool.space 的 <code>POST /api/tx</code
+      >）也能廣播原始交易，但服務方會看到你的 IP
+      與交易，等於把來源直接交給對方。若在意隱私，至少透過 Tor 連線。
+    </p>
+  </Callout>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>交易傳播統計：
-
-典型傳播時間：
-├── 到達 50% 節點：~1-2 秒
-├── 到達 90% 節點：~5-10 秒
-└── 到達 99% 節點：~30 秒
-
-影響因素：
-├── 網路連接數
-├── 節點地理分佈
-├── 交易大小
-├── 手續費率（優先級）
-└── 網路擁塞程度
-
-加速傳播：
-├── 連接更多節點
-├── 使用多個獨立廣播源
-└── 直接連接礦池節點（如果可能）</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="rejection" class="text-2xl font-bold text-[var(--text-primary)]">拒絕原因</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 常見拒絕原因
-
-# 使用 testmempoolaccept 診斷
-bitcoin-cli testmempoolaccept '["raw_tx_hex"]'
-
-# 常見錯誤：
-
-# 1. 手續費不足
-{
-  "allowed": false,
-  "reject-reason": "min relay fee not met"
-}
-
-# 2. 輸入已被花費
-{
-  "allowed": false,
-  "reject-reason": "missing inputs"
-}
-
-# 3. 交易已存在
-{
-  "allowed": false,
-  "reject-reason": "txn-already-in-mempool"
-}
-
-# 4. 雙花
-{
-  "allowed": false,
-  "reject-reason": "txn-mempool-conflict"
-}
-
-# 5. 非標準交易
-{
-  "allowed": false,
-  "reject-reason": "non-standard"
-}
-
-# 6. 灰塵輸出
-{
-  "allowed": false,
-  "reject-reason": "dust"
-}</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">拒絕原因</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">解決方法</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">min relay fee not met</td>
-              <td class="py-2">增加手續費</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">missing inputs</td>
-              <td class="py-2">等待父交易確認或使用 CPFP</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">txn-mempool-conflict</td>
-              <td class="py-2">使用 RBF 或等待沖突交易確認</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">dust</td>
-              <td class="py-2">增加輸出金額或合併輸出</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">non-standard</td>
-              <td class="py-2">修改交易結構符合標準規則</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="external" class="text-2xl font-bold text-[var(--text-primary)]">外部廣播</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 使用外部服務廣播（增強隱私）
-
-# 通過 Blockstream API
-curl -X POST -d "raw_tx_hex" https://blockstream.info/api/tx
-
-# 通過 mempool.space
-curl -X POST -d "raw_tx_hex" https://mempool.space/api/tx
-
-# 通過 Tor
-torsocks curl -X POST -d "raw_tx_hex" http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/tx
-
-# 多源廣播腳本
-#!/bin/bash
-TX=$1
-curl -s -X POST -d "$TX" https://blockstream.info/api/tx &
-curl -s -X POST -d "$TX" https://mempool.space/api/tx &
-bitcoin-cli sendrawtransaction "$TX" &
-wait</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="monitoring" class="text-2xl font-bold text-[var(--text-primary)]">監控廣播</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 啟用網路日誌
-bitcoin-cli logging '["net"]'
-
-# 監控交易廣播
-tail -f ~/.bitcoin/debug.log | grep -E "inv|getdata|tx"
-
-# 查看交易傳播
-bitcoin-cli getmempoolentry "txid" | jq '.time'
-
-# 查看節點是否收到
-bitcoin-cli getpeerinfo | jq '.[] | {addr, last_transaction}'
-
-# 使用 ZMQ 監控
-# bitcoin.conf
-zmqpubrawtx=tcp://127.0.0.1:28332
-
-# 訂閱交易通知
-import zmq
-context = zmq.Context()
-socket = context.socket(zmq.SUB)
-socket.connect("tcp://127.0.0.1:28332")
-socket.setsockopt_string(zmq.SUBSCRIBE, "rawtx")</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">INV 機制：</strong
-            >先公告再傳輸，節省頻寬</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">隱私保護：</strong>隨機延遲和節點選擇</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">重廣播：</strong
-            >錢包自動重試未確認交易</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">診斷：</strong>使用 testmempoolaccept 測試</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/testmempoolaccept">testmempoolaccept</a>：送出前先檢查</li>
+    <li><a href="/tech/bitcoin-core/inv-message">Inv Message</a>：公告訊息的格式</li>
+    <li><a href="/tech/bitcoin-core/wtxidrelay">WTxIdRelay</a>：為什麼公告用 wtxid</li>
+    <li><a href="/tech/bitcoin-core/erlay">Erlay</a>：未來可能取代洪泛的調和式中繼</li>
+  </ul>
 </ArticleLayout>

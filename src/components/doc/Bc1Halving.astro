@@ -1,0 +1,165 @@
+---
+/**
+ * Block subsidy explorer (GetBlockSubsidy): subsidy = (50 BTC in sats) >> halvings.
+ * Step through the 34 halving epochs and watch the cumulative supply converge
+ * to 20,999,999.9769 BTC.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  initial?: number;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '減半時程：每一期的補貼與累計發行量',
+  initial = 4,
+  caption = '補貼以聰（sat）為單位做整數右移：<code>5,000,000,000 &gt;&gt; 減半次數</code>，小數部分直接捨去，所以總量比 2100 萬少一點。第 33 次減半（高度 6,930,000）起補貼為 0。2028 年以後的年份是以每期約 4 年推估。長條為各期結束時的累計發行比例。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="切換減半期" caption={caption} tone="bitcoin">
+  <div data-bc1-halving data-initial={initial}>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="v-btn" data-step="-1" aria-label="上一期">← 上一期</button>
+      <button type="button" class="v-btn" data-step="1" aria-label="下一期">下一期 →</button>
+      <span class="v-stat ml-1 text-sm text-[var(--text-secondary)]" data-epoch-label></span>
+    </div>
+    <input
+      data-range
+      type="range"
+      min="0"
+      max="33"
+      step="1"
+      class="mt-4"
+      aria-label="減半期（0 = 創世起的第一期）"
+    />
+
+    <svg
+      viewBox="0 0 340 96"
+      class="mt-4 block w-full"
+      role="img"
+      aria-label="34 個減半期結束時的累計發行比例"
+      data-chart></svg>
+
+    <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-live="polite">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">區塊高度</p>
+        <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-heights>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">每塊補貼</p>
+        <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-subsidy>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">本期結束時累計</p>
+        <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-cum>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label">大約年份</p>
+        <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-year>—</p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  const INTERVAL = 210_000;
+  const COIN = 100_000_000;
+  const sub = (e: number) => (e >= 64 ? 0 : Math.floor((50 * COIN) / 2 ** e));
+  const cum: number[] = [];
+  {
+    let s = 0;
+    for (let e = 0; e < 34; e++) {
+      s += sub(e) * INTERVAL;
+      cum.push(s);
+    }
+  }
+  const TOTAL = cum[33];
+  const btc = (sats: number) => {
+    const whole = Math.floor(sats / COIN);
+    const frac = String(sats % COIN)
+      .padStart(8, '0')
+      .replace(/0+$/, '');
+    return `${whole.toLocaleString('en-US')}${frac ? '.' + frac : ''} BTC`;
+  };
+  const years = ['2009–2012', '2012–2016', '2016–2020', '2020–2024', '2024–約 2028'];
+  const yearOf = (e: number) =>
+    e < years.length ? years[e] : `約 ${2024 + 4 * (e - 4)}–${2028 + 4 * (e - 4)}`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const range = root.querySelector<HTMLInputElement>('[data-range]')!;
+    const svg = root.querySelector<SVGSVGElement>('[data-chart]')!;
+    const prev = root.querySelector<HTMLButtonElement>('[data-step="-1"]')!;
+    const next = root.querySelector<HTMLButtonElement>('[data-step="1"]')!;
+    const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
+    const NS = 'http://www.w3.org/2000/svg';
+    const bars: SVGRectElement[] = [];
+    for (let e = 0; e < 34; e++) {
+      const h = (cum[e] / TOTAL) * 80;
+      const r = document.createElementNS(NS, 'rect');
+      r.setAttribute('x', String(e * 10 + 1));
+      r.setAttribute('width', '8');
+      r.setAttribute('y', String(86 - h));
+      r.setAttribute('height', String(Math.max(h, 1)));
+      r.setAttribute('rx', '1.5');
+      svg.appendChild(r);
+      bars.push(r);
+    }
+    const base = document.createElementNS(NS, 'line');
+    Object.entries({
+      x1: '0',
+      x2: '340',
+      y1: '86.5',
+      y2: '86.5',
+      stroke: 'var(--border-strong)',
+    }).forEach(([k, v]) => base.setAttribute(k, v));
+    svg.appendChild(base);
+
+    function render() {
+      const e = Number(range.value);
+      $('[data-epoch-label]').textContent = `第 ${e} 次減半後（第 ${e + 1} 期）`;
+      $('[data-heights]').textContent =
+        `${(e * INTERVAL).toLocaleString('en-US')} – ${((e + 1) * INTERVAL - 1).toLocaleString('en-US')}`;
+      const s = sub(e);
+      $('[data-subsidy]').textContent =
+        s === 0 ? '0（只剩手續費）' : `${btc(s)}（${s.toLocaleString('en-US')} sat）`;
+      $('[data-cum]').textContent = `${btc(cum[e])}（${((cum[e] / TOTAL) * 100).toFixed(4)}%）`;
+      $('[data-year]').textContent = yearOf(e);
+      bars.forEach((b, i) =>
+        b.setAttribute(
+          'fill',
+          i === e ? 'var(--accent)' : i < e ? 'var(--border-strong)' : 'var(--bg-tertiary)'
+        )
+      );
+      prev.disabled = e <= 0;
+      next.disabled = e >= 33;
+    }
+    prev.addEventListener('click', () => {
+      range.value = String(Math.max(0, Number(range.value) - 1));
+      render();
+    });
+    next.addEventListener('click', () => {
+      range.value = String(Math.min(33, Number(range.value) + 1));
+      render();
+    });
+    range.addEventListener('input', render);
+    range.value = root.dataset.initial || '4';
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc1-halving]').forEach(mount)
+  );
+</script>
+
+<style>
+  [data-bc1-halving] :global(button:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+</style>

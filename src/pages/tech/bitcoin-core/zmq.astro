@@ -1,10 +1,14 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
 ---
 
 <ArticleLayout
   title="ZeroMQ"
-  description="深入了解 Bitcoin Core 的 ZeroMQ 通知系統，實時接收區塊和交易事件。"
+  description="bitcoind 透過 ZeroMQ 推播新區塊與交易；看五個主題的訊息格式、sequence 事件，以及漏訊時怎麼補回。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,378 +19,195 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'REST API', href: '/tech/bitcoin-core/rest-api' }}
   nextPage={{ title: 'I2P', href: '/tech/bitcoin-core/i2p' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">什麼是 ZeroMQ？</h2>
-    <p class="text-[var(--text-secondary)]">
-      ZeroMQ（ZMQ）是 Bitcoin Core 提供的實時通知系統，允許外部應用程序
-      在區塊或交易事件發生時立即接收通知，無需輪詢 RPC 接口。
-    </p>
+  <TLDR tone="bitcoin">
+    <p>① ZMQ 是<strong>單向推播</strong>：bitcoind 發布，應用程式訂閱，不必一直輪詢 RPC。</p>
+    <p>② 每則訊息都是三段：<strong>主題、內容、4 bytes 的序號</strong>；序號跳號就代表漏了訊息。</p>
+    <p>③ PUB/SUB 不保證送達，重要狀態一定要能用 RPC <strong>重新同步</strong>。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">通知類型</h3>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">主題</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">內容</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">觸發時機</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">hashblock</td>
-              <td class="py-2">區塊雜湊（32 bytes）</td>
-              <td class="py-2">新區塊加入最佳鏈</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">hashtx</td>
-              <td class="py-2">交易雜湊（32 bytes）</td>
-              <td class="py-2">交易加入 mempool 或區塊</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">rawblock</td>
-              <td class="py-2">完整區塊（序列化）</td>
-              <td class="py-2">新區塊加入最佳鏈</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">rawtx</td>
-              <td class="py-2">完整交易（序列化）</td>
-              <td class="py-2">交易加入 mempool 或區塊</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-mono">sequence</td>
-              <td class="py-2">序列通知</td>
-              <td class="py-2">mempool 變化、區塊連接/斷開</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
+  <h2>五個主題</h2>
+  <table>
+    <thead>
+      <tr><th>主題</th><th>內容</th><th>何時發出</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>hashblock</code></td><td>區塊雜湊（32 bytes）</td><td>鏈頂更新時</td></tr>
+      <tr><td><code>rawblock</code></td><td>序列化的完整區塊</td><td>鏈頂更新時</td></tr>
+      <tr
+        ><td><code>hashtx</code></td><td>txid（32 bytes）</td><td
+          >交易進入 mempool，以及新區塊到達時其中的每筆交易</td
+        ></tr
+      >
+      <tr><td><code>rawtx</code></td><td>序列化的完整交易</td><td>同 <code>hashtx</code></td></tr>
+      <tr
+        ><td><code>sequence</code></td><td>雜湊 + 事件標籤（見下圖）</td><td
+          >區塊連接／斷開、交易進入 mempool、因打包以外的原因移出 mempool</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    因此同一筆交易可能被通知兩次（進 mempool
+    一次、被打包一次）。重組時區塊類主題只通知新的鏈頂，不會逐一列出中間的區塊；使用 assumeutxo
+    時，背景驗證的歷史區塊也不會發出通知。
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="configuration" class="text-2xl font-bold text-[var(--text-primary)]">配置</h2>
+  <h2>事件怎麼流到訂閱者</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="一筆交易從進 mempool 到被打包"
+    actors={['P2P 網路', 'bitcoind', '訂閱者']}
+    messages={[
+      {
+        from: 'P2P 網路',
+        to: 'bitcoind',
+        label: 'tx',
+        note: '節點收到一筆新交易並通過 mempool 檢查。',
+      },
+      {
+        from: 'bitcoind',
+        to: '訂閱者',
+        label: 'hashtx / rawtx',
+        note: '交易一進 mempool 就推播。內容的雜湊為反轉後的位元組順序，跟 RPC 顯示的一致。',
+      },
+      {
+        from: 'bitcoind',
+        to: '訂閱者',
+        label: 'sequence: …A',
+        note: '<code>A</code>（added）後面接 8 bytes 小端序的 mempool 序號，可和 <code>getrawmempool false true</code> 的 <code>mempool_sequence</code> 對照。',
+        kind: 'secret',
+      },
+      {
+        from: 'P2P 網路',
+        to: 'bitcoind',
+        label: 'block',
+        note: '收到含這筆交易的新區塊，驗證後成為新鏈頂。',
+        kind: 'onchain',
+      },
+      {
+        from: 'bitcoind',
+        to: '訂閱者',
+        label: 'sequence: …C',
+        note: '區塊連接（connected）。被打包的交易離開 mempool <strong>不會</strong>另發 <code>R</code>——<code>R</code> 只用於被替換、過期、被擠出等非打包原因；重組時則先對被拿掉的區塊發 <code>D</code>（disconnected）。',
+        kind: 'secret',
+      },
+      {
+        from: 'bitcoind',
+        to: '訂閱者',
+        label: 'hashblock / rawblock',
+        note: '鏈頂更新。區塊裡的每筆交易也會再發一次 <code>hashtx</code>／<code>rawtx</code>。',
+      },
+    ]}
+    caption="事件順序為示意；不同主題各有獨立的訊息序號，跨主題的相對順序不保證。"
+  />
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-ini" is:raw># bitcoin.conf
+  <h2>訊息格式</h2>
+  <p>
+    每則 ZMQ 訊息都是 multipart：第一段是主題字串，第二段是內容，第三段是該主題自己的訊息計數。以 <code
+      >sequence</code
+    > 主題的交易事件為例：
+  </p>
+  <ByteLayout
+    label="Fig. 2"
+    title="sequence 主題的一則交易事件"
+    fields={[
+      {
+        name: 'topic',
+        bytes: 'var',
+        desc: '第 1 段：ASCII 字串 <code>sequence</code>。訂閱時用前綴比對，訂閱空字串會收到所有主題。',
+        hex: '73657175656e6365',
+      },
+      {
+        name: 'hash',
+        bytes: 32,
+        desc: '第 2 段開頭：txid 或區塊雜湊，<strong>已反轉</strong>成一般顯示的順序。',
+      },
+      {
+        name: 'label',
+        bytes: 1,
+        desc: '事件類型：<code>C</code> 區塊連接、<code>D</code> 區塊斷開、<code>A</code> 交易加入 mempool、<code>R</code> 交易因打包以外的原因（替換、過期、被擠出）移出 mempool。',
+        hex: '41  ("A")',
+      },
+      {
+        name: 'mempool seq',
+        bytes: 8,
+        desc: '只有 <code>A</code>／<code>R</code> 有：小端序 uint64 的 mempool 序號。區塊事件（C／D）的內容到 label 就結束。',
+      },
+      {
+        name: 'msg seq',
+        bytes: 4,
+        desc: '第 3 段：小端序 uint32，這個主題發出的第幾則訊息。連續遞增，跳號表示漏收。',
+        hex: '2a000000  (= 42)',
+      },
+    ]}
+    total="hashblock／hashtx 的第 2 段就只有 32 bytes 雜湊；rawblock／rawtx 是完整的序列化資料。"
+  />
 
-# 區塊雜湊通知
+  <h2>設定與訂閱</h2>
+  <pre><code>{`# bitcoin.conf（埠號自訂；多個主題可共用同一個位址）
 zmqpubhashblock=tcp://127.0.0.1:28332
+zmqpubrawtx=tcp://127.0.0.1:28333
+zmqpubsequence=tcp://127.0.0.1:28333
+zmqpubhashblockhwm=1000        # 每個主題的傳送佇列上限（high water mark）
 
-# 交易雜湊通知
-zmqpubhashtx=tcp://127.0.0.1:28333
+bitcoin-cli getzmqnotifications   # 確認哪些主題已啟用`}</code></pre>
+  <p>
+    ZMQ 支援需在編譯時開啟（CMake 的 <code>-DWITH_ZMQ=ON</code>）；官方釋出的執行檔已包含。若 <code
+      >getzmqnotifications</code
+    > 不存在，就是這個版本沒編進來。
+  </p>
+  <pre><code>{`import zmq
 
-# 原始區塊通知
-zmqpubrawblock=tcp://127.0.0.1:28334
-
-# 原始交易通知
-zmqpubrawtx=tcp://127.0.0.1:28335
-
-# 序列通知
-zmqpubsequence=tcp://127.0.0.1:28336
-
-# 高水位標記（消息隊列大小）
-zmqpubhashblockhwm=1000
-zmqpubhashtxhwm=1000</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">注意：</strong>
-        ZMQ 需要在編譯時啟用。使用 <code>bitcoin-cli getzmqnotifications</code> 檢查是否可用。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="subscription" class="text-2xl font-bold text-[var(--text-primary)]">訂閱示例</h2>
-
-    <h3 id="python" class="text-xl font-semibold text-[var(--text-primary)]">Python</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw>import zmq
-import binascii
-
-# 創建 ZMQ 上下文
-context = zmq.Context()
-socket = context.socket(zmq.SUB)
-
-# 連接到 Bitcoin Core
-socket.connect("tcp://127.0.0.1:28332")
-
-# 訂閱所有消息（空字串 = 訂閱所有）
-socket.setsockopt_string(zmq.SUBSCRIBE, "hashblock")
-
-print("等待區塊通知...")
-
-while True:
-    # 接收多部分消息
-    topic = socket.recv()
-    body = socket.recv()
-    sequence = socket.recv()
-
-    # 解析區塊雜湊（小端序）
-    block_hash = binascii.hexlify(body[::-1]).decode()
-    seq_num = int.from_bytes(sequence, 'little')
-
-    print(f"新區塊: {block_hash}")
-    print(f"序列號: {seq_num}")</code></pre>
-    </div>
-
-    <h3 id="nodejs" class="text-xl font-semibold text-[var(--text-primary)]">Node.js</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>import * as zmq from 'zeromq';
-
-async function subscribeToBlocks() {
-  const socket = new zmq.Subscriber();
-
-  socket.connect('tcp://127.0.0.1:28332');
-  socket.subscribe('hashblock');
-
-  console.log('等待區塊通知...');
-
-  for await (const [topic, body, sequence] of socket) {
-    // 反轉字節順序（小端 -> 大端）
-    const blockHash = Buffer.from(body)
-      .reverse()
-      .toString('hex');
-
-    const seqNum = sequence.readUInt32LE(0);
-
-    console.log(`新區塊: ${blockHash}`);
-    console.log(`序列號: ${seqNum}`);
-  }
-}
-
-subscribeToBlocks();</code></pre>
-    </div>
-
-    <h3 id="rust" class="text-xl font-semibold text-[var(--text-primary)]">Rust</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-rust" is:raw>use zmq;
-
-fn main() {
-    let context = zmq::Context::new();
-    let socket = context.socket(zmq::SUB).unwrap();
-
-    socket.connect("tcp://127.0.0.1:28332").unwrap();
-    socket.set_subscribe(b"hashblock").unwrap();
-
-    println!("等待區塊通知...");
-
-    loop {
-        let topic = socket.recv_bytes(0).unwrap();
-        let body = socket.recv_bytes(0).unwrap();
-        let sequence = socket.recv_bytes(0).unwrap();
-
-        // 反轉字節順序
-        let mut hash = body.clone();
-        hash.reverse();
-        let block_hash = hex::encode(&hash);
-
-        let seq_num = u32::from_le_bytes(
-            sequence[..4].try_into().unwrap()
-        );
-
-        println!("新區塊: {}", block_hash);
-        println!("序列號: {}", seq_num);
-    }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="sequence" class="text-2xl font-bold text-[var(--text-primary)]">序列通知</h2>
-    <p class="text-[var(--text-secondary)]">
-      <code>sequence</code> 主題提供更詳細的 mempool 和區塊鏈狀態變化通知。
-    </p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>序列消息格式：
-
-| 字段 | 長度 | 描述 |
-|------|------|------|
-| hash | 32   | 區塊/交易雜湊 |
-| label| 1    | 事件類型 |
-| sequence | 4 | 序列號 |
-
-事件類型（label）：
-'A' = 交易加入 mempool
-'R' = 交易從 mempool 移除
-'C' = 區塊連接
-'D' = 區塊斷開（重組）</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw># 訂閱序列通知
-socket.setsockopt_string(zmq.SUBSCRIBE, "sequence")
-
-while True:
-    topic = socket.recv()
-    body = socket.recv()
-
-    hash_bytes = body[:32]
-    label = chr(body[32])
-    sequence = int.from_bytes(body[33:37], 'little')
-
-    hash_hex = binascii.hexlify(hash_bytes[::-1]).decode()
-
-    events = {
-        'A': '交易加入 mempool',
-        'R': '交易移除 mempool',
-        'C': '區塊連接',
-        'D': '區塊斷開'
-    }
-
-    print(f"{events.get(label, '未知')}: {hash_hex[:16]}...")</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="use-cases" class="text-2xl font-bold text-[var(--text-primary)]">應用場景</h2>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-[var(--bg-secondary)] p-4 rounded-lg border border-[var(--border-default)]">
-        <h4 class="font-semibold text-[var(--text-primary)] mb-2">區塊瀏覽器</h4>
-        <p class="text-sm text-[var(--text-secondary)]">實時更新區塊和交易資訊，無需輪詢。</p>
-      </div>
-      <div class="bg-[var(--bg-secondary)] p-4 rounded-lg border border-[var(--border-default)]">
-        <h4 class="font-semibold text-[var(--text-primary)] mb-2">交易監控</h4>
-        <p class="text-sm text-[var(--text-secondary)]">監控特定地址或交易的確認狀態。</p>
-      </div>
-      <div class="bg-[var(--bg-secondary)] p-4 rounded-lg border border-[var(--border-default)]">
-        <h4 class="font-semibold text-[var(--text-primary)] mb-2">閃電網路節點</h4>
-        <p class="text-sm text-[var(--text-secondary)]">監控通道相關交易，及時響應鏈上事件。</p>
-      </div>
-      <div class="bg-[var(--bg-secondary)] p-4 rounded-lg border border-[var(--border-default)]">
-        <h4 class="font-semibold text-[var(--text-primary)] mb-2">挖礦軟體</h4>
-        <p class="text-sm text-[var(--text-secondary)]">立即收到新區塊通知，更新工作模板。</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="reliability" class="text-2xl font-bold text-[var(--text-primary)]">可靠性考慮</h2>
-
-    <div class="bg-red-500/10 p-6 rounded-lg border border-red-500/30">
-      <h4 class="font-semibold text-red-400 mb-3">注意事項</h4>
-      <ul class="space-y-2 text-sm text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-red-500">!</span>
-          <span>ZMQ 使用 PUB/SUB 模式，消息可能丟失</span>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-red-500">!</span>
-          <span>重組時可能收到相同交易的多次通知</span>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-red-500">!</span>
-          <span>應用程序重啟時需要重新同步狀態</span>
-        </li>
-      </ul>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw># 使用序列號檢測丟失的消息
-last_sequence = None
-
-while True:
-    topic = socket.recv()
-    body = socket.recv()
-    sequence = socket.recv()
-
-    seq_num = int.from_bytes(sequence, 'little')
-
-    if last_sequence is not None:
-        if seq_num != last_sequence + 1:
-            print(f"警告：可能丟失消息 {last_sequence + 1} - {seq_num - 1}")
-            # 需要通過 RPC 重新同步
-
-    last_sequence = seq_num
-
-    # 處理消息...</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="cli" class="text-2xl font-bold text-[var(--text-primary)]">命令行工具</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 檢查 ZMQ 配置
-bitcoin-cli getzmqnotifications
-
-# 輸出示例
-[
-  {
-    "type": "pubhashblock",
-    "address": "tcp://127.0.0.1:28332",
-    "hwm": 1000
-  },
-  {
-    "type": "pubhashtx",
-    "address": "tcp://127.0.0.1:28333",
-    "hwm": 1000
-  }
-]
-
-# 使用 Python 快速測試
-python3 -c "
-import zmq
 ctx = zmq.Context()
-s = ctx.socket(zmq.SUB)
-s.connect('tcp://127.0.0.1:28332')
-s.subscribe('')
-print('收到:', s.recv(), s.recv())
-"</code></pre>
-    </div>
-  </section>
+sub = ctx.socket(zmq.SUB)
+sub.connect("tcp://127.0.0.1:28332")
+sub.setsockopt(zmq.SUBSCRIBE, b"hashblock")
 
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
+last = None
+while True:
+    topic, body, seq = sub.recv_multipart()
+    n = int.from_bytes(seq, "little")
+    if last is not None and n != last + 1:
+        print(f"漏了 {n - last - 1} 則，改用 RPC 重新同步")
+    last = n
+    print(topic.decode(), body.hex())`}</code></pre>
+  <pre><code>{`// Node.js（zeromq 套件）
+import * as zmq from 'zeromq';
 
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">實時通知：</strong>無需輪詢，事件驅動</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">多種主題：</strong
-            >區塊、交易、序列通知</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">跨語言：</strong>支持 Python、Node.js、Rust
-            等</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">注意：</strong
-            >消息可能丟失，需要處理重連</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+const sock = new zmq.Subscriber();
+sock.connect('tcp://127.0.0.1:28333');
+sock.subscribe('sequence');
+
+for await (const [topic, body, seq] of sock) {
+  const hash = body.subarray(0, 32).toString('hex');
+  const label = String.fromCharCode(body[32]);
+  const mempoolSeq = body.length >= 41 ? body.readBigUInt64LE(33) : null;
+  console.log(label, hash, mempoolSeq, seq.readUInt32LE(0));
+}`}</code></pre>
+
+  <h2>可靠性</h2>
+  <Callout type="warning" title="ZMQ 不是可靠佇列">
+    <ul>
+      <li>訂閱者斷線、處理太慢或佇列滿了（超過 hwm），訊息就直接丟掉，節點不會重送。</li>
+      <li>
+        用每個主題的訊息序號偵測漏收；一旦漏收或程式重啟，就用 RPC（<code>getbestblockhash</code
+        >、<code>getrawmempool false true</code>）重新取得完整狀態。
+      </li>
+      <li>重組時要處理 <code>D</code> 事件，回滾你根據被斷開區塊所做的紀錄。</li>
+      <li>ZMQ 沒有認證與加密，發布位址只綁本機或受信任的內網。</li>
+    </ul>
+  </Callout>
+  <p>
+    典型用途：區塊瀏覽器與索引器即時更新、Lightning 實作（如
+    LND）監看鏈上事件、挖礦軟體在新區塊出現時更新工作。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/rest-api">REST API</a>：搭配用來拉取完整資料</li>
+    <li>
+      <a href="/tech/bitcoin-core/rpc-network">網路 RPC</a>：<code>getrawmempool</code> 的 mempool_sequence
+    </li>
+    <li><a href="/tech/bitcoin-core/mempool">Mempool</a>：交易何時進出交易池</li>
+  </ul>
 </ArticleLayout>

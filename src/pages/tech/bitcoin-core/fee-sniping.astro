@@ -1,233 +1,217 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
   title="Fee Sniping"
-  description="了解手續費狙擊攻擊的原理，以及 nLockTime 如何用於防護。"
+  description="大礦工可能為了搶手續費而重挖最新區塊；錢包把 nLockTime 設成目前高度，讓交易只能進下一個區塊。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Fee Sniping' },
   ]}
   difficulty="advanced"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['nLockTime', 'BIP 326']}
   prevPage={{ title: 'Transaction Fees', href: '/tech/bitcoin-core/fees' }}
   nextPage={{ title: 'Timelock', href: '/tech/bitcoin-core/timelock' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        手續費狙擊（Fee Sniping）是一種理論上的礦工攻擊，礦工試圖重新挖掘已確認的區塊
-        以獲取其中的高手續費交易。Bitcoin Core 使用 nLockTime 來防止這種攻擊。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① <strong>Fee sniping</strong>：礦工不接著挖下一塊，而是重挖最新區塊，把裡面的手續費搶過來。
+    </p>
+    <p>
+      ② Bitcoin Core 錢包把交易的 <code>nLockTime</code> 設成目前高度 N，交易只能進入高度 N+1 以後的區塊。
+    </p>
+    <p>③ 重挖區塊 N 的礦工因此拿不到這些新交易的手續費，「讓鏈往前走」比較划算。</p>
+  </TLDR>
 
-      <h2>攻擊原理</h2>
+  <h2>礦工為什麼會想重挖區塊</h2>
+  <p>
+    正常情況下，礦工收到高度 N 的區塊後就接著挖 N+1。但如果區塊 N 裡的手續費特別高，而 mempool
+    剩下的交易很少，算力很大的礦工可能會想：與其接著挖，不如從 N−1 開始重挖一個自己的區塊
+    N，把那些手續費收進自己口袋——前提是它得比別人更快挖出<strong>兩</strong
+    >個區塊，才能讓自己的分支勝出。
+  </p>
+  <Compare
+    options={[
+      {
+        title: '誠實：接著挖 N+1',
+        tag: '期望收益',
+        tone: 'good',
+        points: ['區塊補貼 + mempool 中剩下的手續費', '只要挖出一個區塊', '不會浪費算力'],
+      },
+      {
+        title: '狙擊：重挖 N',
+        tag: '期望收益',
+        tone: 'bad',
+        points: [
+          '區塊補貼 + 區塊 N 裡的手續費（再加上 mempool 中可放進去的交易）',
+          '必須在其他人挖出 N+1 之前連挖兩塊',
+          '失敗時整段算力白費',
+        ],
+      },
+    ]}
+  />
+  <p>
+    補貼還高時，這種賭局很少划算；但補貼每 210,000
+    個區塊減半，未來礦工收入會越來越依賴手續費，誘因也會變大。anti-fee-sniping 的目的是<strong
+      >現在就把錢包行為定下來</strong
+    >，免得之後的軟體假設 nLockTime 可以隨便設。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>正常情況:
-區塊 N: 包含高手續費交易 (總手續費: 5 BTC)
-區塊 N+1: 礦工 A 正在挖掘
+  <h2>nLockTime 如何讓狙擊失去油水</h2>
+  <p>
+    共識規則：交易的 <code>nLockTime</code> 若是區塊高度，只有在區塊高度<strong>大於</strong
+    >它時才能被打包（<code>nLockTime &lt; 區塊高度</code>）。所以當鏈頂是 N、錢包把 nLockTime 設成
+    N，交易只能進入 N+1 或之後的區塊。按「下一步」看狙擊者怎麼撲空：
+  </p>
 
-Fee Sniping 攻擊:
-1. 礦工 B 看到區塊 N 有很高的手續費
-2. 礦工 B 決定重新挖掘區塊 N
-3. 礦工 B 在區塊 N-1 上挖礦
-4. 如果成功，獲得區塊 N 的所有手續費
+  <SeqFlow
+    label="Fig. 1"
+    title="狙擊者重挖區塊 N，卻拿不到新交易"
+    actors={['錢包', '誠實礦工', '狙擊礦工']}
+    messages={[
+      {
+        from: '誠實礦工',
+        to: '誠實礦工',
+        label: '挖出區塊 N',
+        note: '區塊 N 裡有一批高手續費交易，已經被全網接受。',
+        kind: 'onchain',
+      },
+      {
+        from: '錢包',
+        to: '錢包',
+        label: 'nLockTime = N',
+        note: '錢包看到鏈頂是 N，把新交易的 nLockTime 設成 N（並讓至少一個輸入的 nSequence 不是 0xffffffff，時間鎖才會生效）。',
+      },
+      {
+        from: '錢包',
+        to: '誠實礦工',
+        label: '廣播交易',
+        note: '交易進入 mempool。只有高度 ≥ N+1 的區塊能收錄它。',
+      },
+      {
+        from: '錢包',
+        to: '狙擊礦工',
+        label: '廣播交易',
+        note: '狙擊者也收到這筆交易。',
+      },
+      {
+        from: '狙擊礦工',
+        to: '狙擊礦工',
+        label: '從 N−1 重挖 N′',
+        note: '它想做一個替代的區塊 N′，但新交易的 nLockTime = N，放進高度 N 的區塊會讓整個區塊無效。它只能收區塊 N 原本那批交易。',
+        kind: 'fail',
+      },
+      {
+        from: '誠實礦工',
+        to: '誠實礦工',
+        label: '挖出 N+1',
+        note: '新交易被收進 N+1。狙擊者若要拿到這些手續費，就得連 N+1 也一起贏過誠實鏈，成本更高。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="橘色：一般訊息；紅色：狙擊失敗的步驟；虛線：上鏈事件。這個機制保護的是「鏈頂之後才產生的交易」，區塊 N 原本那批交易仍可能被重新收錄。"
+  />
 
-風險:
-- 如果礦工 A 先完成區塊 N+1
-- 礦工 B 需要挖 2 個區塊才能追上
-- 通常不划算，但高手續費時可能有利可圖</code></pre>
-
-      <h2>為什麼是問題？</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 經濟激勵可能導致不穩定
-
-假設:
-- 區塊 N 手續費: 10 BTC
-- 區塊 N+1 預期手續費: 0.5 BTC
-- 礦工算力: 20%
-
-期望收益比較:
-誠實挖礦 (N+1):
-  0.2 × (6.25 + 0.5) = 1.35 BTC
-
-狙擊 (重挖 N):
-  0.2 × (6.25 + 10) = 3.25 BTC (如果成功)
-
-如果狙擊成功率 > 41%，則狙擊更有利
-
-// 大礦工或礦池可能有足夠高的成功率</code></pre>
-
-      <h2>nLockTime 防護</h2>
-      <p>Bitcoin Core 創建的交易預設設置 nLockTime 為當前區塊高度：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// nLockTime 設置策略
-
-交易創建時:
-if (current_height > 0) {
-    // 設置為當前高度
-    tx.nLockTime = current_height;
-
-    // 10% 的概率減 1（防止區塊高度洩露隱私）
-    if (GetRand(10) == 0 && tx.nLockTime > 0) {
-        tx.nLockTime--;
+  <h2>Bitcoin Core 錢包實際怎麼設</h2>
+  <p>
+    錢包在建立交易時呼叫 <code>DiscourageFeeSniping()</code>（簡化自 <code
+      >src/wallet/spend.cpp</code
+    >，註解為本站所加）：
+  </p>
+  <pre><code>{`if (IsCurrentForAntiFeeSniping(chain, block_hash)) {
+    tx.nLockTime = block_height;                    // 目前鏈頂高度
+    // 10% 機率再往回退一段隨機距離（最多 99 個區塊）
+    if (rng.randrange(10) == 0 && tx.nLockTime > minimum_height) {
+        int range = std::min(100, block_height - minimum_height + 1);
+        tx.nLockTime -= rng.randrange(range);
     }
-}
-
-效果:
-- 交易只能被包含在區塊 N 或之後
-- 礦工無法將交易放入重新挖掘的區塊 N-1
-- 降低了狙擊的吸引力</code></pre>
-
-      <h2>工作原理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>場景:
-當前區塊高度: 840000
-交易 TX 創建，nLockTime = 840000
-
-正常流程:
-TX 被包含在區塊 840001 ✓
-
-Fee Sniping 嘗試:
-礦工想重新挖掘區塊 840000
-但 TX 的 nLockTime = 840000
-TX 不能被包含在區塊 839999
-礦工無法獲得 TX 的手續費
-狙擊失去吸引力 ✓
-
-// 注意: TX 可以被包含在 840000 或之後的任何區塊
-// 所以正常操作不受影響</code></pre>
-
-      <h2>nSequence 的作用</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// nLockTime 只在 nSequence &lt; 0xffffffff 時生效
-
-Bitcoin Core 的設置:
-- 如果啟用 RBF: nSequence = 0xfffffffd
-  (允許 RBF，同時啟用 nLockTime)
-
-- 如果禁用 RBF: nSequence = 0xfffffffe
-  (禁用 RBF，但仍啟用 nLockTime)
-
-// 只有 nSequence = 0xffffffff 時 nLockTime 被忽略
-// 這在現代錢包中很少使用</code></pre>
-
-      <h2>為什麼只是部分解決？</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// nLockTime 防護的局限性
-
-1. 只保護新交易
-   - 舊交易（已在 mempool 中的）沒有這個保護
-   - 礦工可能從重新挖掘中獲得一些手續費
-
-2. 礦工可以創建自己的交易
-   - 礦工可以用自己的交易替換
-   - 只是獲取手續費，不是竊取
-
-3. 不能阻止區塊重組
-   - 51% 攻擊仍然可能
-   - nLockTime 只是降低激勵
-
-4. 交易可能已在目標區塊中
-   - nLockTime = N 的交易可以在區塊 N 中
-   - 重新挖掘區塊 N 時仍可包含</code></pre>
-
-      <h2>未來考慮</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 隨著區塊獎勵減少，手續費比例增加
-
-2024 年:
-- 區塊獎勵: 3.125 BTC
-- 平均手續費: 0.1-1 BTC
-- 手續費佔比: 3-25%
-
-未來:
-- 區塊獎勵: 趨近 0
-- 手續費將是主要收入
-- Fee sniping 激勵可能增加
-
-可能的改進:
-- 更強的時間鎖機制
-- 協議級別的狙擊懲罰
-- 社會共識（礦池聲譽）</code></pre>
-
-      <h2>錢包實現</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 檢查錢包是否正確設置 nLockTime
-
-# 創建交易
-bitcoin-cli createrawtransaction '[...]' '{...}'
-
-# 解碼並檢查
-bitcoin-cli decoderawtransaction &lt;hex&gt;
+} else {
+    tx.nLockTime = minimum_height;                  // 鏈還沒跟上：不設高度
+}`}</code></pre>
+  <KeyFacts
+    facts={[
+      { label: '預設 nLockTime', value: '目前高度', note: '交易只能進入下一個區塊以後' },
+      { label: '隨機往回退', value: '10% 機率', note: '退 0–99 個區塊，讓延遲廣播的交易不顯眼' },
+      {
+        label: '不設定的情況',
+        value: '鏈頂舊於 8 小時',
+        note: 'IBD 中或節點落後時，避免洩漏過時的高度',
+      },
+    ]}
+  />
+  <p>
+    nLockTime 只有在至少一個輸入的 <code>nSequence</code> 不是 <code>0xffffffff</code> 時才生效。Bitcoin
+    Core 預設使用
+    <code>0xfffffffd</code>（同時表示可 RBF）；明確關閉 RBF 時用 <code>0xfffffffe</code
+    >，兩者都會讓時間鎖生效。
+  </p>
+  <p>可以用 <code>decoderawtransaction</code> 檢查錢包有沒有這樣做：</p>
+  <pre><code>{`$ bitcoin-cli decoderawtransaction <hex>
 {
-  ...
-  "locktime": 840000,  # 應該是當前高度附近
+  "locktime": 948211,          # 接近建立當下的鏈頂高度
   "vin": [
-    {
-      ...
-      "sequence": 4294967293  # 0xfffffffd, 啟用 nLockTime
-    }
-  ]
+    { ..., "sequence": 4294967293 }   # 0xfffffffd
+  ],
+  ...
 }
 
-# 如果 locktime = 0 且 sequence = 0xffffffff
-# 錢包可能沒有實現 fee sniping 保護</code></pre>
+# 若 locktime = 0 且所有 sequence = 0xffffffff，
+# 代表這個錢包沒有做 anti-fee-sniping`}</code></pre>
 
-      <h2>對用戶的影響</h2>
+  <h2>BIP-326：改用 nSequence 的版本</h2>
+  <p>
+    BIP-326 建議錢包在花費 Taproot 輸出時，以 50% 機率改用<strong>相對時間鎖</strong>（BIP-68 的
+    nSequence）表達同樣的「只能進下一個區塊」，讓一般錢包交易和閃電網路等鏈下協議的逾時花費看起來一樣，增加隱私。
+  </p>
+  <Compare
+    options={[
+      {
+        title: 'nLockTime 版本',
+        tag: '絕對高度',
+        points: ['nLockTime = 目前高度', '適用所有輸入類型', 'Bitcoin Core 錢包目前的做法'],
+      },
+      {
+        title: 'nSequence 版本',
+        tag: 'BIP-326 提案',
+        points: [
+          '某個輸入的 nSequence = 該 UTXO 的確認數',
+          '只適用確認數不超過 65,535 的輸入',
+          '目的是替使用 OP_CSV 的鏈下協議提供掩護流量',
+        ],
+      },
+    ]}
+  />
 
-      <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg my-6">
-        <ul class="text-blue-800 dark:text-blue-200 space-y-2 mb-0">
-          <li><strong>透明：</strong>用戶通常不需要關心這個機制</li>
-          <li><strong>無額外成本：</strong>不增加交易大小或手續費</li>
-          <li><strong>兼容性：</strong>與 RBF 和相對時間鎖兼容</li>
-          <li><strong>隱私：</strong>隨機減 1 避免洩露錢包類型</li>
-        </ul>
-      </div>
+  <h2>這個防護的極限</h2>
+  <ul>
+    <li>
+      <strong>區塊 N 原本的手續費仍可被搶</strong>：那批交易的 nLockTime 早於 N，替代區塊照樣能收。
+    </li>
+    <li><strong>只有採用的錢包才有效</strong>：nLockTime = 0 的交易仍可被放進任何重挖的區塊。</li>
+    <li>
+      <strong>不能阻止重組本身</strong>：它降低的是誘因，不是能力；有足夠算力的人仍然可以重組。
+    </li>
+  </ul>
+  <Callout type="info" title="對使用者沒有額外成本">
+    <p>
+      nLockTime 與 nSequence 本來就在每筆交易裡，設定它們不會增加交易大小或手續費，也與
+      RBF、相對時間鎖相容。使用者通常完全不需要理會。
+    </p>
+  </Callout>
 
-      <h2>程序示例</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>import random
-
-def set_anti_fee_sniping(tx, current_height):
-    """設置 nLockTime 以防止 fee sniping"""
-
-    # 基本設置為當前高度
-    tx.nLockTime = current_height
-
-    # 10% 概率減 1（隱私保護）
-    if random.randint(0, 9) == 0 and tx.nLockTime > 0:
-        tx.nLockTime -= 1
-
-    # 確保 nSequence 啟用 nLockTime
-    for inp in tx.vin:
-        if inp.nSequence == 0xffffffff:
-            inp.nSequence = 0xfffffffe  # 啟用 nLockTime
-
-    return tx
-
-# 使用
-tx = create_transaction(inputs, outputs)
-tx = set_anti_fee_sniping(tx, get_current_height())</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>nLockTime：</strong>交易級別的絕對時間鎖</li>
-        <li><strong>nSequence：</strong>輸入級別的序列號，影響 nLockTime 行為</li>
-        <li><strong>BIP-68：</strong>相對時間鎖（使用 nSequence）</li>
-        <li><strong>區塊重組：</strong>Fee sniping 是重組的經濟動機之一</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/timelock">時間鎖</a>：nLockTime 與 nSequence 的完整規則</li>
+    <li><a href="/tech/bitcoin-core/nsequence">nSequence</a>：RBF 訊號與 BIP-68 相對時間鎖</li>
+    <li><a href="/tech/bitcoin-core/selfish-mining">自私挖礦</a>：另一種靠扣留區塊獲利的策略</li>
+    <li><a href="/tech/bitcoin-core/block-subsidy">區塊補貼</a>：補貼減半如何改變礦工的收入結構</li>
+  </ul>
 </ArticleLayout>

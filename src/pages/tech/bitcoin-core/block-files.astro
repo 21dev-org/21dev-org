@@ -1,10 +1,14 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
 ---
 
 <ArticleLayout
   title="Block Files"
-  description="深入了解 Bitcoin Core 的區塊文件管理，blk*.dat 和 rev*.dat 的結構與存儲。"
+  description="blk*.dat 依收到順序存區塊，rev*.dat 存撤銷資料；逐欄位拆解兩種檔案的紀錄格式與區塊索引的指向。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,395 +19,195 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'Chain State', href: '/tech/bitcoin-core/chain-state' }}
   nextPage={{ title: 'LevelDB', href: '/tech/bitcoin-core/leveldb' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">區塊文件概覽</h2>
-    <p class="text-[var(--text-secondary)]">
-      Bitcoin Core 將區塊鏈資料存儲在 <code>blocks/</code> 目錄中。 區塊資料存儲在 blk*.dat 文件中，而對應的撤銷資料存儲在
-      rev*.dat 文件中。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 區塊依<strong>收到的順序</strong>寫進 <code>blk*.dat</code>，每個檔案最多 128
+      MiB，不是依高度排列。
     </p>
+    <p>
+      ② 每筆紀錄是「網路魔數 + 長度 + 區塊」；<code>rev*.dat</code> 用同樣的外框存撤銷資料，外加一個檢查碼。
+    </p>
+    <p>③ 要找某個區塊，先查 <code>blocks/index/</code> 拿到「第幾個檔、哪個位置」，再直接讀取。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">目錄結構</h3>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>~/.bitcoin/blocks/
-├── blk00000.dat      # 區塊資料文件 #0
-├── blk00001.dat      # 區塊資料文件 #1
-├── blk00002.dat      # ...
-├── ...
-├── blk04000.dat      # 最新的區塊文件（示例）
-│
-├── rev00000.dat      # 撤銷資料文件 #0
-├── rev00001.dat      # 撤銷資料文件 #1
-├── ...
-│
-└── index/            # 區塊索引（LevelDB）
-    ├── CURRENT
-    ├── LOCK
-    ├── LOG
-    ├── MANIFEST-*
-    └── *.ldb
+  <h2>blk 檔：一筆接一筆的區塊</h2>
+  <p>
+    每個區塊在檔案裡前面加 8 bytes 的外框。下圖以主網創世區塊為例（它正是 <code>blk00000.dat</code> 的第一筆）：
+  </p>
+  <ByteLayout
+    label="Fig. 1"
+    title="blk*.dat 的一筆紀錄"
+    fields={[
+      {
+        name: 'magic',
+        bytes: 4,
+        desc: '網路魔數，與 P2P 訊息開頭相同。用來在檔案中找到每筆紀錄的起點；各網路不同（見下表）。',
+        hex: 'f9 be b4 d9',
+      },
+      {
+        name: 'size',
+        bytes: 4,
+        desc: '後面區塊資料的長度，小端序 uint32。創世區塊是 285 bytes。',
+        hex: '1d 01 00 00  (= 285)',
+      },
+      {
+        name: 'header',
+        bytes: 80,
+        desc: '區塊頭：version、prev hash、merkle root、time、bits、nonce。',
+        hex: '01000000 0000…0000 3ba3edfd…4a5e1e4a 29ab5f49 ffff001d 1dac2b7c',
+      },
+      { name: 'tx count', bytes: 'var', desc: 'CompactSize 編碼的交易數。', hex: '01' },
+      {
+        name: 'transactions',
+        bytes: 'var',
+        desc: '依序排列的序列化交易（SegWit 交易含見證資料）。',
+        hex: '01000000 01 0000…0000 ffffffff 4d 04ffff001d0104455468652054696d6573…',
+      },
+    ]}
+    total="外框 8 bytes + 區塊本體"
+  />
+  <table>
+    <thead>
+      <tr><th>網路</th><th>魔數（檔案中的位元組順序）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>mainnet</td><td><code>f9 be b4 d9</code></td></tr>
+      <tr><td>testnet3</td><td><code>0b 11 09 07</code></td></tr>
+      <tr><td>testnet4</td><td><code>1c 16 3f 28</code></td></tr>
+      <tr><td>signet（預設）</td><td><code>0a 03 cf 40</code></td></tr>
+      <tr><td>regtest</td><td><code>fa bf b5 da</code></td></tr>
+    </tbody>
+  </table>
+  <KeyFacts
+    facts={[
+      { label: '單一 blk 檔上限', value: '128 MiB', note: 'MAX_BLOCKFILE_SIZE = 0x8000000' },
+      { label: 'blk 檔預先配置', value: '16 MiB', note: '每次擴充的區塊大小' },
+      { label: 'rev 檔預先配置', value: '1 MiB', note: '每次擴充的區塊大小' },
+    ]}
+  />
+  <p>
+    初始區塊下載時會同時向多個節點要不同高度的區塊，所以檔案裡的順序是「抵達順序」：同一個檔案常混著相鄰的一段高度，但不保證連續。下一個區塊寫不下時，就換到新檔案。
+  </p>
 
-文件大小：
-- 每個 blk*.dat 文件最大約 128 MB（可配置）
-- 總區塊鏈大小約 500+ GB（2024 年）</code></pre>
-    </div>
-  </section>
+  <h2>rev 檔：花掉了什麼</h2>
+  <p>
+    驗證一個區塊會刪掉它花費的 UTXO。為了在<a href="/tech/bitcoin-core/orphan-blocks">重組</a
+    >時能把這些 UTXO 放回去，節點把它們另存成撤銷資料（undo data），與 blk 檔編號對應：
+  </p>
+  <ByteLayout
+    label="Fig. 2"
+    title="rev*.dat 的一筆紀錄"
+    fields={[
+      { name: 'magic', bytes: 4, desc: '與 blk 檔相同的網路魔數。' },
+      { name: 'size', bytes: 4, desc: '後面撤銷資料的長度（不含檢查碼）。' },
+      {
+        name: 'CBlockUndo',
+        bytes: 'var',
+        desc: '每筆非 coinbase 交易一組 <code>CTxUndo</code>，裡面依輸入順序列出被花掉的 coin：高度與是否 coinbase、壓縮後的金額、壓縮後的 scriptPubKey。coinbase 交易沒有輸入，所以沒有對應的條目。',
+      },
+      {
+        name: 'checksum',
+        bytes: 32,
+        desc: '<code>SHA256d(前一個區塊的雜湊 ‖ 撤銷資料)</code>。讀取時重新計算比對，偵測檔案損壞，也確保這份撤銷資料屬於正確的區塊。',
+      },
+    ]}
+  />
+  <p>撤銷資料的細節與重組時怎麼套用，見 <a href="/tech/bitcoin-core/undo-data">Undo Data</a>。</p>
 
-  <section class="space-y-6">
-    <h2 id="blk-format" class="text-2xl font-bold text-[var(--text-primary)]">blk*.dat 格式</h2>
+  <h2>區塊索引：從雜湊找到位置</h2>
+  <p><code>blocks/index/</code> 是一個 LevelDB，主要有這幾類鍵：</p>
+  <table>
+    <thead>
+      <tr><th>鍵</th><th>值</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>'b'</code> + 區塊雜湊</td>
+        <td
+          >區塊頭欄位、高度、驗證狀態 <code>nStatus</code>、交易數、所在檔案 <code>nFile</code
+          >、資料位置 <code>nDataPos</code>、撤銷資料位置 <code>nUndoPos</code></td
+        >
+      </tr>
+      <tr>
+        <td><code>'f'</code> + 檔案編號</td>
+        <td>該檔的區塊數、已用大小、撤銷檔大小、最低／最高高度、最早／最晚時間</td>
+      </tr>
+      <tr><td><code>'l'</code></td><td>目前寫入中的檔案編號</td></tr>
+      <tr><td><code>'R'</code></td><td>reindex 進行中的旗標</td></tr>
+      <tr><td><code>'F'</code> + 名稱</td><td>其他布林旗標（例如是否曾經修剪）</td></tr>
+    </tbody>
+  </table>
+  <p>
+    累積工作量 <code>nChainWork</code> 不存在磁碟上，而是啟動載入索引時從區塊頭重新計算。每個檔案的最高／最低高度讓<a
+      href="/tech/bitcoin-core/pruning">修剪</a
+    >能快速判斷整個檔案是否可以刪除。
+  </p>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>blk*.dat 文件格式：
+  <h2>直接讀檔要注意的事</h2>
+  <Callout type="warning" title="較新版本的區塊檔是混淆過的">
+    <p>
+      較新版本在建立新的資料目錄時，會產生隨機的 8 bytes 金鑰存在 <code>blocks/xor.dat</code>，所有
+      blk／rev 檔都與它做 XOR（<code>-blocksxor</code> 控制，舊目錄延用全零金鑰，等於不混淆）。目的是避免防毒軟體誤判區塊裡的任意資料。因此
+      <code>hexdump</code> 開頭不一定看得到 <code>f9 be b4 d9</code>。
+    </p>
+  </Callout>
+  <pre><code>{`import pathlib, struct
 
-┌────────────────────────────────────────────────────────────┐
-│ Block 1                                                    │
-│ ├── 4 bytes: Magic Number (0xD9B4BEF9 for mainnet)        │
-│ ├── 4 bytes: Block Size                                   │
-│ └── N bytes: Block Data                                   │
-│      ├── 80 bytes: Block Header                           │
-│      ├── VarInt: Transaction Count                        │
-│      └── Transactions...                                  │
-├────────────────────────────────────────────────────────────┤
-│ Block 2                                                    │
-│ ├── 4 bytes: Magic Number                                 │
-│ ├── 4 bytes: Block Size                                   │
-│ └── N bytes: Block Data                                   │
-├────────────────────────────────────────────────────────────┤
-│ ...                                                        │
-└────────────────────────────────────────────────────────────┘
+DATADIR = pathlib.Path("~/.bitcoin").expanduser()
+MAGIC = bytes.fromhex("f9beb4d9")  # mainnet
 
-Magic Numbers:
-- Mainnet:  0xD9B4BEF9
-- Testnet:  0x0709110B
-- Signet:   0x40CF030A
-- Regtest:  0xDAB5BFFA</code></pre>
-    </div>
+xor_path = DATADIR / "blocks" / "xor.dat"
+key = xor_path.read_bytes() if xor_path.exists() else bytes(8)
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// 讀取 blk 文件
-interface BlockFileEntry {
-  magic: Buffer;      // 4 bytes
-  size: number;       // 4 bytes
-  blockData: Buffer;  // size bytes
-}
+def read_blocks(n: int):
+    raw = (DATADIR / "blocks" / f"blk{n:05d}.dat").read_bytes()
+    data = bytes(b ^ key[i % 8] for i, b in enumerate(raw))  # 以檔案位置對齊金鑰
+    pos = 0
+    while pos + 8 <= len(data):
+        if data[pos:pos + 4] != MAGIC:   # 預先配置的空白區（全零）或尾端
+            break
+        size = struct.unpack_from("<I", data, pos + 4)[0]
+        block = data[pos + 8 : pos + 8 + size]
+        version, = struct.unpack_from("<I", block, 0)
+        prev = block[4:36][::-1].hex()
+        yield pos, size, version, prev
+        pos += 8 + size
 
-function readBlockFile(path: string): Block[] {
-  const blocks: Block[] = [];
-  const file = fs.readFileSync(path);
-  let offset = 0;
+for pos, size, ver, prev in read_blocks(0):
+    print(pos, size, hex(ver), prev[:16])`}</code></pre>
+  <p>
+    實務上直接讀檔請在節點停止時進行，或改用 <code>getblock &lt;hash&gt; 0</code>、REST 的 <code
+      >/rest/block/&lt;hash&gt;.bin</code
+    > 取得原始區塊，就不必處理混淆與檔案位置。
+  </p>
 
-  while (offset < file.length) {
-    // 讀取 magic number
-    const magic = file.slice(offset, offset + 4);
-    offset += 4;
-
-    // 驗證 magic
-    if (!magic.equals(MAINNET_MAGIC)) {
-      break;  // 文件結束或損壞
-    }
-
-    // 讀取區塊大小
-    const size = file.readUInt32LE(offset);
-    offset += 4;
-
-    // 讀取區塊資料
-    const blockData = file.slice(offset, offset + size);
-    offset += size;
-
-    // 解析區塊
-    blocks.push(Block.deserialize(blockData));
-  }
-
-  return blocks;
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="rev-format" class="text-2xl font-bold text-[var(--text-primary)]">rev*.dat 格式</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>rev*.dat 文件格式（Undo Data）：
-
-┌────────────────────────────────────────────────────────────┐
-│ Block Undo 1                                               │
-│ ├── 4 bytes: Magic Number                                 │
-│ ├── 4 bytes: Undo Size                                    │
-│ └── Undo Data                                             │
-│      ├── VarInt: 交易數量（不含 coinbase）                  │
-│      └── 每個交易的被花費輸出                              │
-│           ├── VarInt: 輸入數量                            │
-│           └── 每個輸入的 Coin                             │
-│                ├── 高度 + coinbase 標誌（壓縮）            │
-│                ├── 金額（壓縮）                            │
-│                └── scriptPubKey（壓縮）                    │
-├────────────────────────────────────────────────────────────┤
-│ Block Undo 2                                               │
-│ └── ...                                                    │
-└────────────────────────────────────────────────────────────┘
-
-用途：區塊鏈重組時恢復被花費的 UTXO</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="index" class="text-2xl font-bold text-[var(--text-primary)]">區塊索引</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// blocks/index/ 存儲的索引資料
-interface BlockIndex {
-  // 'b' + blockhash -> CBlockIndex
-  blockIndex: Map<Buffer, CBlockIndex>;
-
-  // 'f' + fileNumber -> CBlockFileInfo
-  fileInfo: Map<number, CBlockFileInfo>;
-
-  // 'l' -> lastBlockFile number
-  lastBlockFile: number;
-
-  // 'R' -> reindexing flag
-  reindexing: boolean;
-
-  // 'F' + flag -> boolean
-  flags: Map<string, boolean>;
-}
-
-interface CBlockIndex {
-  version: number;
-  hashPrev: Buffer;
-  hashMerkleRoot: Buffer;
-  nTime: number;
-  nBits: number;
-  nNonce: number;
-  height: number;
-  nFile: number;        // blk 文件編號
-  nDataPos: number;     // 區塊資料在文件中的位置
-  nUndoPos: number;     // undo 資料位置
-  nChainWork: bigint;
-  nTx: number;
-  nStatus: number;
-}
-
-interface CBlockFileInfo {
-  nBlocks: number;      // 文件中的區塊數量
-  nSize: number;        // 文件大小
-  nUndoSize: number;    // undo 文件大小
-  nHeightFirst: number; // 最低區塊高度
-  nHeightLast: number;  // 最高區塊高度
-  nTimeFirst: number;   // 最早時間戳
-  nTimeLast: number;    // 最晚時間戳
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="management" class="text-2xl font-bold text-[var(--text-primary)]">文件管理</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看區塊文件
-ls -lh ~/.bitcoin/blocks/blk*.dat | head -10
-
-# 查看總大小
+  <h2>管理與維護</h2>
+  <pre><code>{`ls -lh ~/.bitcoin/blocks/blk*.dat | tail -3       # 最新的檔案
+ls ~/.bitcoin/blocks/blk*.dat | wc -l               # 檔案數
 du -sh ~/.bitcoin/blocks/
+bitcoin-cli getblockchaininfo | jq '{size_on_disk, pruned, pruneheight}'`}</code></pre>
+  <ul>
+    <li>
+      <strong>修剪</strong>：<code>-prune</code> 以整對 blk／rev 檔為單位刪除舊檔，見 <a
+        href="/tech/bitcoin-core/pruning">Pruning</a
+      >。
+    </li>
+    <li>
+      <strong>重建索引</strong>：<code>-reindex</code> 從頭掃描這些檔案重建 <code
+        >blocks/index/</code
+      > 與 UTXO 集合，見 <a href="/tech/bitcoin-core/reindex">Reindex</a>。
+    </li>
+    <li>
+      <strong>換硬碟</strong>：用 <code>-blocksdir</code> 把 blk／rev 檔放到大容量的硬碟，chainstate 留在快的
+      SSD。
+    </li>
+  </ul>
 
-# 查看文件數量
-ls ~/.bitcoin/blocks/blk*.dat | wc -l
-
-# 查看最新的區塊文件
-ls -lt ~/.bitcoin/blocks/blk*.dat | head -1
-
-# 使用 hexdump 查看文件頭
-hexdump -C ~/.bitcoin/blocks/blk00000.dat | head -5
-
-# 輸出（mainnet magic: F9 BE B4 D9）
-# 00000000  f9 be b4 d9 1d 01 00 00  01 00 00 00 00 00 00 00
-
-# 查看區塊文件資訊（通過 RPC）
-bitcoin-cli getblockchaininfo | jq '.size_on_disk'</code></pre>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// 區塊文件分配策略
-class BlockFileManager {
-  // 最大文件大小（約 128 MB）
-  private readonly MAX_BLOCKFILE_SIZE = 0x8000000;
-
-  // 當前寫入的文件
-  private currentFile: number = 0;
-  private currentPos: number = 0;
-
-  // 分配空間寫入區塊
-  allocate(blockSize: number): { file: number; pos: number } {
-    // 檢查當前文件是否有足夠空間
-    if (this.currentPos + blockSize > this.MAX_BLOCKFILE_SIZE) {
-      // 切換到新文件
-      this.currentFile++;
-      this.currentPos = 0;
-    }
-
-    const pos = this.currentPos;
-    this.currentPos += blockSize;
-
-    return {
-      file: this.currentFile,
-      pos: pos,
-    };
-  }
-
-  // 獲取文件路徑
-  getBlockFilePath(fileNumber: number): string {
-    const name = `blk${fileNumber.toString().padStart(5, '0')}.dat`;
-    return path.join(this.dataDir, 'blocks', name);
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="pruning" class="text-2xl font-bold text-[var(--text-primary)]">Pruning 模式</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 啟用 pruning（保留 550 MB）
-bitcoind -prune=550
-
-# 或在配置文件中
-# bitcoin.conf
-prune=550
-
-# Pruning 工作方式：
-# 1. 保留最近的區塊文件（約 550 MB）
-# 2. 刪除舊的 blk*.dat 和 rev*.dat
-# 3. 保留完整的 chainstate（UTXO 集）
-# 4. 保留區塊索引（可以知道區塊存在但無資料）
-
-# 查看 pruning 狀態
-bitcoin-cli getblockchaininfo | jq '{pruned, pruneheight, size_on_disk}'
-
-# 輸出示例
-{
-  "pruned": true,
-  "pruneheight": 700000,
-  "size_on_disk": 600000000
-}</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">注意：</strong>
-        Pruned 節點無法為其他節點提供歷史區塊，也無法使用 <code>txindex</code>。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="reindex" class="text-2xl font-bold text-[var(--text-primary)]">重建索引</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 重建所有索引（從 blk 文件重新驗證）
-bitcoind -reindex
-
-# 只重建 chainstate（不重新驗證區塊）
-bitcoind -reindex-chainstate
-
-# 工作流程：
-# -reindex:
-#   1. 刪除 blocks/index/
-#   2. 刪除 chainstate/
-#   3. 重新讀取所有 blk*.dat
-#   4. 重新驗證所有區塊
-#   5. 重建所有索引
-
-# -reindex-chainstate:
-#   1. 保留 blocks/index/
-#   2. 刪除 chainstate/
-#   3. 使用索引重建 UTXO 集
-#   4. 比 -reindex 快很多</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="tools" class="text-2xl font-bold text-[var(--text-primary)]">實用工具</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-python" is:raw># Python 腳本：讀取 blk 文件
-import struct
-
-MAGIC = bytes.fromhex('F9BEB4D9')  # mainnet
-
-def read_blocks(filepath):
-    with open(filepath, 'rb') as f:
-        while True:
-            # 讀取 magic
-            magic = f.read(4)
-            if len(magic) < 4 or magic != MAGIC:
-                break
-
-            # 讀取大小
-            size = struct.unpack('<I', f.read(4))[0]
-
-            # 讀取區塊資料
-            block_data = f.read(size)
-
-            # 解析區塊頭
-            version = struct.unpack('<I', block_data[:4])[0]
-            prev_hash = block_data[4:36][::-1].hex()
-            merkle_root = block_data[36:68][::-1].hex()
-
-            yield {
-                'version': version,
-                'prev_hash': prev_hash,
-                'merkle_root': merkle_root,
-                'size': size,
-            }
-
-# 使用
-for block in read_blocks('~/.bitcoin/blocks/blk00000.dat'):
-    print(f"Block: {block['prev_hash'][:16]}... size={block['size']}")</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">blk*.dat：</strong>原始區塊資料，約 128
-            MB/文件</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">rev*.dat：</strong
-            >撤銷資料，用於區塊重組</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span><strong class="text-[var(--text-primary)]">index/：</strong>LevelDB 區塊索引</span>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">Pruning：</strong
-            >可刪除舊區塊文件節省空間</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/block-structure">區塊結構</a>：區塊本體的序列化</li>
+    <li><a href="/tech/bitcoin-core/undo-data">Undo Data</a>：撤銷資料的用途</li>
+    <li><a href="/tech/bitcoin-core/network-magic">Network Magic</a>：魔數的由來</li>
+    <li><a href="/tech/bitcoin-core/data-directory">Data Directory</a></li>
+  </ul>
 </ArticleLayout>

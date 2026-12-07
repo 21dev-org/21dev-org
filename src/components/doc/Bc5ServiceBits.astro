@@ -1,0 +1,176 @@
+---
+/**
+ * Toggle the service bits a node advertises in its version message and see the
+ * resulting uint64 (decimal, and the 16-digit hex that getpeerinfo prints).
+ * Flag values from Bitcoin Core src/protocol.h.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = 'services 位元遮罩計算器',
+  label = '互動圖',
+  caption = '旗標值取自 Bitcoin Core <code>src/protocol.h</code>。<code>getpeerinfo</code> 的 <code>services</code> 欄位是 16 位數十六進位字串，<code>servicesnames</code> 則列出名稱。',
+} = Astro.props;
+
+const flags = [
+  { name: 'NODE_NETWORK', bit: 0, note: '能提供完整歷史區塊（未修剪的節點才設）' },
+  { name: 'NODE_BLOOM', bit: 2, note: '接受 BIP37 bloom filter（Core 預設關閉）' },
+  { name: 'NODE_WITNESS', bit: 3, note: '能提供含見證資料的區塊與交易（BIP144）' },
+  {
+    name: 'NODE_COMPACT_FILTERS',
+    bit: 6,
+    note: '提供 BIP157/158 區塊過濾器（需 -peerblockfilters）',
+  },
+  { name: 'NODE_NETWORK_LIMITED', bit: 10, note: '至少能提供最近 288 個區塊（BIP159）' },
+  { name: 'NODE_P2P_V2', bit: 11, note: '支援 BIP324 加密傳輸' },
+];
+const presets = [
+  { label: 'Core 全節點（預設）', bits: [0, 3, 10, 11] },
+  { label: 'Core 修剪節點', bits: [3, 10, 11] },
+  { label: '全節點＋區塊過濾器', bits: [0, 3, 6, 10, 11] },
+  { label: 'v27 之前的預設全節點', bits: [0, 3, 10] },
+];
+const initial = presets[0].bits;
+---
+
+<VizFrame label={label} title={title} hint="點選旗標" caption={caption} tone="bitcoin">
+  <div data-bc5-svc>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="常見組合">
+      {
+        presets.map((p) => (
+          <button type="button" class="v-btn" data-svc-preset={p.bits.join(',')}>
+            {p.label}
+          </button>
+        ))
+      }
+    </div>
+
+    <ul class="mt-4 grid list-none gap-2 !pl-0 sm:grid-cols-2">
+      {
+        flags.map((f) => (
+          <li>
+            <button
+              type="button"
+              class="svc-flag w-full rounded-xl border px-3 py-2.5 text-left"
+              data-svc-bit={f.bit}
+              aria-pressed={initial.includes(f.bit) ? 'true' : 'false'}
+            >
+              <span class="flex items-baseline justify-between gap-2">
+                <code class="svc-name text-[13px]">{f.name}</code>
+                <span class="font-mono text-xs text-[var(--text-secondary)]">
+                  1 &lt;&lt; {f.bit} = {(2 ** f.bit).toLocaleString('en-US')}
+                </span>
+              </span>
+              <span class="mt-1 block text-xs leading-relaxed text-[var(--text-secondary)]">
+                {f.note}
+              </span>
+            </button>
+          </li>
+        ))
+      }
+    </ul>
+
+    <dl class="mt-5 grid gap-3 sm:grid-cols-3" aria-live="polite">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">十進位</dt>
+        <dd class="mt-1 font-mono text-lg text-[var(--text-primary)]" data-svc-dec>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">getpeerinfo 的 services</dt>
+        <dd class="mt-1 break-all font-mono text-sm text-[var(--text-primary)]" data-svc-hex>—</dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">線上位元組（uint64 小端序）</dt>
+        <dd class="mt-1 break-all font-mono text-sm text-[var(--text-primary)]" data-svc-le>—</dd>
+      </div>
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  .svc-flag {
+    min-height: 2.75rem;
+    border-color: var(--border-default);
+    background: var(--surface-elevated);
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast);
+  }
+  .svc-flag:hover {
+    background: var(--bg-tertiary);
+  }
+  .svc-flag:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .svc-flag[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .svc-flag[aria-pressed='true'] .svc-name {
+    color: var(--accent-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const flagBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-svc-bit]')];
+    const presetBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-svc-preset]')];
+    const dec = root.querySelector<HTMLElement>('[data-svc-dec]')!;
+    const hex = root.querySelector<HTMLElement>('[data-svc-hex]')!;
+    const le = root.querySelector<HTMLElement>('[data-svc-le]')!;
+
+    const render = () => {
+      let v = 0n;
+      flagBtns.forEach((b) => {
+        if (b.getAttribute('aria-pressed') === 'true') v |= 1n << BigInt(b.dataset.svcBit!);
+      });
+      dec.textContent = v.toLocaleString('en-US');
+      hex.textContent = v.toString(16).padStart(16, '0');
+      const bytes: string[] = [];
+      for (let i = 0n; i < 8n; i++)
+        bytes.push(((v >> (8n * i)) & 0xffn).toString(16).padStart(2, '0'));
+      le.textContent = bytes.join(' ');
+      presetBtns.forEach((p) => {
+        const want = p.dataset.svcPreset!.split(',').map(Number);
+        const same = flagBtns.every(
+          (b) =>
+            (b.getAttribute('aria-pressed') === 'true') === want.includes(Number(b.dataset.svcBit))
+        );
+        p.setAttribute('aria-pressed', String(same));
+      });
+    };
+    const onFlag = (ev: Event) => {
+      const b = ev.currentTarget as HTMLButtonElement;
+      b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+      render();
+    };
+    const onPreset = (ev: Event) => {
+      const want = (ev.currentTarget as HTMLElement).dataset.svcPreset!.split(',').map(Number);
+      flagBtns.forEach((b) =>
+        b.setAttribute('aria-pressed', String(want.includes(Number(b.dataset.svcBit))))
+      );
+      render();
+    };
+    flagBtns.forEach((b) => b.addEventListener('click', onFlag));
+    presetBtns.forEach((b) => b.addEventListener('click', onPreset));
+    onTeardown(() => {
+      flagBtns.forEach((b) => b.removeEventListener('click', onFlag));
+      presetBtns.forEach((b) => b.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc5-svc]').forEach(mount)
+  );
+</script>

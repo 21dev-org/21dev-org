@@ -1,271 +1,205 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc4Cluster from '@/components/doc/Bc4Cluster.astro';
 ---
 
 <ArticleLayout
   title="Ancestor & Descendant Limits"
-  description="了解 Bitcoin Core mempool 中的祖先和後代交易限制，以及它們對交易傳播的影響。"
+  description="未確認交易鏈的長度上限：舊版祖先、後代各 25 筆，31.0 起改為每個 cluster 64 筆、101 kvB。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Ancestor Limits' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
   prevPage={{ title: 'Mempool Policy', href: '/tech/bitcoin-core/mempool-policy' }}
   nextPage={{ title: 'CPFP', href: '/tech/bitcoin-core/cpfp' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Bitcoin Core 對 mempool 中交易的依賴關係施加了嚴格限制。這些限制防止了
-        資源耗盡攻擊，但也影響了 CPFP 和複雜交易模式的使用。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① 交易的<strong>祖先</strong>是它依賴的未確認交易，<strong>後代</strong>是依賴它的未確認交易。
+    </p>
+    <p>
+      ② 31.0 之前，每筆交易的祖先、後代各限 25 筆（含自己）、101 kvB，超過就以 <code
+        >too-long-mempool-chain</code
+      > 拒絕。
+    </p>
+    <p>
+      ③ 31.0 起改為限制整個 <strong>cluster</strong>：64 筆、101 kvB，超過回報 <code
+        >too-large-cluster</code
+      >。
+    </p>
+  </TLDR>
 
-      <h2>基本概念</h2>
+  <h2>祖先、後代與 cluster</h2>
+  <p>
+    下圖是一筆交易所的批次出款 P：三位使用者 U1、U2、U3 收到錢後馬上又轉出，U1
+    的收款人再轉一次。逐筆加入，看每筆交易的祖先數、後代數，以及整個 cluster 的大小：
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>祖先（Ancestors）:
-當前交易依賴的所有未確認交易
+  <Bc4Cluster
+    label="Fig. 1"
+    title="批次出款後的未確認交易鏈"
+    txs={[
+      {
+        id: 'P',
+        fee: 1000,
+        vsize: 500,
+        parents: [],
+        x: 300,
+        y: 60,
+        note: '批次出款 P（2 sat/vB）。祖先數、後代數都只有它自己。',
+      },
+      {
+        id: 'U1',
+        fee: 600,
+        vsize: 150,
+        parents: ['P'],
+        x: 120,
+        y: 190,
+        note: 'U1 花費 P 的一個輸出：P 的後代數變成 2，U1 的祖先數是 2。',
+      },
+      {
+        id: 'U2',
+        fee: 300,
+        vsize: 150,
+        parents: ['P'],
+        x: 300,
+        y: 190,
+        note: 'U2 也花費 P：P 的後代數再加一。舊規則下，P 最多只能有 24 個後代。',
+      },
+      {
+        id: 'U3',
+        fee: 3000,
+        vsize: 150,
+        parents: ['P'],
+        x: 480,
+        y: 190,
+        note: 'U3 付了高手續費，它與 P 組成高費率的 chunk——這就是 CPFP。',
+      },
+      {
+        id: 'V',
+        fee: 450,
+        vsize: 150,
+        parents: ['U1'],
+        x: 120,
+        y: 320,
+        note: 'V 花費 U1：V 的祖先是 U1 與 P（祖先數 3）。整個 cluster 現在有 5 筆，遠低於 64 筆的上限。',
+      },
+    ]}
+    caption="舊規則分別檢查每筆交易的祖先數與每個祖先的後代數；31.0 起只檢查加入後整個 cluster 的筆數與大小。chunk 依費率最高的「連同祖先」組合切分。"
+  />
 
-    TX_A (祖先)
-      ↓
-    TX_B (祖先)
-      ↓
-    TX_C (當前交易)
+  <h2>兩代限制</h2>
+  <table>
+    <thead>
+      <tr><th>參數</th><th>預設</th><th>31.0 起的狀態</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>-limitclustercount</code></td><td>64</td><td>新增，cluster 最多筆數</td></tr>
+      <tr
+        ><td><code>-limitclustersize</code></td><td>101 kvB</td><td>新增，cluster 最大虛擬大小</td
+        ></tr
+      >
+      <tr
+        ><td><code>-limitancestorcount</code></td><td>25</td><td>已棄用，只剩錢包選幣時參考</td></tr
+      >
+      <tr
+        ><td><code>-limitdescendantcount</code></td><td>25</td><td>已棄用，只剩錢包選幣時參考</td
+        ></tr
+      >
+      <tr
+        ><td><code>-limitancestorsize</code> / <code>-limitdescendantsize</code></td><td>101 kvB</td
+        ><td>沒有作用（設定時會出現警告）</td></tr
+      >
+    </tbody>
+  </table>
+  <Compare
+    options={[
+      {
+        title: '舊：祖先／後代限制',
+        points: [
+          '新交易的祖先數 ≤ 25、祖先總大小 ≤ 101 kvB',
+          '加入後，每個祖先的後代數 ≤ 25、後代總大小 ≤ 101 kvB',
+          '但無法限制一整群相連交易的總量',
+        ],
+      },
+      {
+        title: '新：cluster 限制',
+        points: [
+          '所有直接或間接相連的交易算一個 cluster',
+          '加入後 cluster ≤ 64 筆、≤ 101 kvB',
+          'cluster 有上限，才能精確計算最佳排序與 RBF 的費率圖',
+        ],
+        tone: 'good',
+      },
+    ]}
+  />
 
-TX_C 的祖先: TX_A, TX_B
+  <h2>為什麼要限制</h2>
+  <ul>
+    <li>
+      <strong>計算成本：</strong>每加入、移除或替換一筆交易，都要重算相關交易的排序；集合越大越慢。
+    </li>
+    <li>
+      <strong>連帶刪除：</strong
+      >驅逐或替換一筆交易會連帶移除它的所有後代，沒有上限就可能牽動大量交易。
+    </li>
+    <li><strong>阻斷服務：</strong>攻擊者可以用大量便宜的鏈狀交易消耗節點資源。</li>
+  </ul>
 
-後代（Descendants）:
-依賴當前交易的所有未確認交易
+  <h2>實際影響</h2>
+  <h3>連續 CPFP 與鏈式支付</h3>
+  <p>
+    不斷花費未確認找零的錢包，終究會撞到上限：舊版是第 26 筆起被拒絕，31.0 起則是整個 cluster 到 64
+    筆。解法是等部分交易確認、用 RBF 改寫原交易而不是一直往後接，或改用已確認的 UTXO。
+  </p>
+  <h3>批次出款</h3>
+  <p>
+    一筆出款交易的每個收款人花費自己的輸出時，都會加入同一個
+    cluster。收款人越多、越積極地立刻轉出，越容易讓後到的人被拒絕。出款方可以把大批次拆小，或只用已確認的資金出款。
+  </p>
+  <h3>CPFP carve-out 已移除</h3>
+  <p>
+    舊版有個例外：已達後代上限時，仍允許多加一個子交易，只要它只有一個未確認祖先、且不超過 10
+    kvB。它是為了讓閃電網路通道的雙方都能各自用錨點 CPFP。31.0 起這個例外被移除，沒有任何交易能繞過
+    cluster 筆數上限；需要類似保證的協定應改用 <a href="/tech/bitcoin-core/v3-transactions"
+      >TRUC（v3）交易</a
+    >與兄弟替換。
+  </p>
 
-    TX_A (當前交易)
-      ↓
-    TX_B (後代)
-      ↓
-    TX_C (後代)
+  <h2>錯誤訊息與查詢</h2>
+  <pre><code>{`# 31.0 起
+bitcoin-cli sendrawtransaction <hex>
+error code: -26
+error message: too-large-cluster
 
-TX_A 的後代: TX_B, TX_C</code></pre>
+# 31.0 之前（訊息細節依版本略有不同）
+# too-long-mempool-chain, too many unconfirmed ancestors [limit: 25]
+# too-long-mempool-chain, too many descendants for tx ... [limit: 25]
 
-      <h2>預設限制</h2>
+# 查一筆交易的祖先、後代數
+bitcoin-cli getmempoolentry <txid>   # ancestorcount、descendantcount ...
+# 31.0 起：它所在的整個 cluster
+bitcoin-cli getmempoolcluster <txid>`}</code></pre>
+  <Callout type="warning" title="不要只改自己的節點">
+    <p>
+      把限制調大只影響你自己的 mempool。其他節點仍用預設值，超過的交易傳不出去，礦工也可能看不到。
+    </p>
+  </Callout>
 
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--border-default)]">
-                <th class="text-left py-2">參數</th>
-                <th class="text-left py-2">預設值</th>
-                <th class="text-left py-2">說明</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-limitancestorcount</td>
-                <td class="py-2">25</td>
-                <td class="py-2">最大祖先數量（含自己）</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-limitancestorsize</td>
-                <td class="py-2">101 KB</td>
-                <td class="py-2">最大祖先總大小</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-limitdescendantcount</td>
-                <td class="py-2">25</td>
-                <td class="py-2">最大後代數量（含自己）</td>
-              </tr>
-              <tr class="border-b border-[var(--border-default)]">
-                <td class="py-2">-limitdescendantsize</td>
-                <td class="py-2">101 KB</td>
-                <td class="py-2">最大後代總大小</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <h2>限制的計算</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 接受新交易時的檢查
-
-bool CheckAncestorLimits(const CTxMemPool& pool, const CTransaction& tx)
-{
-    // 收集所有祖先
-    std::set<uint256> ancestors;
-    uint64_t totalSize = tx.GetVirtualSize();
-
-    for (const auto& input : tx.vin) {
-        if (pool.exists(input.prevout.hash)) {
-            // 遞歸收集祖先
-            pool.CalculateAncestors(input.prevout.hash, ancestors);
-            totalSize += pool.GetEntry(input.prevout.hash)->GetSizeWithAncestors();
-        }
-    }
-
-    // 檢查數量限制
-    if (ancestors.size() + 1 > MAX_ANCESTOR_COUNT) {
-        return false;  // "too-long-mempool-chain"
-    }
-
-    // 檢查大小限制
-    if (totalSize > MAX_ANCESTOR_SIZE) {
-        return false;  // "too-long-mempool-chain"
-    }
-
-    return true;
-}
-
-// 同樣檢查後代限制
-// 確保添加新交易不會使任何現有交易違反後代限制</code></pre>
-
-      <h2>實際影響</h2>
-
-      <h3>1. CPFP 鏈長度限制</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>場景: 多次 CPFP 提速
-
-TX_1 (低費率) ← 卡住
-  ↓
-TX_2 (CPFP 嘗試 1)
-  ↓
-TX_3 (CPFP 嘗試 2)
-  ↓
-...
-  ↓
-TX_25 (CPFP 嘗試 24)
-  ↓
-TX_26 ← 被拒絕！"too-long-mempool-chain"
-
-解決方案:
-- 等待部分交易確認
-- 使用 RBF 替換原始交易
-- 使用較大的 CPFP 交易（更高費率）</code></pre>
-
-      <h3>2. 批量支付限制</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>場景: 交易所批量提款
-
-TX_batch:
-  - output 1: user_1
-  - output 2: user_2
-  - ...
-  - output 100: user_100
-
-問題: 每個用戶的後續交易都是 TX_batch 的後代
-
-如果 26 個用戶同時發送交易:
-TX_batch
-  ├→ user_tx_1 ✓
-  ├→ user_tx_2 ✓
-  ...
-  ├→ user_tx_25 ✓
-  └→ user_tx_26 ✗ (超出後代限制)
-
-解決方案:
-- 拆分批量交易
-- 等待確認後再允許提款使用
-- 使用不同的 UTXO 來源</code></pre>
-
-      <h3>3. 閃電網路影響</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>場景: 通道關閉和 HTLC
-
-承諾交易 (1 個)
-  ├→ to_local 輸出的花費
-  ├→ to_remote 輸出的花費
-  ├→ HTLC_1 的解析
-  ├→ HTLC_2 的解析
-  ...
-
-如果有多個待處理的 HTLC，可能達到後代限制
-這限制了同時處理的 HTLC 數量</code></pre>
-
-      <h2>CPFP Carve-out</h2>
-      <p>為了幫助閃電網路，Bitcoin Core 實現了一個例外：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// CPFP Carve-out 規則 (BIP-331 部分)
-
-條件:
-1. 父交易只有 2 個輸出（典型的 LN 承諾交易）
-2. 子交易大小 ≤ 1000 vWU
-3. 子交易沒有其他未確認祖先
-
-允許: 即使達到後代限制，仍可添加一個小型 CPFP 交易
-
-目的: 確保雙方都能獨立 CPFP 通道關閉交易
-
-限制:
-- 只允許一個額外子交易
-- Mallory 可以先用掉這個額度（pinning）</code></pre>
-
-      <h2>配置調整</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># bitcoin.conf
-
-# 增加限制（不推薦，可能導致 DoS）
-limitancestorcount=50
-limitancestorsize=202
-
-# 查詢當前限制
-bitcoin-cli getmempoolinfo
-{
-  ...
-  "maxmempool": 300000000,
-  "mempoolminfee": 0.00001000,
-  "minrelaytxfee": 0.00001000,
-  "incrementalrelayfee": 0.00001000,
-  ...
-}</code></pre>
-
-      <h2>錯誤處理</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw># 發送交易時可能遇到的錯誤
-
-bitcoin-cli sendrawtransaction &lt;hex&gt;
-
-# 可能的錯誤:
-# "too-long-mempool-chain, too many unconfirmed ancestors"
-# "too-long-mempool-chain, too many unconfirmed descendants"
-
-# 檢查特定交易的祖先/後代
-bitcoin-cli getmempoolentry &lt;txid&gt;
-{
-  ...
-  "ancestorcount": 5,
-  "ancestorsize": 2000,
-  "descendantcount": 3,
-  "descendantsize": 1500,
-  ...
-}</code></pre>
-
-      <h2>未來改進</h2>
-
-      <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg my-6">
-        <h4 class="text-blue-800 dark:text-blue-200 font-semibold mb-2">Cluster Mempool</h4>
-        <p class="text-blue-800 dark:text-blue-200 mb-0">
-          正在開發的 Cluster Mempool 將用「cluster 限制」替代祖先/後代限制。
-          這提供了更靈活的拓撲，同時保持 DoS 保護。新的限制將基於整個 connected component
-          而不是單個交易的視角。
-        </p>
-      </div>
-
-      <h2>最佳實踐</h2>
-
-      <ul>
-        <li><strong>監控鏈長度：</strong>發送交易前檢查祖先數量</li>
-        <li><strong>使用 RBF：</strong>優先使用 RBF 而非 CPFP 長鏈</li>
-        <li><strong>批量交易：</strong>控制批量大小，考慮後代影響</li>
-        <li><strong>等待確認：</strong>在鏈變長前等待部分確認</li>
-        <li><strong>V3 交易：</strong>新協議應使用 V3 交易（更嚴格但可預測）</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/cluster-mempool">Cluster Mempool</a>：cluster、chunk 與費率圖
+    </li>
+    <li><a href="/tech/bitcoin-core/cpfp">CPFP</a>：用子交易加速父交易</li>
+    <li>
+      <a href="/tech/bitcoin-core/transaction-pinning">Transaction Pinning</a>：濫用限制的攻擊
+    </li>
+  </ul>
 </ArticleLayout>

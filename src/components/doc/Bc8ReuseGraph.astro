@@ -1,0 +1,166 @@
+---
+/**
+ * What an observer learns when three people pay Alice: once with a reused
+ * address, once with a fresh address per payment, before and after Alice spends.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '同樣三筆收款，觀察者看到什麼',
+  label = '互動圖',
+  caption = '觀察者只需要一個區塊瀏覽器。新地址擋得住「地址相同」這條線索，擋不住「同一筆交易的輸入屬於同一人」這條——那要靠 coin control 或 CoinJoin。',
+} = Astro.props;
+
+const pays = [
+  { who: 'Bob', amt: '0.05' },
+  { who: 'Carol', amt: '0.12' },
+  { who: 'Dave', amt: '0.18' },
+];
+---
+
+<VizFrame label={label} title={title} hint="切換情境" caption={caption} tone="bitcoin">
+  <div data-bc8-reuse>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="收款方式">
+      <button type="button" class="v-btn" data-mode="reuse" aria-pressed="true"
+        >重用同一個地址</button
+      >
+      <button type="button" class="v-btn" data-mode="fresh" aria-pressed="false"
+        >每次給新地址</button
+      >
+      <button type="button" class="v-btn" data-spend aria-pressed="false"
+        >Alice 把 Carol 與 Dave 的錢一起花掉</button
+      >
+    </div>
+
+    <ul class="mt-5 space-y-2" aria-label="收款">
+      {
+        pays.map((p, i) => (
+          <li class="grid grid-cols-[4.5rem_auto_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[6rem_auto_minmax(0,1fr)]">
+            <span class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-2 py-2 text-center text-sm font-semibold text-[var(--text-primary)]">
+              {p.who}
+            </span>
+            <span class="font-mono text-xs text-[var(--text-secondary)]">{p.amt} BTC →</span>
+            <span class="rg-addr truncate rounded-lg px-2 py-2 font-mono text-xs" data-addr={i} />
+          </li>
+        ))
+      }
+    </ul>
+
+    <div
+      class="rg-spend mt-3 hidden rounded-xl border border-dashed border-[var(--border-strong)] p-3 text-sm text-[var(--text-secondary)]"
+      data-spend-box
+    >
+      <p>
+        <strong class="text-[var(--text-primary)]">花費交易：</strong>輸入 = <span data-spend-ins
+        ></span> → 付給 Eve 0.25 BTC + 找零
+      </p>
+    </div>
+
+    <div class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4">
+      <p class="text-sm font-semibold text-[var(--text-primary)]">觀察者能推論的事</p>
+      <ul
+        class="mt-2 space-y-1.5 text-sm leading-relaxed text-[var(--text-secondary)]"
+        aria-live="polite"
+        data-infer
+      >
+      </ul>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc8-reuse] :global(.rg-addr) {
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    color: var(--text-primary);
+  }
+  [data-bc8-reuse] :global(.rg-addr.same) {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, var(--surface-elevated));
+  }
+  [data-bc8-reuse] :global(.rg-addr.linked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc8-reuse] :global(.bad) {
+    color: var(--danger);
+    font-weight: 600;
+  }
+  [data-bc8-reuse] :global(.good) {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const modeBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+    const spendBtn = root.querySelector<HTMLButtonElement>('[data-spend]')!;
+    const addrs = [...root.querySelectorAll<HTMLElement>('[data-addr]')];
+    const box = root.querySelector<HTMLElement>('[data-spend-box]')!;
+    const ins = root.querySelector<HTMLElement>('[data-spend-ins]')!;
+    const infer = root.querySelector<HTMLElement>('[data-infer]')!;
+    const fresh = ['bc1q…7h3k', 'bc1q…m2xa', 'bc1q…9wue'];
+    let mode = 'reuse';
+    let spend = false;
+
+    const render = () => {
+      const reuse = mode === 'reuse';
+      modeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+      spendBtn.setAttribute('aria-pressed', String(spend));
+      addrs.forEach((el, i) => {
+        el.textContent = reuse ? 'bc1q…alice（同一個）' : fresh[i];
+        el.classList.toggle('same', reuse);
+        el.classList.toggle('linked', !reuse && spend && i > 0);
+      });
+      box.classList.toggle('hidden', !spend);
+      ins.textContent = reuse ? 'bc1q…alice 的兩個 UTXO' : `${fresh[1]}、${fresh[2]}`;
+      const items: string[] = [];
+      if (reuse) {
+        items.push('<span class="bad">三筆收款屬於同一個收款人</span>，總收入 0.35 BTC 一目了然。');
+        items.push('Bob 只要記得自己付過的地址，就能看到 Alice 之後收到的每一筆錢與目前餘額。');
+        if (spend) {
+          items.push(
+            '<span class="bad">花費後公鑰已公開</span>，而這個地址上還留著 Bob 那筆 0.05 BTC。'
+          );
+          items.push('找零若再回到同一地址，連「哪個輸出是付款」都不用猜。');
+        }
+      } else {
+        items.push('<span class="good">三個地址彼此看不出關聯</span>，各自只有一筆收款。');
+        items.push('Bob 只看得到自己付的那一筆。');
+        if (spend) {
+          items.push(
+            '<span class="bad">共同輸入啟發式</span>：同一筆交易花掉兩個地址，觀察者會假設它們屬於同一人——Carol 與 Dave 的付款被連起來了。'
+          );
+          items.push('Bob 那筆沒有被動用，仍然與其他兩筆無關。');
+        }
+      }
+      infer.innerHTML = items.map((t) => `<li>${t}</li>`).join('');
+    };
+
+    const offs: (() => void)[] = [];
+    modeBtns.forEach((b) => {
+      const f = () => ((mode = b.dataset.mode ?? 'reuse'), render());
+      b.addEventListener('click', f);
+      offs.push(() => b.removeEventListener('click', f));
+    });
+    const fs = () => ((spend = !spend), render());
+    spendBtn.addEventListener('click', fs);
+    offs.push(() => spendBtn.removeEventListener('click', fs));
+    onTeardown(() => offs.forEach((f) => f()));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc8-reuse]').forEach(mount)
+  );
+</script>

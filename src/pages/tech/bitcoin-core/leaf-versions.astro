@@ -1,347 +1,154 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
   title="Taproot Leaf Versions"
-  description="了解 Taproot 腳本樹的葉子版本機制，實現未來腳本升級的軟分叉兼容性。"
+  description="每片 Taproot 葉子都帶一個版本號，目前只定義 0xc0；未知版本一律視為成功，留給未來軟分叉換上新的腳本語言。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Leaf Versions' },
   ]}
   difficulty="advanced"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['BIP 341', 'BIP 342']}
   prevPage={{ title: 'Script Path', href: '/tech/bitcoin-core/script-path' }}
   nextPage={{ title: 'Taproot Annex', href: '/tech/bitcoin-core/taproot-annex' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Taproot 葉子版本（Leaf Version）是嵌入在腳本樹葉子中的版本號，
-        允許在不改變輸出格式的情況下引入新的腳本語義，為未來升級提供軟分叉路徑。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>① 葉子版本寫在控制塊第一個位元組的高 7 位，也被雜湊進葉子，無法事後竄改。</p>
+    <p>② 目前唯一定義的是 <code>0xc0</code>（Tapscript，BIP-342）。</p>
+    <p>③ 節點遇到未知版本直接判定成功，未來軟分叉可以替新版本加上規則。</p>
+  </TLDR>
 
-      <h2>葉子版本概述</h2>
+  <h2>版本在哪裡</h2>
+  <p>葉子版本出現在兩個地方：計算葉子雜湊時的第一個位元組，以及花費時控制塊的第一個位元組。</p>
+  <pre><code>{`leaf_hash = hash_TapLeaf(leaf_version || compact_size(len(script)) || script)
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Taproot 葉子版本機制:
+control_byte = leaf_version | parity     # parity = 輸出公鑰 Q 的 y 奇偶
+leaf_version = control_byte & 0xfe`}</code></pre>
+  <ByteLayout
+    label="Fig. 1"
+    title="控制塊第一個位元組：0xc1"
+    fields={[
+      {
+        name: '葉子版本（高 7 位）',
+        bytes: 1,
+        desc: '<code>0xc1 &amp; 0xfe = 0xc0</code>，也就是 Tapscript。因為最低位被拿去放奇偶性，葉子版本永遠是偶數。',
+        hex: '1100000_ → 0xc0',
+      },
+      {
+        name: '奇偶位（最低位）',
+        bytes: 1,
+        desc: '<code>0xc1 &amp; 0x01 = 1</code>：輸出公鑰 Q 的 y 是奇數。驗證時重算的 Q 必須有相同奇偶性。',
+        hex: '_______1 → 1',
+      },
+      {
+        name: '內部公鑰 P',
+        bytes: 32,
+        desc: '控制塊接下來 32 bytes 是 x-only 內部公鑰。',
+      },
+      {
+        name: 'Merkle 路徑',
+        bytes: 'var',
+        desc: '0 到 128 個 32 bytes 的兄弟節點雜湊。',
+      },
+    ]}
+    total="控制塊長度 33 + 32m bytes；前兩格其實是同一個位元組的不同位元"
+    caption="把一個位元組拆成兩格只是為了方便點選說明：第一格看高 7 位，第二格看最低位。"
+  />
 
-TapLeaf 結構:
-┌─────────────────────────────────────────┐
-│ leaf_version (1 byte)                   │
-│ script_length (varint)                  │
-│ script (variable)                       │
-└─────────────────────────────────────────┘
+  <h2>為什麼是 0xc0</h2>
+  <p>葉子版本的取值有幾條限制（BIP-341 的註腳）：</p>
+  <ul>
+    <li>
+      <strong>必須是偶數</strong>：最低位被奇偶位元占用，<code>c[0] &amp; 0xfe</code> 永遠是偶數。
+    </li>
+    <li><strong>不能是 0x50</strong>：那是 annex 的開頭位元組，否則兩者會混淆。</li>
+    <li>
+      <strong>建議避開「看起來像舊腳本開頭」的值</strong
+      >：讓分析工具不必查看被花費的輸出，就能從見證認出這是 Taproot 腳本花費。符合這條建議的值是
+      0xc0 到 0xfe 之間的 32 個偶數，以及 0x66、0x7e、0x80、0x84、0x96、0x98、0xba、0xbc、0xbe。
+    </li>
+  </ul>
+  <KeyFacts
+    facts={[
+      { label: '已定義', value: '0xc0', note: 'Tapscript（BIP-342）' },
+      { label: '建議可用的值', value: '41 個', note: '0xc0–0xfe 的 32 個偶數，加上 9 個特例' },
+      { label: '控制位元組', value: '0xc0 / 0xc1', note: 'Tapscript 葉子，Q 的 y 為偶／奇' },
+    ]}
+  />
 
-葉子雜湊計算:
-leaf_hash = tagged_hash("TapLeaf",
-    leaf_version || compact_size(script) || script)
+  <h2>未知版本 = 無條件成功</h2>
+  <p>
+    BIP-341 規定：葉子版本不是 0xc0 時，腳本執行「必須成功」。這和 SegWit
+    對未知見證版本的處理一樣，是軟分叉的伏筆——今天的節點放行，未來升級後的節點再加上真正的規則，只會讓原本有效的花費變無效，不會反過來。
+  </p>
+  <Compare
+    options={[
+      {
+        title: '葉子版本',
+        tag: '換整個腳本語言',
+        points: [
+          '新版本可以有完全不同的語意，例如換一套腳本系統',
+          '同一棵樹可以混用不同版本的葉子',
+          '每片葉子獨立，不影響 key path',
+        ],
+      },
+      {
+        title: 'OP_SUCCESSx',
+        tag: '在 Tapscript 裡加操作碼',
+        points: [
+          '操作碼 80、98、126–129、131–134、137–138、141–142、149–153、187–254',
+          '只要出現在腳本中（即使在不會執行的分支），整個腳本立即成功',
+          '軟分叉可把某個 OP_SUCCESSx 改成真正的新操作碼',
+        ],
+      },
+    ]}
+  />
+  <p>
+    兩者都是在共識層「先放行」，所以 Bitcoin Core 的中繼政策會擋下使用它們的交易：未知葉子版本受
+    <code>SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION</code> 限制，OP_SUCCESSx 受
+    <code>SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS</code> 限制。這些交易仍是有效的，只是預設不會被轉發。
+  </p>
+  <Callout type="danger" title="不要把錢鎖進未定義的版本">
+    <p>
+      在軟分叉定義規則之前，用未知葉子版本或 OP_SUCCESSx
+      的輸出，任何人只要知道腳本就能花掉。若之後的軟分叉定義了不同的語意，資金也可能永遠無法花費。錢包只應建立
+      0xc0 葉子。
+    </p>
+  </Callout>
 
-當前定義的版本:
-- 0xc0: TapScript（當前唯一有效版本）
-- 其他: 保留給未來升級
-
-版本字節結構:
-位 0: 必須為 0（保留給奇偶性）
-位 1-7: 實際版本號
-
-有效版本必須是偶數且 &lt;= 0xfe</code></pre>
-
-      <h2>TapScript（版本 0xc0）</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>TapScript 是當前唯一定義的葉子版本:
-
-版本號: 0xc0 (192)
-二進制: 11000000
-
-TapScript 特性:
-1. 基於 SegWit v0 腳本
-2. 使用 Schnorr 簽名 (64 bytes)
-3. OP_CHECKSIGADD 取代 OP_CHECKMULTISIG
-4. 無 201 操作碼限制
-5. 有 sigops 預算限制
-
-與 SegWit v0 的差異:
-
-相同:
-- 大多數操作碼語義相同
-- 基本腳本結構相同
-
-改進:
-- OP_SUCCESS 操作碼（允許未來升級）
-- OP_CHECKSIGADD（高效多簽）
-- 簽名格式變更（Schnorr）
-- 資源限制不同</code></pre>
-
-      <h2>控制塊中的版本</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>控制塊結構:
-
-┌─────────────────────────────────────────┐
-│ control_byte (1 byte)                   │
-│   = leaf_version | output_parity        │
-│ internal_pubkey (32 bytes)              │
-│ merkle_path (32 bytes × depth)          │
-└─────────────────────────────────────────┘
-
-control_byte 解析:
-leaf_version = control_byte & 0xfe
-output_parity = control_byte & 0x01
-
-範例:
-control_byte = 0xc0  → version 0xc0, parity 0
-control_byte = 0xc1  → version 0xc0, parity 1
-
-驗證過程:
-1. 提取 leaf_version
-2. 檢查版本是否有效
-3. 如果版本未知 → 視為 OP_SUCCESS
-4. 如果版本已知 → 按該版本規則執行</code></pre>
-
-      <h2>OP_SUCCESS 機制</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>OP_SUCCESS 與葉子版本的關係:
-
-OP_SUCCESS 操作碼:
-- 0x50, 0x62, 0x89-0x8a, 0x8d-0x8e
-- 0x95-0x99, 0xbb-0xfe
-
-當遇到 OP_SUCCESS:
-1. 整個腳本立即成功
-2. 不執行任何驗證
-3. 允許未來賦予新語義
-
-葉子版本的類似作用:
-
-未知葉子版本:
-1. 節點不理解該版本
-2. 將整個腳本視為成功
-3. 未來軟分叉可定義新規則
-
-這提供了兩層升級路徑:
-1. 新操作碼 → 使用 OP_SUCCESS 預留的碼
-2. 新腳本語義 → 使用新葉子版本
-
-// 兩者都是軟分叉兼容的</code></pre>
-
-      <h2>版本號設計</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>葉子版本的設計考量:
-
-為什麼使用 0xc0 作為初始版本？
-
-歷史原因:
-- 早期設計使用不同的編碼
-- 0xc0 是經過調整後的結果
-- 確保與其他資料的可區分性
-
-版本空間:
-有效版本: 偶數 0x00-0xfe
-共 128 個可能的版本
-
-預留策略:
-- 0xc0: TapScript（當前）
-- 0xc2-0xfe: 未來腳本版本
-- 0x00-0xbe: 也可用於未來
-
-為什麼要求偶數？
-位 0 用於輸出公鑰的 y 座標奇偶性
-這允許在控制塊中編碼兩個資訊
-
-control_byte = leaf_version | parity
-- leaf_version 是偶數（位 0 = 0）
-- parity 提供位 0</code></pre>
-
-      <h2>未來升級場景</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>使用新葉子版本的升級:
-
-場景 1: 新簽名方案
-leaf_version = 0xc2
-- 使用後量子密碼學
-- 新的簽名驗證規則
-- 不影響 0xc0 腳本
-
-場景 2: 新腳本語言
-leaf_version = 0xc4
-- 完全不同的腳本語義
-- 可能是 Simplicity
-- 與現有腳本共存
-
-場景 3: 性能最佳化
-leaf_version = 0xc6
-- 最佳化的操作碼集
-- 更高效的驗證
-- 保持向後兼容
-
-軟分叉過程:
-1. 新版本定義新規則
-2. 舊節點視未知版本為 OP_SUCCESS
-3. 新節點按新規則驗證
-4. 軟分叉保持網路共識
-
-// 這種設計使升級更加平滑</code></pre>
-
-      <h2>腳本樹中的多版本</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>同一棵樹中可以有不同版本的葉子:
-
-腳本樹結構:
-           [Root]
-          /      \
-     [Branch]    [Leaf C: v0xc4]
-     /      \
-[Leaf A]  [Leaf B]
- v0xc0     v0xc2
-
-Leaf A: TapScript (0xc0)
-  - 使用當前規則
-
-Leaf B: 未來版本 (0xc2)
-  - 舊節點視為成功
-  - 新節點使用新規則
-
-Leaf C: 另一個未來版本 (0xc4)
-  - 可能是完全不同的語言
-
-使用場景:
-- 漸進式遷移到新版本
-- 提供備用執行路徑
-- 實驗性功能測試
-
-每個葉子的版本獨立:
-- 不影響其他葉子
-- 不影響 key path
-- 完全自包含</code></pre>
-
-      <h2>驗證實現</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>Bitcoin Core 中的版本處理:
-
-// 驗證葉子版本
-bool VerifyTaprootLeaf(
-    const CScript& script,
-    uint8_t leaf_version,
-    const XOnlyPubKey& internal_key,
-    const std::vector&lt;uint8_t&gt;& control,
-    ScriptError* serror)
+  <h2>Bitcoin Core 怎麼處理</h2>
+  <p>簡化自 <code>src/script/interpreter.cpp</code>：</p>
+  <pre><code>{`uint256 ComputeTapleafHash(uint8_t leaf_version, std::span<const unsigned char> script)
 {
-    // 檢查版本有效性
-    if (leaf_version & 1) {
-        // 奇數版本無效
-        return set_error(serror, SCRIPT_ERR_TAPROOT_VERSION);
-    }
-
-    // 計算葉子雜湊
-    uint256 leaf_hash = ComputeTapleafHash(leaf_version, script);
-
-    // 驗證 Merkle 證明
-    if (!VerifyTaprootCommitment(control, internal_key, leaf_hash)) {
-        return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
-    }
-
-    // 根據版本執行腳本
-    if (leaf_version == TAPROOT_LEAF_TAPSCRIPT) {
-        // 0xc0: 執行 TapScript
-        return ExecuteTapScript(script, ...);
-    } else {
-        // 未知版本: 視為成功（軟分叉預留）
-        return true;
-    }
+    return (HashWriter{HASHER_TAPLEAF} << leaf_version
+                                       << CompactSizeWriter(script.size())
+                                       << script).GetSHA256();
 }
 
-// 葉子雜湊計算
-uint256 ComputeTapleafHash(uint8_t version, const CScript& script) {
-    CHashWriter ss(HASHER_TAPLEAF);
-    ss &lt;&lt; version;
-    ss &lt;&lt; script;
-    return ss.GetSHA256();
-}</code></pre>
+// 驗證 script path 時（簡化）
+if ((control[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {   // 0xfe, 0xc0
+    // 依 BIP-342 執行 Tapscript
+    return ExecuteWitnessScript(...);
+}
+if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
+    return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);   // 政策
+}
+return set_success(serror);                                                    // 共識：放行`}</code></pre>
 
-      <h2>安全考量</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>葉子版本的安全性:
-
-1. 版本混淆攻擊
-   風險: 攻擊者使用錯誤版本提交腳本
-   緩解: 版本嵌入葉子雜湊，無法篡改
-
-2. 未知版本風險
-   風險: 使用未知版本可能被任何人花費
-   緩解:
-   - 錢包不應創建未知版本
-   - 僅在軟分叉啟用後使用新版本
-
-3. 軟分叉過渡期
-   風險: 新舊節點驗證結果不同
-   緩解:
-   - 等待足夠確認
-   - 礦工升級後再使用
-
-最佳實踐:
-
-1. 只使用已知版本（目前只有 0xc0）
-2. 不要創建使用保留版本的輸出
-3. 驗證錢包軟體正確處理版本
-4. 關注軟分叉升級公告</code></pre>
-
-      <h2>開發者指南</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>使用葉子版本的最佳實踐:
-
-# Python 範例
-
-TAPROOT_LEAF_TAPSCRIPT = 0xc0
-
-def create_tapleaf(script: bytes, version: int = TAPROOT_LEAF_TAPSCRIPT):
-    """創建 TapLeaf"""
-    if version & 1:
-        raise ValueError("Leaf version must be even")
-    if version > 0xfe:
-        raise ValueError("Leaf version out of range")
-
-    # 目前只支持 TapScript
-    if version != TAPROOT_LEAF_TAPSCRIPT:
-        raise ValueError("Only TapScript (0xc0) is currently defined")
-
-    return {
-        'version': version,
-        'script': script
-    }
-
-def compute_tapleaf_hash(leaf):
-    """計算葉子雜湊"""
-    version = leaf['version']
-    script = leaf['script']
-
-    # TapLeaf tagged hash
-    data = bytes([version]) + compact_size(script) + script
-    return tagged_hash("TapLeaf", data)
-
-def create_control_block(internal_pubkey, leaf_version, merkle_path, output_parity):
-    """創建控制塊"""
-    control_byte = leaf_version | output_parity
-    return bytes([control_byte]) + internal_pubkey + b''.join(merkle_path)</code></pre>
-
-      <h2>相關概念</h2>
-
-      <ul>
-        <li><strong>Script Path：</strong>腳本路徑花費</li>
-        <li><strong>Taproot Annex：</strong>附加資料欄位</li>
-        <li><strong>Tagged Hashes：</strong>標籤雜湊函數</li>
-        <li><strong>Soft Fork Activation：</strong>軟分叉啟用</li>
-        <li><strong>OP_SUCCESS：</strong>成功操作碼</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/script-path">Script Path</a>：控制塊的完整驗證流程</li>
+    <li><a href="/tech/bitcoin-core/taproot-annex">Taproot Annex</a>：另一個預留的擴充點</li>
+    <li><a href="/tech/bitcoin-core/tagged-hashes">標籤雜湊</a>：TapLeaf 雜湊的定義</li>
+    <li><a href="/tech/bitcoin-core/softforks">軟分叉</a>：新規則如何在不分裂網路下啟用</li>
+  </ul>
 </ArticleLayout>

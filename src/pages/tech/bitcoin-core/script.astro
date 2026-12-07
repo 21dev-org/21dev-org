@@ -1,487 +1,303 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Bc2StackRun from '@/components/doc/Bc2StackRun.astro';
+
+const programs = [
+  {
+    name: '算術',
+    parts: [{ phase: '腳本', tokens: ['OP_2', 'OP_3', 'OP_ADD', 'OP_5', 'OP_EQUAL'] }],
+    steps: [
+      { at: null, stack: [], note: '從空堆疊開始，由左到右執行。' },
+      { at: [0, 0], stack: ['2'], note: '<code>OP_2</code> 把數字 2 推上堆疊。' },
+      { at: [0, 1], stack: ['2', '3'], note: '<code>OP_3</code> 推入 3。' },
+      { at: [0, 2], stack: ['5'], note: '<code>OP_ADD</code> 彈出兩個元素，推回它們的和。' },
+      { at: [0, 3], stack: ['5', '5'], note: '<code>OP_5</code> 推入 5。' },
+      {
+        at: [0, 4],
+        stack: ['1'],
+        note: '<code>OP_EQUAL</code> 比較頂端兩個元素，相等就推入 1（true）。',
+      },
+      { at: null, stack: ['1'], note: '<strong>成功</strong>：執行結束時堆疊頂端是非零值。' },
+    ],
+  },
+  {
+    name: 'P2PKH',
+    parts: [
+      { phase: 'scriptSig（花費者提供）', tokens: ['<sig>', '<pubkey>'] },
+      {
+        phase: 'scriptPubKey（輸出上的鎖）',
+        tokens: ['OP_DUP', 'OP_HASH160', '<pubKeyHash>', 'OP_EQUALVERIFY', 'OP_CHECKSIG'],
+      },
+    ],
+    steps: [
+      {
+        at: null,
+        stack: [],
+        note: '先執行 scriptSig，再拿它留下的堆疊執行 scriptPubKey（兩段腳本分開執行，不是串接）。',
+      },
+      { at: [0, 0], stack: ['<sig>'], note: '推入簽名（DER 編碼 + 1 byte sighash 類型）。' },
+      {
+        at: [0, 1],
+        stack: ['<sig>', '<pubkey>'],
+        note: '推入公鑰。scriptSig 結束，堆疊交給 scriptPubKey。',
+      },
+      {
+        at: [1, 0],
+        stack: ['<sig>', '<pubkey>', '<pubkey>'],
+        note: '<code>OP_DUP</code> 複製頂端的公鑰。',
+      },
+      {
+        at: [1, 1],
+        stack: ['<sig>', '<pubkey>', 'HASH160(pubkey)'],
+        note: '<code>OP_HASH160</code> = RIPEMD160(SHA256(x))。',
+      },
+      {
+        at: [1, 2],
+        stack: ['<sig>', '<pubkey>', 'HASH160(pubkey)', '<pubKeyHash>'],
+        note: '推入輸出裡寫死的 20 bytes 公鑰雜湊。',
+      },
+      {
+        at: [1, 3],
+        stack: ['<sig>', '<pubkey>'],
+        note: '<code>OP_EQUALVERIFY</code>：兩者相等才繼續，並把它們移除；不相等則立刻失敗。',
+      },
+      {
+        at: [1, 4],
+        stack: ['1'],
+        note: '<code>OP_CHECKSIG</code> 用公鑰驗證簽名是否簽了這筆交易（依 sighash 類型），成功推入 1。',
+      },
+      { at: null, stack: ['1'], note: '<strong>成功</strong>。' },
+    ],
+  },
+  {
+    name: '2-of-3 多簽',
+    parts: [
+      { phase: 'scriptSig', tokens: ['OP_0', '<sigA>', '<sigC>'] },
+      {
+        phase: 'scriptPubKey',
+        tokens: ['OP_2', '<pkA>', '<pkB>', '<pkC>', 'OP_3', 'OP_CHECKMULTISIG'],
+      },
+    ],
+    steps: [
+      { at: null, stack: [], note: '多簽的 scriptSig 開頭有一個看似多餘的 <code>OP_0</code>。' },
+      {
+        at: [0, 0],
+        stack: ['(空)'],
+        note: '<code>OP_0</code> 推入空字串。它是給 <code>OP_CHECKMULTISIG</code> 多彈出一個元素用的 dummy。',
+      },
+      { at: [0, 1], stack: ['(空)', '<sigA>'], note: '簽名的順序必須和公鑰的順序一致。' },
+      { at: [0, 2], stack: ['(空)', '<sigA>', '<sigC>'], note: 'scriptSig 結束。' },
+      { at: [1, 0], stack: ['(空)', '<sigA>', '<sigC>', '2'], note: '需要的簽名數 m = 2。' },
+      {
+        at: [1, 3],
+        stack: ['(空)', '<sigA>', '<sigC>', '2', '<pkA>', '<pkB>', '<pkC>'],
+        note: '推入三把公鑰。',
+      },
+      {
+        at: [1, 4],
+        stack: ['(空)', '<sigA>', '<sigC>', '2', '<pkA>', '<pkB>', '<pkC>', '3'],
+        note: '公鑰總數 n = 3。',
+      },
+      {
+        at: [1, 5],
+        stack: ['1'],
+        note: '<code>OP_CHECKMULTISIG</code> 依序比對：sigA 配 pkA、sigC 跳過 pkB 配 pkC。最後還會<strong>多彈出一個元素</strong>——這個 off-by-one bug 已成共識，BIP-147 要求那個元素必須是空的。',
+      },
+      { at: null, stack: ['1'], note: '<strong>成功</strong>。' },
+    ],
+  },
+  {
+    name: '雜湊鎖（錯的原像）',
+    parts: [
+      { phase: 'scriptSig', tokens: ['<guess>'] },
+      { phase: 'scriptPubKey', tokens: ['OP_SHA256', '<H>', 'OP_EQUAL'] },
+    ],
+    steps: [
+      { at: null, stack: [], note: '輸出要求：提供一個 SHA256 等於 H 的值。' },
+      { at: [0, 0], stack: ['<guess>'], note: '花費者推入一個猜測值。' },
+      { at: [1, 0], stack: ['SHA256(guess)'], note: '<code>OP_SHA256</code> 雜湊頂端元素。' },
+      { at: [1, 1], stack: ['SHA256(guess)', '<H>'], note: '推入目標雜湊。' },
+      {
+        at: [1, 2],
+        stack: ['0'],
+        note: '<code>OP_EQUAL</code> 不相等，推入 0（空字串）。',
+        fail: true,
+      },
+      {
+        at: null,
+        stack: ['0'],
+        note: '<strong>失敗</strong>：堆疊頂端是 false，這個輸入無效，整筆交易無效。',
+        fail: true,
+      },
+    ],
+  },
+] as const;
 ---
 
 <ArticleLayout
   title="Bitcoin Script"
-  description="比特幣腳本語言深入解析：操作碼、標準腳本類型和智能合約基礎"
+  description="比特幣腳本是刻意不完備的堆疊語言；逐步執行 P2PKH、多簽與雜湊鎖，看每個操作碼如何改變堆疊。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Script' },
   ]}
   difficulty="advanced"
-  readingTime="25 分鐘"
+  readingTime="14 分鐘"
+  tags={['BIP 16', 'BIP 342']}
   prevPage={{ title: '交易結構', href: '/tech/bitcoin-core/transaction' }}
   nextPage={{ title: 'Mempool', href: '/tech/bitcoin-core/mempool' }}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR tone="bitcoin">
+    <p>① Script 是<strong>堆疊式</strong>語言：資料推上堆疊，操作碼彈出、運算、再推回結果。</p>
+    <p>② 沒有迴圈、執行時間可預測；結束時堆疊頂端為非零值就算成功。</p>
+    <p>③ 每個輸出用 scriptPubKey 上鎖，花費者用 scriptSig 或見證提供解鎖資料。</p>
+  </TLDR>
+
+  <h2>堆疊機器，一步一步跑</h2>
   <p>
-    Bitcoin Script 是一種基於堆疊的腳本語言，用於定義交易輸出的花費條件。
-    它不是圖靈完備的，這是刻意設計以避免無限循環和複雜的安全問題。
-    每個比特幣交易都包含腳本，決定誰可以花費這些資金。
+    Script 有主堆疊與一個替代堆疊（<code>OP_TOALTSTACK</code> / <code>OP_FROMALTSTACK</code
+    >）。選一個範例按「下一步」：
   </p>
 
-  <div class="not-prose my-6 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>設計哲學：</strong>
-      Script 故意保持簡單和受限。沒有循環、沒有狀態、執行時間可預測。 這讓每個節點都能快速驗證交易，確保網路安全。
-    </p>
-  </div>
+  <Bc2StackRun
+    label="Fig. 1"
+    programs={programs as any}
+    caption="傳統輸入先執行 scriptSig、再執行 scriptPubKey；兩段腳本自 2010 年起分開執行，避免 scriptSig 用 OP_RETURN 等手法干擾 scriptPubKey。SegWit 與 Taproot 則用見證當初始堆疊。"
+  />
 
-  <h2 id="stack-machine">堆疊機器</h2>
+  <h2>常用操作碼</h2>
+  <table>
+    <thead>
+      <tr><th>類別</th><th>操作碼</th><th>效果</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>常數</td><td
+          ><code>OP_0</code>（0x00）、<code>OP_1</code>–<code>OP_16</code>（0x51–0x60）、<code
+            >OP_1NEGATE</code
+          >（0x4f）</td
+        ><td>推入空字串、1–16、−1</td></tr
+      >
+      <tr
+        ><td>推資料</td><td>0x01–0x4b、<code>OP_PUSHDATA1/2/4</code>（0x4c–0x4e）</td><td
+          >推入接下來 n bytes</td
+        ></tr
+      >
+      <tr
+        ><td>堆疊</td><td><code>OP_DUP</code>、<code>OP_DROP</code>、<code>OP_SWAP</code></td><td
+          >[a] → [a a]、[a b] → [a]、[a b] → [b a]</td
+        ></tr
+      >
+      <tr
+        ><td>堆疊</td><td><code>OP_PICK</code>、<code>OP_ROLL</code></td><td
+          >[a b c 2] → [a b c a]、[a b c 2] → [b c a]</td
+        ></tr
+      >
+      <tr
+        ><td>雜湊</td><td
+          ><code>OP_SHA256</code>、<code>OP_HASH160</code>、<code>OP_HASH256</code></td
+        ><td>SHA256、RIPEMD160(SHA256)、SHA256 兩次</td></tr
+      >
+      <tr
+        ><td>簽名</td><td
+          ><code>OP_CHECKSIG</code>、<code>OP_CHECKMULTISIG</code>、<code>OP_CHECKSIGADD</code>（僅
+          tapscript）</td
+        ><td>驗證簽名，推入結果</td></tr
+      >
+      <tr
+        ><td>流程</td><td
+          ><code>OP_IF</code> / <code>OP_NOTIF</code> / <code>OP_ELSE</code> / <code>OP_ENDIF</code
+          >、<code>OP_VERIFY</code></td
+        ><td>條件分支；頂端為 false 時立即失敗</td></tr
+      >
+      <tr
+        ><td>時間鎖</td><td
+          ><code>OP_CHECKLOCKTIMEVERIFY</code>、<code>OP_CHECKSEQUENCEVERIFY</code></td
+        ><td>檢查 nLockTime / nSequence</td></tr
+      >
+      <tr><td>其他</td><td><code>OP_RETURN</code></td><td>立即失敗：輸出可證明不可花費</td></tr>
+    </tbody>
+  </table>
   <p>
-    Script 使用兩個堆疊執行：主堆疊和替代堆疊。 操作碼從腳本中依序讀取，對堆疊進行操作。
-    執行結束時，如果主堆疊頂部是非零值（true），腳本成功。
+    <code>OP_CAT</code>、<code>OP_MUL</code>、<code>OP_SUBSTR</code> 等操作碼在 2010 年被停用：只要出現在傳統或
+    v0 腳本裡，即使位於不會執行的分支，整段腳本也會失敗（<code>SCRIPT_ERR_DISABLED_OPCODE</code
+    >）。在 tapscript 中這些編號則被重新定義為 <code>OP_SUCCESSx</code>。
   </p>
 
-  <h3>執行流程</h3>
-  <pre><code class="language-text" is:raw>腳本: OP_2 OP_3 OP_ADD OP_5 OP_EQUAL
+  <h2>標準模板與時間鎖</h2>
+  <pre><code>{`P2PKH  scriptPubKey: OP_DUP OP_HASH160 <pubKeyHash> OP_EQUALVERIFY OP_CHECKSIG
+       scriptSig   : <sig> <pubkey>
 
-執行步驟:
-1. OP_2     → 堆疊: [2]
-2. OP_3     → 堆疊: [2, 3]
-3. OP_ADD   → 堆疊: [5]        (2+3=5)
-4. OP_5     → 堆疊: [5, 5]
-5. OP_EQUAL → 堆疊: [1]        (5==5, true)
+P2SH   scriptPubKey: OP_HASH160 <scriptHash> OP_EQUAL
+       scriptSig   : <資料…> <redeemScript>
 
-結果: 成功 (堆疊頂部為 true)</code></pre>
+P2WPKH scriptPubKey: OP_0 <20-byte pubKeyHash>     witness: <sig> <pubkey>
+P2WSH  scriptPubKey: OP_0 <32-byte SHA256(script)> witness: <資料…> <witnessScript>
+P2TR   scriptPubKey: OP_1 <32-byte 公鑰>           witness: <sig>（key path）
 
-  <h2 id="opcodes">常用操作碼</h2>
+# 絕對時間鎖：2024-01-01 之後才能花
+<1704067200> OP_CHECKLOCKTIMEVERIFY OP_DROP <pubkey> OP_CHECKSIG
 
-  <h3>常數操作</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>操作碼</th>
-        <th>Hex</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>OP_0</code> / <code>OP_FALSE</code></td>
-        <td><code>0x00</code></td>
-        <td>推入空字節數組（false）</td>
-      </tr>
-      <tr>
-        <td><code>OP_1</code> - <code>OP_16</code></td>
-        <td><code>0x51-0x60</code></td>
-        <td>推入數字 1-16</td>
-      </tr>
-      <tr>
-        <td><code>OP_1NEGATE</code></td>
-        <td><code>0x4f</code></td>
-        <td>推入 -1</td>
-      </tr>
-      <tr>
-        <td><code>OP_PUSHDATA1/2/4</code></td>
-        <td><code>0x4c-0x4e</code></td>
-        <td>推入指定長度的資料</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>堆疊操作</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>操作碼</th>
-        <th>說明</th>
-        <th>範例</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>OP_DUP</code></td>
-        <td>複製堆疊頂部元素</td>
-        <td>[a] → [a, a]</td>
-      </tr>
-      <tr>
-        <td><code>OP_DROP</code></td>
-        <td>移除堆疊頂部元素</td>
-        <td>[a, b] → [a]</td>
-      </tr>
-      <tr>
-        <td><code>OP_SWAP</code></td>
-        <td>交換頂部兩元素</td>
-        <td>[a, b] → [b, a]</td>
-      </tr>
-      <tr>
-        <td><code>OP_PICK</code></td>
-        <td>複製第 n 個元素到頂部</td>
-        <td>[a, b, c, 2] → [a, b, c, a]</td>
-      </tr>
-      <tr>
-        <td><code>OP_ROLL</code></td>
-        <td>移動第 n 個元素到頂部</td>
-        <td>[a, b, c, 2] → [b, c, a]</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>加密操作</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>操作碼</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>OP_SHA256</code></td>
-        <td>SHA-256 雜湊</td>
-      </tr>
-      <tr>
-        <td><code>OP_HASH160</code></td>
-        <td>RIPEMD160(SHA256(x))</td>
-      </tr>
-      <tr>
-        <td><code>OP_HASH256</code></td>
-        <td>SHA256(SHA256(x))</td>
-      </tr>
-      <tr>
-        <td><code>OP_CHECKSIG</code></td>
-        <td>驗證簽名</td>
-      </tr>
-      <tr>
-        <td><code>OP_CHECKMULTISIG</code></td>
-        <td>驗證多重簽名</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>流程控制</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>操作碼</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>OP_IF</code> / <code>OP_NOTIF</code></td>
-        <td>條件執行</td>
-      </tr>
-      <tr>
-        <td><code>OP_ELSE</code></td>
-        <td>條件分支</td>
-      </tr>
-      <tr>
-        <td><code>OP_ENDIF</code></td>
-        <td>結束條件</td>
-      </tr>
-      <tr>
-        <td><code>OP_VERIFY</code></td>
-        <td>如果頂部不為 true 則失敗</td>
-      </tr>
-      <tr>
-        <td><code>OP_RETURN</code></td>
-        <td>標記輸出為不可花費</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h2 id="standard-scripts">標準腳本類型</h2>
-
-  <h3>P2PKH (Pay to Public Key Hash)</h3>
-  <p>最傳統的比特幣地址格式（以 1 開頭）。</p>
-  <pre><code class="language-text" is:raw>scriptPubKey: OP_DUP OP_HASH160 &lt;pubKeyHash&gt; OP_EQUALVERIFY OP_CHECKSIG
-scriptSig:    &lt;signature&gt; &lt;pubKey&gt;
-
-驗證流程:
-1. 推入 signature
-2. 推入 pubKey
-3. OP_DUP: 複製 pubKey
-4. OP_HASH160: 對 pubKey 做 HASH160
-5. 推入 pubKeyHash
-6. OP_EQUALVERIFY: 確認雜湊匹配
-7. OP_CHECKSIG: 驗證簽名</code></pre>
-
-  <h3>P2SH (Pay to Script Hash)</h3>
-  <p>允許複雜腳本，地址以 3 開頭。花費時提供完整腳本。</p>
-  <pre><code class="language-text" is:raw>scriptPubKey: OP_HASH160 &lt;scriptHash&gt; OP_EQUAL
-scriptSig:    &lt;sig1&gt; ... &lt;sigN&gt; &lt;redeemScript&gt;
-
-範例 - 2-of-3 多簽:
-redeemScript: OP_2 &lt;pubKey1&gt; &lt;pubKey2&gt; &lt;pubKey3&gt; OP_3 OP_CHECKMULTISIG</code></pre>
-
-  <h3>P2WPKH (SegWit v0)</h3>
-  <p>原生 SegWit 地址（以 bc1q 開頭），簽名移到 witness。</p>
-  <pre><code class="language-text" is:raw>scriptPubKey: OP_0 &lt;20-byte-pubKeyHash&gt;
-witness:      &lt;signature&gt; &lt;pubKey&gt;
-
-優點:
-- 手續費更低（witness 資料折扣）
-- 解決交易延展性問題
-- 更簡潔的腳本</code></pre>
-
-  <h3>P2WSH (SegWit Script)</h3>
-  <p>SegWit 版本的 P2SH，支援更複雜的腳本。</p>
-  <pre><code class="language-text" is:raw>scriptPubKey: OP_0 &lt;32-byte-scriptHash&gt;
-witness:      &lt;witness items&gt; &lt;witnessScript&gt;
-
-scriptHash = SHA256(witnessScript)</code></pre>
-
-  <h3>P2TR (Taproot)</h3>
-  <p>最新的地址格式（以 bc1p 開頭），支援 Schnorr 簽名和 MAST。</p>
-  <pre><code class="language-text" is:raw>scriptPubKey: OP_1 &lt;32-byte-tweaked-pubKey&gt;
-
-兩種花費路徑:
-1. Key Path: 直接用調整後的私鑰簽名
-2. Script Path: 揭露特定的腳本分支
-
-優點:
-- 隱私性更好（所有輸出看起來相同）
-- 支援複雜條件但只揭露使用的分支
-- Schnorr 簽名更高效</code></pre>
-
-  <h2 id="timelocks">時間鎖</h2>
-
-  <h3>絕對時間鎖</h3>
-  <pre><code class="language-text" is:raw>OP_CHECKLOCKTIMEVERIFY (CLTV)
-- 交易必須在指定時間/區塊後才能被包含
-- 數值 &lt; 500000000: 區塊高度
-- 數值 >= 500000000: Unix 時間戳
-
-範例: 2024年後才能花費
-&lt;1704067200&gt; OP_CLTV OP_DROP &lt;pubKey&gt; OP_CHECKSIG</code></pre>
-
-  <h3>相對時間鎖</h3>
-  <pre><code class="language-text" is:raw>OP_CHECKSEQUENCEVERIFY (CSV)
-- 相對於輸入 UTXO 被確認的時間
-- 用於通道協議和時間條件合約
-
-範例: 確認後 144 區塊（約 1 天）才能花費
-&lt;144&gt; OP_CSV OP_DROP &lt;pubKey&gt; OP_CHECKSIG</code></pre>
-
-  <h2 id="multisig">多重簽名</h2>
-  <pre><code class="language-text" is:raw>M-of-N 多簽結構:
-OP_M &lt;pubKey1&gt; &lt;pubKey2&gt; ... &lt;pubKeyN&gt; OP_N OP_CHECKMULTISIG
-
-範例 - 2-of-3 多簽:
-scriptPubKey:
-OP_2
-&lt;pubKey1&gt;
-&lt;pubKey2&gt;
-&lt;pubKey3&gt;
-OP_3
-OP_CHECKMULTISIG
-
-scriptSig:
-OP_0           // 修復 off-by-one bug
-&lt;sig1&gt;
-&lt;sig2&gt;</code></pre>
-
-  <div class="not-prose my-6 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>歷史 Bug：</strong>
-      <code>OP_CHECKMULTISIG</code> 有一個 off-by-one bug，會從堆疊多彈出一個元素。 因此 scriptSig 開頭需要
-      <code>OP_0</code>。這個 bug 已成為共識規則的一部分。
-    </p>
-  </div>
-
-  <h2 id="htlc">HTLC (雜湊時間鎖合約)</h2>
-  <p>閃電網路的核心構建塊：</p>
-  <pre><code class="language-text" is:raw>OP_IF
-    // Hash Path: 知道 preimage 可以立即花費
-    OP_SHA256 &lt;hash&gt; OP_EQUALVERIFY
-    &lt;receiverPubKey&gt; OP_CHECKSIG
+# 相對時間鎖：輸出確認 144 個區塊之後才能花
+<144> OP_CHECKSEQUENCEVERIFY OP_DROP <pubkey> OP_CHECKSIG`}</code></pre>
+  <p>HTLC（雜湊時間鎖合約）把兩者結合：知道原像的一方可以立刻領取，否則超時後由另一方取回。</p>
+  <pre><code>{`OP_IF
+    OP_SHA256 <payment_hash> OP_EQUALVERIFY
+    <receiver_pubkey> OP_CHECKSIG          # 見證：<sig> <preimage> 1
 OP_ELSE
-    // Timeout Path: 超時後發送方可以取回
-    &lt;timeout&gt; OP_CLTV OP_DROP
-    &lt;senderPubKey&gt; OP_CHECKSIG
-OP_ENDIF
+    <timeout> OP_CHECKLOCKTIMEVERIFY OP_DROP
+    <sender_pubkey> OP_CHECKSIG            # 見證：<sig> <空字串>
+OP_ENDIF`}</code></pre>
 
-使用方式:
-- Hash Path: &lt;signature&gt; &lt;preimage&gt; OP_TRUE
-- Timeout Path: &lt;signature&gt; OP_FALSE</code></pre>
-
-  <h2 id="tapscript">Tapscript (SegWit v1)</h2>
-  <p>Taproot 引入的改進腳本：</p>
-
-  <h3>主要變化</h3>
+  <h2>Tapscript 的改變</h2>
+  <p>Taproot 的 script path 使用 BIP-342 的 tapscript，與傳統腳本有幾個重要差異：</p>
   <ul>
-    <li><strong>Schnorr 簽名</strong>：使用 <code>OP_CHECKSIG</code> 驗證 64 字節 Schnorr 簽名</li>
-    <li><strong>OP_CHECKSIGADD</strong>：替代 <code>OP_CHECKMULTISIG</code>，更靈活的多簽</li>
-    <li><strong>OP_SUCCESS</strong>：保留操作碼，用於未來升級</li>
-    <li><strong>簽名雜湊改進</strong>：更安全的 sighash 計算</li>
+    <li>
+      <code>OP_CHECKSIG</code> 驗證 64 bytes 的 Schnorr 簽名（加上 sighash 時 65 bytes），公鑰是 32 bytes
+      的 x-only 格式。
+    </li>
+    <li>
+      <code>OP_CHECKMULTISIG</code> 被停用，改用 <code>OP_CHECKSIGADD</code> 累加計數，可以逐把驗證、不必依序配對。
+    </li>
+    <li>
+      多個未使用的操作碼變成 <code>OP_SUCCESSx</code
+      >：腳本只要包含它就直接成功，留作未來軟分叉的升級點。
+    </li>
+    <li>取消 10,000 bytes 腳本大小與 201 個操作碼的上限，改用與見證大小成比例的簽名預算。</li>
   </ul>
+  <pre><code>{`# 傳統 2-of-3
+OP_2 <pk1> <pk2> <pk3> OP_3 OP_CHECKMULTISIG
 
-  <h3>新的多簽方式</h3>
-  <pre><code class="language-text" is:raw>傳統 2-of-3:
-OP_2 &lt;pk1&gt; &lt;pk2&gt; &lt;pk3&gt; OP_3 OP_CHECKMULTISIG
+# Tapscript 2-of-3
+<pk1> OP_CHECKSIG <pk2> OP_CHECKSIGADD <pk3> OP_CHECKSIGADD OP_2 OP_NUMEQUAL`}</code></pre>
 
-Tapscript 2-of-3:
-&lt;pk1&gt; OP_CHECKSIG
-&lt;pk2&gt; OP_CHECKSIGADD
-&lt;pk3&gt; OP_CHECKSIGADD
-OP_2 OP_NUMEQUAL
+  <h2>資源上限</h2>
+  <KeyFacts
+    facts={[
+      { label: '腳本大小', value: '10,000 B', note: '共識；不適用於 tapscript' },
+      { label: '非 push 操作碼', value: '201 個', note: '每段腳本；不適用於 tapscript' },
+      { label: '單一堆疊元素', value: '520 B', note: '所有腳本版本' },
+      { label: '堆疊元素總數', value: '1,000', note: '主堆疊 + 替代堆疊' },
+    ]}
+  />
+  <Callout type="info" title="共識與政策">
+    <p>
+      上面是共識上限。中繼政策更嚴格，例如 P2WSH 的 witnessScript 標準上限是 3,600 bytes、scriptSig
+      最多 1,650 bytes。簽名操作另有 <a href="/tech/bitcoin-core/sigops">sigop</a> 限制。
+    </p>
+  </Callout>
 
-優點: 可以驗證任意組合，不限於連續簽名</code></pre>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>解析腳本</h3>
-  <pre><code class="language-typescript" is:raw>const OP_CODES: Record&lt;number, string&gt; = {
-  0x00: 'OP_0',
-  0x51: 'OP_1',
-  0x52: 'OP_2',
-  0x53: 'OP_3',
-  0x76: 'OP_DUP',
-  0x87: 'OP_EQUAL',
-  0x88: 'OP_EQUALVERIFY',
-  0xa9: 'OP_HASH160',
-  0xac: 'OP_CHECKSIG',
-  0xae: 'OP_CHECKMULTISIG',
-};
-
-function parseScript(script: Buffer): string[] {
-  const result: string[] = [];
-  let i = 0;
-
-  while (i &lt; script.length) {
-    const opcode = script[i];
-
-    if (opcode &gt;= 0x01 &amp;&amp; opcode &lt;= 0x4b) {
-      // Push data directly
-      const data = script.slice(i + 1, i + 1 + opcode);
-      result.push(data.toString('hex'));
-      i += 1 + opcode;
-    } else if (OP_CODES[opcode]) {
-      result.push(OP_CODES[opcode]);
-      i++;
-    } else {
-      result.push(`OP_UNKNOWN_${opcode.toString(16)}`);
-      i++;
-    }
-  }
-
-  return result;
-}
-
-// 範例
-const p2pkh = Buffer.from(
-  '76a914' + '89abcdefabbaabbaabbaabbaabbaabbaabbaabba' + '88ac',
-  'hex'
-);
-console.log(parseScript(p2pkh));
-// ['OP_DUP', 'OP_HASH160', '89abcdef...', 'OP_EQUALVERIFY', 'OP_CHECKSIG']</code></pre>
-
-  <h3>建立 P2PKH 腳本</h3>
-  <pre><code class="language-typescript" is:raw>import * as bitcoin from 'bitcoinjs-lib';
-import { hash160 } from 'bitcoinjs-lib/src/crypto';
-
-function createP2PKH(pubKey: Buffer): Buffer {
-  const pubKeyHash = hash160(pubKey);
-
-  return bitcoin.script.compile([
-    bitcoin.opcodes.OP_DUP,
-    bitcoin.opcodes.OP_HASH160,
-    pubKeyHash,
-    bitcoin.opcodes.OP_EQUALVERIFY,
-    bitcoin.opcodes.OP_CHECKSIG,
-  ]);
-}
-
-// 建立 P2SH 多簽
-function createMultisigP2SH(
-  m: number,
-  pubKeys: Buffer[]
-): { address: string; redeemScript: Buffer } {
-  const redeemScript = bitcoin.script.compile([
-    bitcoin.opcodes.OP_0 + m, // OP_M
-    ...pubKeys,
-    bitcoin.opcodes.OP_0 + pubKeys.length, // OP_N
-    bitcoin.opcodes.OP_CHECKMULTISIG,
-  ]);
-
-  const scriptHash = hash160(redeemScript);
-  const outputScript = bitcoin.script.compile([
-    bitcoin.opcodes.OP_HASH160,
-    scriptHash,
-    bitcoin.opcodes.OP_EQUAL,
-  ]);
-
-  const address = bitcoin.address.fromOutputScript(
-    outputScript,
-    bitcoin.networks.bitcoin
-  );
-
-  return { address, redeemScript };
-}</code></pre>
-
-  <h3>建立 HTLC</h3>
-  <pre><code class="language-typescript" is:raw>import * as crypto from 'crypto';
-
-interface HTLCParams {
-  receiverPubKey: Buffer;
-  senderPubKey: Buffer;
-  paymentHash: Buffer;
-  timeout: number;
-}
-
-function createHTLC(params: HTLCParams): Buffer {
-  return bitcoin.script.compile([
-    bitcoin.opcodes.OP_IF,
-      bitcoin.opcodes.OP_SHA256,
-      params.paymentHash,
-      bitcoin.opcodes.OP_EQUALVERIFY,
-      params.receiverPubKey,
-      bitcoin.opcodes.OP_CHECKSIG,
-    bitcoin.opcodes.OP_ELSE,
-      bitcoin.script.number.encode(params.timeout),
-      bitcoin.opcodes.OP_CHECKLOCKTIMEVERIFY,
-      bitcoin.opcodes.OP_DROP,
-      params.senderPubKey,
-      bitcoin.opcodes.OP_CHECKSIG,
-    bitcoin.opcodes.OP_ENDIF,
-  ]);
-}
-
-// 使用範例
-const preimage = crypto.randomBytes(32);
-const paymentHash = crypto.createHash('sha256').update(preimage).digest();
-
-const htlc = createHTLC({
-  receiverPubKey: Buffer.from('02...', 'hex'),
-  senderPubKey: Buffer.from('03...', 'hex'),
-  paymentHash,
-  timeout: 800000, // 區塊高度
-});</code></pre>
-
-  <h2 id="security">安全考量</h2>
-  <ul>
-    <li><strong>腳本大小限制</strong>：標準腳本最大 10,000 字節</li>
-    <li><strong>操作數限制</strong>：最多 201 個操作</li>
-    <li><strong>堆疊大小</strong>：每個元素最大 520 字節</li>
-    <li><strong>簽名檢查限制</strong>：每個區塊最多 80,000 次</li>
-    <li><strong>禁用操作碼</strong>：<code>OP_CAT</code>、<code>OP_MUL</code> 等已禁用</li>
-  </ul>
-
-  <h2 id="resources">相關資源</h2>
+  <h2>延伸閱讀</h2>
   <ul>
     <li>
-      <a href="https://en.bitcoin.it/wiki/Script" target="_blank" rel="noopener noreferrer"
-        >Bitcoin Wiki - Script</a
-      >
+      <a href="/tech/bitcoin-core/script-validation">腳本驗證</a>：Bitcoin Core 如何執行這些腳本
     </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0341.md"
-        target="_blank"
-        rel="noopener noreferrer">BIP-341 Taproot</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0342.md"
-        target="_blank"
-        rel="noopener noreferrer">BIP-342 Tapscript</a
-      >
-    </li>
-    <li><a href="/tech/bitcoin-core/transaction">交易結構</a></li>
+    <li><a href="/tech/bitcoin-core/scriptpubkey-types">scriptPubKey 類型</a>：標準模板一覽</li>
+    <li><a href="/tech/bitcoin-core/timelock">時間鎖</a>：CLTV 與 CSV</li>
+    <li><a href="/tech/bitcoin-core/miniscript">Miniscript</a>：可分析的腳本寫法</li>
   </ul>
 </ArticleLayout>

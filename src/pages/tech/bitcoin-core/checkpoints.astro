@@ -1,206 +1,180 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
   title="Checkpoints"
-  description="深入了解 Bitcoin Core 的檢查點機制，用於加速初始區塊下載和防止長距離攻擊。"
+  description="檢查點曾把歷史區塊雜湊寫死在程式裡；看它如何被 assumevalid 與區塊頭預同步取代，並在 30.0 移除。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'Checkpoints' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
   prevPage={{ title: 'CoinStatsIndex', href: '/tech/bitcoin-core/coinstatsindex' }}
   nextPage={{ title: 'AddrMan', href: '/tech/bitcoin-core/addrman' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 Checkpoints？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      Checkpoints（檢查點）是硬編碼在 Bitcoin Core 中的特定區塊哈希，用於加速初始區塊下載（IBD）
-      並提供額外的安全保護。節點會驗證這些已知的區塊哈希，確保正在同步的是正確的區塊鏈。
+  <TLDR tone="bitcoin">
+    <p>① 檢查點是寫死在程式裡的「高度 → 區塊雜湊」，節點拒絕任何在最後一個檢查點之前分岔的鏈。</p>
+    <p>
+      ② 最後一個主網檢查點停在 2014 年的高度 295,000；它的工作逐漸被
+      assumevalid、最低鏈工作量與區塊頭預同步接手。
     </p>
+    <p>③ Bitcoin Core <strong>30.0</strong> 起已完全移除檢查點。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">Checkpoints 的作用</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">加速同步</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>跳過 checkpoint 前的腳本驗證</li>
-            <li>減少 IBD 時的 CPU 使用</li>
-            <li>更快完成初始同步</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-2">安全保護</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>防止長距離重組攻擊</li>
-            <li>確保同步到正確的鏈</li>
-            <li>降低 eclipse 攻擊風險</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
+  <h2>檢查點做過什麼</h2>
+  <p>中本聰在 2010 年的早期版本加入檢查點。它們在不同時期擔任過三種角色：</p>
+  <ul>
+    <li>
+      <strong>拒絕過深的分叉</strong>：分叉點早於最後一個檢查點的區塊頭一律拒絕（<code
+        >bad-fork-prior-to-checkpoint</code
+      >）。早期區塊難度很低，攻擊者能便宜地造出大量假區塊頭，檢查點讓節點不必理會它們。
+    </li>
+    <li>
+      <strong>加速同步</strong>：在 0.14.0 引入 assumevalid
+      之前，最後一個檢查點之前的區塊可跳過簽名驗證。
+    </li>
+    <li>
+      <strong>估計同步進度</strong>：用檢查點的交易數估算驗證進度（後來改用另外維護的鏈統計資料）。
+    </li>
+  </ul>
+  <p>主網最後一版的檢查點清單（v29 為止）：</p>
+  <pre><code>{`// src/kernel/chainparams.cpp（29.x）
+checkpointData = {
+    { 11111, uint256{"0000000069e244f73d78e8fd29ba2fd2ed618bd6fa2ee92559f542fdb26e7c1d"}},
+    { 33333, uint256{"000000002dd5588a74784eaa7ab0507a18ad16a236e7b1ce69f00d7ddfb5d0a6"}},
+    { 74000, …}, {105000, …}, {134444, …}, {168000, …}, {193000, …},
+    {210000, uint256{"000000000000048b95347e83192f69cf0366076336c639f9b7228e9ba171342e"}},
+    {216116, …}, {225430, …}, {250000, …}, {279000, …},
+    {295000, uint256{"00000000000000004d9b4ef50f0f9d686fd69db2e03af35a100370c64632a983"}},
+};`}</code></pre>
+  <p>
+    此後十年沒有再新增檢查點：開發者刻意不讓「哪條鏈是對的」由程式碼決定。v29 之前也一直有除錯選項 <code
+      >-checkpoints=0</code
+    > 可停用它們。
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="hardcoded" class="text-2xl font-bold text-[var(--text-primary)]">
-      硬編碼的 Checkpoints
-    </h2>
+  <h2>取而代之的三個機制</h2>
+  <Compare
+    options={[
+      {
+        title: 'assumevalid（0.14.0）',
+        tag: '加速同步',
+        points: [
+          '只略過某個已知區塊祖先們的<strong>簽名檢查</strong>',
+          '不強迫選擇任何一條鏈：其他鏈只要工作量更多仍會被接受',
+          '使用者可自行設定或用 <code>-assumevalid=0</code> 關閉',
+        ],
+      },
+      {
+        title: 'nMinimumChainWork',
+        tag: '門檻',
+        points: [
+          '內建一個「真鏈至少有這麼多累積工作量」的值，每版更新',
+          '最佳區塊頭鏈未達門檻前，節點不認為自己已同步',
+          '低工作量的分支不會被當成候選鏈',
+        ],
+      },
+      {
+        title: '區塊頭預同步（24.0）',
+        tag: '防 DoS',
+        points: [
+          '工作量不足的區塊頭先只驗工作量、不永久儲存',
+          '確認夠多後再重新下載一次並正式存入',
+          '低難度的假區塊頭再也耗不掉節點的記憶體',
+        ],
+      },
+    ]}
+  />
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-cpp" is:raw>// chainparams.cpp 中的 checkpoints 示例
-static Checkpoints::MapCheckpoints mapCheckpoints = {
-    {  11111, uint256S("0x0000000069e244f73d78e8fd29...")},
-    {  33333, uint256S("0x000000002dd5588a74784eaa7a...")},
-    { 210000, uint256S("0x000000000000048b95347e8319...")},  // 第一次減半
-    { 420000, uint256S("0x000000000000000002cce8167...")},   // 第二次減半
-    { 630000, uint256S("0x000000000000000000024bead...")},   // 第三次減半
-    // ... 更多 checkpoints
-};</code></pre>
-    </div>
+  <h2>區塊頭預同步如何擋下假區塊頭</h2>
+  <p>這正是檢查點過去要擋的攻擊：從很早的高度分岔、灌入大量便宜的低難度區塊頭。</p>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">
-        Checkpoints vs AssumeValid
-      </h4>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">特性</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">Checkpoints</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">AssumeValid</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">主要目的</td>
-              <td class="py-2">防止長距離重組</td>
-              <td class="py-2">加速腳本驗證</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">可覆蓋</td>
-              <td class="py-2 text-red-400">否</td>
-              <td class="py-2 text-green-400">是</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">驗證影響</td>
-              <td class="py-2">拒絕不符合的鏈</td>
-              <td class="py-2">跳過簽名驗證</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
+  <SeqFlow
+    label="Fig. 1"
+    title="headers presync：先證明工作量，再存區塊頭"
+    actors={['攻擊者', '你的節點', '誠實節點']}
+    messages={[
+      {
+        from: '攻擊者',
+        to: '你的節點',
+        label: 'headers（低難度）',
+        note: '從創世區塊附近分岔、難度極低的假區塊頭，可以便宜地大量產生。',
+        kind: 'fail',
+      },
+      {
+        from: '你的節點',
+        to: '你的節點',
+        label: 'PRESYNC',
+        note: '這條鏈的累積工作量低於 <code>-minimumchainwork</code>：只追蹤累積工作量與少量雜湊承諾，不把區塊頭存進區塊索引。',
+      },
+      {
+        from: '你的節點',
+        to: '你的節點',
+        label: '工作量不足，放棄',
+        note: '假鏈永遠達不到門檻，節點只花了很少的記憶體與頻寬。',
+        kind: 'fail',
+      },
+      {
+        from: '誠實節點',
+        to: '你的節點',
+        label: 'headers',
+        note: '真鏈同樣先經過 PRESYNC，但累積工作量很快超過門檻。',
+      },
+      {
+        from: '你的節點',
+        to: '誠實節點',
+        label: 'getheaders（REDOWNLOAD）',
+        note: '向同一個對等節點重新下載這批區塊頭，與先前記下的承諾比對，確認沒被調包後才完整驗證並永久儲存。',
+      },
+      {
+        from: '你的節點',
+        to: '誠實節點',
+        label: 'getdata（區塊）',
+        note: '區塊頭鏈確立後，才開始下載區塊本體。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="代價是新節點初次同步時區塊頭會下載兩次。<code>getpeerinfo</code> 的 <code>presynced_headers</code> 欄位顯示預同步進度。"
+  />
 
-  <section class="space-y-6">
-    <h2 id="implementation" class="text-2xl font-bold text-[var(--text-primary)]">實現細節</h2>
+  <h2>移除的理由與爭議</h2>
+  <Compare
+    options={[
+      {
+        title: '支持保留的理由',
+        points: ['多一道防線，防止從很深的地方重寫歷史', '確認新節點一開始就走在正確的鏈上'],
+      },
+      {
+        title: '移除的理由',
+        points: [
+          '它的防護作用已被預同步與最低鏈工作量取代',
+          '由開發者寫死「正確的鏈」與比特幣的信任模型相悖，常被誤解為中心化控制',
+          '最後一個檢查點已是十多年前，實際上沒有再提供額外保護',
+        ],
+      },
+    ]}
+  />
+  <Callout type="info" title="Bitcoin Core 30.0">
+    <p>
+      2025 年合併的修改把檢查點從程式碼中刪除，30.0 起的版本不再包含檢查點與 <code
+        >-checkpoints</code
+      > 選項，<code>BLOCK_CHECKPOINT</code> 這個驗證結果也一併消失。對使用者而言沒有行為差異：主網上不存在能通過工作量門檻、又在
+      295,000 之前分岔的鏈。
+    </p>
+  </Callout>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>class CheckpointVerifier {
-  private checkpoints: Map<number, string>;
-
-  // 驗證區塊是否符合 checkpoint
-  verifyBlock(block: Block): boolean {
-    const checkpoint = this.checkpoints.get(block.height);
-
-    if (checkpoint && block.hash !== checkpoint) {
-      console.error(`Checkpoint mismatch at height ${block.height}`);
-      return false;  // 拒絕這條鏈
-    }
-
-    return true;
-  }
-
-  // 檢查是否在 checkpoint 之前
-  isBeforeLastCheckpoint(height: number): boolean {
-    const lastHeight = Math.max(...this.checkpoints.keys());
-    return height < lastHeight;
-  }
-}</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">注意：</strong>
-        現代 Bitcoin Core 主要依賴 AssumeValid 來加速同步，Checkpoints 的角色已減弱。 AssumeValid 更靈活，可被用戶覆蓋。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="security" class="text-2xl font-bold text-[var(--text-primary)]">安全考量</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>長距離攻擊防護：
-
-攻擊者嘗試：從創世區塊創建替代鏈
-
-     主鏈：  Genesis → ... → CP1 → ... → CP2 → ...
-                              ↑           ↑
-                         Checkpoint   Checkpoint
-
-     攻擊鏈：Genesis → ... → X → ...
-                              ↑
-                         不同的區塊 → 被拒絕！
-
-由於攻擊鏈在 checkpoint 處不匹配，會被拒絕</code></pre>
-    </div>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-        <h4 class="font-semibold text-green-400 mb-2">優點</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>防止歷史重寫攻擊</li>
-          <li>加速初始同步</li>
-          <li>確認歷史區塊的正確性</li>
-        </ul>
-      </div>
-      <div class="bg-red-500/10 p-4 rounded-lg border border-red-500/30">
-        <h4 class="font-semibold text-red-400 mb-2">爭議</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-          <li>由開發者決定「正確」的鏈</li>
-          <li>違背去中心化原則</li>
-          <li>無法被用戶覆蓋</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">防護作用：</strong>防止長距離重組攻擊</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span><strong class="text-[var(--text-primary)]">硬編碼：</strong>無法通過配置禁用</span>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">角色減弱：</strong>現代版本更依賴
-            AssumeValid</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/assumevalid">AssumeValid</a>：只跳過簽名，不決定鏈</li>
+    <li><a href="/tech/bitcoin-core/headers-first">Headers-First</a>：先同步區塊頭的下載流程</li>
+    <li><a href="/tech/bitcoin-core/ibd">初始區塊下載</a>：新節點同步的全貌</li>
+    <li><a href="/tech/bitcoin-core/chainparams">Chain Parameters</a>：寫死在程式裡的各種參數</li>
+  </ul>
 </ArticleLayout>

@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
 ---
 
 <ArticleLayout
   title="Transaction Index (txindex)"
-  description="深入了解 Bitcoin Core 的交易索引功能，如何快速查詢任意歷史交易。"
+  description="txindex 為每筆交易記下它在哪個區塊檔的哪個位置；看一筆索引紀錄的位元組，以及 getrawtransaction 怎麼用它。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,404 +20,165 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'CPFP', href: '/tech/bitcoin-core/cpfp' }}
   nextPage={{ title: 'SigOps', href: '/tech/bitcoin-core/sigops' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 TxIndex？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      Transaction Index（txindex）是 Bitcoin Core 的可選功能，建立一個從交易 ID (txid)
-      到區塊位置的索引。啟用後，你可以透過 txid 快速查詢區塊鏈中的任何歷史交易。
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>-txindex</code> 建立「txid → 區塊檔位置」的對照表，讓 <code>getrawtransaction</code> 查得到任何已確認交易。
     </p>
+    <p>
+      ② 開啟後在<strong>背景建立</strong>，不需要 reindex；用 <code>getindexinfo</code> 看進度。
+    </p>
+    <p>③ 索引只存位置、交易本體仍在 blk 檔裡，所以<strong>和修剪不相容</strong>。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">有無 TxIndex 的差異</h3>
-      <div class="grid md:grid-cols-2 gap-4">
-        <div class="p-4 bg-red-500/10 rounded-lg border border-red-500/30">
-          <h4 class="font-semibold text-red-400 mb-2">無 TxIndex（預設）</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>只能查詢 UTXO 相關交易</li>
-            <li>只能查詢錢包交易</li>
-            <li>只能查詢 mempool 交易</li>
-            <li>getrawtransaction 受限</li>
-          </ul>
-        </div>
-        <div class="p-4 bg-green-500/10 rounded-lg border border-green-500/30">
-          <h4 class="font-semibold text-green-400 mb-2">有 TxIndex</h4>
-          <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-            <li>可查詢任何歷史交易</li>
-            <li>支援區塊瀏覽器功能</li>
-            <li>完整的 getrawtransaction</li>
-            <li>需要額外磁碟空間</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="configuration" class="text-2xl font-bold text-[var(--text-primary)]">配置方式</h2>
-
-    <h3 id="enable-txindex" class="text-xl font-semibold text-[var(--text-primary)]">
-      啟用 TxIndex
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 方法 1: 命令行參數
-bitcoind -txindex=1
-
-# 方法 2: 配置文件 (~/.bitcoin/bitcoin.conf)
-echo "txindex=1" >> ~/.bitcoin/bitcoin.conf
-
-# 重新啟動節點
-bitcoin-cli stop
-bitcoind
-
-# 檢查索引狀態
+  <h2>沒有 txindex 時能查什麼</h2>
+  <Compare
+    options={[
+      {
+        title: '未開啟（預設）',
+        points: [
+          '<code>getrawtransaction &lt;txid&gt;</code> 只查得到 <strong>mempool</strong> 裡的交易',
+          '知道所在區塊時，可加上 blockhash 參數直接查',
+          '自己錢包的交易用 <code>gettransaction</code>（錢包 RPC）',
+          '未花費輸出用 <code>gettxout</code>（讀 UTXO 集合）',
+        ],
+      },
+      {
+        title: '開啟 -txindex',
+        points: [
+          '任何已確認交易都能直接以 txid 查詢',
+          'REST 的 <code>/rest/tx/</code> 也能查已確認交易',
+          '區塊瀏覽器、鏈上分析、Electrum 類伺服器常需要它',
+          '多佔數十 GB 磁碟，且不能修剪',
+        ],
+      },
+    ]}
+  />
+  <pre><code>{`# bitcoin.conf
+txindex=1
+# 正常重啟即可，索引在背景建立
 bitcoin-cli getindexinfo
-# {
-#   "txindex": {
-#     "synced": true,
-#     "best_block_height": 820000
-#   }
-# }</code></pre>
-    </div>
+{ "txindex": { "synced": false, "best_block_height": 412345 } }   # 建立中
 
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">注意：</strong>
-        如果在已同步的節點上啟用 txindex，需要重新索引整個區塊鏈。 這可能需要幾個小時到一天，取決於硬體。
-      </p>
-    </div>
+bitcoin-cli getrawtransaction <txid> 1                # 開啟後：任何已確認交易
+bitcoin-cli getrawtransaction <txid> 1 <blockhash>    # 沒開也可以：指定區塊`}</code></pre>
+  <p>
+    建立期間節點照常運作，只是 <code>synced</code> 為 <code>false</code> 前查詢可能找不到較晚的交易。舊文件常說「開
+    txindex 要 <code>-reindex</code>」，那是很早期版本的做法。
+  </p>
 
-    <h3 id="reindex" class="text-xl font-semibold text-[var(--text-primary)]">重新索引</h3>
+  <h2>一筆索引紀錄</h2>
+  <p>
+    txindex 是 <code>indexes/txindex/</code> 下的 LevelDB。每筆交易一筆紀錄，值不存區塊雜湊或高度，只存「去哪裡讀」：
+  </p>
+  <ByteLayout
+    label="Fig. 1"
+    title="txindex 的鍵值（CDiskTxPos）"
+    fields={[
+      { name: "鍵 't'", bytes: 1, desc: '前綴。', hex: '74' },
+      { name: '鍵 txid', bytes: 32, desc: '交易 ID（不含見證資料的雜湊）。' },
+      {
+        name: 'nFile',
+        bytes: 'var',
+        desc: '區塊在第幾號 <code>blk*.dat</code>，VARINT 編碼。範例：4321。',
+        hex: 'a0 61',
+      },
+      {
+        name: 'nPos',
+        bytes: 'var',
+        desc: '區塊資料在該檔案中的位元組位置（緊接在魔數與長度之後），VARINT。範例：80,123,456。',
+        hex: 'a5 99 ab 40',
+      },
+      {
+        name: 'nTxOffset',
+        bytes: 'var',
+        desc: '從 80 bytes 區塊頭之後算起，這筆交易的位移，VARINT。區塊第一筆交易的位移就是交易數 CompactSize 的長度。範例：1234。',
+        hex: '88 52',
+      },
+    ]}
+    total="鍵 33 bytes；值通常不到 10 bytes"
+  />
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 如果已有區塊資料，需要重新索引
-bitcoind -txindex=1 -reindex
+  <h2>查詢時發生什麼事</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="getrawtransaction 透過 txindex 找交易"
+    actors={['RPC 呼叫者', 'bitcoind', 'txindex', 'blk 檔']}
+    messages={[
+      {
+        from: 'RPC 呼叫者',
+        to: 'bitcoind',
+        label: 'getrawtransaction',
+        note: '沒有給 blockhash，先查 mempool；不在 mempool 才問 txindex。',
+      },
+      {
+        from: 'bitcoind',
+        to: 'txindex',
+        label: "Read('t'+txid)",
+        note: '一次 LevelDB 查詢，拿到 (nFile, nPos, nTxOffset)。查不到就回 <code>-5</code>。',
+      },
+      {
+        from: 'bitcoind',
+        to: 'blk 檔',
+        label: '讀區塊頭 + 跳到 nTxOffset',
+        note: '開啟 <code>blk&lt;nFile&gt;.dat</code>，在 nPos 讀出 80 bytes 區塊頭（得到區塊雜湊），再往後跳 nTxOffset 讀出交易。',
+        kind: 'onchain',
+      },
+      {
+        from: 'bitcoind',
+        to: 'bitcoind',
+        label: '核對 txid',
+        note: '重新計算讀出交易的雜湊，必須等於要查的 txid，避免索引與檔案不一致時回傳錯的資料。',
+      },
+      {
+        from: 'bitcoind',
+        to: 'RPC 呼叫者',
+        label: 'hex / JSON',
+        note: '附上 <code>blockhash</code>、<code>confirmations</code> 等欄位。',
+      },
+    ]}
+  />
+  <Callout type="info" title="查不到的特例">
+    <p>
+      創世區塊的 coinbase 從未進入 UTXO 集合，<code>getrawtransaction</code> 對它會直接回錯誤，與 txindex
+      無關。
+    </p>
+  </Callout>
 
-# 或者只重建索引（不重新驗證區塊）
-bitcoind -txindex=1 -reindex-chainstate
+  <h2>與修剪不相容</h2>
+  <p>
+    索引只記位置；修剪把舊的 blk 檔刪掉後，位置就指向不存在的資料。因此 <code>-txindex</code> 與 <code
+      >-prune</code
+    > 同時設定時，節點拒絕啟動。要從完整節點轉成修剪節點，先移除
+    <code>txindex=1</code>，再刪掉 <code>indexes/txindex/</code> 釋放空間。
+  </p>
+  <pre><code>{`bitcoind -txindex=1 -prune=550
+# Error: Prune mode is incompatible with -txindex.`}</code></pre>
 
-# 查看進度
-bitcoin-cli getblockchaininfo | jq '{blocks, headers, verificationprogress}'</code></pre>
-    </div>
-  </section>
+  <h2>要不要開</h2>
+  <table>
+    <thead>
+      <tr><th>用途</th><th>需要 txindex？</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>個人錢包、驗證區塊鏈</td><td>不需要</td></tr>
+      <tr><td>Lightning 節點</td><td>多數實作不需要（以實作文件為準）</td></tr>
+      <tr><td>區塊瀏覽器、Electrum 伺服器、鏈上分析</td><td>通常需要</td></tr>
+      <tr
+        ><td>開發時查任意交易</td><td>方便，但 regtest／signet 上成本很低，mainnet 則要考慮磁碟</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    其他選用索引：<code>-blockfilterindex</code>（BIP 158 區塊過濾器）、<code>-coinstatsindex</code
+    >（UTXO 統計，見 <a href="/tech/bitcoin-core/coinstatsindex">CoinStatsIndex</a>）。
+  </p>
 
-  <section class="space-y-6">
-    <h2 id="usage" class="text-2xl font-bold text-[var(--text-primary)]">使用方式</h2>
-
-    <h3 id="getrawtransaction" class="text-xl font-semibold text-[var(--text-primary)]">
-      getrawtransaction
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查詢任意交易（需要 txindex）
-bitcoin-cli getrawtransaction <txid>
-
-# 解碼交易
-bitcoin-cli getrawtransaction <txid> true
-
-# 包含區塊資訊
-bitcoin-cli getrawtransaction <txid> true <blockhash>
-
-# 示例輸出
-{
-  "txid": "abc123...",
-  "hash": "abc123...",
-  "version": 2,
-  "size": 225,
-  "vsize": 144,
-  "weight": 573,
-  "locktime": 0,
-  "vin": [...],
-  "vout": [...],
-  "blockhash": "000000000...",
-  "confirmations": 12345,
-  "time": 1234567890,
-  "blocktime": 1234567890
-}</code></pre>
-    </div>
-
-    <h3 id="gettxout" class="text-xl font-semibold text-[var(--text-primary)]">
-      gettxout（不需要 txindex）
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查詢未花費輸出（不需要 txindex）
-bitcoin-cli gettxout <txid> <vout>
-
-# 包含 mempool
-bitcoin-cli gettxout <txid> <vout> true
-
-# 示例輸出
-{
-  "bestblock": "000000000...",
-  "confirmations": 100,
-  "value": 0.01000000,
-  "scriptPubKey": {
-    "asm": "0 abc123...",
-    "hex": "0014abc123...",
-    "type": "witness_v0_keyhash",
-    "address": "bc1q..."
-  },
-  "coinbase": false
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="storage" class="text-2xl font-bold text-[var(--text-primary)]">存儲需求</h2>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">磁碟空間估算</h3>
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-[var(--border-default)]">
-              <th class="text-left py-2 text-[var(--text-secondary)]">組件</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">大小</th>
-              <th class="text-left py-2 text-[var(--text-secondary)]">說明</th>
-            </tr>
-          </thead>
-          <tbody class="text-[var(--text-secondary)]">
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">區塊資料</td>
-              <td class="py-2">~600 GB</td>
-              <td class="py-2">完整區塊鏈</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2">UTXO 集合</td>
-              <td class="py-2">~8 GB</td>
-              <td class="py-2">chainstate</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-semibold text-bitcoin-500">TxIndex</td>
-              <td class="py-2 font-semibold text-bitcoin-500">~35 GB</td>
-              <td class="py-2">交易索引</td>
-            </tr>
-            <tr class="border-b border-[var(--border-default)]">
-              <td class="py-2 font-bold">總計</td>
-              <td class="py-2 font-bold">~643 GB</td>
-              <td class="py-2">完整節點 + txindex</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <h3 id="index-location" class="text-xl font-semibold text-[var(--text-primary)]">索引位置</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>~/.bitcoin/
-├── blocks/           # 區塊資料
-│   ├── blk00000.dat
-│   └── ...
-├── chainstate/       # UTXO 集合
-├── indexes/          # 索引目錄
-│   └── txindex/      # 交易索引 (LevelDB)
-│       ├── 000001.log
-│       ├── CURRENT
-│       ├── LOCK
-│       └── ...
-└── ...</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="implementation" class="text-2xl font-bold text-[var(--text-primary)]">實現細節</h2>
-
-    <h3 id="index-structure" class="text-xl font-semibold text-[var(--text-primary)]">索引結構</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>// TxIndex 條目結構
-interface TxIndexEntry {
-  txid: Buffer;        // 32 bytes - 交易 ID
-  blockHash: Buffer;   // 32 bytes - 區塊雜湊
-  blockHeight: number; // 4 bytes - 區塊高度
-  txOffset: number;    // 4 bytes - 交易在區塊文件中的偏移
-}
-
-// LevelDB Key-Value
-// Key: 't' + txid (33 bytes)
-// Value: blockHash + blockHeight + txOffset
-
-// 查詢流程
-async function getTransaction(txid: string): Promise<Transaction | null> {
-  // 1. 查詢索引
-  const entry = await txindex.get(txid);
-  if (!entry) {
-    return null;
-  }
-
-  // 2. 從區塊文件讀取交易
-  const blockFile = getBlockFile(entry.blockHash);
-  const rawTx = await blockFile.read(entry.txOffset);
-
-  // 3. 解碼交易
-  return Transaction.decode(rawTx);
-}
-
-// 索引建立
-async function indexBlock(block: Block): Promise<void> {
-  const batch = txindex.batch();
-
-  for (let i = 0; i < block.transactions.length; i++) {
-    const tx = block.transactions[i];
-    batch.put(tx.txid, {
-      blockHash: block.hash,
-      blockHeight: block.height,
-      txOffset: calculateOffset(block, i),
-    });
-  }
-
-  await batch.commit();
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="use-cases" class="text-2xl font-bold text-[var(--text-primary)]">使用場景</h2>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-[var(--bg-secondary)] p-4 rounded-lg border border-[var(--border-default)]">
-        <h4 class="font-semibold text-[var(--text-primary)] mb-2">區塊瀏覽器</h4>
-        <p class="text-sm text-[var(--text-secondary)]">
-          建立區塊瀏覽器需要 txindex 來快速查詢任意交易。
-        </p>
-      </div>
-      <div class="bg-[var(--bg-secondary)] p-4 rounded-lg border border-[var(--border-default)]">
-        <h4 class="font-semibold text-[var(--text-primary)] mb-2">分析工具</h4>
-        <p class="text-sm text-[var(--text-secondary)]">
-          鏈上分析需要追蹤交易歷史，txindex 提供快速查詢。
-        </p>
-      </div>
-      <div class="bg-[var(--bg-secondary)] p-4 rounded-lg border border-[var(--border-default)]">
-        <h4 class="font-semibold text-[var(--text-primary)] mb-2">開發調試</h4>
-        <p class="text-sm text-[var(--text-secondary)]">開發者需要查詢交易細節來調試應用程式。</p>
-      </div>
-      <div class="bg-[var(--bg-secondary)] p-4 rounded-lg border border-[var(--border-default)]">
-        <h4 class="font-semibold text-[var(--text-primary)] mb-2">支付驗證</h4>
-        <p class="text-sm text-[var(--text-secondary)]">驗證歷史付款需要查詢交易詳情。</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="alternatives" class="text-2xl font-bold text-[var(--text-primary)]">替代方案</h2>
-
-    <h3 id="without-txindex" class="text-xl font-semibold text-[var(--text-primary)]">
-      不使用 TxIndex
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 如果知道區塊雜湊，可以不用 txindex
-bitcoin-cli getrawtransaction <txid> true <blockhash>
-
-# 查詢錢包交易（不需要 txindex）
-bitcoin-cli gettransaction <txid>
-
-# 查詢 mempool 交易（不需要 txindex）
-bitcoin-cli getmempoolentry <txid></code></pre>
-    </div>
-
-    <h3 id="other-indexes" class="text-xl font-semibold text-[var(--text-primary)]">其他索引</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 區塊過濾器索引（用於輕客戶端）
-blockfilterindex=1
-
-# Coinstats 索引（用於 UTXO 統計）
-coinstatsindex=1
-
-# 查看所有索引狀態
-bitcoin-cli getindexinfo</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="compatibility" class="text-2xl font-bold text-[var(--text-primary)]">兼容性</h2>
-
-    <div class="bg-red-500/10 p-6 rounded-lg border border-red-500/30">
-      <h3 class="text-lg font-semibold text-red-400 mb-3">TxIndex 與 Pruning 不兼容</h3>
-      <p class="text-[var(--text-secondary)] mb-4">
-        修剪節點會刪除舊區塊資料，而 txindex 需要完整的區塊資料來定位交易。 因此，txindex 和 pruning
-        不能同時使用。
-      </p>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 這會報錯
-bitcoind -txindex=1 -prune=550
-# Error: -txindex is incompatible with -prune mode</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="best-practices" class="text-2xl font-bold text-[var(--text-primary)]">最佳實踐</h2>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-        <h4 class="font-semibold text-green-400 mb-2">✓ 推薦使用 TxIndex</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-          <li>運行區塊瀏覽器</li>
-          <li>進行鏈上分析</li>
-          <li>開發和調試應用</li>
-          <li>需要查詢歷史交易</li>
-        </ul>
-      </div>
-      <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-        <h4 class="font-semibold text-yellow-400 mb-2">⚠ 可以不用 TxIndex</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-          <li>只運行個人錢包</li>
-          <li>只驗證區塊鏈</li>
-          <li>磁碟空間有限</li>
-          <li>使用修剪模式</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">快速查詢：</strong>TxIndex 允許透過 txid
-            快速查詢任何歷史交易</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">可選功能：</strong
-            >預設禁用，需要手動啟用並重建索引</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">額外空間：</strong>需要約 35 GB 額外磁碟空間</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-red-500">✗</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">不兼容修剪：</strong>TxIndex 不能與 pruning
-            模式同時使用</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/block-files">Block Files</a>：nFile 與 nPos 指向的地方</li>
+    <li><a href="/tech/bitcoin-core/rpc-blockchain">區塊鏈 RPC</a>：哪些查詢需要索引</li>
+    <li><a href="/tech/bitcoin-core/pruning">Pruning</a></li>
+    <li><a href="/tech/bitcoin-core/leveldb">LevelDB</a></li>
+  </ul>
 </ArticleLayout>

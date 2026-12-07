@@ -1,205 +1,175 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Bc2Malleate from '@/components/doc/Bc2Malleate.astro';
 ---
 
 <ArticleLayout
   title="Transaction Malleability"
-  description="了解交易可延展性問題，它如何影響比特幣應用，以及 SegWit 如何解決這個問題。"
+  description="不碰私鑰也能改掉交易 ID？即時改寫簽名、重算雜湊，看 SegWit 如何讓 TXID 不再被第三方改動。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'TX Malleability' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BIP 66', 'BIP 141', 'BIP 146', 'BIP 147']}
   prevPage={{ title: 'WTXID', href: '/tech/bitcoin-core/wtxid' }}
   nextPage={{ title: 'SegWit', href: '/tech/bitcoin-core/segwit' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        Transaction Malleability（交易可延展性）是指第三方可以在不使交易無效的情況下 修改交易的
-        TXID。這個問題曾經困擾比特幣多年，直到 SegWit 才徹底解決。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① 簽名沒辦法簽到自己，所以 scriptSig 裡的簽名編碼可以被<strong>任何人</strong
+      >改寫，交易仍然有效。
+    </p>
+    <p>② SegWit 之前簽名是 TXID 的一部分，改寫簽名就改了 TXID，依賴它的後續交易全部失效。</p>
+    <p>③ SegWit 把簽名移到見證，TXID 不再受影響；被改動的只剩 WTXID。</p>
+  </TLDR>
 
-      <h2>什麼是可延展性？</h2>
-      <p>
-        在 SegWit 之前，TXID 是對整個交易（包括簽名）進行雜湊計算得出的。 由於 ECDSA
-        簽名有多種有效表示形式，任何人都可以修改簽名的格式而不改變其有效性。
-      </p>
+  <h2>親手改一次 TXID</h2>
+  <p>
+    下面用 BIP-143 的範例交易：輸入 0 是傳統輸入（簽名在 scriptSig），輸入 1 是 SegWit 輸入（簽名在
+    witness）。選一個位置與改法，雜湊會在瀏覽器裡重算：
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>原始交易
-├── inputs
-│   └── scriptSig: [signature] [pubkey]  ← 可被修改
-├── outputs
-└── TXID = hash(整個交易) ← 因此改變
+  <Bc2Malleate label="Fig. 1" />
 
-修改後的交易
-├── inputs
-│   └── scriptSig: [modified_signature] [pubkey]
-├── outputs（相同）
-└── TXID = 不同的雜湊值</code></pre>
+  <h2>可延展的來源</h2>
+  <table>
+    <thead>
+      <tr><th>來源</th><th>怎麼改</th><th>對策</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>ECDSA 的 S 值</td>
+        <td>(r, s) 有效時，(r, n − s) 也有效，n 是 secp256k1 的群階</td>
+        <td>BIP-146 的 LOW_S：只接受 s ≤ n/2（中繼政策）</td>
+      </tr>
+      <tr>
+        <td>DER 編碼</td>
+        <td>舊版 OpenSSL 接受多種非嚴格的 DER 寫法</td>
+        <td>BIP-66 嚴格 DER（2015 年軟分叉，共識規則）</td>
+      </tr>
+      <tr>
+        <td>push 的寫法</td>
+        <td>同一份資料可以用 <code>OP_PUSHDATA1</code> 等非最短方式推入</td>
+        <td>MINIMALDATA（中繼政策）</td>
+      </tr>
+      <tr>
+        <td>scriptSig 夾帶多餘內容</td>
+        <td>前面加 <code>&lt;junk&gt; OP_DROP</code>，或在堆疊多留一個元素</td>
+        <td>SIGPUSHONLY、CLEANSTACK（中繼政策）</td>
+      </tr>
+      <tr>
+        <td>CHECKMULTISIG 多吃的元素</td>
+        <td>那個被多彈出的 dummy 元素可以是任何值</td>
+        <td>BIP-147 NULLDUMMY（隨 SegWit 成為共識）</td>
+      </tr>
+      <tr>
+        <td>簽名驗證失敗時的值</td>
+        <td
+          ><code>OP_CHECKSIG</code> 失敗後 <code>OP_NOT</code> 的腳本，失敗的簽名可以是任意位元組</td
+        >
+        <td>BIP-146 的 NULLFAIL（中繼政策）</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    中繼政策只能讓這些交易傳不開，擋不住直接把改過的版本挖進區塊的礦工。要在共識層一次全部修好，必須讓簽名不再參與
+    TXID——這就是 SegWit 的作法。
+  </p>
+  <pre><code>{`// Bitcoin Core script/interpreter.h 中的部分驗證旗標
+SCRIPT_VERIFY_STRICTENC  = (1U << 1)
+SCRIPT_VERIFY_DERSIG     = (1U << 2)    // BIP-66
+SCRIPT_VERIFY_LOW_S      = (1U << 3)    // BIP-146（政策）
+SCRIPT_VERIFY_NULLDUMMY  = (1U << 4)    // BIP-147
+SCRIPT_VERIFY_SIGPUSHONLY= (1U << 5)
+SCRIPT_VERIFY_MINIMALDATA= (1U << 6)
+SCRIPT_VERIFY_CLEANSTACK = (1U << 8)
+SCRIPT_VERIFY_WITNESS    = (1U << 11)   // BIP-141
+SCRIPT_VERIFY_NULLFAIL   = (1U << 14)   // BIP-146（政策）
+SCRIPT_VERIFY_WITNESS_PUBKEYTYPE = (1U << 15)  // 見證中只接受壓縮公鑰（政策）`}</code></pre>
 
-      <h2>可延展性的來源</h2>
+  <h2>為什麼這很要命</h2>
+  <p>
+    任何「先簽好一筆花費尚未確認交易的子交易」的協議，都假設父交易的 TXID
+    不會變。支付通道就是典型例子：
+  </p>
 
-      <h3>1. ECDSA 簽名的 S 值</h3>
-      <p>
-        ECDSA 簽名包含 (r, s) 兩個值。對於每個有效的 s，(n - s) 也是有效的 （其中 n 是曲線的階）。
-      </p>
+  <SeqFlow
+    label="Fig. 2"
+    title="SegWit 之前開通道的風險"
+    actors={['Alice', 'Bob', '網路', '區塊鏈']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: '建立注資交易',
+        note: 'Alice 把錢存進 2-of-2 多簽，但還不廣播。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: '簽好退款交易',
+        note: '退款交易引用注資交易的 <code>txid:0</code>，確保 Bob 消失時 Alice 拿得回錢。',
+      },
+      {
+        from: 'Alice',
+        to: '網路',
+        label: '廣播注資交易',
+        note: '交易在 P2P 網路上傳播。',
+      },
+      {
+        from: '網路',
+        to: '區塊鏈',
+        label: '改寫簽名後的版本上鏈',
+        note: '有人把 S 換成 n − S 後轉發，礦工收錄了這個版本：同一筆付款，不同的 TXID。',
+        kind: 'fail',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '退款交易失效',
+        note: '退款交易指向一個不存在的 TXID。若 Bob 不合作，Alice 的錢就卡在 2-of-2 裡。',
+        kind: 'fail',
+      },
+    ]}
+    caption="SegWit 之後，注資交易的輸入都用見證簽名，TXID 在廣播前就確定了；這是閃電網路能安全運作的前提。"
+  />
+  <Callout type="warning" title="Mt. Gox 事件">
+    <p>
+      2014 年 Mt. Gox 停止提款時，曾把損失歸咎於交易可延展性：攻擊者改寫提款交易的
+      TXID，讓交易所以為提款失敗而重複付款。後續的研究認為可延展性頂多只能解釋一小部分損失，交易所自身的會計問題才是主因。
+    </p>
+  </Callout>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// ECDSA 簽名的兩種形式
-signature = (r, s)
-signature' = (r, n - s)  // 同樣有效！
+  <h2>SegWit 之後還剩什麼</h2>
+  <ul>
+    <li>
+      <strong>第三方仍能改 WTXID</strong>：ECDSA 見證的簽名編碼一樣能被改寫，只是不再影響
+      TXID。這也是交易中繼改用 WTXID 的原因（見 <a href="/tech/bitcoin-core/wtxid">WTXID</a>）。
+    </li>
+    <li>
+      <strong>簽名者自己永遠能改</strong>：重新簽名（新的 nonce）或改用別的花費路徑，都會得到新的
+      TXID。這不是漏洞，因為能做這件事的人本來就能花這筆錢。
+    </li>
+    <li>
+      <strong>傳統輸入依然可延展</strong>：只要交易中有任何一個輸入的簽名在 scriptSig 裡，TXID
+      就仍可能被第三方改動。
+    </li>
+    <li>
+      <strong>Schnorr 簽名</strong>（Taproot）的編碼固定為 64 或 65 bytes，沒有 S 值翻轉或 DER
+      編碼的問題。
+    </li>
+  </ul>
 
-// BIP-146 要求低 S 值
-if (s > order / 2) {
-    s = order - s;
-}
-
-// secp256k1 曲線的階
-n = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141</code></pre>
-
-      <h3>2. DER 編碼變異</h3>
-      <p>簽名使用 DER 編碼，而 DER 允許一些不同的表示方式：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 標準 DER 編碼
-30 44  // SEQUENCE, length
-  02 20 [32 bytes r]
-  02 20 [32 bytes s]
-
-// 可能的變異
-// - 前導零的添加/移除
-// - 長度欄位的不同編碼
-// - 負數表示的處理</code></pre>
-
-      <h3>3. scriptSig 的額外資料</h3>
-      <p>可以在 scriptSig 中添加額外的操作碼而不影響驗證：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 原始
-scriptSig: [sig] [pubkey]
-
-// 添加 OP_NOP 不影響結果
-scriptSig: OP_NOP [sig] [pubkey]
-
-// 或添加 OP_DROP
-scriptSig: &lt;junk_data&gt; OP_DROP [sig] [pubkey]</code></pre>
-
-      <h2>實際影響</h2>
-
-      <h3>Mt. Gox 事件</h3>
-      <p>
-        2014 年，Mt. Gox 交易所聲稱由於交易可延展性攻擊損失了大量比特幣。 攻擊者修改了提款交易的
-        TXID，使交易所的系統認為交易失敗，從而重複發送。
-      </p>
-
-      <h3>閃電網路的挑戰</h3>
-      <p>在 SegWit 之前，建立可靠的支付通道非常困難：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 開通通道的理想流程
-1. Alice 和 Bob 創建資金交易 (funding_tx)
-2. 在廣播前，創建退款交易，引用 funding_tx 的 TXID
-3. 廣播 funding_tx
-
-// 可延展性問題
-如果第三方修改了 funding_tx 的簽名：
-- funding_tx 的 TXID 改變
-- 退款交易變得無效（引用了錯誤的 TXID）
-- Alice 和 Bob 可能永久失去資金</code></pre>
-
-      <h2>SegWit 的解決方案</h2>
-      <p>SegWit（隔離見證）將簽名資料從 TXID 計算中移除：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 傳統交易
-TXID = hash(version + inputs + outputs + locktime)
-       ↑ inputs 包含 scriptSig（簽名）
-
-// SegWit 交易
-TXID = hash(version + inputs + outputs + locktime)
-       ↑ inputs 的 scriptSig 為空，簽名在 witness 中
-
-witness 資料不參與 TXID 計算</code></pre>
-
-      <div class="bg-green-50 dark:bg-green-900/20 p-4 rounded-lg my-6">
-        <p class="text-green-800 dark:text-green-200 mb-0">
-          <strong>第三方不可延展：</strong>由於簽名不在 TXID 計算範圍內，第三方無法
-          通過修改簽名來改變 TXID。這使得支付通道和其他依賴 TXID 的應用成為可能。
-        </p>
-      </div>
-
-      <h2>相關 BIP</h2>
-
-      <div class="bg-[var(--bg-secondary)] p-6 rounded-lg my-6">
-        <ul class="space-y-2 mb-0">
-          <li><strong>BIP-62：</strong>處理可延展性（已撤回，被 SegWit 取代）</li>
-          <li><strong>BIP-66：</strong>嚴格 DER 簽名</li>
-          <li><strong>BIP-141：</strong>隔離見證（共識層）</li>
-          <li><strong>BIP-143：</strong>交易簽名驗證的 v0 見證程式</li>
-          <li><strong>BIP-146：</strong>低 S 值和 NULLDUMMY</li>
-          <li><strong>BIP-147：</strong>NULLDUMMY 軟分叉</li>
-        </ul>
-      </div>
-
-      <h2>軟分叉修復</h2>
-      <p>在 SegWit 之前，Bitcoin Core 通過軟分叉逐步解決了部分可延展性問題：</p>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// BIP-66: 嚴格 DER 簽名（2015 年 7 月啟用）
-// 強制使用標準 DER 編碼
-
-// BIP-146: 低 S 值
-// 要求 S 值小於 order/2
-SCRIPT_VERIFY_LOW_S
-
-// BIP-147: NULLDUMMY
-// CHECKMULTISIG 的虛擬元素必須為空
-SCRIPT_VERIFY_NULLDUMMY</code></pre>
-
-      <h2>剩餘的可延展性</h2>
-      <p>即使在 SegWit 之後，交易創建者仍然可以修改自己的交易：</p>
-
-      <ul>
-        <li><strong>自身可延展：</strong>簽名者可以重新簽名，產生不同的 WTXID</li>
-        <li><strong>腳本可延展：</strong>某些腳本條件允許不同的滿足方式</li>
-      </ul>
-
-      <p>但這些不構成安全問題，因為只有交易創建者能做這些修改。</p>
-
-      <h2>驗證規則</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// Bitcoin Core 的驗證標誌
-enum {
-    SCRIPT_VERIFY_STRICTENC = (1U << 1),      // 嚴格編碼
-    SCRIPT_VERIFY_DERSIG = (1U << 2),         // 嚴格 DER
-    SCRIPT_VERIFY_LOW_S = (1U << 3),          // 低 S 值
-    SCRIPT_VERIFY_NULLDUMMY = (1U << 4),      // 空虛擬元素
-    SCRIPT_VERIFY_WITNESS = (1U << 11),       // 驗證見證
-    SCRIPT_VERIFY_WITNESS_PUBKEYTYPE = (1U << 15), // 壓縮公鑰
-};
-
-// 標準交易必須通過所有檢查
-unsigned int STANDARD_SCRIPT_VERIFY_FLAGS =
-    SCRIPT_VERIFY_STRICTENC |
-    SCRIPT_VERIFY_DERSIG |
-    SCRIPT_VERIFY_LOW_S |
-    SCRIPT_VERIFY_NULLDUMMY |
-    SCRIPT_VERIFY_WITNESS;</code></pre>
-
-      <h2>歷史意義</h2>
-      <p>交易可延展性問題的解決是比特幣發展史上的重要里程碑：</p>
-
-      <ul>
-        <li>使閃電網路成為可能</li>
-        <li>提高了交易追蹤的可靠性</li>
-        <li>為更複雜的智能合約鋪平道路</li>
-        <li>展示了軟分叉升級的可行性</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/segwit">SegWit</a>：見證分離的完整設計</li>
+    <li><a href="/tech/bitcoin-core/wtxid">WTXID</a>：含見證的交易識別碼</li>
+    <li><a href="/tech/bitcoin-core/script-validation">腳本驗證</a>：各種驗證旗標在哪裡生效</li>
+  </ul>
 </ArticleLayout>

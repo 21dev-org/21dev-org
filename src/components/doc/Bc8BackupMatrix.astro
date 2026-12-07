@@ -1,0 +1,235 @@
+---
+/**
+ * "What did you actually back up?" — toggle the pieces you kept and see what a
+ * restore can and cannot bring back for a Bitcoin Core descriptor wallet.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = '你備份了什麼，就只能找回什麼',
+  label = '互動圖',
+  caption = '以描述符錢包為例。錢包加密只加密私鑰，地址、交易紀錄與標籤以明文存放在錢包檔裡；描述符匯出則只有金鑰與時間戳，沒有標籤。',
+} = Astro.props;
+
+const items = [
+  { k: 'descPriv', t: '描述符（含 xprv）', s: 'listdescriptors true' },
+  { k: 'descPub', t: '描述符（只有 xpub）', s: 'listdescriptors' },
+  { k: 'file', t: '錢包備份檔', s: 'backupwallet' },
+  { k: 'pass', t: '錢包加密密碼', s: '記在別處' },
+  { k: 'labels', t: '標籤另外記錄', s: '例如匯出成檔案' },
+];
+---
+
+<VizFrame label={label} title={title} hint="勾選你有的備份" caption={caption} tone="bitcoin">
+  <div data-bc8-bk>
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="v-label">這個錢包</span>
+      <button type="button" class="v-btn" data-enc aria-pressed="true">有設定加密密碼</button>
+    </div>
+    <ul class="mt-4 grid gap-2 sm:grid-cols-2" aria-label="手上的備份">
+      {
+        items.map((it) => (
+          <li>
+            <button
+              type="button"
+              class="bk-item"
+              data-item={it.k}
+              aria-pressed={it.k === 'file' ? 'true' : 'false'}
+            >
+              <span class="bk-box" aria-hidden="true" />
+              <span class="min-w-0">
+                <span class="block text-sm font-medium text-[var(--text-primary)]">{it.t}</span>
+                <span class="block font-mono text-[11px] text-[var(--text-secondary)]">{it.s}</span>
+              </span>
+            </button>
+          </li>
+        ))
+      }
+    </ul>
+
+    <dl class="mt-5 grid gap-2 sm:grid-cols-2" aria-live="polite" data-bk-out></dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc8-bk] :global(.bk-item) {
+    display: flex;
+    width: 100%;
+    min-height: 3.25rem;
+    align-items: center;
+    gap: 0.75rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    padding: 0.5rem 0.8rem;
+    text-align: left;
+    transition: border-color var(--transition-fast);
+  }
+  [data-bc8-bk] :global(.bk-box) {
+    height: 1.1rem;
+    width: 1.1rem;
+    flex: none;
+    border-radius: 0.3rem;
+    border: 2px solid var(--border-strong);
+  }
+  [data-bc8-bk] :global(.bk-item[aria-pressed='true']) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bc8-bk] :global(.bk-item[aria-pressed='true'] .bk-box) {
+    border-color: var(--accent);
+    background: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--surface-elevated);
+  }
+  [data-bc8-bk] :global(.bk-item:disabled) {
+    cursor: not-allowed;
+    border-style: dashed;
+    background: var(--bg-secondary);
+  }
+  [data-bc8-bk] :global(.res) {
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    border-left-width: 4px;
+    background: var(--bg-secondary);
+    padding: 0.65rem 0.9rem;
+  }
+  [data-bc8-bk] :global(.res dt) {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+  [data-bc8-bk] :global(.res dd) {
+    margin-top: 0.15rem;
+    font-size: 0.875rem;
+    color: var(--text-primary);
+  }
+  [data-bc8-bk] :global(.res.y) {
+    border-left-color: var(--ok);
+  }
+  [data-bc8-bk] :global(.res.p) {
+    border-left-color: #eab308;
+  }
+  [data-bc8-bk] :global(.res.n) {
+    border-left-color: var(--danger);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const encBtn = root.querySelector<HTMLButtonElement>('[data-enc]')!;
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-item]')];
+    const out = root.querySelector<HTMLElement>('[data-bk-out]')!;
+    const has: Record<string, boolean> = {
+      descPriv: false,
+      descPub: false,
+      file: true,
+      pass: false,
+      labels: false,
+    };
+    let enc = true;
+
+    const row = (k: string, cls: 'y' | 'p' | 'n', mark: string, v: string) =>
+      `<div class="res ${cls}"><dt>${k}</dt><dd><strong>${mark}</strong> ${v}</dd></div>`;
+
+    const render = () => {
+      encBtn.setAttribute('aria-pressed', String(enc));
+      encBtn.textContent = enc ? '有設定加密密碼' : '沒有加密';
+      btns.forEach((b) => {
+        const k = b.dataset.item!;
+        b.setAttribute('aria-pressed', String(has[k]));
+        const off = k === 'pass' && !enc;
+        b.disabled = off;
+        b.setAttribute('aria-disabled', String(off));
+      });
+      const fileKeys = has.file && (!enc || has.pass);
+      const spend = has.descPriv || fileKeys;
+      const watch = !spend && (has.descPub || has.file);
+      const rows: string[] = [];
+      rows.push(
+        spend
+          ? row(
+              '花費資金',
+              'y',
+              '可以',
+              has.descPriv
+                ? '描述符裡的 xprv 就是私鑰。'
+                : '備份檔裡的私鑰' + (enc ? '用密碼解得開。' : '沒有加密。')
+            )
+          : watch
+            ? row(
+                '花費資金',
+                'n',
+                '不行',
+                has.file && enc
+                  ? '備份檔的私鑰已加密，沒有密碼解不開——只能看。'
+                  : '只有 xpub，推得出地址、推不出私鑰。'
+              )
+            : row('花費資金', 'n', '不行', '沒有任何金鑰材料，資金無法找回。')
+      );
+      rows.push(
+        spend || watch
+          ? row('看見餘額與歷史', 'y', '可以', '重新掃描區塊鏈即可找回交易紀錄。')
+          : row('看見餘額與歷史', 'n', '不行', '連地址都推不出來。')
+      );
+      rows.push(
+        has.file || has.labels
+          ? row(
+              '地址標籤與備註',
+              'y',
+              '保留',
+              has.file ? '標籤存在錢包檔裡，而且沒有被加密。' : '從你另外記錄的檔案補回。'
+            )
+          : spend || watch
+            ? row(
+                '地址標籤與備註',
+                'p',
+                '遺失',
+                '描述符不含標籤，錢包回來了，但「這筆是誰付的」要自己重建。'
+              )
+            : row('地址標籤與備註', 'n', '遺失', '—')
+      );
+      rows.push(
+        has.file
+          ? row('重新掃描', 'y', '很快', '錢包檔記得生日與已掃描的位置。')
+          : has.descPriv || has.descPub
+            ? row(
+                '重新掃描',
+                'p',
+                '從時間戳開始',
+                '匯出的 JSON 帶 <code>timestamp</code>；匯入時照填，就不必從創世區塊掃起。'
+              )
+            : row('重新掃描', 'n', '無從開始', '—')
+      );
+      out.innerHTML = rows.join('');
+    };
+
+    const offs: (() => void)[] = [];
+    btns.forEach((b) => {
+      const f = () => {
+        const k = b.dataset.item!;
+        if (k === 'pass' && !enc) return;
+        has[k] = !has[k];
+        render();
+      };
+      b.addEventListener('click', f);
+      offs.push(() => b.removeEventListener('click', f));
+    });
+    const fe = () => ((enc = !enc), render());
+    encBtn.addEventListener('click', fe);
+    offs.push(() => encBtn.removeEventListener('click', fe));
+    onTeardown(() => offs.forEach((f) => f()));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc8-bk]').forEach(mount)
+  );
+</script>

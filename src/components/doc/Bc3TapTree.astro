@@ -1,0 +1,323 @@
+---
+/**
+ * Taproot script tree explorer.
+ * Pick a leaf to see which hashes go into the control block (the Merkle path),
+ * how big the control block is (33 + 32·m bytes) and what stays hidden.
+ * Pick "Key path" to see that nothing about the tree is revealed.
+ *
+ *  tree:   nested pairs of leaf ids, e.g. ['A', ['B', ['C', 'D']]]
+ *  leaves: { id, label, script, witness }
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+type Tree = string | [Tree, Tree];
+interface Leaf {
+  id: string;
+  label: string;
+  script: string;
+  witness: string;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  tree?: Tree;
+  leaves?: Leaf[];
+  internalKey?: string;
+  caption?: string;
+}
+const {
+  title = '腳本樹：花費一片葉子時揭露什麼',
+  label = '互動圖',
+  tree = ['A', ['B', ['C', 'D']]],
+  leaves = [
+    {
+      id: 'A',
+      label: '2-of-2 協作',
+      script: '<pk_Alice> OP_CHECKSIGVERIFY <pk_Bob> OP_CHECKSIG',
+      witness: '<sig_Bob> <sig_Alice>',
+    },
+    {
+      id: 'B',
+      label: '延遲恢復',
+      script: '<4320> OP_CHECKSEQUENCEVERIFY OP_DROP <pk_Alice> OP_CHECKSIG',
+      witness: '<sig_Alice>（nSequence ≥ 4320）',
+    },
+    {
+      id: 'C',
+      label: '雜湊鎖',
+      script: 'OP_SHA256 <H> OP_EQUALVERIFY <pk_Bob> OP_CHECKSIG',
+      witness: '<sig_Bob> <preimage>',
+    },
+    {
+      id: 'D',
+      label: '絕對時間鎖',
+      script: '<1200000> OP_CHECKLOCKTIMEVERIFY OP_DROP <pk_Carol> OP_CHECKSIG',
+      witness: '<sig_Carol>（nLockTime ≥ 1200000）',
+    },
+  ],
+  internalKey = '內部公鑰 P',
+  caption = '每片葉子雜湊為 <code>TapLeaf(0xc0 || compact_size(script) || script)</code>，兩兩以 <code>TapBranch</code>（先依字典序排序）合併。花費時只需提供兄弟節點的雜湊；其他葉子仍然隱藏在那些雜湊後面。',
+} = Astro.props;
+
+// ---- layout (computed at build time) ----
+interface N {
+  id: string; // path from root: '' root, '0' left, '1' right, '10' …
+  leaf?: string;
+  x: number;
+  y: number;
+  depth: number;
+}
+const nodes: N[] = [];
+const edges: { a: string; b: string }[] = [];
+let leafCount = 0;
+function count(t: Tree): number {
+  return typeof t === 'string' ? 1 : count(t[0]) + count(t[1]);
+}
+const totalLeaves = count(tree);
+function maxDepth(t: Tree): number {
+  return typeof t === 'string' ? 0 : 1 + Math.max(maxDepth(t[0]), maxDepth(t[1]));
+}
+const depthMax = maxDepth(tree);
+const W = 400;
+const rowH = 66;
+const H = 40 + depthMax * rowH + 40;
+function walk(t: Tree, path: string, depth: number): number {
+  let x: number;
+  if (typeof t === 'string') {
+    x = ((leafCount + 0.5) / totalLeaves) * (W - 40) + 20;
+    leafCount++;
+    nodes.push({ id: path, leaf: t, x, y: 28 + depth * rowH, depth });
+  } else {
+    const xl = walk(t[0], path + '0', depth + 1);
+    const xr = walk(t[1], path + '1', depth + 1);
+    x = (xl + xr) / 2;
+    nodes.push({ id: path, x, y: 28 + depth * rowH, depth });
+    edges.push({ a: path, b: path + '0' }, { a: path, b: path + '1' });
+  }
+  return x;
+}
+walk(tree, '', 0);
+const byId = new Map(nodes.map((n) => [n.id, n]));
+const leafNodes = nodes.filter((n) => n.leaf);
+const leafInfo = new Map(leaves.map((l) => [l.id, l]));
+const flip = (c: string) => (c === '0' ? '1' : '0');
+const siblingsOf = (path: string) =>
+  Array.from({ length: path.length }, (_, k) => path.slice(0, k) + flip(path[k])).reverse();
+const leavesUnder = (prefix: string) =>
+  leafNodes.filter((n) => n.id.startsWith(prefix)).map((n) => n.leaf!);
+---
+
+<VizFrame label={label} title={title} hint="選一條花費路徑" caption={caption} tone="bitcoin">
+  <div data-bc3-taptree>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="花費路徑">
+      <button type="button" class="v-btn" data-pick="key" aria-pressed="true">Key path</button>
+      {
+        leafNodes.map((n) => (
+          <button type="button" class="v-btn" data-pick={n.id} aria-pressed="false">
+            葉子 {n.leaf}：{leafInfo.get(n.leaf!)?.label}
+          </button>
+        ))
+      }
+    </div>
+
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      class="mx-auto mt-5 block w-full max-w-[460px]"
+      role="img"
+      aria-label={`Taproot 腳本樹，共 ${totalLeaves} 片葉子`}
+    >
+      {
+        edges.map((e) => {
+          const a = byId.get(e.a)!;
+          const b = byId.get(e.b)!;
+          return (
+            <line
+              class="tt-edge"
+              data-edge={e.b}
+              x1={a.x}
+              y1={a.y + 14}
+              x2={b.x}
+              y2={b.y - 14}
+              stroke="var(--border-strong)"
+              stroke-width="2"
+            />
+          );
+        })
+      }
+      {
+        nodes.map((n) => (
+          <g class="tt-node" data-node={n.id}>
+            <rect
+              x={n.x - (n.leaf ? 22 : 30)}
+              y={n.y - 14}
+              width={n.leaf ? 44 : 60}
+              height="28"
+              rx={n.leaf ? 8 : 14}
+              fill="var(--bg-secondary)"
+              stroke="var(--border-strong)"
+              stroke-width="1.5"
+            />
+            <text
+              x={n.x}
+              y={n.y + 5}
+              text-anchor="middle"
+              font-size="14"
+              font-weight="600"
+              fill="var(--text-primary)"
+            >
+              {n.leaf ?? (n.id === '' ? 'root' : '•')}
+            </text>
+          </g>
+        ))
+      }
+    </svg>
+
+    <div
+      class="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]"
+    >
+      <span class="inline-flex items-center gap-1.5"
+        ><span class="h-2.5 w-2.5 rounded-sm" style="background:var(--accent)"
+        ></span>揭露的腳本</span
+      >
+      <span class="inline-flex items-center gap-1.5"
+        ><span class="h-2.5 w-2.5 rounded-sm" style="background:var(--quantum)"></span>Merkle
+        路徑（放進控制塊的雜湊）</span
+      >
+      <span class="inline-flex items-center gap-1.5"
+        ><span class="h-2.5 w-2.5 rounded-sm border border-[var(--border-strong)]"
+        ></span>驗證者自己重算</span
+      >
+    </div>
+
+    <div class="mt-4 grid" aria-live="polite">
+      <div
+        class="tt-panel [grid-area:1/1] rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+        data-panel="key"
+      >
+        <p class="font-semibold text-[var(--text-primary)]">Key path：只要一個簽名</p>
+        <p class="mt-2">
+          見證只有 <code>&lt;64 或 65 bytes 的 Schnorr 簽名&gt;</code>，對應輸出公鑰 Q = P + t·G。
+        </p>
+        <p class="mt-2">
+          揭露：<strong class="text-[var(--text-primary)]">無</strong>。{internalKey}、整棵樹（{
+            totalLeaves
+          }
+          片葉子）都不會上鏈，旁人甚至無法得知這個輸出有沒有腳本樹。
+        </p>
+      </div>
+      {
+        leafNodes.map((n) => {
+          const info = leafInfo.get(n.leaf!)!;
+          const sibs = siblingsOf(n.id);
+          const m = n.id.length;
+          return (
+            <div
+              class="tt-panel is-hidden [grid-area:1/1] rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+              data-panel={n.id}
+            >
+              <p class="font-semibold text-[var(--text-primary)]">
+                Script path：葉子 {n.leaf}（深度 m = {m}）
+              </p>
+              <p class="mt-2 break-words font-mono text-xs text-[var(--text-primary)]">
+                {info.script}
+              </p>
+              <p class="mt-3">見證堆疊（由底到頂）：</p>
+              <ol class="mt-1 list-decimal space-y-0.5 pl-5 font-mono text-xs">
+                <li>{info.witness}</li>
+                <li>腳本本身</li>
+                <li>
+                  控制塊：1 + 32 + 32×{m} ={' '}
+                  <strong class="text-[var(--text-primary)]">{33 + 32 * m} bytes</strong>
+                </li>
+              </ol>
+              <p class="mt-3">
+                控制塊裡的 Merkle 路徑（由下往上）：
+                {sibs.map((s, i) => (
+                  <span class="ml-1 inline-block rounded-md bg-[var(--bg-tertiary)] px-1.5 font-mono text-xs text-[var(--text-primary)]">
+                    {byId.get(s)!.leaf
+                      ? `TapLeaf(${byId.get(s)!.leaf})`
+                      : `TapBranch(${leavesUnder(s).join('+')})`}
+                  </span>
+                ))}
+              </p>
+              <p class="mt-2">
+                仍然隱藏：
+                {leafNodes
+                  .filter((o) => o.id !== n.id)
+                  .map((o) => o.leaf)
+                  .join('、')}{' '}
+                的腳本內容——驗證者只看到它們的雜湊。
+              </p>
+            </div>
+          );
+        })
+      }
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bc3-taptree] :global(.tt-panel.is-hidden) {
+    visibility: hidden;
+  }
+  [data-bc3-taptree] :global(.tt-node.is-leaf rect) {
+    fill: color-mix(in srgb, var(--accent) 22%, var(--surface-elevated));
+    stroke: var(--accent);
+  }
+  [data-bc3-taptree] :global(.tt-node.is-path rect) {
+    stroke: var(--text-primary);
+    stroke-dasharray: 4 3;
+  }
+  [data-bc3-taptree] :global(.tt-node.is-sib rect) {
+    fill: color-mix(in srgb, var(--quantum) 20%, var(--surface-elevated));
+    stroke: var(--quantum);
+  }
+  [data-bc3-taptree] :global(.tt-node.is-dim rect) {
+    opacity: 0.45;
+  }
+  [data-bc3-taptree] :global(.tt-edge.is-path) {
+    stroke: var(--text-primary);
+  }
+</style>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-pick]')];
+    const nodes = [...root.querySelectorAll<SVGGElement>('[data-node]')];
+    const edges = [...root.querySelectorAll<SVGLineElement>('[data-edge]')];
+    const panels = [...root.querySelectorAll<HTMLElement>('[data-panel]')];
+    const flip = (c: string) => (c === '0' ? '1' : '0');
+
+    const show = (pick: string) => {
+      buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pick === pick)));
+      panels.forEach((p) => p.classList.toggle('is-hidden', p.dataset.panel !== pick));
+      const isKey = pick === 'key';
+      const sibs = new Set<string>();
+      if (!isKey) for (let k = 0; k < pick.length; k++) sibs.add(pick.slice(0, k) + flip(pick[k]));
+      nodes.forEach((g) => {
+        const id = g.dataset.node ?? '';
+        const onPath = !isKey && pick.startsWith(id) && id !== pick;
+        g.classList.toggle('is-leaf', !isKey && id === pick);
+        g.classList.toggle('is-path', onPath);
+        g.classList.toggle('is-sib', sibs.has(id));
+        g.classList.toggle('is-dim', isKey || (!onPath && id !== pick && !sibs.has(id)));
+      });
+      edges.forEach((e) => {
+        const id = e.dataset.edge ?? '';
+        e.classList.toggle('is-path', !isKey && pick.startsWith(id));
+      });
+    };
+    const onClick = (e: Event) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-pick]');
+      if (b) show(b.dataset.pick!);
+    };
+    root.addEventListener('click', onClick);
+    show('key');
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc3-taptree]').forEach(mount)
+  );
+</script>

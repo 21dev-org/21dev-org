@@ -1,0 +1,314 @@
+---
+/**
+ * scriptPubKey classifier modelled on Bitcoin Core's Solver() (script/solver.cpp).
+ * Parses hex, prints the opcodes, the TxoutType name Core reports in RPC "type",
+ * how it is spent, and — for witness programs — what consensus does with it.
+ *
+ *  presets: { name, hex }[]
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Preset {
+  name: string;
+  hex: string;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  presets?: Preset[];
+  caption?: string;
+}
+const PK1 = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+const PK2 = '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
+const {
+  title = 'scriptPubKey 辨識器',
+  label = '互動圖',
+  presets = [
+    { name: 'P2PK', hex: `21${PK1}ac` },
+    { name: 'P2PKH', hex: '76a91489abcdefabbaabbaabbaabbaabbaabbaabbaabba88ac' },
+    { name: 'P2SH', hex: 'a914748284390f9e263a4b766a75d0633c50426eb87587' },
+    { name: '裸多簽 1-of-2', hex: `5121${PK1}21${PK2}52ae` },
+    { name: 'OP_RETURN', hex: '6a0b68656c6c6f20776f726c64' },
+    { name: 'P2WPKH', hex: '0014751e76e8199196d454941c45d1b3a323f1433bd6' },
+    { name: 'P2WSH', hex: '00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262' },
+    { name: 'P2TR', hex: '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' },
+    { name: 'P2A', hex: '51024e73' },
+  ],
+  caption = '類型名稱就是 <code>decoderawtransaction</code>、<code>decodescript</code> 回傳的 <code>type</code>。分類規則依 Bitcoin Core 的 <code>Solver()</code>；「標準」指預設中繼政策，不是共識。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="選範例或貼上 hex" caption={caption} tone="bitcoin">
+  <div data-bc2-spk>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-spk-preset={p.hex}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <label class="mt-3 block">
+      <span class="text-[12px] text-[var(--text-secondary)]">scriptPubKey（hex）</span>
+      <textarea
+        rows="2"
+        spellcheck="false"
+        data-spk-in
+        class="mt-1.5 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] [overflow-wrap:anywhere] focus:border-bitcoin-500 focus:outline-none"
+        >{presets[0].hex}</textarea
+      >
+    </label>
+
+    <div
+      class="mt-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+      aria-live="polite"
+    >
+      <p class="text-[12px] text-[var(--text-secondary)]">反組譯</p>
+      <p
+        class="mt-1 break-all font-mono text-[12px] leading-relaxed text-[var(--text-primary)]"
+        data-o-asm
+      >
+      </p>
+      <dl class="mt-3 grid gap-3 sm:grid-cols-2">
+        <div>
+          <dt class="text-[12px] text-[var(--text-secondary)]">Core 回報的 type</dt>
+          <dd class="mt-0.5 font-mono text-sm font-semibold text-[var(--accent-ink)]" data-o-type>
+          </dd>
+        </div>
+        <div>
+          <dt class="text-[12px] text-[var(--text-secondary)]">地址 / 大小</dt>
+          <dd class="mt-0.5 text-sm text-[var(--text-primary)]" data-o-addr></dd>
+        </div>
+      </dl>
+      <p class="mt-3 text-[12px] text-[var(--text-secondary)]">花費時要提供</p>
+      <p class="mt-0.5 break-words font-mono text-[12px] text-[var(--text-primary)]" data-o-spend>
+      </p>
+      <p class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]" data-o-note></p>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const NAMES: Record<number, string> = {
+    0x00: 'OP_0',
+    0x4f: 'OP_1NEGATE',
+    0x61: 'OP_NOP',
+    0x63: 'OP_IF',
+    0x64: 'OP_NOTIF',
+    0x67: 'OP_ELSE',
+    0x68: 'OP_ENDIF',
+    0x69: 'OP_VERIFY',
+    0x6a: 'OP_RETURN',
+    0x75: 'OP_DROP',
+    0x76: 'OP_DUP',
+    0x7c: 'OP_SWAP',
+    0x87: 'OP_EQUAL',
+    0x88: 'OP_EQUALVERIFY',
+    0x93: 'OP_ADD',
+    0xa8: 'OP_SHA256',
+    0xa9: 'OP_HASH160',
+    0xaa: 'OP_HASH256',
+    0xac: 'OP_CHECKSIG',
+    0xad: 'OP_CHECKSIGVERIFY',
+    0xae: 'OP_CHECKMULTISIG',
+    0xaf: 'OP_CHECKMULTISIGVERIFY',
+    0xb1: 'OP_CHECKLOCKTIMEVERIFY',
+    0xb2: 'OP_CHECKSEQUENCEVERIFY',
+    0xba: 'OP_CHECKSIGADD',
+  };
+  type Op = { op: number; data?: string };
+
+  function parse(hex: string): Op[] | null {
+    if (!/^([0-9a-f]{2})*$/.test(hex)) return null;
+    const b = hex.match(/../g)?.map((x) => parseInt(x, 16)) ?? [];
+    const ops: Op[] = [];
+    let i = 0;
+    while (i < b.length) {
+      const op = b[i++];
+      let len = -1;
+      if (op >= 1 && op <= 75) len = op;
+      else if (op === 0x4c) len = b[i++];
+      else if (op === 0x4d) {
+        len = b[i] | (b[i + 1] << 8);
+        i += 2;
+      } else if (op === 0x4e) {
+        len = b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24);
+        i += 4;
+      }
+      if (len >= 0) {
+        if (i + len > b.length || Number.isNaN(len)) return null;
+        ops.push({ op, data: hex.slice(i * 2, (i + len) * 2) });
+        i += len;
+      } else ops.push({ op });
+    }
+    return ops;
+  }
+  const asm = (ops: Op[]) =>
+    ops
+      .map((o) =>
+        o.data !== undefined
+          ? o.data.length
+            ? o.data
+            : 'OP_0'
+          : o.op >= 0x51 && o.op <= 0x60
+            ? `OP_${o.op - 0x50}`
+            : (NAMES[o.op] ?? `0x${o.op.toString(16)}`)
+      )
+      .join(' ');
+  const small = (op: number) => (op === 0 ? 0 : op >= 0x51 && op <= 0x60 ? op - 0x50 : -1);
+  const keyOk = (d?: string) =>
+    !!d && ((d.length === 66 && /^0[23]/.test(d)) || (d.length === 130 && /^0[467]/.test(d)));
+
+  function classify(hex: string, ops: Op[]) {
+    const n = hex.length / 2;
+    const b0 = parseInt(hex.slice(0, 2), 16);
+    const b1 = parseInt(hex.slice(2, 4), 16);
+    if (n === 23 && b0 === 0xa9 && b1 === 0x14 && hex.endsWith('87'))
+      return {
+        type: 'scripthash',
+        addr: '3…（Base58Check）・23 bytes',
+        spend: 'scriptSig：<資料…> <redeemScript>',
+        note: 'P2SH（BIP-16）：先比對 HASH160(redeemScript)，再執行 redeemScript。redeemScript 若本身是見證程式，就成了巢狀 SegWit（P2SH-P2WPKH / P2SH-P2WSH）。',
+      };
+    const isWit = n >= 4 && n <= 42 && small(b0) >= 0 && b1 + 2 === n;
+    if (isWit) {
+      const v = small(b0);
+      const prog = n - 2;
+      if (v === 0 && prog === 20)
+        return {
+          type: 'witness_v0_keyhash',
+          addr: 'bc1q…（Bech32）・22 bytes',
+          spend: 'witness：<簽名> <公鑰>（scriptSig 必須為空）',
+          note: '共識：v0 且 20 bytes → 見證必須正好兩項，隱含執行 P2PKH 腳本，簽名雜湊用 BIP-143。',
+        };
+      if (v === 0 && prog === 32)
+        return {
+          type: 'witness_v0_scripthash',
+          addr: 'bc1q…（Bech32，較長）・34 bytes',
+          spend: 'witness：<資料…> <witnessScript>',
+          note: '共識：v0 且 32 bytes → 見證最後一項是 witnessScript，SHA256 必須等於程式，再用其餘項目執行它。',
+        };
+      if (v === 0)
+        return {
+          type: 'nonstandard',
+          addr: `${n} bytes`,
+          spend: '無法花費',
+          note: `共識：v0 程式只能是 20 或 32 bytes；${prog} bytes 一律驗證失敗（WITNESS_PROGRAM_WRONG_LENGTH），送進去的錢永遠花不掉。`,
+        };
+      if (v === 1 && prog === 32)
+        return {
+          type: 'witness_v1_taproot',
+          addr: 'bc1p…（Bech32m）・34 bytes',
+          spend: 'witness：<Schnorr 簽名>，或 <資料…> <腳本> <控制區塊> [annex]',
+          note: '共識：v1、32 bytes 且不是包在 P2SH 裡 → 套用 Taproot（BIP-341/342）。',
+        };
+      if (hex === '51024e73')
+        return {
+          type: 'anchor',
+          addr: 'bc1pfeessrawgf（Bech32m）・4 bytes',
+          spend: 'witness：空',
+          note: 'Pay-to-Anchor（P2A）：v1、2 bytes 的 0x4e73。共識上任何人都能花；Bitcoin Core 28.0 起把花費它視為標準，用來給 CPFP 加速的錨點。',
+        };
+      return {
+        type: 'witness_unknown',
+        addr: `bc1${v === 1 ? 'p' : '…'}（Bech32m）・${n} bytes`,
+        spend: '目前沒有規則：任何見證都能花',
+        note: `共識：v${v}、${prog} bytes 的程式目前沒有任何限制（保留給未來軟分叉）。Core 允許建立這種輸出，但拒絕轉發花費它的交易（DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM）。`,
+      };
+    }
+    if (
+      n >= 1 &&
+      b0 === 0x6a &&
+      ops.slice(1).every((o) => o.data !== undefined || small(o.op) >= 0 || o.op === 0x4f)
+    )
+      return {
+        type: 'nulldata',
+        addr: `無地址・${n} bytes`,
+        spend: '不可花費',
+        note: 'OP_RETURN 開頭、後面只有 push：可證明不可花費，節點不會把它放進 UTXO 集。',
+      };
+    if (ops.length === 2 && keyOk(ops[0].data) && ops[1].op === 0xac)
+      return {
+        type: 'pubkey',
+        addr: `無標準地址・${n} bytes`,
+        spend: 'scriptSig：<簽名>',
+        note: 'P2PK：公鑰直接寫在輸出裡，早期挖礦獎勵常用這種格式。',
+      };
+    if (n === 25 && hex.startsWith('76a914') && hex.endsWith('88ac'))
+      return {
+        type: 'pubkeyhash',
+        addr: '1…（Base58Check）・25 bytes',
+        spend: 'scriptSig：<簽名> <公鑰>',
+        note: 'P2PKH：公鑰到花費時才揭露。',
+      };
+    if (ops.length >= 4 && ops[ops.length - 1].op === 0xae) {
+      const m = small(ops[0].op);
+      const k = small(ops[ops.length - 2].op);
+      const keys = ops.slice(1, -2);
+      if (m >= 1 && k >= m && keys.length === k && keys.every((o) => keyOk(o.data)))
+        return {
+          type: 'multisig',
+          addr: `無標準地址・${n} bytes`,
+          spend: `scriptSig：OP_0 <簽名 ×${m}>`,
+          note: `裸多簽 ${m}-of-${k}。${k > 3 ? '超過 3 把公鑰的裸多簽不是標準輸出。' : '節點是否中繼裸多簽由 -permitbaremultisig 決定；現代錢包多改用 P2WSH 或 P2TR。'}`,
+        };
+    }
+    return {
+      type: 'nonstandard',
+      addr: `${n} bytes`,
+      spend: '依腳本內容而定',
+      note: '不符合任何標準模板。共識不在乎輸出長什麼樣子，但預設政策不中繼建立這種輸出的交易。',
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const ta = root.querySelector<HTMLTextAreaElement>('[data-spk-in]')!;
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-spk-preset]')];
+    const out = (s: string) => root.querySelector<HTMLElement>(s)!;
+    const render = () => {
+      const hex = ta.value.trim().toLowerCase().replace(/\s+/g, '');
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.spkPreset === hex)));
+      const ops = hex ? parse(hex) : null;
+      if (!ops) {
+        out('[data-o-asm]').textContent = hex
+          ? '無法解析：不是偶數長度的 hex，或 push 超出腳本結尾。'
+          : '（空）';
+        ['[data-o-type]', '[data-o-addr]', '[data-o-spend]', '[data-o-note]'].forEach(
+          (s) => (out(s).textContent = '—')
+        );
+        return;
+      }
+      const c = classify(hex, ops);
+      out('[data-o-asm]').textContent = asm(ops);
+      out('[data-o-type]').textContent = c.type;
+      out('[data-o-addr]').textContent = c.addr;
+      out('[data-o-spend]').textContent = c.spend;
+      out('[data-o-note]').textContent = c.note;
+    };
+    const pick = (e: Event) => {
+      ta.value = (e.currentTarget as HTMLElement).dataset.spkPreset!;
+      render();
+    };
+    ta.addEventListener('input', render);
+    btns.forEach((b) => b.addEventListener('click', pick));
+    onTeardown(() => {
+      ta.removeEventListener('input', render);
+      btns.forEach((b) => b.removeEventListener('click', pick));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc2-spk]').forEach(mount)
+  );
+</script>

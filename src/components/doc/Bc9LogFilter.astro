@@ -1,0 +1,152 @@
+---
+/**
+ * debug.log filter: which lines appear for a given set of -debug categories
+ * and -loglevel. Info / warning / error lines are always written; debug lines
+ * need their category enabled; trace lines additionally need level trace.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Line {
+  lvl: 'info' | 'warning' | 'debug' | 'trace';
+  cat?: string;
+  text: string;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  caption?: string;
+}
+const {
+  title = 'debug.log 會寫出哪些行',
+  label = '互動圖',
+  caption = '日誌內容為示意。前綴規則：debug 等級只顯示 <code>[類別]</code>，trace 顯示 <code>[類別:trace]</code>；不帶類別的 info 沒有前綴，警告與錯誤顯示 <code>[warning]</code>／<code>[error]</code>（依較新版本的格式）。',
+} = Astro.props;
+const cats = ['net', 'mempool', 'validation', 'rpc'];
+const lines: Line[] = [
+  {
+    lvl: 'info',
+    text: 'UpdateTip: new best=00000000…8c1e height=… progress=1.000000 cache=…MiB(…txo)',
+  },
+  { lvl: 'debug', cat: 'net', text: 'received: inv (37 bytes) peer=12' },
+  { lvl: 'trace', cat: 'net', text: 'sending getdata (37 bytes) peer=12' },
+  { lvl: 'debug', cat: 'mempool', text: 'AcceptToMemoryPool: peer=12: accepted 4f2a…c9 (wtxid=…)' },
+  { lvl: 'debug', cat: 'validation', text: 'BlockChecked: block hash=00000000…8c1e state=Valid' },
+  {
+    lvl: 'info',
+    text: 'New block-relay-only v2 peer connected: version: 70016, blocks=…, peer=31',
+  },
+  { lvl: 'trace', cat: 'mempool', text: 'replacing mempool tx 91be…07 with 4f2a…c9' },
+  { lvl: 'debug', cat: 'rpc', text: 'ThreadRPCServer method=getblockchaininfo user=__cookie__' },
+  { lvl: 'warning', text: 'Disk space for … may not accommodate the block files.' },
+  { lvl: 'debug', cat: 'net', text: 'disconnecting peer=7' },
+];
+const prefix = (l: Line) =>
+  l.cat
+    ? l.lvl === 'debug'
+      ? `[${l.cat}] `
+      : `[${l.cat}:${l.lvl}] `
+    : l.lvl === 'info'
+      ? ''
+      : `[${l.lvl}] `;
+---
+
+<VizFrame label={label} title={title} hint="切換類別與等級" caption={caption} tone="bitcoin">
+  <div data-bc9-log>
+    <p class="v-label mb-2">-debug=（點選啟用的類別）</p>
+    <div class="flex flex-wrap gap-2">
+      {
+        cats.map((c) => (
+          <button type="button" class="v-btn font-mono" aria-pressed="false" data-lg-cat={c}>
+            {c}
+          </button>
+        ))
+      }
+    </div>
+    <p class="v-label mb-2 mt-4">-loglevel=</p>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="v-btn font-mono" aria-pressed="true" data-lg-lvl="debug"
+        >debug（預設）</button
+      >
+      <button type="button" class="v-btn font-mono" aria-pressed="false" data-lg-lvl="trace"
+        >trace</button
+      >
+    </div>
+
+    <ol
+      class="mt-4 list-none space-y-1 overflow-hidden rounded-xl bg-[var(--code-bg)] p-3 !pl-3 font-mono text-[11.5px] leading-relaxed text-[var(--code-text)]"
+      aria-label="debug.log 輸出"
+    >
+      {
+        lines.map((l) => (
+          <li class="lg-line [overflow-wrap:anywhere]" data-lvl={l.lvl} data-cat={l.cat ?? ''}>
+            <span>2026-12-07T08:00:00Z </span>
+            <strong>{prefix(l)}</strong>
+            {l.text}
+          </li>
+        ))
+      }
+    </ol>
+    <p class="mt-3 text-sm text-[var(--text-secondary)]" aria-live="polite" data-lg-stat></p>
+  </div>
+</VizFrame>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const catB = [...root.querySelectorAll<HTMLButtonElement>('[data-lg-cat]')];
+    const lvlB = [...root.querySelectorAll<HTMLButtonElement>('[data-lg-lvl]')];
+    const lines = [...root.querySelectorAll<HTMLElement>('.lg-line')];
+    const stat = root.querySelector<HTMLElement>('[data-lg-stat]')!;
+    const on = new Set<string>();
+    let level = 'debug';
+    const render = () => {
+      let shown = 0;
+      lines.forEach((l) => {
+        const lvl = l.dataset.lvl!;
+        const cat = l.dataset.cat!;
+        const vis =
+          lvl === 'info' ||
+          lvl === 'warning' ||
+          (lvl === 'debug' && on.has(cat)) ||
+          (lvl === 'trace' && on.has(cat) && level === 'trace');
+        l.hidden = !vis;
+        if (vis) shown++;
+      });
+      catB.forEach((b) => b.setAttribute('aria-pressed', String(on.has(b.dataset.lgCat!))));
+      lvlB.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lgLvl === level)));
+      const flags = on.size
+        ? [...on].map((c) => `-debug=${c}`).join(' ') +
+          (level === 'trace' ? ` -loglevel=trace` : '')
+        : '（未加 -debug）';
+      stat.textContent = `顯示 ${shown} / ${lines.length} 行。等同啟動參數：${flags}`;
+    };
+    const handlers: [HTMLButtonElement, () => void][] = [];
+    catB.forEach((b) => {
+      const h = () => {
+        const c = b.dataset.lgCat!;
+        if (on.has(c)) on.delete(c);
+        else on.add(c);
+        render();
+      };
+      b.addEventListener('click', h);
+      handlers.push([b, h]);
+    });
+    lvlB.forEach((b) => {
+      const h = () => {
+        level = b.dataset.lgLvl!;
+        render();
+      };
+      b.addEventListener('click', h);
+      handlers.push([b, h]);
+    });
+    onTeardown(() => handlers.forEach(([b, h]) => b.removeEventListener('click', h)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc9-log]').forEach(mount)
+  );
+</script>

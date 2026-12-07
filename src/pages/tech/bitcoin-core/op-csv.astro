@@ -1,371 +1,146 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Bc2LockCheck from '@/components/doc/Bc2LockCheck.astro';
 ---
 
 <ArticleLayout
   title="OP_CHECKSEQUENCEVERIFY"
-  description="了解 OP_CSV 相對時間鎖操作碼，實現基於區塊數或時間的交易延遲。"
+  description="BIP-112 讓腳本要求 nSequence 帶有相對時間鎖；逐條檢查版本、禁用位、型別與數值何時放行。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
     { label: 'OP_CSV' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BIP 68', 'BIP 112', 'BIP 113']}
   prevPage={{ title: 'nSequence', href: '/tech/bitcoin-core/nsequence' }}
   nextPage={{ title: 'OP_CLTV', href: '/tech/bitcoin-core/op-cltv' }}
 >
-  <section class="space-y-8">
-    <div class="prose prose-lg max-w-none">
-      <p class="lead">
-        OP_CHECKSEQUENCEVERIFY (OP_CSV) 是 BIP-112 引入的相對時間鎖操作碼， 允許腳本驗證輸入的
-        nSequence 值，實現相對於交易確認時間的延遲機制。 這是閃電網路等二層協議的關鍵基礎設施。
-      </p>
+  <TLDR tone="bitcoin">
+    <p>
+      ① BIP-68 讓 version ≥ 2 交易的 <code>nSequence</code> 變成相對時間鎖：輸入要在它花費的輸出確認後，再等一段區塊或時間。
+    </p>
+    <p>
+      ② <code>OP_CHECKSEQUENCEVERIFY</code>（0xb2，原本的 OP_NOP3）在腳本裡要求 nSequence
+      至少是某個值。
+    </p>
+    <p>③ 這是閃電網路 <code>to_local</code> 延遲、錨點輸出與許多保管庫設計的基礎。</p>
+  </TLDR>
 
-      <h2>基本概念</h2>
+  <h2>三個 BIP 一起啟用</h2>
+  <table>
+    <thead>
+      <tr><th>BIP</th><th>內容</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>BIP-68</td><td>共識：nSequence 的相對時間鎖語義（交易層）</td></tr>
+      <tr><td>BIP-112</td><td>共識：<code>OP_CHECKSEQUENCEVERIFY</code>（腳本層）</td></tr>
+      <tr><td>BIP-113</td><td>共識：時間型鎖改用 median time past 判斷</td></tr>
+    </tbody>
+  </table>
+  <p>
+    三者以 BIP-9 的同一個部署在 2016 年 7 月、主網高度 419,328 啟用。nSequence 的位元配置：bit 31
+    是禁用旗標、bit 22 是型別旗標（0 = 區塊，1 = 512 秒為單位），低 16 位元是數值。可在 <a
+      href="/tech/bitcoin-core/nsequence">nSequence</a
+    > 頁點選每個位元。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>OP_CSV vs OP_CLTV:
+  <h2>OP_CSV 檢查哪些事</h2>
 
-OP_CHECKLOCKTIMEVERIFY (CLTV):
-- 絕對時間鎖
-- "這筆交易在區塊 850000 之後才能花費"
-- "這筆交易在 2025-01-01 之後才能花費"
+  <Bc2LockCheck label="Fig. 1" mode="csv" title="OP_CSV 檢查器" />
 
-OP_CHECKSEQUENCEVERIFY (CSV):
-- 相對時間鎖
-- "這筆交易在輸入被確認後 144 個區塊才能花費"
-- "這筆交易在輸入被確認後 1 天才能花費"
+  <pre><code>{`# 簡化自 BIP-112 的檢查邏輯
+def check_sequence(arg, tx, n_in):
+    if arg < 0:                      return False   # 負數失敗
+    if arg & (1 << 31):              return True    # 參數設了禁用位：當作 NOP
+    if tx.version < 2:               return False
+    seq = tx.vin[n_in].nSequence
+    if seq & (1 << 31):              return False   # 輸入本身停用了相對鎖
+    mask = (1 << 22) | 0xffff
+    a, s = arg & mask, seq & mask
+    if (a < (1 << 22)) != (s < (1 << 22)):
+        return False                                 # 一個是區塊、一個是時間
+    return a <= s`}</code></pre>
+  <p>
+    和 CLTV 一樣，OP_CSV 只比較參數與 nSequence；真正的等待由 BIP-68 對 nSequence
+    本身強制執行：區塊型要求花費它的區塊至少在 UTXO 之後 N 個區塊，時間型要求 MTP 至少經過 N × 512
+    秒。
+  </p>
 
-關鍵區別:
-- CLTV: 基於絕對時間/高度
-- CSV: 基於輸入 UTXO 確認後的相對時間</code></pre>
-
-      <h2>BIP-68 和 BIP-112</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>BIP-68: nSequence 的相對時間鎖語義
-- 定義 nSequence 如何編碼相對時間鎖
-- 共識層面的強制執行
-
-BIP-112: OP_CHECKSEQUENCEVERIFY
-- 腳本層面的相對時間鎖驗證
-- 允許在腳本中檢查 nSequence
-
-BIP-113: 中位時間過去 (MTP)
-- 使用過去 11 個區塊的中位時間
-- 防止礦工操縱時間戳
-
-// 三個 BIP 共同啟用於 2016 年 7 月
-// 軟分叉高度: 419328</code></pre>
-
-      <h2>nSequence 編碼</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>nSequence 是 32 位整數:
-
-位元 31 (禁用標誌):
-  0 = 啟用相對時間鎖
-  1 = 禁用相對時間鎖
-
-位元 22 (類型標誌):
-  0 = 區塊數
-  1 = 時間（512 秒為單位）
-
-位元 0-15 (值):
-  區塊數: 0 - 65535 區塊
-  時間: 0 - 65535 × 512 秒 ≈ 388 天
-
-// 編碼格式
-┌────┬────────────┬────┬────────────────┐
-│ 31 │ 30-23      │ 22 │ 21-16 │ 15-0  │
-│禁用│ 保留(必須0)│類型│ 保留  │ 值    │
-└────┴────────────┴────┴────────────────┘
-
-// 範例
-0x00000090 = 144 區塊 (約 1 天)
-0x00400090 = 144 × 512 秒 = 73728 秒 ≈ 20.5 小時</code></pre>
-
-      <h2>腳本示例</h2>
-
-      <h3>基本相對時間鎖</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 144 區塊（約 1 天）後才能花費
-OP_144
-OP_CHECKSEQUENCEVERIFY
-OP_DROP
-&lt;pubkey&gt;
-OP_CHECKSIG
-
-// 執行流程:
-1. 推入 144 到堆疊
-2. CSV 檢查 nSequence >= 144
-3. 如果檢查失敗，交易無效
-4. DROP 移除堆疊頂部的 144
-5. 正常的簽名驗證</code></pre>
-
-      <h3>閃電網路承諾交易</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 本地輸出（to_local）腳本
+  <h2>閃電網路怎麼用</h2>
+  <pre><code>{`# to_local（BOLT 3）：自己的錢要等 to_self_delay，對方拿到撤銷金鑰可立即取走
 OP_IF
-    // 撤銷路徑：對方可以使用撤銷密鑰立即花費
-    &lt;revocationpubkey&gt;
+    <revocationpubkey>
 OP_ELSE
-    // 延遲路徑：自己需要等待後才能花費
-    &lt;to_self_delay&gt;
-    OP_CHECKSEQUENCEVERIFY
-    OP_DROP
-    &lt;local_delayedpubkey&gt;
+    <to_self_delay> OP_CHECKSEQUENCEVERIFY OP_DROP
+    <local_delayedpubkey>
 OP_ENDIF
 OP_CHECKSIG
 
-// to_self_delay 典型值: 144 區塊（1 天）
-// 這給對方時間來廣播撤銷交易</code></pre>
+# option_anchors 的 to_remote：等 1 個區塊，避免未確認時被拿來做 CPFP
+<remotepubkey> OP_CHECKSIGVERIFY 1 OP_CHECKSEQUENCEVERIFY
 
-      <h3>HTLC (Hash Time Locked Contract)</h3>
+# 錨點輸出：擁有者隨時可花；16 個區塊後任何人都能清掉
+<local_funding_pubkey> OP_CHECKSIG OP_IFDUP
+OP_NOTIF
+    OP_16 OP_CHECKSEQUENCEVERIFY
+OP_ENDIF`}</code></pre>
+  <p>
+    <code>to_self_delay</code> 由通道雙方協商，常見值在 144 到 2,016 個區塊之間。HTLC 的逾時則是<strong
+      >絕對</strong
+    >高度，用的是 CLTV；HTLC 二階段交易的輸出才再套上 CSV 延遲。詳見 <a
+      href="/tech/lightning/commitment-tx">承諾交易</a
+    >。
+  </p>
 
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// HTLC 腳本示例
-OP_IF
-    // Hash 路徑：知道 preimage 可以立即領取
-    OP_HASH160 &lt;payment_hash&gt; OP_EQUALVERIFY
-    &lt;remote_htlcpubkey&gt;
-OP_ELSE
-    // 超時路徑：超時後退款
-    &lt;cltv_expiry&gt;
-    OP_CHECKLOCKTIMEVERIFY
-    OP_DROP
-    &lt;local_htlcpubkey&gt;
-OP_ENDIF
-OP_CHECKSIG
+  <h2>區塊型還是時間型</h2>
+  <Compare
+    options={[
+      {
+        title: '區塊型（bit 22 = 0）',
+        tag: '最多 65,535 塊',
+        points: [
+          '以區塊數計，約 455 天上限',
+          '不受時間戳影響，最容易推算',
+          '閃電網路與多數協議使用這一種',
+        ],
+      },
+      {
+        title: '時間型（bit 22 = 1）',
+        tag: '512 秒為單位',
+        points: [
+          '最多 65,535 × 512 秒，約 388 天',
+          '精度只有 512 秒，數值需無條件進位',
+          '依 MTP 計算，會比真實時間略晚',
+        ],
+      },
+    ]}
+  />
+  <pre><code>{`def blocks_to_sequence(blocks: int) -> int:
+    assert 0 <= blocks <= 0xffff
+    return blocks                                   # 例：144 → 0x00000090
 
-// 結合 CSV 的二階段 HTLC
-// 第一階段使用 CLTV
-// 第二階段使用 CSV</code></pre>
+def seconds_to_sequence(seconds: int) -> int:
+    units = (seconds + 511) // 512                  # 無條件進位
+    assert units <= 0xffff
+    return (1 << 22) | units                        # 例：86400 秒 → 169 → 0x004000a9`}</code></pre>
+  <Callout type="info" title="和 RBF 不衝突">
+    <p>
+      相對時間鎖的值（bit 31 為 0）一定小於 <code>0xfffffffe</code>，所以帶相對鎖的輸入同時也發出
+      BIP-125 替換信號。保管庫等設計也常用 CSV：提款先進入一個要等 N
+      個區塊的中間輸出，期間若發現異常，可由另一條路徑（例如冷錢包金鑰）把錢收回。
+    </p>
+  </Callout>
 
-      <h2>時間類型比較</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 區塊數 vs 時間
-
-區塊數模式 (位元 22 = 0):
-優點:
-- 更可預測
-- 不受時間戳操縱影響
-- 適合需要精確區塊數的場景
-
-缺點:
-- 區塊時間可能變化
-- 144 區塊可能是 20-30 小時
-
-時間模式 (位元 22 = 1):
-優點:
-- 更接近實際時間
-- 適合需要特定時間延遲的場景
-
-缺點:
-- 精度只有 512 秒
-- 受 MTP 規則影響
-
-// 閃電網路使用區塊數模式</code></pre>
-
-      <h2>驗證規則</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>OP_CSV 驗證邏輯:
-
-1. 檢查堆疊頂部值
-   - 如果 < 0，失敗
-   - 如果 > 0x80000000，視為禁用
-
-2. 檢查類型匹配
-   - 腳本值和 nSequence 必須使用相同類型
-   - 都是區塊數，或都是時間
-
-3. 檢查值
-   - nSequence 的值必須 >= 腳本值
-
-4. 檢查 nSequence 禁用位
-   - 如果 nSequence 禁用相對鎖，失敗
-
-// 偽代碼
-def verify_csv(stack_value, nSequence):
-    if stack_value < 0:
-        return False
-    if stack_value & 0x80000000:  # 禁用位設置
-        return True  # 跳過檢查
-
-    # 類型必須匹配
-    stack_type = stack_value & 0x00400000
-    seq_type = nSequence & 0x00400000
-    if stack_type != seq_type:
-        return False
-
-    # 值比較
-    stack_masked = stack_value & 0x0000FFFF
-    seq_masked = nSequence & 0x0000FFFF
-    return seq_masked >= stack_masked</code></pre>
-
-      <h2>與交易版本的關係</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 交易版本要求
-
-BIP-68 相對時間鎖只在交易版本 >= 2 時啟用
-
-版本 1 交易:
-- nSequence 不強制執行相對時間鎖
-- 仍可用於 RBF 信號
-
-版本 2 交易:
-- nSequence 強制執行相對時間鎖
-- 這是現代錢包的預設版本
-
-// 檢查
-bitcoin-cli decoderawtransaction &lt;hex&gt;
-{
-  "version": 2,  // 必須 >= 2
-  "vin": [{
-    "sequence": 144  // 相對時間鎖生效
-  }]
-}</code></pre>
-
-      <h2>實際應用</h2>
-
-      <h3>閃電網路通道</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>閃電網路使用 CSV 的場景:
-
-1. 承諾交易 to_local 輸出
-   - 防止單方面關閉後立即提款
-   - 給對方時間廣播懲罰交易
-
-2. HTLC 超時路徑
-   - 二階段超時機制
-   - 先 CLTV 再 CSV
-
-3. 錨點輸出
-   - 允許手續費調整
-   - 使用 CSV 延遲
-
-典型延遲值:
-- to_self_delay: 144-2016 區塊
-- 由通道參數協商決定</code></pre>
-
-      <h3>保管庫 (Vault)</h3>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// 簡單保管庫設計
-// 提款需要兩步，中間有延遲
-
-解鎖腳本:
-OP_IF
-    // 緊急恢復路徑（需要多簽）
-    2 &lt;key1&gt; &lt;key2&gt; &lt;key3&gt; 3 OP_CHECKMULTISIG
-OP_ELSE
-    // 正常提款路徑（需要延遲）
-    &lt;144&gt;
-    OP_CHECKSEQUENCEVERIFY
-    OP_DROP
-    &lt;hot_key&gt;
-    OP_CHECKSIG
-OP_ENDIF
-
-使用流程:
-1. 發起提款交易（廣播到網路）
-2. 等待 144 區塊確認
-3. 如果發現異常，使用緊急路徑取消
-4. 正常情況下，延遲後完成提款</code></pre>
-
-      <h2>程式實現</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// Python: 編碼相對時間鎖
-
-def encode_sequence_blocks(blocks):
-    """編碼區塊數相對時間鎖"""
-    if blocks < 0 or blocks > 0xFFFF:
-        raise ValueError("Invalid block count")
-    return blocks  # 類型位為 0
-
-def encode_sequence_time(seconds):
-    """編碼時間相對時間鎖"""
-    if seconds < 0:
-        raise ValueError("Invalid time")
-    # 轉換為 512 秒單位
-    units = (seconds + 511) // 512  # 向上取整
-    if units > 0xFFFF:
-        raise ValueError("Time too large")
-    return 0x00400000 | units  # 設置類型位
-
-def decode_sequence(seq):
-    """解碼 nSequence"""
-    if seq & 0x80000000:
-        return {"disabled": True}
-
-    is_time = bool(seq & 0x00400000)
-    value = seq & 0x0000FFFF
-
-    if is_time:
-        return {
-            "type": "time",
-            "seconds": value * 512,
-            "human": f"{value * 512 / 3600:.1f} hours"
-        }
-    else:
-        return {
-            "type": "blocks",
-            "blocks": value,
-            "human": f"~{value * 10 / 60:.1f} hours"
-        }
-
-# 使用示例
-print(encode_sequence_blocks(144))  # 144
-print(encode_sequence_time(86400))  # 0x004000A8 (1天)</code></pre>
-
-      <h2>安全考量</h2>
-
-      <div class="bg-yellow-50 dark:bg-yellow-900/20 p-4 rounded-lg my-6">
-        <ul class="text-yellow-800 dark:text-yellow-200 space-y-2 mb-0">
-          <li><strong>類型混淆：</strong>確保腳本和 nSequence 使用相同類型</li>
-          <li><strong>版本檢查：</strong>交易版本必須 >= 2</li>
-          <li><strong>禁用位：</strong>注意 nSequence 禁用位的處理</li>
-          <li><strong>最大值：</strong>相對鎖最大約 388 天</li>
-          <li><strong>MTP：</strong>時間模式使用中位時間，非實際時間</li>
-        </ul>
-      </div>
-
-      <h2>與 RBF 的互動</h2>
-
-      <pre
-        class="bg-[var(--bg-secondary)] p-4 rounded-lg overflow-x-auto"><code is:raw>// nSequence 的多重用途
-
-nSequence < 0xFFFFFFFE:
-- 啟用 RBF（可替換）
-- 如果版本 >= 2，也啟用相對時間鎖
-
-nSequence = 0xFFFFFFFE:
-- 禁用 RBF
-- 但仍啟用 nLockTime
-
-nSequence = 0xFFFFFFFF:
-- 禁用 RBF
-- 禁用 nLockTime
-
-// 相對時間鎖值通常遠小於這些值
-// 所以同時啟用 RBF 和相對鎖</code></pre>
-
-      <h2>相關 BIP</h2>
-
-      <ul>
-        <li><strong>BIP-68：</strong>nSequence 相對時間鎖共識規則</li>
-        <li><strong>BIP-112：</strong>OP_CHECKSEQUENCEVERIFY 操作碼</li>
-        <li><strong>BIP-113：</strong>中位時間過去 (MTP) 用於時間鎖</li>
-        <li><strong>BIP-65：</strong>OP_CHECKLOCKTIMEVERIFY（絕對時間鎖）</li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/nsequence">nSequence</a>：位元層級的解碼</li>
+    <li><a href="/tech/bitcoin-core/op-cltv">OP_CHECKLOCKTIMEVERIFY</a>：絕對時間鎖</li>
+    <li><a href="/tech/bitcoin-core/timelock">時間鎖總覽</a>：四種機制的對照</li>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：to_local 的完整脈絡</li>
+  </ul>
 </ArticleLayout>

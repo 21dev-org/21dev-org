@@ -1,0 +1,287 @@
+---
+/**
+ * Transaction size / fee / dust calculator.
+ * Weight from typical input & output sizes, vsize = ceil(weight / 4),
+ * fee = vsize × feerate. Each output is checked against Bitcoin Core's
+ * GetDustThreshold: (serialized output size + cost of spending it) × dustrelayfee.
+ *
+ *  mode: 'fee' shows the fee panel first; 'dust' emphasises thresholds.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Out {
+  type: string;
+  amount: number;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  mode?: 'fee' | 'dust';
+  inputs?: Record<string, number>;
+  outputs?: Out[];
+  feerate?: number;
+  caption?: string;
+}
+const {
+  title = '交易大小與手續費計算器',
+  label = '互動圖',
+  mode = 'fee',
+  inputs = { p2pkh: 0, p2sh_p2wpkh: 0, p2wpkh: 1, p2tr: 0 },
+  outputs = [
+    { type: 'p2wpkh', amount: 50000 },
+    { type: 'p2tr', amount: 12000 },
+  ],
+  feerate = 5,
+  caption = '輸入以典型單簽計算（ECDSA 簽名取 72 bytes、Schnorr 64 bytes），實際大小可能差 1 vB 左右。粉塵門檻依 Bitcoin Core <code>GetDustThreshold</code>：（輸出本身大小 + 花費它所需的輸入大小）× dustrelayfee；見證輸入以 67 bytes 計。',
+} = Astro.props;
+
+const inTypes = [
+  { k: 'p2pkh', name: 'P2PKH（1…）', w: 592 },
+  { k: 'p2sh_p2wpkh', name: 'P2SH-P2WPKH（3…）', w: 364 },
+  { k: 'p2wpkh', name: 'P2WPKH（bc1q…）', w: 272 },
+  { k: 'p2tr', name: 'P2TR key path（bc1p…）', w: 230 },
+];
+const outTypes = [
+  { k: 'p2pkh', name: 'P2PKH', size: 34, witness: false },
+  { k: 'p2sh', name: 'P2SH', size: 32, witness: false },
+  { k: 'p2wpkh', name: 'P2WPKH', size: 31, witness: true },
+  { k: 'p2wsh', name: 'P2WSH', size: 43, witness: true },
+  { k: 'p2tr', name: 'P2TR', size: 43, witness: true },
+  { k: 'p2a', name: 'P2A（錨點）', size: 13, witness: true },
+];
+const inputCls =
+  'min-h-[40px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-2 font-mono text-sm text-[var(--text-primary)]';
+---
+
+<VizFrame label={label} title={title} hint="改數量與金額" caption={caption} tone="bitcoin">
+  <div
+    data-bc4-txfee
+    data-in={JSON.stringify(inTypes)}
+    data-out={JSON.stringify(outTypes)}
+    data-mode={mode}
+  >
+    <div class="grid gap-4 md:grid-cols-2">
+      <fieldset
+        class="min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
+        <legend class="px-1 text-xs font-semibold text-[var(--text-primary)]">輸入（數量）</legend>
+        {
+          inTypes.map((t) => (
+            <label class="mt-2 grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-2">
+              <span class="text-xs text-[var(--text-secondary)]">
+                {t.name}
+                <span class="block font-mono">{t.w / 4} vB／個</span>
+              </span>
+              <input
+                type="number"
+                min="0"
+                max="500"
+                inputmode="numeric"
+                value={inputs[t.k] ?? 0}
+                data-tf-in={t.k}
+                class={inputCls}
+              />
+            </label>
+          ))
+        }
+      </fieldset>
+      <fieldset
+        class="min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+      >
+        <legend class="px-1 text-xs font-semibold text-[var(--text-primary)]"
+          >輸出（類型與金額）</legend
+        >
+        {
+          outputs.map((o, i) => (
+            <div class="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2" data-tf-row={i}>
+              <select data-tf-otype class={inputCls} aria-label={`輸出 ${i + 1} 類型`}>
+                {outTypes.map((t) => (
+                  <option value={t.k} selected={t.k === o.type}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min="0"
+                inputmode="numeric"
+                value={o.amount}
+                data-tf-amt
+                class={inputCls}
+                aria-label={`輸出 ${i + 1} 金額（sat）`}
+              />
+              <p class="col-span-2 -mt-1 text-xs text-[var(--text-secondary)]" data-tf-dust />
+            </div>
+          ))
+        }
+      </fieldset>
+    </div>
+
+    <div class="mt-3 grid gap-3 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >費率：<span class="v-stat text-[var(--text-primary)]" data-tf-ratev>{feerate}</span> sat/vB</span
+        >
+        <input
+          type="range"
+          min="0.1"
+          max="100"
+          step="0.1"
+          value={feerate}
+          data-tf-rate
+          class="mt-2"
+          aria-label="費率（sat/vB）"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >dustrelayfee：<span class="v-stat text-[var(--text-primary)]" data-tf-dustv>3</span> sat/vB（預設
+          3）</span
+        >
+        <input
+          type="range"
+          min="1"
+          max="20"
+          step="1"
+          value="3"
+          data-tf-dustrate
+          class="mt-2"
+          aria-label="dustrelayfee（sat/vB）"
+        />
+      </label>
+    </div>
+
+    <dl class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">重量</dt><dd
+          class="v-stat mt-1 text-[var(--text-primary)]"
+          data-tf-o="w"
+        >
+          —
+        </dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">虛擬大小</dt><dd
+          class="v-stat mt-1 text-[var(--text-primary)]"
+          data-tf-o="v"
+        >
+          —
+        </dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">手續費</dt><dd
+          class="v-stat mt-1 text-[var(--accent-ink)]"
+          data-tf-o="fee"
+        >
+          —
+        </dd>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <dt class="v-label">粉塵輸出</dt><dd
+          class="v-stat mt-1 text-[var(--text-primary)]"
+          data-tf-o="dust"
+        >
+          —
+        </dd>
+      </div>
+    </dl>
+    <p
+      class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-tf-msg
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type InT = { k: string; name: string; w: number };
+  type OutT = { k: string; name: string; size: number; witness: boolean };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const inT = JSON.parse(root.dataset.in || '[]') as InT[];
+    const outT = JSON.parse(root.dataset.out || '[]') as OutT[];
+    const ins = [...root.querySelectorAll<HTMLInputElement>('[data-tf-in]')];
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-tf-row]')];
+    const rate = root.querySelector<HTMLInputElement>('[data-tf-rate]')!;
+    const dustRate = root.querySelector<HTMLInputElement>('[data-tf-dustrate]')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-tf-o="${k}"]`)!;
+    const msg = root.querySelector<HTMLElement>('[data-tf-msg]')!;
+    const n = (v: string) => Math.max(0, Number(v) || 0);
+    const fmt = (x: number) => x.toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+    const render = () => {
+      let w = 4 * (4 + 4 + 1 + 1); // version, locktime, vin/vout counts
+      let segwit = false;
+      let nIn = 0;
+      for (const el of ins) {
+        const t = inT.find((x) => x.k === el.dataset.tfIn)!;
+        const c = Math.floor(n(el.value));
+        nIn += c;
+        w += c * t.w;
+        if (c > 0 && t.k !== 'p2pkh') segwit = true;
+      }
+      if (segwit) w += 2; // marker + flag
+      const dr = n(dustRate.value);
+      root.querySelector('[data-tf-dustv]')!.textContent = String(dr);
+      let dustCount = 0;
+      for (const r of rows) {
+        const t = outT.find(
+          (x) => x.k === r.querySelector<HTMLSelectElement>('[data-tf-otype]')!.value
+        )!;
+        const amt = n(r.querySelector<HTMLInputElement>('[data-tf-amt]')!.value);
+        w += 4 * t.size;
+        const spend = t.witness ? 32 + 4 + 1 + Math.floor(107 / 4) + 4 : 32 + 4 + 1 + 107 + 4;
+        const thr = Math.floor(((t.size + spend) * dr * 1000) / 1000);
+        const isDust = amt < thr;
+        if (isDust) dustCount++;
+        const p = r.querySelector<HTMLElement>('[data-tf-dust]')!;
+        p.textContent = `門檻 (${t.size} + ${spend}) × ${dr} = ${thr} sat → ${isDust ? '粉塵' : '正常'}`;
+        p.style.color = isDust ? 'var(--danger)' : 'var(--text-secondary)';
+      }
+      const vsize = Math.ceil(w / 4);
+      const fr = n(rate.value);
+      root.querySelector('[data-tf-ratev]')!.textContent = fmt(fr);
+      const fee = Math.ceil(vsize * fr);
+      o('w').textContent = `${w.toLocaleString('en-US')} WU`;
+      o('v').textContent = `${vsize.toLocaleString('en-US')} vB`;
+      o('fee').textContent = `${fee.toLocaleString('en-US')} sat`;
+      o('dust').textContent = `${dustCount} 個`;
+      o('dust').style.color = dustCount ? 'var(--danger)' : 'var(--text-primary)';
+      msg.textContent =
+        nIn === 0
+          ? '至少要有一個輸入。'
+          : dustCount > 1
+            ? '超過一個粉塵輸出：標準性檢查直接以 dust 拒絕。'
+            : dustCount === 1
+              ? '有一個粉塵輸出：只有在整筆交易手續費為 0、且會被子交易立刻花掉（ephemeral dust）時才被接受，否則以 dust 拒絕。'
+              : `以 ${fmt(fr)} sat/vB 計，這筆交易約付 ${fee.toLocaleString('en-US')} sat。`;
+    };
+
+    const all: HTMLElement[] = [
+      ...ins,
+      rate,
+      dustRate,
+      ...rows.flatMap((r) => [...r.querySelectorAll<HTMLElement>('select,input')]),
+    ];
+    all.forEach((el) => {
+      el.addEventListener('input', render);
+      el.addEventListener('change', render);
+    });
+    onTeardown(() =>
+      all.forEach((el) => {
+        el.removeEventListener('input', render);
+        el.removeEventListener('change', render);
+      })
+    );
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bc4-txfee]').forEach(mount)
+  );
+</script>

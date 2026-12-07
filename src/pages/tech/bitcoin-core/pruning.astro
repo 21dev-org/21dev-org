@@ -1,10 +1,15 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Bc9PruneSim from '@/components/doc/Bc9PruneSim.astro';
 ---
 
 <ArticleLayout
   title="Pruning"
-  description="深入了解 Bitcoin Core 的區塊鏈修剪機制，如何在有限硬碟空間下運行完整驗證節點。"
+  description="修剪節點仍完整驗證每個區塊，只是驗證完刪掉舊的區塊檔；模擬看它按檔案刪除、保護最近 288 塊的規則。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Bitcoin Core', href: '/tech/bitcoin-core/' },
@@ -15,588 +20,151 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'AssumeValid', href: '/tech/bitcoin-core/assumevalid' }}
   nextPage={{ title: 'Tor Integration', href: '/tech/bitcoin-core/tor' }}
 >
-  <section class="space-y-6">
-    <h2 id="introduction" class="text-2xl font-bold text-[var(--text-primary)]">
-      什麼是 Pruning？
-    </h2>
-    <p class="text-[var(--text-secondary)]">
-      Pruning（修剪）是 Bitcoin Core 的一項功能，允許節點在完成驗證後刪除舊的區塊資料，只保留 UTXO
-      集合和最近的區塊。 這讓用戶可以在有限的硬碟空間下運行完整驗證節點。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 修剪節點<strong>照樣下載並驗證每個區塊</strong
+      >，驗證完才刪掉舊的區塊資料，安全性與完整節點相同。
     </p>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">存儲需求比較</h3>
-      <div class="grid md:grid-cols-3 gap-4">
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg text-center">
-          <div class="text-3xl font-bold text-bitcoin-500 mb-2">~600 GB</div>
-          <div class="text-sm text-[var(--text-secondary)]">完整區塊鏈</div>
-          <div class="text-xs text-[var(--text-tertiary)]">（持續增長）</div>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg text-center">
-          <div class="text-3xl font-bold text-green-500 mb-2">~10 GB</div>
-          <div class="text-sm text-[var(--text-secondary)]">修剪節點（最小）</div>
-          <div class="text-xs text-[var(--text-tertiary)]">（550 MiB 區塊）</div>
-        </div>
-        <div class="p-4 bg-[var(--bg-primary)] rounded-lg text-center">
-          <div class="text-3xl font-bold text-blue-500 mb-2">~8 GB</div>
-          <div class="text-sm text-[var(--text-secondary)]">UTXO 集合</div>
-          <div class="text-xs text-[var(--text-tertiary)]">（必須保留）</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="how-it-works" class="text-2xl font-bold text-[var(--text-primary)]">運作原理</h2>
-
-    <h3 id="what-is-kept" class="text-xl font-semibold text-[var(--text-primary)]">保留的資料</h3>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-        <h4 class="font-semibold text-green-400 mb-2">✓ 永久保留</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-          <li><strong>UTXO 集合：</strong>所有未花費的交易輸出</li>
-          <li><strong>區塊頭：</strong>所有區塊的 80 位元組頭部</li>
-          <li><strong>區塊索引：</strong>區塊位置和元資料</li>
-          <li><strong>鏈狀態：</strong>當前鏈頂和驗證狀態</li>
-        </ul>
-      </div>
-      <div class="bg-red-500/10 p-4 rounded-lg border border-red-500/30">
-        <h4 class="font-semibold text-red-400 mb-2">✗ 被刪除</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-          <li><strong>舊區塊體：</strong>完整交易資料</li>
-          <li><strong>舊區塊撤銷資料：</strong>用於重組的回滾資料</li>
-          <li><strong>已花費輸出：</strong>歷史 UTXO</li>
-        </ul>
-      </div>
-    </div>
-
-    <h3 id="pruning-process" class="text-xl font-semibold text-[var(--text-primary)]">修剪流程</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>初始區塊下載（IBD）
-        ↓
-接收區塊 → 完整驗證 → 更新 UTXO → 寫入磁碟
-                                      ↓
-                              區塊資料超過限制？
-                                   ↙    ↘
-                                 否       是
-                                 ↓        ↓
-                               繼續    刪除最舊區塊
-                                          ↓
-                                    保留區塊頭
-                                          ↓
-                                    釋放磁碟空間</code></pre>
-    </div>
-
-    <h3 id="target-size" class="text-xl font-semibold text-[var(--text-primary)]">目標大小</h3>
-    <p class="text-[var(--text-secondary)]">
-      修剪目標是保留的區塊資料量，不包括 UTXO 集合和索引。最小值是 550 MiB，建議至少 1000 MiB：
+    <p>
+      ② 刪除以<strong>整對 blk／rev 檔</strong>為單位、從最舊的開始，並永遠保留最近 288 個區塊。
     </p>
+    <p>③ 代價：無法提供歷史區塊給別人、不能開 <code>-txindex</code>、錢包無法掃描已刪除的區塊。</p>
+  </TLDR>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 最小修剪（550 MiB 區塊資料）
-bitcoind -prune=550
+  <h2>保留什麼、刪掉什麼</h2>
+  <Compare
+    options={[
+      {
+        title: '永遠保留',
+        tone: 'good',
+        points: [
+          '完整的 UTXO 集合（<code>chainstate/</code>）：驗證新交易只需要它',
+          '所有區塊頭與區塊索引：知道每個區塊存在，只是沒有內容',
+          '最近的區塊與撤銷資料：足以處理一般的重組',
+        ],
+      },
+      {
+        title: '可以刪除',
+        tone: 'bad',
+        points: [
+          '舊的 <code>blk*.dat</code>（區塊內容）',
+          '對應的 <code>rev*.dat</code>（撤銷資料）',
+          '刪除後無法再從本機讀出這些區塊',
+        ],
+      },
+    ]}
+  />
+  <p>
+    修剪目標（<code>-prune=N</code>，單位 MiB）只計算 blk 與 rev 檔，<strong>不含</strong> chainstate
+    與索引。所以實際用量是目標值再加上 UTXO 集合的大小（約十 GB 量級）。
+  </p>
 
-# 建議設定（2 GB 區塊資料）
-bitcoind -prune=2000
+  <h2>修剪怎麼進行</h2>
+  <p>
+    調整目標與平均區塊大小，逐一寫入新的區塊檔，觀察哪些檔案被刪掉。區塊越大，最近 288
+    塊就跨越越多檔案，最小目標有時就保不住：
+  </p>
+  <Bc9PruneSim label="Fig. 1" />
+  <KeyFacts
+    facts={[
+      { label: '最小修剪目標', value: '550 MiB', note: '設定 2–549 會被拒絕' },
+      { label: '至少保留', value: '288 塊', note: '約兩天，MIN_BLOCKS_TO_KEEP' },
+      { label: '刪除單位', value: '一對 blk + rev 檔', note: '每個 blk 檔最多 128 MiB' },
+    ]}
+  />
+  <p>為什麼最小值是 550 MiB？原始碼註解的推算是：</p>
+  <ul>
+    <li>以每塊 1 MB 計，288 塊 ≈ 288 MB；加 15% 撤銷資料 ≈ 331 MB；再加 20% 孤塊餘裕 ≈ 397 MB。</li>
+    <li>
+      因為一次刪一整個檔案，觸發修剪的上限還要再多一個 128 MB 檔與其撤銷資料（≈ 147 MB），合計約 545
+      MB。
+    </li>
+  </ul>
+  <p>
+    今天的區塊常超過 1 MB，所以實際用量可能暫時超出最小目標；設大一點（例如數
+    GB）能讓節點保留較多近期區塊，處理重組與錢包掃描都更從容。
+  </p>
 
-# 保留約一週的區塊（~10 GB）
-bitcoind -prune=10000
+  <h2>設定與手動修剪</h2>
+  <pre><code>{`# bitcoin.conf
+prune=550        # 最小自動修剪
+prune=5000       # 保留約 5 GB 的區塊資料
+prune=1          # 手動模式：不自動刪，用 RPC 決定
+prune=0          # 不修剪（預設）
 
-# 配置文件設定
-echo "prune=2000" >> ~/.bitcoin/bitcoin.conf</code></pre>
-    </div>
-  </section>
+# 手動模式下，把高度 800000 之前的區塊檔刪掉（也可傳 UNIX 時間戳）
+bitcoin-cli pruneblockchain 800000      # 回傳實際修剪到的最後高度
 
-  <section class="space-y-6">
-    <h2 id="configuration" class="text-2xl font-bold text-[var(--text-primary)]">配置選項</h2>
+bitcoin-cli getblockchaininfo | jq '{pruned, pruneheight, automatic_pruning, prune_target_size}'`}</code></pre>
+  <p>
+    <code>pruneheight</code> 是目前保有完整資料的最低高度。<code>pruneblockchain</code> 同樣以整個檔案為單位，所以實際刪到的高度可能比要求的低；而且不會動到最近
+    288 塊。
+  </p>
 
-    <h3 id="prune-modes" class="text-xl font-semibold text-[var(--text-primary)]">修剪模式</h3>
-
-    <div class="overflow-x-auto">
-      <table class="w-full text-sm">
-        <thead>
-          <tr class="border-b border-[var(--border-default)]">
-            <th class="text-left py-2 text-[var(--text-secondary)]">設定</th>
-            <th class="text-left py-2 text-[var(--text-secondary)]">說明</th>
-            <th class="text-left py-2 text-[var(--text-secondary)]">磁碟使用</th>
-          </tr>
-        </thead>
-        <tbody class="text-[var(--text-secondary)]">
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-2 font-mono">prune=0</td>
-            <td class="py-2">禁用修剪（預設）</td>
-            <td class="py-2">~600 GB+</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-2 font-mono">prune=1</td>
-            <td class="py-2">手動修剪模式</td>
-            <td class="py-2">可變</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-2 font-mono">prune=550</td>
-            <td class="py-2">自動修剪（最小）</td>
-            <td class="py-2">~10 GB</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-2 font-mono">prune=10000</td>
-            <td class="py-2">自動修剪（10 GB）</td>
-            <td class="py-2">~18 GB</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <h3 id="manual-pruning" class="text-xl font-semibold text-[var(--text-primary)]">手動修剪</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 啟用手動修剪模式
-bitcoind -prune=1
-
-# 手動修剪到指定高度
-bitcoin-cli pruneblockchain 800000
-
-# 返回實際修剪到的高度
-# {
-#   "result": 800000
-# }
-
-# 查看修剪狀態
-bitcoin-cli getblockchaininfo | grep prune</code></pre>
-    </div>
-
-    <h3 id="rpc-commands" class="text-xl font-semibold text-[var(--text-primary)]">
-      相關 RPC 命令
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 查看區塊鏈資訊
-bitcoin-cli getblockchaininfo
-# {
-#   "pruned": true,
-#   "pruneheight": 750000,
-#   "prune_target_size": 576716800,
-#   ...
-# }
-
-# 手動觸發修剪
-bitcoin-cli pruneblockchain 800000
-
-# 查看磁碟使用
-bitcoin-cli gettxoutsetinfo
-# {
-#   "disk_size": 8234567890,  # UTXO 集合大小
-#   ...
-# }</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="limitations" class="text-2xl font-bold text-[var(--text-primary)]">功能限制</h2>
-
-    <div class="bg-yellow-500/10 p-6 rounded-lg border border-yellow-500/30">
-      <h3 class="text-lg font-semibold text-yellow-400 mb-4">修剪節點的限制</h3>
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <div>
-            <strong class="text-[var(--text-primary)]">無法提供歷史區塊：</strong>
-            修剪節點不能為其他節點提供已刪除的區塊資料。
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <div>
-            <strong class="text-[var(--text-primary)]">無法重新掃描：</strong>
-            <code class="bg-[var(--bg-primary)] px-1 rounded">rescanblockchain</code> 只能掃描保留的區塊。
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <div>
-            <strong class="text-[var(--text-primary)]">無法使用 txindex：</strong>
-            交易索引需要完整區塊資料，與修剪不兼容。
-          </div>
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <div>
-            <strong class="text-[var(--text-primary)]">錢包導入受限：</strong>
-            導入舊地址可能無法找到歷史交易。
-          </div>
-        </li>
-      </ul>
-    </div>
-
-    <h3 id="still-possible" class="text-xl font-semibold text-[var(--text-primary)]">
-      仍然可行的功能
-    </h3>
-
-    <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-      <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-        <li>完整交易驗證（當前和未來）</li>
-        <li>接收和發送比特幣</li>
-        <li>驗證新區塊和交易</li>
-        <li>提供區塊頭給 SPV 客戶端</li>
-        <li>提供保留範圍內的區塊</li>
-        <li>參與交易中繼</li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="implementation" class="text-2xl font-bold text-[var(--text-primary)]">實現細節</h2>
-
-    <h3 id="block-files" class="text-xl font-semibold text-[var(--text-primary)]">區塊文件結構</h3>
-    <p class="text-[var(--text-secondary)]">
-      Bitcoin Core 將區塊存儲在 blk*.dat 文件中，每個文件最大約 128 MB：
+  <h2>功能限制</h2>
+  <table>
+    <thead>
+      <tr><th>功能</th><th>修剪節點</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>驗證新區塊與交易、中繼交易</td><td>完全正常</td></tr>
+      <tr><td>錢包收送款</td><td>正常</td></tr>
+      <tr
+        ><td>提供區塊給其他節點</td><td
+          >只提供最近的區塊：改宣告 <code>NODE_NETWORK_LIMITED</code>（BIP 159），不宣告 <code
+            >NODE_NETWORK</code
+          ></td
+        ></tr
+      >
+      <tr><td><code>-txindex</code></td><td>不相容，啟動時會報錯</td></tr>
+      <tr><td>錢包重新掃描、匯入舊描述符</td><td>只能掃描尚未刪除的區塊</td></tr>
+      <tr><td><code>-reindex</code></td><td>舊區塊已刪，只能重新從網路下載</td></tr>
+    </tbody>
+  </table>
+  <Callout type="warning" title="匯入舊錢包前先想清楚">
+    <p>
+      用 <code>importdescriptors</code> 匯入有歷史交易的描述符時，若 <code>timestamp</code> 早於 <code
+        >pruneheight</code
+      > 對應的時間，節點無法掃描那些區塊，會回報錯誤或漏掉交易。解法是在完整節點上匯入，或關閉修剪重新同步。詳見
+      <a href="/tech/bitcoin-core/rescanblockchain">rescanblockchain</a>。
     </p>
+  </Callout>
 
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>~/.bitcoin/blocks/
-├── blk00000.dat      # 區塊資料
-├── blk00001.dat
-├── ...
-├── blkNNNNN.dat
-├── rev00000.dat      # 撤銷資料（用於重組）
-├── rev00001.dat
-├── ...
-└── index/            # LevelDB 索引
-    ├── 000001.log
-    ├── CURRENT
-    └── ...</code></pre>
-    </div>
+  <h2>從完整節點轉成修剪</h2>
+  <pre><code>{`bitcoin-cli stop
+# 編輯 bitcoin.conf：移除 txindex=1，加入
+prune=5000
+bitcoind          # 啟動後會自動刪掉超出目標的舊檔`}</code></pre>
+  <p>
+    反過來不行：修剪節點要改回完整節點，必須關閉修剪並重新下載所有區塊。修剪節點仍可使用 <code
+      >-blockfilterindex</code
+    > 等不需要舊區塊內容的索引（以所用版本的說明為準）。
+  </p>
+  <Compare
+    options={[
+      {
+        title: '完整節點',
+        points: ['數百 GB 區塊資料', '完整驗證', '能提供全部歷史區塊'],
+        tone: 'good',
+      },
+      {
+        title: '修剪節點',
+        points: ['數 GB 區塊資料 + UTXO 集合', '完整驗證', '只提供最近區塊'],
+        tone: 'good',
+      },
+      {
+        title: 'SPV 輕錢包',
+        points: ['只存區塊頭', '只檢查工作量，不驗證交易規則', '信任全節點提供的資料'],
+        tone: 'neutral',
+      },
+    ]}
+  />
 
-    <h3 id="pruning-algorithm" class="text-xl font-semibold text-[var(--text-primary)]">
-      修剪演算法
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-typescript" is:raw>interface PruneState {
-  pruneTarget: number;      // 目標保留大小（位元組）
-  currentSize: number;      // 當前區塊資料大小
-  pruneHeight: number;      // 已修剪到的高度
-  minBlocksToKeep: number;  // 最少保留區塊數
-}
-
-class BlockPruner {
-  private readonly MIN_BLOCKS = 288;  // 約 2 天的區塊
-
-  async maybePrune(state: PruneState): Promise<void> {
-    // 檢查是否需要修剪
-    if (state.currentSize <= state.pruneTarget) {
-      return;
-    }
-
-    const chainHeight = await this.getChainHeight();
-    const minKeepHeight = chainHeight - this.MIN_BLOCKS;
-
-    // 從最舊的區塊開始刪除
-    let heightToDelete = state.pruneHeight + 1;
-
-    while (
-      state.currentSize > state.pruneTarget &&
-      heightToDelete < minKeepHeight
-    ) {
-      await this.pruneBlock(heightToDelete);
-      heightToDelete++;
-    }
-
-    console.log(`Pruned to height ${heightToDelete - 1}`);
-  }
-
-  private async pruneBlock(height: number): Promise<void> {
-    // 1. 刪除區塊資料文件中的資料
-    await this.deleteBlockData(height);
-
-    // 2. 刪除對應的撤銷資料
-    await this.deleteUndoData(height);
-
-    // 3. 更新索引（保留區塊頭）
-    await this.updateIndex(height, { pruned: true });
-  }
-}
-
-// 文件級修剪
-class FileBasedPruner {
-  private readonly FILE_SIZE = 128 * 1024 * 1024;  // 128 MB
-
-  async pruneOldFiles(
-    currentSize: number,
-    targetSize: number
-  ): Promise<number> {
-    let prunedSize = 0;
-    const files = await this.getBlockFiles();
-
-    // 按順序刪除舊文件
-    for (const file of files) {
-      if (currentSize - prunedSize <= targetSize) {
-        break;
-      }
-
-      // 檢查文件中的區塊是否都可以刪除
-      if (await this.canPruneFile(file)) {
-        const fileSize = await this.deleteFile(file);
-        prunedSize += fileSize;
-        console.log(`Deleted ${file}, freed ${fileSize} bytes`);
-      }
-    }
-
-    return prunedSize;
-  }
-
-  private async canPruneFile(file: string): Promise<boolean> {
-    // 檢查文件中是否有需要保留的區塊
-    const blocks = await this.getBlocksInFile(file);
-    const minHeight = await this.getMinKeepHeight();
-
-    return blocks.every(b => b.height < minHeight);
-  }
-}</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="network-impact" class="text-2xl font-bold text-[var(--text-primary)]">網路影響</h2>
-
-    <h3 id="serving-blocks" class="text-xl font-semibold text-[var(--text-primary)]">
-      區塊服務能力
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <p class="text-[var(--text-secondary)] mb-4">
-        修剪節點會在 P2P 網路中廣播其能提供的區塊範圍：
-      </p>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-text" is:raw>服務標誌位：
-- NODE_NETWORK (1)        : 可以提供完整區塊歷史
-- NODE_NETWORK_LIMITED (1024) : 只能提供最近的區塊
-
-修剪節點使用 NODE_NETWORK_LIMITED，表示：
-- 可以提供最近 288 個區塊（約 2 天）
-- 不能提供更早的區塊
-- 仍然可以中繼新交易和區塊</code></pre>
-    </div>
-
-    <h3 id="ibd-peers" class="text-xl font-semibold text-[var(--text-primary)]">
-      IBD 對等節點選擇
-    </h3>
-    <p class="text-[var(--text-secondary)]">
-      新節點在進行初始區塊下載時，會優先連接具有 NODE_NETWORK
-      標誌的完整節點，因為修剪節點無法提供完整歷史。
-    </p>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="wallet-considerations" class="text-2xl font-bold text-[var(--text-primary)]">
-      錢包注意事項
-    </h2>
-
-    <h3 id="new-wallet" class="text-xl font-semibold text-[var(--text-primary)]">新錢包</h3>
-    <p class="text-[var(--text-secondary)]">
-      對於新創建的錢包，修剪節點運作正常。錢包只需要追蹤從創建時間之後的交易。
-    </p>
-
-    <h3 id="importing-keys" class="text-xl font-semibold text-[var(--text-primary)]">導入密鑰</h3>
-
-    <div class="bg-yellow-500/10 p-6 rounded-lg border border-yellow-500/30">
-      <h4 class="font-semibold text-yellow-400 mb-3">警告：導入舊密鑰</h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-4">
-        如果導入一個有歷史交易的密鑰，修剪節點可能無法找到相關交易：
-      </p>
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 這可能不會找到所有歷史交易
-bitcoin-cli importprivkey "your-private-key"
-
-# 解決方案 1：使用 rescanblockchain 掃描保留的區塊
-bitcoin-cli rescanblockchain 800000  # 只能掃描保留的範圍
-
-# 解決方案 2：使用完整節點導入
-# 或使用外部區塊瀏覽器查看歷史
-
-# 解決方案 3：使用 descriptor 錢包指定出生高度
-bitcoin-cli importdescriptors '[{
-  "desc": "wpkh(your-xpub/0/*)#checksum",
-  "timestamp": "2023-01-01"
-}]'</code></pre>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="vs-alternatives" class="text-2xl font-bold text-[var(--text-primary)]">
-      與其他方案比較
-    </h2>
-
-    <div class="overflow-x-auto">
-      <table class="w-full text-sm">
-        <thead>
-          <tr class="border-b border-[var(--border-default)]">
-            <th class="text-left py-2 text-[var(--text-secondary)]">方案</th>
-            <th class="text-left py-2 text-[var(--text-secondary)]">存儲</th>
-            <th class="text-left py-2 text-[var(--text-secondary)]">驗證</th>
-            <th class="text-left py-2 text-[var(--text-secondary)]">信任</th>
-          </tr>
-        </thead>
-        <tbody class="text-[var(--text-secondary)]">
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-2 font-semibold text-[var(--text-primary)]">完整節點</td>
-            <td class="py-2">~600 GB</td>
-            <td class="py-2 text-green-400">完整</td>
-            <td class="py-2 text-green-400">無需信任</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-2 font-semibold text-[var(--text-primary)]">修剪節點</td>
-            <td class="py-2">~10 GB</td>
-            <td class="py-2 text-green-400">完整</td>
-            <td class="py-2 text-green-400">無需信任</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-2 font-semibold text-[var(--text-primary)]">SPV 錢包</td>
-            <td class="py-2">~50 MB</td>
-            <td class="py-2 text-yellow-400">僅 PoW</td>
-            <td class="py-2 text-yellow-400">信任節點</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-2 font-semibold text-[var(--text-primary)]">託管錢包</td>
-            <td class="py-2">0</td>
-            <td class="py-2 text-red-400">無</td>
-            <td class="py-2 text-red-400">完全信任</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <h4 class="text-lg font-semibold text-[var(--text-primary)] mb-3">結論</h4>
-      <p class="text-[var(--text-secondary)]">
-        修剪節點提供與完整節點相同的安全保證，因為它在刪除資料之前已經驗證了所有內容。
-        唯一的代價是無法為其他節點提供歷史區塊。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="setup-guide" class="text-2xl font-bold text-[var(--text-primary)]">設定指南</h2>
-
-    <h3 id="fresh-install" class="text-xl font-semibold text-[var(--text-primary)]">全新安裝</h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 1. 創建配置文件
-mkdir -p ~/.bitcoin
-cat > ~/.bitcoin/bitcoin.conf << 'EOF'
-# 啟用修剪，保留 2 GB 區塊資料
-prune=2000
-
-# 其他推薦設定
-server=1
-txindex=0  # 修剪模式下必須禁用
-EOF
-
-# 2. 啟動節點
-bitcoind
-
-# 3. 等待同步完成
-bitcoin-cli getblockchaininfo</code></pre>
-    </div>
-
-    <h3 id="convert-existing" class="text-xl font-semibold text-[var(--text-primary)]">
-      轉換現有節點
-    </h3>
-
-    <div class="bg-[var(--bg-secondary)] p-6 rounded-lg border border-[var(--border-default)]">
-      <pre
-        class="text-sm overflow-x-auto"><code class="language-bash" is:raw># 1. 停止節點
-bitcoin-cli stop
-
-# 2. 編輯配置文件
-echo "prune=2000" >> ~/.bitcoin/bitcoin.conf
-
-# 3. 如果之前啟用了 txindex，必須禁用
-sed -i 's/txindex=1/txindex=0/' ~/.bitcoin/bitcoin.conf
-
-# 4. 重新啟動
-bitcoind
-
-# 節點會在運行時自動開始修剪舊區塊</code></pre>
-    </div>
-
-    <div class="bg-yellow-500/10 p-4 rounded-lg border border-yellow-500/30">
-      <p class="text-sm text-[var(--text-secondary)]">
-        <strong class="text-yellow-400">注意：</strong>
-        如果之前啟用了 txindex，需要在轉換前禁用它，否則節點會報錯。 禁用 txindex 後需要重新建立索引或刪除索引文件。
-      </p>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="best-practices" class="text-2xl font-bold text-[var(--text-primary)]">最佳實踐</h2>
-
-    <div class="grid md:grid-cols-2 gap-4">
-      <div class="bg-green-500/10 p-4 rounded-lg border border-green-500/30">
-        <h4 class="font-semibold text-green-400 mb-2">✓ 推薦</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-          <li>設定 prune >= 1000（至少 1 GB）</li>
-          <li>使用 SSD 以獲得更好效能</li>
-          <li>定期備份錢包文件</li>
-          <li>監控磁碟空間使用</li>
-        </ul>
-      </div>
-      <div class="bg-red-500/10 p-4 rounded-lg border border-red-500/30">
-        <h4 class="font-semibold text-red-400 mb-2">✗ 避免</h4>
-        <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-          <li>不要同時啟用 txindex</li>
-          <li>不要頻繁導入舊密鑰</li>
-          <li>不要期望提供歷史區塊</li>
-          <li>不要設定過小的修剪目標</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="space-y-6">
-    <h2 id="summary" class="text-2xl font-bold text-[var(--text-primary)]">總結</h2>
-
-    <div
-      class="bg-gradient-to-r from-bitcoin-500/10 to-transparent p-6 rounded-lg border border-bitcoin-500/30"
-    >
-      <ul class="space-y-3 text-[var(--text-secondary)]">
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">完整驗證：</strong
-            >修剪節點驗證所有交易和區塊，安全性與完整節點相同</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">低存儲需求：</strong>只需約 10 GB
-            即可運行完整驗證節點</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-bitcoin-500">✓</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">保留 UTXO：</strong
-            >所有未花費輸出都被保留，支援正常交易</span
-          >
-        </li>
-        <li class="flex items-start gap-3">
-          <span class="text-yellow-500">⚠</span>
-          <span
-            ><strong class="text-[var(--text-primary)]">有限服務：</strong
-            >無法為其他節點提供歷史區塊，無法使用 txindex</span
-          >
-        </li>
-      </ul>
-    </div>
-  </section>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/block-files">Block Files</a>：被刪除的是什麼</li>
+    <li><a href="/tech/bitcoin-core/assumeutxo">AssumeUTXO</a>：另一種節省同步成本的方法</li>
+    <li><a href="/tech/bitcoin-core/spv">SPV</a>：與輕錢包的安全模型比較</li>
+    <li><a href="/tech/bitcoin-core/txindex">TxIndex</a>：為什麼與修剪不相容</li>
+  </ul>
 </ArticleLayout>
