@@ -66,6 +66,8 @@
 
 | BC9 | A 9.48／B 9.45／C 9.48／D 9.47／E 9.48／新保留組 F 9.45 | 多數頁 9.48（僅行動版扣分） | 剩 UTXO 圖透明度對比、淺色 --danger 小字、verifychain 等級事實；之後加 --danger-ink、修 40px 目標 |
 
+| BC10 | A 9.54／B 9.55／C 9.55／D 9.55／E 9.54／F 9.55／新保留組 G 9.53 | 多數頁 9.55 | **全部集合 ≥ 9.5**；這輪首次逐頁讀正文查事實。之後補 32.0 事實（maxconnections 200、協議 70017、快照 935k/965k）、--ok-ink、頁尾／麵包屑 40px |
+
 保留組（holdout）每輪換新的隨機頁，避免只把抽樣頁修到滿分。
 
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
