@@ -37,6 +37,17 @@
 | 2 | 2026-12-07 | 8.0–8.4 | 6.0–7.6 | ≈ 7.6 | 修正對比、清單、樞紐頁 |
 | 3 | 2026-12-07 | 7.0–8.0 | 5.0–6.5 | 6.7 | 換了更大、更多舊頁的抽樣 |
 
+### Lightning 區塊（`tech/lightning`，107 頁全數改寫）
+
+固定抽樣：樞紐頁、payment-lifecycle、commitment-tx、splicing、htlc、mpp、sphinx、bolt12-offers、gossip、watchtowers。
+
+| 輪次 | 區塊平均 | 最佳頁 | 備註 |
+| --- | --- | --- | --- |
+| 改寫前 | ≈ 6 | — | 清單塞在 `<pre>`，無互動圖 |
+| L1 | ≈ 7.9 | commitment-tx 8.5 | 全部改寫、每頁至少一張互動圖 |
+| L2 | ≈ 8.2 | commitment-tx 8.8 | 行動版時序圖、搜尋正規化、規格修正 |
+| L3 | ≈ 8.5 | commitment-tx 9.1 | 描述改寫；同輪發現計算器回歸，已修 |
+
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
 
 ## 尚未達標的部分
