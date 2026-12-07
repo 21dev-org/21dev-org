@@ -5,6 +5,7 @@
  * recomputed, a pasted #checksum is compared against it, and malformed input
  * (unbalanced brackets, unknown functions, empty, wrong arity, or a function in a
  * context BIP-380..386 forbids, e.g. sh(tr(…)) or a top-level multi_a) shows a parse error.
+ * Placeholder keys are not validated as real keys.
  */
 import VizFrame from '@/components/viz/VizFrame.astro';
 
@@ -123,8 +124,12 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
         data-desc-warn
       >
       </p>
+      <p class="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+        這裡只檢查語法、結構與校驗碼；<code>A</code>、<code>xpubA...</code>
+        這類佔位金鑰不會被驗證是否為真正的公鑰，Bitcoin Core 匯入時則會拒絕無效的金鑰。
+      </p>
       <p
-        class="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]"
+        class="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]"
         data-desc-note
         set:html={presets[0].note}
       />
@@ -364,7 +369,17 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
         const fr = stack.pop();
         if ((!fr || OPEN[fr.ch] !== ch) && !err)
           err = `括號不成對：第 ${i + 1} 個字元的 <code>${ch}</code>`;
-        else if (fr?.fn && !err) err = checkArgs(fr.fn, fr.args);
+        else if (fr?.fn && !err) {
+          err = checkArgs(fr.fn, fr.args);
+          // descriptor.cpp: a bare (top-level) multi()/sortedmulti() allows at most 3 keys.
+          if (
+            !err &&
+            (fr.fn === 'multi' || fr.fn === 'sortedmulti') &&
+            !stack.some((f) => f.fn) &&
+            fr.args.length - 1 > 3
+          )
+            err = `最外層的 <code>${fr.fn}()</code>（裸多簽）最多 3 把金鑰，這裡有 ${fr.args.length - 1} 把；更多請包進 <code>wsh()</code>`;
+        }
         toks.push({ t: ch, k: 'punct' });
         i++;
         continue;
@@ -464,6 +479,7 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
       descs = [];
       if (!body) {
         bar.innerHTML = '<span class="text-[var(--text-secondary)]">（空白）</span>';
+        panel.classList.add('hidden');
         out.textContent = '—';
         input.setAttribute('aria-invalid', 'true');
         showWarn('解析錯誤：請輸入描述符，例如 <code>wpkh(KEY)</code>。');
@@ -485,6 +501,7 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
         html += `<span class="text-[var(--text-secondary)]">#</span><span class="font-semibold text-[var(--accent-ink)]">${ck}</span>`;
       bar.innerHTML = html;
       input.setAttribute('aria-invalid', err ? 'true' : 'false');
+      panel.classList.toggle('hidden', !!err);
       if (err) {
         out.textContent = '—（無法計算）';
         showWarn(`解析錯誤：${err}。Bitcoin Core 會拒絕這個描述符。`);
@@ -515,6 +532,7 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
       if (!t) return;
       bar.querySelectorAll('.dtok').forEach((o) => o.setAttribute('aria-pressed', String(o === t)));
       panel.innerHTML = descs[Number(t.dataset.i)] ?? '';
+      panel.classList.remove('hidden'); // hint is hidden on a parse error; a click still explains the token
     };
     const onInput = () => {
       btns.forEach((b, j) =>

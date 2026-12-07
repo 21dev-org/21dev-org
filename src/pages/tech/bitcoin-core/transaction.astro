@@ -4,6 +4,7 @@ import TLDR from '@/components/ui/TLDR.astro';
 import Callout from '@/components/ui/Callout.astro';
 import ByteLayout from '@/components/doc/ByteLayout.astro';
 import KeyFacts from '@/components/doc/KeyFacts.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
 ---
 
 <ArticleLayout
@@ -39,7 +40,7 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
       {
         name: 'version',
         bytes: 4,
-        desc: '交易版本，int32 小端序。1 是傳統格式；2 讓 BIP-68 相對時間鎖生效；3 是 Bitcoin Core 28.0 起的 TRUC（拓撲受限）交易。',
+        desc: '交易版本，4 bytes 小端序；Bitcoin Core 28.0 起以 uint32 儲存（更早的版本視為 int32）。1 是傳統格式；2 讓 BIP-68 相對時間鎖生效；3 是 Bitcoin Core 28.0 起的 TRUC（拓撲受限）交易。',
         hex: '01000000',
       },
       {
@@ -249,8 +250,53 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   <p>
     TXID 是不含見證的序列化做兩次 SHA-256，WTXID 則包含見證；沒有見證的交易兩者相同。兩者的差別見 <a
       href="/tech/bitcoin-core/wtxid">WTXID</a
-    >。用 RPC 查看：
+    >。下圖可切換兩者，<span class="whitespace-nowrap">看各自拿哪些位元組去雜湊：</span>
   </p>
+  <VizFrame
+    label="Fig. 4"
+    title="TXID 與 WTXID 各雜湊哪些位元組"
+    hint="切換"
+    caption="以 BIP-143 範例交易計算。顯示的 ID 是 RPC 與區塊瀏覽器使用的反轉位元組序。"
+    tone="bitcoin"
+  >
+    <div data-txid-toggle>
+      <div class="flex flex-wrap gap-2" role="group" aria-label="選擇識別碼">
+        <button type="button" class="v-btn" data-id-mode="txid" aria-pressed="true">TXID</button>
+        <button type="button" class="v-btn" data-id-mode="wtxid" aria-pressed="false">WTXID</button>
+      </div>
+      <ul class="mt-4 grid list-none gap-1.5 !pl-0 text-sm">
+        {
+          [
+            { k: 'version', b: 4, w: false },
+            { k: 'marker · flag', b: 2, w: true },
+            { k: '輸入 + 輸出', b: 225, w: false },
+            { k: 'witness', b: 108, w: true },
+            { k: 'locktime', b: 4, w: false },
+          ].map((f) => (
+            <li class="tx-part rounded-xl border px-3 py-2" data-wit={f.w ? '1' : '0'}>
+              <div class="flex items-center justify-between gap-3">
+                <span class="whitespace-nowrap font-mono">{f.k}</span>
+                <span class="whitespace-nowrap font-mono text-xs">
+                  {f.b} B <span class="tx-flag" />
+                </span>
+              </div>
+            </li>
+          ))
+        }
+      </ul>
+      <div class="mt-4 rounded-xl bg-[var(--bg-secondary)] p-3">
+        <p class="v-label" data-id-name>TXID 的雜湊輸入</p>
+        <p class="v-stat mt-1 text-2xl text-[var(--accent-ink)]" data-id-len>233 bytes</p>
+        <p
+          class="mt-1 font-mono text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]"
+          data-id-hash
+        >
+          e8151a2af31c368a35053ddd4bdb285a8595c769a3ad83e0fa02314a602d4609
+        </p>
+      </div>
+    </div>
+  </VizFrame>
+  <p>用 RPC 查看：</p>
   <pre><code>{`# 解碼原始交易（回傳 txid、hash（即 wtxid）、size、vsize、weight）
 bitcoin-cli decoderawtransaction <hex>
 
@@ -270,3 +316,57 @@ bitcoin-cli getmempoolentry <txid>`}</code></pre>
     <li><a href="/tech/bitcoin-core/utxo">UTXO 模型</a>：輸入與輸出如何串成一條鏈</li>
   </ul>
 </ArticleLayout>
+
+<style>
+  [data-txid-toggle] .tx-part {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text-primary);
+  }
+  [data-txid-toggle] .tx-part.is-out {
+    border-style: dashed;
+    border-color: var(--border-strong);
+    background: transparent;
+    color: var(--text-secondary);
+  }
+</style>
+
+<script>
+  // TXID hashes the stripped serialization (no marker/flag/witness); WTXID hashes all 343 bytes.
+  const IDS = {
+    txid: {
+      name: 'TXID 的雜湊輸入（拿掉 marker、flag 與 witness）',
+      len: '233 bytes',
+      hash: 'e8151a2af31c368a35053ddd4bdb285a8595c769a3ad83e0fa02314a602d4609',
+    },
+    wtxid: {
+      name: 'WTXID 的雜湊輸入（完整序列化）',
+      len: '343 bytes',
+      hash: 'c36c38370907df2324d9ce9d149d191192f338b37665a82e78e76a12c909b762',
+    },
+  } as const;
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-id-mode]')];
+    const parts = [...root.querySelectorAll<HTMLElement>('.tx-part')];
+    const set = (m: keyof typeof IDS) => {
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.idMode === m)));
+      parts.forEach((p) => {
+        const out = m === 'txid' && p.dataset.wit === '1';
+        p.classList.toggle('is-out', out);
+        p.querySelector('.tx-flag')!.textContent = out ? '· 不算' : '· 計入';
+      });
+      root.querySelector('[data-id-name]')!.textContent = IDS[m].name;
+      root.querySelector('[data-id-len]')!.textContent = IDS[m].len;
+      root.querySelector('[data-id-hash]')!.textContent = IDS[m].hash;
+    };
+    btns.forEach((b) =>
+      b.addEventListener('click', () => set(b.dataset.idMode as keyof typeof IDS))
+    );
+    set('txid');
+  }
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-txid-toggle]').forEach(mount)
+  );
+</script>
