@@ -1,19 +1,12 @@
 ---
 /**
- * Descriptor anatomy: pick a preset, click each colored token to read what it
- * means, and edit the string to watch the BIP-380 checksum recompute live.
+ * Descriptor anatomy: pick a preset or edit the string; the coloured token bar
+ * is re-parsed from the textarea on every edit, the BIP-380 checksum is
+ * recomputed, a pasted #checksum is compared against it, and malformed input
+ * (unbalanced brackets, unknown functions, empty) shows a parse error.
  */
 import VizFrame from '@/components/viz/VizFrame.astro';
 
-interface Tok {
-  t: string;
-  k: 'fn' | 'origin' | 'key' | 'path' | 'arg' | 'punct';
-  d?: string;
-}
-interface Preset {
-  name: string;
-  toks: Tok[];
-}
 interface Props {
   title?: string;
   label?: string;
@@ -32,97 +25,38 @@ const fnD: Record<string, string> = {
   wsh: '<code>wsh(…)</code>：把內層腳本包進 P2WSH，地址 <code>bc1q…</code>（較長的 62 字元）。',
   sortedmulti:
     '<code>sortedmulti(k, …)</code>：k-of-n 多簽，公鑰在每個索引推導後依字典序排序，所以各方輸入 xpub 的順序不影響地址。',
+  multi: '<code>multi(k, …)</code>：k-of-n 多簽（OP_CHECKMULTISIG），公鑰依書寫順序放入腳本。',
+  pkh: '<code>pkh(KEY)</code>：P2PKH，傳統單簽，地址 <code>1…</code>。',
+  pk: '<code>pk(KEY)</code>：只要求這把金鑰的簽名（在 <code>tr()</code> 葉子中是一段 tapscript）。',
+  multi_a:
+    '<code>multi_a(k, …)</code>：tapscript 裡的 k-of-n 多簽（OP_CHECKSIGADD），只能用在 <code>tr()</code> 葉子。',
+  sortedmulti_a:
+    '<code>sortedmulti_a(k, …)</code>：與 <code>multi_a</code> 相同，但公鑰先依字典序排序。',
+  combo:
+    '<code>combo(KEY)</code>：同一把金鑰的 P2PK、P2PKH，以及（壓縮公鑰時）P2WPKH、P2SH-P2WPKH。',
+  addr: '<code>addr(ADDR)</code>：直接指定一個地址。',
+  raw: '<code>raw(HEX)</code>：直接指定 scriptPubKey 的十六進位。',
+  rawtr: '<code>rawtr(KEY)</code>：以這把 x-only 金鑰直接當輸出金鑰的 P2TR（不做 tweak）。',
+  older: '<code>older(n)</code>：相對時間鎖（nSequence），n 個區塊或時間單位之後才能花費。',
+  after: '<code>after(n)</code>：絕對時間鎖（nLockTime）。',
+  and_v: '<code>and_v(X, Y)</code>：Miniscript 片段：X 與 Y 都要滿足。',
 };
-const origin = (fp: string, path: string): Tok => ({
-  t: `[${fp}/${path}]`,
-  k: 'origin',
-  d: `金鑰來源（key origin）：主金鑰指紋 <code>${fp}</code> 加上從主金鑰到這把 xpub 的路徑 <code>${path}</code>。不影響地址，但硬體錢包靠它找到自己的金鑰。`,
-});
-const key = (t: string): Tok => ({
-  t,
-  k: 'key',
-  d: '擴展公鑰（xpub），這裡以佔位字串表示。每條帳戶路徑（84h、49h、86h…）都推導出不同的 xpub，不能共用同一把。換成 xprv 就是可以簽名的描述符——<code>listdescriptors true</code> 匯出的就是這種。',
-});
-const path = (t: string): Tok => ({
-  t,
-  k: 'path',
-  d: `xpub 之後的推導步驟：<code>${t.slice(0, 2)}</code> 是鏈（0 接收、1 找零），<code>*</code> 是萬用字元，代表一整個範圍的索引。`,
-});
-const p = (t: string): Tok => ({ t, k: 'punct' });
-
-const presets: Preset[] = [
-  {
-    name: 'wpkh 單簽',
-    toks: [
-      { t: 'wpkh', k: 'fn', d: fnD.wpkh },
-      p('('),
-      origin('d34db33f', '84h/0h/0h'),
-      key('xpub...84'),
-      path('/0/*'),
-      p(')'),
-    ],
-  },
-  {
-    name: 'sh(wpkh)',
-    toks: [
-      { t: 'sh', k: 'fn', d: fnD.sh },
-      p('('),
-      { t: 'wpkh', k: 'fn', d: fnD.wpkh },
-      p('('),
-      origin('d34db33f', '49h/0h/0h'),
-      key('xpub...49'),
-      path('/0/*'),
-      p('))'),
-    ],
-  },
-  {
-    name: 'tr 單簽',
-    toks: [
-      { t: 'tr', k: 'fn', d: fnD.tr },
-      p('('),
-      origin('d34db33f', '86h/0h/0h'),
-      key('xpub...86'),
-      path('/0/*'),
-      p(')'),
-    ],
-  },
+const presets: { name: string; s: string }[] = [
+  { name: 'wpkh 單簽', s: 'wpkh([d34db33f/84h/0h/0h]xpub...84/0/*)' },
+  { name: 'sh(wpkh)', s: 'sh(wpkh([d34db33f/49h/0h/0h]xpub...49/0/*))' },
+  { name: 'tr 單簽', s: 'tr([d34db33f/86h/0h/0h]xpub...86/0/*)' },
   {
     name: '2-of-3 多簽',
-    toks: [
-      { t: 'wsh', k: 'fn', d: fnD.wsh },
-      p('('),
-      { t: 'sortedmulti', k: 'fn', d: fnD.sortedmulti },
-      p('('),
-      { t: '2', k: 'arg', d: '門檻 k = 2：任意兩把金鑰簽名即可花費。' },
-      p(','),
-      origin('aabbccdd', '48h/0h/0h/2h'),
-      key('xpubA...'),
-      path('/0/*'),
-      p(','),
-      origin('11223344', '48h/0h/0h/2h'),
-      key('xpubB...'),
-      path('/0/*'),
-      p(','),
-      origin('55667788', '48h/0h/0h/2h'),
-      key('xpubC...'),
-      path('/0/*'),
-      p('))'),
-    ],
+    s: 'wsh(sortedmulti(2,[aabbccdd/48h/0h/0h/2h]xpubA.../0/*,[11223344/48h/0h/0h/2h]xpubB.../0/*,[55667788/48h/0h/0h/2h]xpubC.../0/*))',
   },
 ];
-const kindColor: Record<string, string> = {
-  fn: 'var(--accent)',
-  origin: 'var(--quantum)',
-  key: 'var(--quantum-2)',
-  path: 'var(--ok)',
-  arg: '#eab308',
-};
 ---
 
 <VizFrame label={label} title={title} hint="點選片段 · 可編輯" caption={caption} tone="bitcoin">
   <div
     data-bc8-desc
-    data-presets={JSON.stringify(presets.map((x) => x.toks.map((t) => t.t).join('')))}
+    data-presets={JSON.stringify(presets.map((x) => x.s))}
+    data-fnd={JSON.stringify(fnD)}
   >
     <div class="flex flex-wrap gap-2" role="group" aria-label="範例">
       {
@@ -139,31 +73,11 @@ const kindColor: Record<string, string> = {
       }
     </div>
 
-    {
-      presets.map((pr, i) => (
-        <div class:list={['mt-4', i !== 0 && 'hidden']} data-tokens={i}>
-          <div class="flex flex-wrap items-center gap-y-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-[13px] leading-snug">
-            {pr.toks.map((t, j) =>
-              t.k === 'punct' ? (
-                <span class="text-[var(--text-secondary)]">{t.t}</span>
-              ) : (
-                <button
-                  type="button"
-                  class="dtok"
-                  style={`--c:${kindColor[t.k]}`}
-                  data-tok={`${i}-${j}`}
-                  data-d={t.d}
-                >
-                  {t.t}
-                </button>
-              )
-            )}
-            <span class="text-[var(--text-secondary)]">#</span>
-            <span class="font-semibold text-[var(--accent-ink)]" data-preset-ck={i} />
-          </div>
-        </div>
-      ))
-    }
+    <div
+      class="mt-4 flex flex-wrap items-center gap-y-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-[13px] leading-snug"
+      data-tok-bar
+    >
+    </div>
     <div
       class="mt-3 min-h-[4.5rem] rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
       aria-live="polite"
@@ -185,6 +99,12 @@ const kindColor: Record<string, string> = {
       <p class="mt-2 font-mono text-sm text-[var(--text-secondary)]" aria-live="polite">
         校驗碼：<span class="font-semibold text-[var(--accent-ink)]" data-desc-ck>—</span>
       </p>
+      <p
+        class="mt-2 hidden rounded-xl border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-2 text-sm leading-relaxed text-[var(--text-primary)]"
+        role="alert"
+        data-desc-warn
+      >
+      </p>
     </div>
   </div>
 </VizFrame>
@@ -196,12 +116,27 @@ const kindColor: Record<string, string> = {
     min-height: 2.5rem;
     max-width: 100%;
     padding: 0.2rem 0.3rem;
-    border-radius: 0.35rem;
+    border-radius: 0.75rem;
     color: var(--text-primary);
     background: color-mix(in srgb, var(--c) 14%, transparent);
     box-shadow: inset 0 -2px 0 var(--c);
     word-break: break-all;
     text-align: left;
+  }
+  [data-bc8-desc] :global(.dtok[data-k='fn']) {
+    --c: var(--accent);
+  }
+  [data-bc8-desc] :global(.dtok[data-k='origin']) {
+    --c: var(--quantum);
+  }
+  [data-bc8-desc] :global(.dtok[data-k='key']) {
+    --c: var(--quantum-2);
+  }
+  [data-bc8-desc] :global(.dtok[data-k='path']) {
+    --c: var(--ok);
+  }
+  [data-bc8-desc] :global(.dtok[data-k='arg']) {
+    --c: #eab308;
   }
   [data-bc8-desc] :global(.dtok[aria-pressed='true']) {
     background: color-mix(in srgb, var(--c) 30%, transparent);
@@ -249,32 +184,204 @@ const kindColor: Record<string, string> = {
     return r;
   }
 
+  // Top-level and inner descriptor functions (BIP-380..386, 389) plus the
+  // common Miniscript fragments that may appear inside wsh()/tr().
+  const KNOWN = new Set(
+    (
+      'sh wsh pkh wpkh pk combo multi sortedmulti multi_a sortedmulti_a tr rawtr addr raw ' +
+      'pk_k pk_h older after sha256 hash256 ripemd160 hash160 andor and_v and_b and_n ' +
+      'or_b or_c or_d or_i thresh musig'
+    ).split(' ')
+  );
+  const OPEN: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+  type Tok = { t: string; k: 'fn' | 'origin' | 'key' | 'path' | 'arg' | 'punct'; d?: string };
+  const esc = (x: string) =>
+    x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  /** Tokenise a descriptor body; returns tokens or a parse-error message. */
+  function parse(body: string, fnD: Record<string, string>): { toks: Tok[]; err?: string } {
+    const toks: Tok[] = [];
+    const stack: { ch: string; fn?: string }[] = [];
+    let i = 0;
+    let err: string | undefined;
+    const parentFn = () => [...stack].reverse().find((x) => x.fn)?.fn;
+    while (i < body.length) {
+      const rest = body.slice(i);
+      let m: RegExpMatchArray | null;
+      if ((m = rest.match(/^((?:[a-z]+:)?)([a-z_][a-z0-9_]*)\(/))) {
+        const name = m[2];
+        if (!KNOWN.has(name) && !err) err = `不認得的函式 <code>${esc(name)}()</code>`;
+        toks.push({
+          t: m[1] + name,
+          k: 'fn',
+          d:
+            (m[1] ? `<code>${esc(m[1])}</code> 是 Miniscript 包裝器（wrapper）。` : '') +
+            (fnD[name] ??
+              (KNOWN.has(name)
+                ? `<code>${esc(name)}(…)</code>：Miniscript 片段。`
+                : `<code>${esc(name)}</code> 不是描述符或 Miniscript 函式，Bitcoin Core 會拒絕。`)),
+        });
+        toks.push({ t: '(', k: 'punct' });
+        stack.push({ ch: '(', fn: name });
+        i += m[0].length;
+        continue;
+      }
+      if ((m = rest.match(/^\[([0-9a-fA-F]{8})((?:\/[0-9]+['h]?)*)\]/))) {
+        const pth = m[2].replace(/^\//, '') || '（無）';
+        toks.push({
+          t: m[0],
+          k: 'origin',
+          d: `金鑰來源（key origin）：主金鑰指紋 <code>${esc(m[1])}</code> 加上從主金鑰到這把金鑰的路徑 <code>${esc(pth)}</code>。不影響地址，但硬體錢包靠它找到自己的金鑰。`,
+        });
+        i += m[0].length;
+        continue;
+      }
+      if ((m = rest.match(/^(?:\/(?:[0-9]+['h]?|\*['h]?|<[0-9;]+>))+/))) {
+        toks.push({
+          t: m[0],
+          k: 'path',
+          d: `xpub 之後的推導步驟 <code>${esc(m[0])}</code>：通常第一段是鏈（0 接收、1 找零），<code>*</code> 是萬用字元，代表一整個範圍的索引。`,
+        });
+        i += m[0].length;
+        continue;
+      }
+      const ch = body[i];
+      if (ch in OPEN) {
+        stack.push({ ch });
+        toks.push({ t: ch, k: 'punct' });
+        i++;
+        continue;
+      }
+      if (ch === ')' || ch === ']' || ch === '}') {
+        const top = stack.pop();
+        if ((!top || OPEN[top.ch] !== ch) && !err)
+          err = `括號不成對：第 ${i + 1} 個字元的 <code>${ch}</code>`;
+        toks.push({ t: ch, k: 'punct' });
+        i++;
+        continue;
+      }
+      if (ch === ',') {
+        if (!stack.length && !err) err = '最外層不能有逗號';
+        toks.push({ t: ch, k: 'punct' });
+        i++;
+        continue;
+      }
+      if (ch === ' ') {
+        toks.push({ t: ch, k: 'punct' });
+        i++;
+        continue;
+      }
+      m = rest.match(/^[^()[\]{},/ ]+/);
+      const t = m ? m[0] : ch;
+      if (/^[0-9]+$/.test(t)) {
+        const pf = parentFn();
+        toks.push({
+          t,
+          k: 'arg',
+          d:
+            pf && /multi|thresh/.test(pf)
+              ? `門檻 k = ${t}：需要其中 ${t} 把金鑰（或 ${t} 個子條件）滿足。`
+              : pf === 'older' || pf === 'after'
+                ? `時間鎖數值 ${t}。`
+                : `數字參數 ${t}。`,
+        });
+      } else {
+        if (!stack.length && !err) err = `<code>${esc(t)}</code> 必須包在某個函式裡`;
+        toks.push({
+          t,
+          k: 'key',
+          d: /^[xt]pub|^[xt]prv/.test(t)
+            ? '擴展金鑰（xpub/tpub），這裡可能是佔位字串。每條帳戶路徑（84h、49h、86h…）都推導出不同的 xpub，不能共用同一把。換成 xprv 就是可以簽名的描述符——<code>listdescriptors true</code> 匯出的就是這種。'
+            : /^[0-9a-fA-F]{64,66}$/.test(t)
+              ? '十六進位公鑰（33 bytes 壓縮，或 <code>tr()</code> 中 32 bytes x-only）。'
+              : '金鑰或其他參數（這裡可能是佔位字串）。',
+        });
+      }
+      i += t.length;
+    }
+    if (!err && stack.length) err = `括號不成對：少了 ${stack.length} 個收尾括號`;
+    if (!err && !toks.some((x) => x.k === 'fn'))
+      err = '描述符必須以函式開頭，例如 <code>wpkh(…)</code>';
+    if (!err && toks[0]?.k !== 'fn') err = '描述符必須以函式開頭，例如 <code>wpkh(…)</code>';
+    return { toks, err };
+  }
+
   function mount(root: HTMLElement) {
     if (root.dataset.ready) return;
     root.dataset.ready = '1';
     const strs: string[] = JSON.parse(root.dataset.presets || '[]');
+    const fnD: Record<string, string> = JSON.parse(root.dataset.fnd || '{}');
     const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-preset]')];
-    const groups = [...root.querySelectorAll<HTMLElement>('[data-tokens]')];
-    const toks = [...root.querySelectorAll<HTMLButtonElement>('[data-tok]')];
+    const bar = root.querySelector<HTMLElement>('[data-tok-bar]')!;
     const panel = root.querySelector<HTMLElement>('[data-tok-panel]')!;
     const input = root.querySelector<HTMLTextAreaElement>('[data-desc-input]')!;
     const out = root.querySelector<HTMLElement>('[data-desc-ck]')!;
-    root.querySelectorAll<HTMLElement>('[data-preset-ck]').forEach((el) => {
-      el.textContent = checksum(strs[Number(el.dataset.presetCk)]) ?? '';
-    });
-    const recalc = () => {
-      const v = input.value.trim().replace(/#.*$/, '');
-      const ck = v ? checksum(v) : null;
-      out.textContent = !v ? '—' : (ck ?? '含有描述符不允許的字元');
+    const warn = root.querySelector<HTMLElement>('[data-desc-warn]')!;
+    const HINT = '點選上面任一個彩色片段，看它代表什麼；<code>#</code> 後面 8 個字元是校驗碼。';
+    let descs: string[] = [];
+
+    const showWarn = (html: string | null) => {
+      warn.classList.toggle('hidden', !html);
+      warn.innerHTML = html ?? '';
+    };
+    const render = () => {
+      const raw = input.value.trim();
+      const hashAt = raw.indexOf('#');
+      const body = hashAt >= 0 ? raw.slice(0, hashAt) : raw;
+      const given = hashAt >= 0 ? raw.slice(hashAt + 1) : null;
+      panel.innerHTML = HINT;
+      descs = [];
+      if (!body) {
+        bar.innerHTML = '<span class="text-[var(--text-secondary)]">（空白）</span>';
+        out.textContent = '—';
+        input.setAttribute('aria-invalid', 'true');
+        showWarn('解析錯誤：請輸入描述符，例如 <code>wpkh(KEY)</code>。');
+        return;
+      }
+      const { toks, err: perr } = parse(body, fnD);
+      const ck = checksum(body);
+      const err = ck === null ? '含有描述符不允許的字元' : perr;
+      let html = '';
+      toks.forEach((t) => {
+        if (t.k === 'punct') {
+          html += `<span class="text-[var(--text-secondary)]">${esc(t.t)}</span>`;
+        } else {
+          descs.push(t.d ?? '');
+          html += `<button type="button" class="dtok" data-k="${t.k}" data-i="${descs.length - 1}" aria-pressed="false">${esc(t.t)}</button>`;
+        }
+      });
+      if (!err && ck)
+        html += `<span class="text-[var(--text-secondary)]">#</span><span class="font-semibold text-[var(--accent-ink)]">${ck}</span>`;
+      bar.innerHTML = html;
+      input.setAttribute('aria-invalid', err ? 'true' : 'false');
+      if (err) {
+        out.textContent = '—（無法計算）';
+        showWarn(`解析錯誤：${err}。Bitcoin Core 會拒絕這個描述符。`);
+        return;
+      }
+      out.textContent = ck!;
+      if (given !== null && given !== ck) {
+        showWarn(
+          `校驗碼不符：貼上的是 <code>#${esc(given) || '（空）'}</code>，依內容算出的是 <code>#${ck}</code>。Bitcoin Core 會拒絕校驗碼不符的描述符。`
+        );
+      } else showWarn(null);
     };
     const pick = (i: number) => {
       btns.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
-      groups.forEach((g, j) => g.classList.toggle('hidden', i !== j));
-      toks.forEach((t) => t.setAttribute('aria-pressed', 'false'));
-      panel.innerHTML =
-        '點選上面任一個彩色片段，看它代表什麼；<code>#</code> 後面 8 個字元是校驗碼。';
       input.value = strs[i];
-      recalc();
+      render();
+    };
+    const onBar = (e: Event) => {
+      const t = (e.target as HTMLElement).closest<HTMLButtonElement>('.dtok');
+      if (!t) return;
+      bar.querySelectorAll('.dtok').forEach((o) => o.setAttribute('aria-pressed', String(o === t)));
+      panel.innerHTML = descs[Number(t.dataset.i)] ?? '';
+    };
+    const onInput = () => {
+      btns.forEach((b, j) =>
+        b.setAttribute('aria-pressed', String(input.value.trim() === strs[j]))
+      );
+      render();
     };
     const offs: (() => void)[] = [];
     btns.forEach((b, i) => {
@@ -282,16 +389,10 @@ const kindColor: Record<string, string> = {
       b.addEventListener('click', f);
       offs.push(() => b.removeEventListener('click', f));
     });
-    toks.forEach((t) => {
-      const f = () => {
-        toks.forEach((o) => o.setAttribute('aria-pressed', String(o === t)));
-        panel.innerHTML = t.dataset.d ?? '';
-      };
-      t.addEventListener('click', f);
-      offs.push(() => t.removeEventListener('click', f));
-    });
-    input.addEventListener('input', recalc);
-    offs.push(() => input.removeEventListener('input', recalc));
+    bar.addEventListener('click', onBar);
+    input.addEventListener('input', onInput);
+    offs.push(() => bar.removeEventListener('click', onBar));
+    offs.push(() => input.removeEventListener('input', onInput));
     onTeardown(() => offs.forEach((f) => f()));
     pick(0);
   }

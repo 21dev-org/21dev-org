@@ -59,6 +59,10 @@ const {
   ],
   caption = '規則 3、4 是精確計算；規則 6（feerate diagram 必須嚴格改善）在這裡簡化成「新交易費率要高於被替換那一包的整體費率」，真實節點會比較整個 cluster 的費率圖。另有規則 5：一次替換牽涉的數量有上限，這裡不模擬。',
 } = Astro.props;
+// A transaction can never be larger than a block: 4,000,000 WU ÷ 4 = 1,000,000 vB.
+const MAX_VSIZE = 1_000_000;
+const MAX_SAT = 2_100_000_000_000_000; // MAX_MONEY
+const errId = `bc4-rbf-err-${Math.random().toString(36).slice(2, 8)}`;
 const field = (k: string, lab: string, unit: string) => ({ k, lab, unit });
 const origFields = [
   field('origFee', '原交易手續費', 'sat'),
@@ -75,7 +79,12 @@ const newFields = [
 ---
 
 <VizFrame label={label} title={title} hint="改數字或選情境" caption={caption} tone="bitcoin">
-  <div data-bc4-rbf data-presets={JSON.stringify(presets)}>
+  <div
+    data-bc4-rbf
+    data-presets={JSON.stringify(presets)}
+    data-max-vsize={MAX_VSIZE}
+    data-max-sat={MAX_SAT}
+  >
     <div class="flex flex-wrap gap-2" role="group" aria-label="情境">
       {
         presets.map((p, i) => (
@@ -108,10 +117,13 @@ const newFields = [
                   </span>
                   <input
                     type="number"
-                    min="0"
+                    min={f.k === 'descVsize' || f.unit === 'sat' ? '0' : '1'}
+                    max={f.unit === 'vB' ? MAX_VSIZE : MAX_SAT}
                     step="1"
                     inputmode="numeric"
+                    required
                     data-rbf-in={f.k}
+                    aria-describedby={errId}
                     class="mt-1 min-h-[40px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)] aria-[invalid=true]:border-[var(--danger)]"
                   />
                 </label>
@@ -122,7 +134,7 @@ const newFields = [
       }
     </div>
 
-    <p class="mt-2 hidden text-sm text-[var(--danger)]" role="alert" data-rbf-err></p>
+    <p class="mt-2 hidden text-sm text-[var(--danger)]" role="alert" id={errId} data-rbf-err></p>
     <p
       class="mt-3 rounded-xl border p-3 text-sm font-semibold sm:hidden"
       aria-hidden="true"
@@ -136,7 +148,7 @@ const newFields = [
         data-rbf-incr
         class="min-h-[40px] rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 font-mono text-sm text-[var(--text-primary)]"
       >
-        <option value="0.1" selected>0.1 sat/vB（30.0 起預設）</option>
+        <option value="0.1" selected>0.1 sat/vB（29.1 起預設）</option>
         <option value="1">1 sat/vB（舊版預設）</option>
       </select>
     </label>
@@ -169,9 +181,27 @@ const newFields = [
     const labelOf = (el: HTMLInputElement) =>
       el.closest('label')?.querySelector('.v-label')?.textContent?.trim() ?? '';
 
-    const val = (k: string) => {
-      const el = ins.find((i) => i.dataset.rbfIn === k)!;
-      return Number(el.value) || 0;
+    const maxV = Number(root.dataset.maxVsize);
+    const maxSat = Number(root.dataset.maxSat);
+    const el = (k: string) => ins.find((i) => i.dataset.rbfIn === k)!;
+    const val = (k: string) => Number(el(k).value);
+    /** Problem with one field, or null when it holds a usable value. No coercion. */
+    const problem = (inp: HTMLInputElement): string | null => {
+      const k = inp.dataset.rbfIn!;
+      const raw = inp.value.trim();
+      if (inp.validity.badInput) return '不是數字';
+      if (raw === '') return '不能空白';
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return '不是數字';
+      if (n < 0) return '不能是負數';
+      if (!Number.isInteger(n)) return '必須是整數';
+      const isSize = k.endsWith('Vsize');
+      if (isSize && k !== 'descVsize' && n === 0) return '不能是 0';
+      if (isSize && n > maxV)
+        return `超過 ${maxV.toLocaleString('en-US')} vB（區塊上限 4,000,000 WU ÷ 4），不可能是一筆交易`;
+      if (!isSize && n > maxSat) return '超過 2,100 萬 BTC';
+      if (k === 'descVsize' && n === 0 && val('descFee') > 0) return '子孫有手續費時大小不能是 0';
+      return null;
     };
     const setMini = (state: 'ok' | 'bad' | 'none', text: string) => {
       mini.textContent = text;
@@ -203,30 +233,28 @@ const newFields = [
     };
 
     const render = () => {
-      const badIns = ins.filter(
-        (el) => el.validity.badInput || (el.value.trim() !== '' && !(Number(el.value) >= 0))
+      const issues = ins
+        .map((inp) => ({ inp, why: problem(inp) }))
+        .filter((x): x is { inp: HTMLInputElement; why: string } => x.why !== null);
+      ins.forEach((inp) =>
+        inp.setAttribute('aria-invalid', String(issues.some((x) => x.inp === inp)))
       );
-      ins.forEach((el) =>
-        badIns.includes(el)
-          ? el.setAttribute('aria-invalid', 'true')
-          : el.removeAttribute('aria-invalid')
-      );
-      if (badIns.length) {
-        err.textContent = `${badIns.map(labelOf).join('、')}不能是負數或非數字，請輸入 0 以上的數字。`;
+      if (issues.length) {
+        err.textContent = issues.map((x) => `${labelOf(x.inp)}${x.why}`).join('；') + '。';
         err.classList.remove('hidden');
         out.replaceChildren();
         need.textContent = '輸入有誤，先修正上面標紅的欄位。';
-        setMini('none', '輸入有誤，無法判斷');
+        setMini('bad', '輸入有誤，無法判斷');
         return;
       }
       err.textContent = '';
       err.classList.add('hidden');
       const of = val('origFee'),
-        ov = Math.max(1, val('origVsize')),
+        ov = val('origVsize'),
         df = val('descFee'),
         dv = val('descVsize'),
         nf = val('newFee'),
-        nv = Math.max(1, val('newVsize'));
+        nv = val('newVsize');
       const incr = Number(incrSel.value);
       const sumFee = of + df;
       const sumV = ov + dv;

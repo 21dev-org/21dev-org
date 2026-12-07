@@ -43,16 +43,16 @@ const {
 
     <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--text-secondary)]">
       <span class="flex items-center gap-1.5"
-        ><span class="inline-block h-2.5 w-2.5 rounded-sm" style="background:var(--accent)"
+        ><span class="inline-block h-2.5 w-2.5 rounded-xl" style="background:var(--accent)"
         ></span>下一個區塊（前 1 MvB）</span
       >
       <span class="flex items-center gap-1.5"
-        ><span class="inline-block h-2.5 w-2.5 rounded-sm" style="background:var(--quantum-2)"
+        ><span class="inline-block h-2.5 w-2.5 rounded-xl" style="background:var(--quantum-2)"
         ></span>繼續排隊</span
       >
       <span class="flex items-center gap-1.5"
         ><span
-          class="inline-block h-2.5 w-2.5 rounded-sm border border-[var(--danger)]"
+          class="inline-block h-2.5 w-2.5 rounded-xl border border-[var(--danger)]"
           style="background:repeating-linear-gradient(135deg,transparent 0 2px,var(--danger) 2px 3px)"
         ></span>超過上限、被驅逐</span
       >
@@ -148,6 +148,11 @@ const {
   const NS = 'http://www.w3.org/2000/svg';
   const INCR = 0.1; // incremental relay feerate, sat/vB
   const BLOCK = 1.0; // MvB
+  // mempoolminfee as reported: the rolling floor, never below incrementalrelayfee.
+  const shown = (f: number) => {
+    const v = Math.max(f, INCR);
+    return v >= 1 ? v.toFixed(1) : v.toFixed(2).replace(/0$/, '');
+  };
 
   function rng(seed: number) {
     let s = seed >>> 0;
@@ -208,6 +213,7 @@ const {
 
     let lastEvicted: Chunk[] = [];
     let msg = '';
+    let decaying = false;
 
     const draw = () => {
       const limit = Number(cap.value);
@@ -341,7 +347,7 @@ const {
             'font-size': fsLabel,
             fill: 'var(--danger)',
           },
-          `minfee ${floor.toFixed(1)}`
+          `minfee ${shown(floor)}`
         );
       }
 
@@ -357,23 +363,26 @@ const {
       }
       out('blockmin').textContent = chunks.length ? `${blockMin.toFixed(1)} sat/vB` : '—';
       out('evicted').textContent = `${lastEvicted.length} 個`;
-      out('minfee').textContent = `${floor > 0 ? floor.toFixed(1) : INCR} sat/vB`;
-      out('minfee-sub').textContent = floor > 0 ? '驅逐後抬高' : '下限';
+      out('minfee').textContent = `${shown(floor)} sat/vB`;
+      out('minfee-sub').textContent =
+        floor > 0 ? (decaying ? '回落中（示意）' : '驅逐後抬高') : '下限';
       out('msg').textContent = msg;
-      btn('mine').disabled = chunks.length === 0;
+      // An empty pool can still "mine" (empty blocks) so the rolling floor visibly decays.
+      btn('mine').disabled = chunks.length === 0 && floor === 0;
     };
 
-    const update = (m: string) => {
+    const update = (m: string | ((ev: Chunk[]) => string)) => {
       lastEvicted = trim();
-      msg = m;
+      if (lastEvicted.length) decaying = false;
+      msg = typeof m === 'function' ? m(lastEvicted) : m;
       draw();
     };
 
     cap.addEventListener('input', () =>
-      update(
-        lastEvicted.length || Number(cap.value) < 6
-          ? '上限縮小時，節點從費率最低的 chunk 開始整包移除，並把 mempoolminfee 抬到「被丟掉的最高費率 + incrementalrelayfee」。'
-          : '空間足夠時不會驅逐任何交易。'
+      update((ev) =>
+        ev.length
+          ? `上限縮小，${ev.length} 個費率最低的 chunk 被整包移除；mempoolminfee 抬到「被丟掉的最高費率 + incrementalrelayfee」= ${shown(floor)} sat/vB。`
+          : '目前的上限放得下所有交易，沒有驅逐。'
       )
     );
     btn('mine').addEventListener('click', () => {
@@ -389,21 +398,39 @@ const {
       }
       chunks = keep;
       mined++;
-      // after a block the rolling floor starts to decay (half-life 12 h, faster when emptier)
-      floor = floor > 0 ? Math.max(0, floor / 2) : 0;
+      // Core: after a block arrives the rolling floor decays with a 12 h half-life
+      // (÷2 or ÷4 shorter when the pool is under half / a quarter of the cap) and
+      // drops to 0 below incrementalrelayfee / 2. Illustrated here as ÷2 per block.
+      const before = floor;
+      floor = floor > 0 ? floor / 2 : 0;
       if (floor < INCR / 2) floor = 0;
+      decaying = floor > 0;
       lastEvicted = [];
-      msg = `礦工收走了 ${n} 個費率最高的 chunk。區塊出現後，mempoolminfee 才開始以半衰期方式回落（此處加速示意）。`;
+      const took = n
+        ? `礦工收走了 ${n} 個費率最高的 chunk。`
+        : 'mempool 已經空了，這是一個空區塊。';
+      msg =
+        before > 0
+          ? floor > 0
+            ? `${took}mempoolminfee 從 ${shown(before)} 回落到 ${shown(floor)} sat/vB（示意：每挖一塊減半；真實節點按 12 小時半衰期計，mempool 越空回落越快）。`
+            : `${took}滾動最低費率已低於 incrementalrelayfee 的一半而歸零，mempoolminfee 回到下限 ${INCR} sat/vB。`
+          : `${took}沒有發生過驅逐，mempoolminfee 維持下限 ${INCR} sat/vB。`;
+      if (!chunks.length && floor > 0) msg += '再按「挖出一個區塊」可以繼續看它回落。';
       draw();
     });
     btn('flood').addEventListener('click', () => {
       batch(14, 80);
-      update('新交易湧入：mempool 一超過上限，最便宜的就被擠出去，門檻跟著上升。');
+      update((ev) =>
+        ev.length
+          ? `新交易湧入，mempool 超過上限：最便宜的 ${ev.length} 個 chunk 被擠出去，mempoolminfee 抬到 ${shown(floor)} sat/vB。`
+          : '新交易湧入，但 mempool 還沒超過上限，沒有交易被驅逐，mempoolminfee 不變。'
+      );
     });
     btn('reset').addEventListener('click', () => {
       cap.value = cap.defaultValue;
       reset();
       lastEvicted = [];
+      decaying = false;
       update('');
     });
 
