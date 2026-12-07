@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import RouteMath from '@/components/doc/RouteMath.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -11,329 +16,144 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Fees & Economics' },
   ]}
   difficulty="intermediate"
-  readingTime="15 分鐘"
+  readingTime="12 分鐘"
+  tags={['BOLT 7']}
   prevPage={{ title: 'Routing', href: '/tech/lightning/routing' }}
   nextPage={{ title: 'Pathfinding', href: '/tech/lightning/pathfinding' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">閃電網路費用結構</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路的費用遠低於鏈上交易，但理解其結構對於用戶優化成本和節點運營者盈利都很重要。
-    費用主要由兩部分組成：基礎費用和比例費用，每個路由節點都可以自由設定。
+  <TLDR tone="bitcoin">
+    <p>① 每個轉發節點自己定價：<code>fee = base_fee + 金額 × fee_rate / 10⁶</code>。</p>
+    <p>
+      ② 費率透過 <code>channel_update</code> 按<strong>方向</strong
+      >公告，同一條通道兩個方向可以不同價。
+    </p>
+    <p>③ 路由收入要扣掉開關通道、再平衡與資金成本，小節點常常是賠錢的。</p>
+  </TLDR>
+
+  <h2>費用公式</h2>
+  <Compare
+    options={[
+      {
+        title: 'base_fee',
+        tag: 'msat',
+        points: ['每次轉發固定收取，不論金額', '對小額付款影響大'],
+      },
+      {
+        title: 'fee_rate',
+        tag: 'ppm',
+        points: ['與轉發金額成正比', '1 ppm = 每轉 1,000,000 sat 收 1 sat'],
+      },
+    ]}
+  />
+  <pre><code>{`base_fee = 1000 msat（1 sat）
+fee_rate = 100 ppm
+金額     = 100,000 sat = 100,000,000 msat
+
+fee = 1000 + 100,000,000 × 100 / 1,000,000
+    = 1000 + 10,000 msat
+    = 11,000 msat = 11 sat`}</code></pre>
+  <p>
+    多跳付款的總手續費是每一跳相加，而且要<strong>從收款方往回算</strong
+    >：每一跳收費的基準是它要轉出的金額。動手改改每個節點的費率：
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用組成</h2>
+  <RouteMath label="Fig. 1" />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Lightning Network Routing Fee Formula:
+  <h2>channel_update 裡的費用欄位</h2>
+  <pre><code>{`channel_update（每個方向各一則）
+  …（signature、chain_hash、short_channel_id、timestamp）
+  message_flags
+  channel_flags                 # 方向位元、disabled 位元
+  cltv_expiry_delta             40
+  htlc_minimum_msat             1000
+  fee_base_msat                 1000
+  fee_proportional_millionths   100
+  htlc_maximum_msat             990000000`}</code></pre>
+  <Steps
+    steps={[
+      {
+        title: 'cltv_expiry_delta',
+        body: '這一跳要求的時間鎖差。越大越安全（有時間處理鏈上糾紛），但會拉長整條路徑的 CLTV，可能被發送方避開。',
+      },
+      {
+        title: 'htlc_minimum_msat / htlc_maximum_msat',
+        body: '可轉發的 HTLC 大小範圍：擋掉灰塵般的小額 HTLC，也能控制單筆最多佔用多少流動性。',
+      },
+    ]}
+  />
 
-Total fee = base_fee + (amount * fee_rate)
-
-Parameters:
-
-base_fee:
-  - Fixed fee charged per forward
-  - Unit: millisatoshi (msat)
-  - Typical: 0 - 1000 msat (0 - 1 sat)
-  - Charged regardless of amount
-
-fee_rate:
-  - Proportional to forwarded amount
-  - Unit: ppm (parts per million)
-  - Typical: 1 - 5000 ppm (0.0001% - 0.5%)
-  - 1 ppm = 1 sat per 1,000,000 sats forwarded
-
-Calculation Example:
-  base_fee = 1000 msat (1 sat)
-  fee_rate = 100 ppm
-  payment amount = 100,000 sats
-
-  fee = 1000 + (100,000 * 100 / 1,000,000) msat
-      = 1000 + 10,000 msat
-      = 11,000 msat = 11 sats
-
-Multi-hop Payment:
-  A -> B -> C -> D
-  Fee = fee(A->B) + fee(B->C) + fee(C->D)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">channel_update 訊息</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Fee-related fields in channel_update message:
-
-{
-  "channel_flags": 0,
-  "message_flags": 1,
-  "cltv_expiry_delta": 40,
-  "htlc_minimum_msat": 1000,
-  "htlc_maximum_msat": 990000000,
-  "fee_base_msat": 1000,
-  "fee_proportional_millionths": 100
-}
-
-Important Parameters:
-
-cltv_expiry_delta:
-  - Timelock blocks added per hop
-  - Affects payment's total timelock
-  - Longer values safer but may be rejected
-
-htlc_minimum_msat / htlc_maximum_msat:
-  - Limits forwardable HTLC size
-  - Protects channel from dust attacks
-  - Controls liquidity usage`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用策略</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">低費用策略</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        吸引更多流量，薄利多銷。適合新節點建立路由歷史， 或流動性充足的大節點。風險是可能被濫用。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">高費用策略</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        最大化每筆交易收益。適合稀缺流動性方向或獨特的連接位置。 可能減少總體交易量。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">動態費用</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        根據通道餘額動態調整。流動性稀缺方向收更高費用， 引導流量自然平衡通道。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">零費用</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        有些節點選擇零費用以促進網路發展或作為公共服務。 需要其他收入來源支撐運營成本。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">流動性方向與費用</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Liquidity-Based Fee Strategy:
-
-Channel State:
-  You <--[0.3 BTC]--+--[0.7 BTC]--> Counterparty
-
-  Local balance: 0.3 BTC (30%)
-  Remote balance: 0.7 BTC (70%)
-
-Fee Adjustment Logic:
-
-Outbound direction (You -> Counterparty):
-  - Local balance low (30%)
-  - Outbound capacity scarce
-  - Set high fee to protect liquidity
-  - Example: base=1000, rate=500ppm
-
-Inbound direction (Counterparty -> You):
-  - Remote balance high (70%)
-  - Inbound capacity abundant
-  - Set low fee to attract traffic
-  - Example: base=0, rate=10ppm
-
-Automated Fee Management Tools:
-  - charge-lnd (LND)
-  - clboss (CLN)
-  - Various automation scripts
-
-Dynamic Fee Formula Example:
-fee_rate = base_rate * (1 + sensitivity * (0.5 - local_ratio))
-
-  local_ratio = 0.3 -> fee rate increases
-  local_ratio = 0.7 -> fee rate decreases
-  local_ratio = 0.5 -> use base rate`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">路由經濟學</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Routing Node Profitability Analysis:
-
-Revenue Source - Routing Fee Income:
-
-  Assumptions:
-    - Daily routing volume: 10 BTC
-    - Average fee rate: 50 ppm
-    - Average base fee: 1 sat
-    - Daily payments: 1000
-
-  Daily income = 10 * 1,000,000 * 50/1,000,000 + 1000
-               = 500 + 1000 = 1500 sats/day
-               = ~45,000 sats/month
-
-Cost Structure:
-
-  1. Channel Opening Cost
-     - On-chain TX fee (~2000-10000 sats per channel)
-     - Need multiple channels for effective routing
-
-  2. Channel Closing Cost
-     - On-chain fee for cooperative or force close
-
-  3. Rebalancing Cost
-     - Routing fees for circular payments
-     - Submarine Swap fees
-
-  4. Capital Opportunity Cost
-     - Locked BTC cannot be used elsewhere
-     - ~1-5% annualized (depending on risk preference)
-
-  5. Operating Cost
-     - Server/hardware
-     - Time and effort
-
-Profitability Condition:
-  Routing income > Rebalancing + Capital + Operating costs
-
-Most small routing nodes are actually operating at a loss!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">用戶費用優化</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">選擇好的 LSP/節點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        與大型、連接良好的節點建立通道。它們通常有更低的費率和更好的路由成功率。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">使用 MPP</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        <a href="/tech/lightning/mpp" class="underline">多路徑支付</a> 可以找到更便宜的路徑組合， 尤其是大額支付時。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">設定費用上限</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        大多數錢包允許設定最大可接受費用。避免支付過高的路由費。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">避開擁堵時段</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        網路繁忙時費用可能更高。非緊急支付可以等待更好的時機。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用與隱私</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Information Revealed by Fees:
-
-Routing nodes can learn from fees:
-
-  1. Payment Amount
-     - Can be inferred from proportional fee
-
-  2. Payment Direction
-     - Knows fund flow direction
-
-  3. Timing Patterns
-     - When payments occur
-
-Privacy Protection Measures:
-
-  1. Onion Routing
-     - Node doesn't know full path
-
-  2. PTLCs (future)
-     - Eliminates cross-hop correlation
-
-  3. Add Random Fees
-     - Obscures real amount (user-side)
-
-  4. Route Blinding
-     - Hides receiver location`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用管理工具</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">charge-lnd</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LND 的自動費用管理工具。支持基於餘額、時間、對手方等條件的規則引擎。
-        <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded"
-          >github.com/accumulator/charge-lnd</code
-        >
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">clboss</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        CLN 的自動化節點管理器。自動調整費用、開關通道、再平衡。
-        <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">github.com/ZmnSCPxj/clboss</code
-        >
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Lightning Terminal</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Lightning Labs 的 GUI 工具。提供費用分析、調整建議和自動化選項。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>定價策略</h2>
+  <Compare
+    options={[
+      {
+        title: '低費率',
+        points: ['吸引流量、薄利多銷', '適合建立路由紀錄的新節點，或流動性充足的大節點'],
+      },
+      { title: '高費率', points: ['每筆收益高', '適合稀缺方向或位置獨特的通道', '總量可能下降'] },
+      {
+        title: '動態費率',
+        tone: 'good',
+        points: ['依餘額調整：稀缺方向貴、充裕方向便宜', '用價格引導流量讓通道自然平衡'],
+      },
+    ]}
+  />
+  <p>例如一條通道本地 30%、對方 70%：</p>
+  <ul>
+    <li><strong>往外（你 → 對方）</strong>：本地餘額少，出站流動性稀缺，調高費率保護它。</li>
     <li>
-      <a
-        href="https://terminal.lightning.engineering/"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Lightning Terminal</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/routing" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >路由與尋路</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/rebalancing"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道再平衡</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/liquidity"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">流動性管理</a
-      >
+      <strong>往內（對方 → 你）</strong
+      >：對方那側多，這個方向的價格由對方設定；你能影響的是自己的出站方向，或使用 <a
+        href="/tech/lightning/inbound-fees">入站費</a
+      >。
     </li>
   </ul>
+  <p>一種常見的動態公式（係數自訂）：</p>
+  <pre><code>{`fee_rate = base_rate × (1 + sensitivity × (0.5 − local_ratio))
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/pathfinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">路徑搜索演算法</a
-      >
-      如何找到最佳支付路徑。
-    </p>
-  </div>
+local_ratio = 0.3 → 費率上升
+local_ratio = 0.5 → 維持基準
+local_ratio = 0.7 → 費率下降`}</code></pre>
+  <p>
+    自動化工具：LND 有 <code>charge-lnd</code>（依餘額、時間、對手方等規則調費），Core Lightning 有 <code
+      >clboss</code
+    >（自動調費、開關通道、再平衡），Lightning Labs 的 Lightning Terminal 也提供費用分析。
+  </p>
+
+  <h2>路由節點賺錢嗎</h2>
+  <p>收入只有一項：成功轉發的手續費。成本則有好幾項：</p>
+  <Steps
+    steps={[
+      { title: '開通道', body: '每條通道一筆鏈上交易，費用隨鏈上手續費市場波動。' },
+      { title: '關通道', body: '合作關閉或強制關閉，同樣要付鏈上手續費。' },
+      { title: '再平衡', body: '循環付款的路由費，或 submarine swap 的服務費。' },
+      { title: '資金機會成本', body: '鎖在通道裡的 BTC 不能拿去做別的事。' },
+      { title: '營運', body: '伺服器、硬體，以及維運時間。' },
+    ]}
+  />
+  <Callout type="warning" title="現實">
+    獲利條件是「路由收入 &gt; 再平衡 + 開關通道 + 資金 +
+    營運成本」。在費率偏低、流量集中在大節點的環境下，許多小型路由節點其實是虧損的。
+  </Callout>
+
+  <h2>付款方怎麼省</h2>
+  <ul>
+    <li><strong>選好的 LSP 或對手方</strong>：連線良好的節點通常路徑更短、成功率更高。</li>
+    <li>
+      <strong>用 <a href="/tech/lightning/mpp">MPP</a></strong>：大額付款可組合出更便宜的路徑。
+    </li>
+    <li><strong>設定費用上限</strong>：多數錢包可設定最高可接受的路由費。</li>
+  </ul>
+  <p>
+    手續費也會洩漏資訊：比例費與金額成正比，路由節點從收到與轉出的差額就能推回金額量級。洋蔥路由、<a
+      href="/tech/lightning/route-blinding">route blinding</a
+    > 與未來的 <a href="/tech/lightning/ptlcs">PTLCs</a> 分別從不同角度降低這類洩漏。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/inbound-fees">入站費</a>：對進來的方向收費或打折</li>
+    <li><a href="/tech/lightning/pathfinding">路徑搜索</a>：手續費如何進入成本函數</li>
+    <li><a href="/tech/lightning/rebalancing">通道再平衡</a>：路由節點最大的隱性成本</li>
+    <li><a href="/tech/lightning/liquidity">流動性管理</a>：費率之外的流動性策略</li>
+  </ul>
 </ArticleLayout>

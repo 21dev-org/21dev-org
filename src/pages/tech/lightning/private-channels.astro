@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -11,319 +16,145 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Private Channels' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['BOLT 7', 'BOLT 11']}
   prevPage={{ title: 'Gossip Protocol', href: '/tech/lightning/gossip' }}
   nextPage={{ title: 'Probing & Privacy', href: '/tech/lightning/probing-privacy' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是私有通道？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    私有通道（Private Channels 或 Unannounced Channels）是不廣播到閃電網路 gossip 協議的通道。
-    與公開通道不同，私有通道不會出現在網路圖中，其他節點無法知道它們的存在。
-    它們主要用於終端用戶錢包和需要隱私的場景。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 私有通道（unannounced channel）只是<strong>不在 gossip 公告</strong
+      >，安全性與公開通道完全相同。
+    </p>
+    <p>② 別人在路由圖上看不到它，所以收款時要在發票裡附上<strong>路由提示</strong>。</p>
+    <p>③ 它隱藏的是「通道存在」，不是一切：對手方、付款方與鏈上分析仍能得知部分資訊。</p>
+  </TLDR>
+
+  <h2>公開 vs 私有</h2>
+  <Compare
+    options={[
+      {
+        title: '公開通道',
+        tag: 'announce_channel = 1',
+        tone: 'neutral',
+        points: [
+          '開通後廣播 <code>channel_announcement</code> 與 <code>channel_update</code>',
+          '全網知道：通道存在、雙方節點 ID、容量、費率與時間鎖設定',
+          '適合路由節點與公共基礎設施',
+        ],
+      },
+      {
+        title: '私有通道',
+        tag: 'announce_channel = 0',
+        tone: 'good',
+        points: [
+          '不送 <code>channel_announcement</code>，不出現在任何人的路由圖',
+          '只有雙方知道通道存在、容量與餘額',
+          '適合行動錢包、商家與注重隱私的使用者',
+        ],
+      },
+    ]}
+  />
+  <Callout type="info" title="「私有」不等於加密">
+    私有只表示通道不在網路上公告。它的資金安全、懲罰機制與公開通道一模一樣；funding
+    交易也照樣在鏈上看得到。
+  </Callout>
+
+  <h2>從開通到收款</h2>
+  <p>
+    私有通道由 <code>open_channel</code> 的 <code>channel_flags</code> 第 0 位元（<code
+      >announce_channel</code
+    >）決定。收款時，付款方的路由圖上沒有這條通道，只能靠發票裡的提示補上最後一段：
   </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="私有通道：開通、交換 channel_update、以路由提示收款"
+    actors={['付款方', 'LSP', '錢包']}
+    messages={[
+      {
+        from: '錢包',
+        to: 'LSP',
+        label: 'open_channel',
+        note: '<code>channel_flags</code> 的 announce_channel 位元設為 0。',
+      },
+      { from: 'LSP', to: '錢包', label: 'accept_channel' },
+      {
+        from: 'LSP',
+        to: '錢包',
+        label: 'channel_update（直接送）',
+        note: '不公告的通道不會廣播 channel_update，但雙方仍會<strong>直接</strong>把自己的費率與 <code>cltv_expiry_delta</code> 告訴對方——錢包需要它們來寫路由提示。',
+      },
+      {
+        from: '錢包',
+        to: '付款方',
+        label: '發票 + 路由提示',
+        note: '<code>r</code> 欄位：LSP 的公鑰、通道的 SCID（最好是別名）、<code>fee_base_msat</code>、<code>fee_proportional_millionths</code>、<code>cltv_expiry_delta</code>。',
+      },
+      {
+        from: '付款方',
+        to: '付款方',
+        label: '找路到 LSP',
+        note: '在公開路由圖上找一條通往 LSP 的路徑，再接上提示裡的最後一跳。',
+      },
+      {
+        from: '付款方',
+        to: 'LSP',
+        label: 'update_add_htlc',
+        note: '經過公開網路抵達 LSP（中間跳省略）。',
+      },
+      {
+        from: 'LSP',
+        to: '錢包',
+        label: 'update_add_htlc',
+        note: '最後一跳走私有通道。',
+      },
+      { from: '錢包', to: 'LSP', label: 'update_fulfill_htlc', kind: 'secret' },
+      { from: 'LSP', to: '付款方', label: 'update_fulfill_htlc', kind: 'secret' },
+    ]}
+    caption="路徑：付款方 → 公開網路 → LSP → 私有通道 → 錢包。路由提示只對這張發票的付款方揭露私有通道。"
+  />
+  <pre><code># 開私有通道
+lncli openchannel --private --node_key &lt;peer_pubkey&gt; --local_amt 1000000
+lightning-cli fundchannel &lt;peer_id&gt; 1000000 announce=false</code></pre>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>術語說明：</strong>
-      「私有」並不意味著加密或特殊安全性。它只是表示通道不在網路中公開宣布。 通道本身的安全性與公開通道相同。
-    </p>
-  </div>
+  <h2>隱私的極限</h2>
+  <Steps
+    steps={[
+      {
+        title: '鏈上仍可見',
+        body: 'funding 交易照樣上鏈。傳統 P2WSH 通道在花費時會露出 2-of-2 多簽腳本，分析者可據此推測是閃電通道；<a href="/tech/lightning/taproot-channels">Taproot 通道</a>可改善這點。',
+      },
+      {
+        title: '路由提示洩漏',
+        body: '每張發票都告訴付款方：你和哪個節點有通道。若提示裡用真實 SCID，還會洩漏 funding 交易位置——所以應改用 <a href="/tech/lightning/scid-alias">SCID 別名</a>。',
+      },
+      {
+        title: '對手方全都知道',
+        body: '通道對手（通常是 LSP）看得到經過這條通道的每一筆付款與金額。選擇可信的對手方很重要。',
+      },
+      {
+        title: '探測',
+        body: '拿到發票的人可以送出注定失敗的付款，探測私有通道的存在與餘額。見 <a href="/tech/lightning/probing-privacy">探測與隱私</a>。',
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">公開 vs 私有通道</h2>
+  <h2>更進一步：Route Blinding</h2>
+  <p>
+    路由提示的根本問題是：付款方會知道收款方連到哪個節點。<a href="/tech/lightning/route-blinding"
+      >Route Blinding</a
+    > 讓收款方提供一段加密的路徑，付款方只知道入口節點，之後的節點與最終收款方都看不到：
+  </p>
+  <pre><code>付款方 → 入口節點 → [盲化路徑 …] → LSP → [私有通道] → 你
+             ^
+     付款方只知道到這裡</code></pre>
+  <p>LND、Core Lightning、Eclair、LDK 都完整支援私有通道與路由提示，SCID 別名也已廣泛支援。</p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Public/Announced Channels:
-
-After channel opens:
-  1. Send channel_announcement message
-  2. Send channel_update message
-  3. All nodes update routing graph
-
-Everyone knows:
-  - Channel exists
-  - Both node IDs
-  - Channel capacity
-  - Fee settings
-  - Timelock requirements
-
-Use case: Routing nodes, public infrastructure
-
----
-
-Private/Unannounced Channels:
-
-After channel opens:
-  1. No channel_announcement sent
-  2. No public channel_update sent
-  3. Channel doesn't exist in network graph
-
-Only channel parties know:
-  - Channel exists
-  - Capacity and balance
-  - Detailed settings
-
-External observers can only see:
-  - On-chain funding TX (can't confirm it's LN channel)
-
-Use case: End-user wallets, privacy needs`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">如何創建私有通道</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Creating Private Channels:
-
-channel_flags in open_channel message:
-
-  channel_flags:
-    bit 0: announce_channel
-           0 = private (don't announce)
-           1 = public (announce)
-
-LND Command:
-lncli openchannel --private \\
-  --node_key <peer_pubkey> \\
-  --local_amt 1000000
-
-CLN Command:
-lightning-cli fundchannel \\
-  <peer_id> 1000000 \\
-  announce=false
-
-Negotiation Flow:
-  1. Initiator sets channel_flags=0 in open_channel
-  2. Receiver agrees in accept_channel
-  3. Channel opens without broadcasting
-  4. Both parties maintain channel info locally`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">路由提示 (Route Hints)</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Receiving Payments via Private Channels:
-
-Problem: Sender doesn't know private channel exists. How to route?
-
-Solution: Route Hints
-
-Invoice includes private channel info:
-lnbc100n1...
-  - payment_hash
-  - amount
-  - description
-  - r (route hints):
-      [{
-        "pubkey": "<LSP_node_id>",
-        "short_channel_id": "123x456x0",
-        "fee_base_msat": 1000,
-        "fee_proportional_millionths": 100,
-        "cltv_expiry_delta": 40
-      }]
-
-Sender Path Calculation:
-  1. Sender receives invoice
-  2. Reads route hints
-  3. Routes to node in hints
-  4. Uses hint channel to reach receiver
-
-  Sender -> [Public Network] -> LSP -> [Private Channel] -> Receiver
-                                 ^
-                           route hint provided
-
-Privacy Leakage:
-  - Sender knows private channel exists (from invoice)
-  - Sender knows capacity estimate (from fee limits)
-  - LSP knows payment source and destination`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">移動錢包</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        手機錢包不需要被其他節點路由支付，使用私有通道與 LSP 連接可以減少隱私洩露。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">商家錢包</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        商家可能不想公開自己的節點身份和通道信息。私有通道加上 Route Hints 足以接收支付。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">隱私敏感用戶</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        不想讓別人知道自己有閃電節點或有多少資金鎖定在通道中。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">企業內部</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        企業內部的閃電基礎設施可能不想對外公開，使用私有通道可以隱藏內部結構。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">SCID Alias</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`SCID Alias (Short Channel ID Alias):
-
-Problem:
-  - Traditional SCID format: block_height:tx_index:output_index
-  - Example: 700000:1234:0
-  - This leaks on-chain funding TX location!
-
-SCID Alias Solution:
-  - Use randomly generated alias SCID
-  - Still 8-byte format, but doesn't map to real block
-  - Only channel parties know the mapping
-
-Feature bit: option_scid_alias (bit 46/47)
-
-Example:
-  Real SCID: 700000x1234x0 (not public)
-  Alias SCID: 0x00abcdef12345678 (used in route hints)
-
-Benefits:
-  - Invoice doesn't leak funding TX location
-  - Supports Zero-Conf channels (no real SCID yet)
-  - Better privacy protection
-
-Using alias in route hints:
-{
-  "short_channel_id": "alias_scid",
-  ...
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私限制</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">鏈上可見性</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        資金交易仍然在鏈上可見。雖然無法確定是閃電通道， 但有經驗的分析者可能識別出 2-of-2
-        多簽模式。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">Route Hints 洩露</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        發票中的 route hints 會告訴發送方私有通道的存在。 接收多次支付會逐漸洩露更多信息。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">對手方知道</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        通道對手方（如 LSP）完全知道你的支付活動。 選擇可信任的對手方很重要。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">探測攻擊</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        攻擊者可以通過發送失敗的支付來探測私有通道的存在和餘額。 見 <a
-          href="/tech/lightning/probing-privacy"
-          class="underline">探測與隱私</a
-        >。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 Route Blinding 結合</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Enhanced Privacy: Route Blinding + Private Channels
-
-Route Hints Problem:
-  - Exposes private channel info to sender
-  - Sender knows receiver's connected node
-
-Route Blinding Solution:
-  - Receiver creates blinded path
-  - Sender only knows entry node
-  - Doesn't know subsequent path or final destination
-
-Combined Usage:
-
-  Sender -> Entry Node -> [Blinded Path] -> LSP -> [Private] -> You
-                               ^            ^
-                         Route Blinding   Private
-                               |
-                    Sender only knows this node
-
-See: /tech/lightning/route-blinding`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >所有實現</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">完整支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LND、CLN、Eclair、LDK 都完整支持私有通道和 route hints。 SCID Alias 也已被廣泛支持。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/07-routing-gossip.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 7 - Gossip Protocol</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/gossip" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Gossip 協議</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/route-blinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Route Blinding</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/probing-privacy"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">探測與隱私</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/gossip">Gossip 協議</a>：公開通道如何被公告</li>
+    <li><a href="/tech/lightning/route-hints">Route Hints</a>：發票如何補上最後幾跳</li>
+    <li><a href="/tech/lightning/scid-alias">SCID Alias</a>：不洩漏鏈上位置的通道 ID</li>
+    <li><a href="/tech/lightning/probing-privacy">探測與隱私</a>：私有通道仍會洩漏什麼</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/probing-privacy"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">探測與隱私</a
-      >
-      深入探討閃電網路的隱私威脅和保護措施。
-    </p>
-  </div>
 </ArticleLayout>

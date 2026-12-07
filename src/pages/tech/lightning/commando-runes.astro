@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -11,155 +15,153 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Commando & Runes' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['Core Lightning', '安全']}
   prevPage={{ title: 'Macaroons', href: '/tech/lightning/macaroons' }}
   nextPage={{ title: 'Node Operation', href: '/tech/lightning/node-operation' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Commando？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Commando 是 Core Lightning 的內建插件，允許通過閃電網路本身遠程控制節點。 結合 Runes
-    認證系統，提供安全的無服務器遠程訪問。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>無需額外連接：</strong>
-      Commando 使用閃電網路的洋蔥訊息傳輸命令，不需要開放額外端口或 VPN。
+  <TLDR tone="bitcoin">
+    <p>
+      ① <strong>Commando</strong> 是 Core Lightning 內建插件：遠端客戶以閃電 peer 的身分連上節點，用自訂
+      peer 訊息送 RPC 指令。
     </p>
-  </div>
+    <p>② 每個指令都要附上 <strong>rune</strong>——一種可以自行加限制、但無法移除限制的認證令牌。</p>
+    <p>③ 不需要額外開 API 埠或 VPN，沿用閃電的 BOLT 8 加密連線。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Runes 認證系統</h2>
+  <h2>一個遠端指令怎麼執行</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="Commando：透過閃電 peer 連線呼叫 RPC"
+    actors={['遠端客戶端', 'CLN（commando）', 'CLN 核心']}
+    messages={[
+      {
+        from: '遠端客戶端',
+        to: 'CLN（commando）',
+        label: 'BOLT 8 握手 + init',
+        note: '客戶端產生自己的節點金鑰，像一般 peer 一樣連到 CLN 的閃電埠（不需要開通道）。之後的訊息都經 Noise 協定加密。',
+      },
+      {
+        from: '遠端客戶端',
+        to: 'CLN（commando）',
+        label: 'commando 請求',
+        note: '以自訂（奇數型別）peer 訊息送出 JSON：<code>method</code>、<code>params</code>、<code>rune</code>。',
+      },
+      {
+        from: 'CLN（commando）',
+        to: 'CLN 核心',
+        label: 'checkrune',
+        note: '驗證 rune 的雜湊是否由本節點的秘密產生、是否被列入黑名單，並逐條檢查限制：呼叫者 id、method、參數、時間、頻率…',
+        kind: 'secret',
+      },
+      {
+        from: 'CLN 核心',
+        to: 'CLN 核心',
+        label: '執行 RPC',
+        note: '全部限制都成立才執行；任何一條不成立就回傳錯誤。',
+      },
+      {
+        from: 'CLN（commando）',
+        to: '遠端客戶端',
+        label: 'commando 回覆',
+        note: '結果較大時會拆成多個訊息分段傳回。',
+      },
+    ]}
+    caption="Clams 等遠端管理工具就是透過 JavaScript 函式庫 lnmessage 以這種方式連線。"
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Runes vs Macaroons
+  <h2>Rune 的原理</h2>
+  <p>
+    Rune 的核心是 SHA-256 的<strong>長度擴展</strong>：節點以秘密 + 限制字串計算 SHA-256，rune
+    攜帶的是雜湊函數的<em>內部狀態</em
+    >與限制字串。任何人都能從這個狀態繼續餵入新的限制（加限制），但無法回到前一個狀態（拿掉限制）。
+  </p>
+  <pre><code>{`rune = base64url( SHA256 內部狀態(32 bytes) ‖ 限制字串 )
 
-Similarities:
-兩者都是：
-  • 可委託的認證令牌
-  • 支援添加限制（restrictions）
-  • 不能移除已有限制
-  • 密碼學驗證完整性
+限制字串由 & 分隔；同一條限制內以 | 表示「或」：
+  method=listpeers                 只允許 listpeers
+  method^list|method^get           允許 list* 或 get* 開頭的指令
+  method/pay                       method 不等於 pay
+  time<1735689600                  UNIX 時間早於此值
+  rate=10                          每分鐘最多 10 次
+  id=<pubkey>                      只允許這個節點 id 呼叫
+  pnameamount_msat<1000000         參數 amount_msat 小於 1,000,000`}</code></pre>
 
-Runes 特點：
-  • 專為 CLN 設計
-  • 更簡潔的格式
-  • 支援複雜的條件表達式
-  • 原生整合 Commando
+  <Compare
+    options={[
+      {
+        title: 'LND Macaroons',
+        tag: 'HMAC 鏈',
+        points: [
+          '每條 caveat 以前一層簽名為金鑰再做 HMAC',
+          '權限以 <code>entity:action</code> 表示',
+          '以 root key ID 分組撤銷',
+        ],
+      },
+      {
+        title: 'CLN Runes',
+        tag: 'SHA-256 長度擴展',
+        points: [
+          '限制直接附加在雜湊狀態之後',
+          '限制可針對 method、參數、呼叫者、時間、頻率',
+          '以 rune 的唯一 ID 加入黑名單撤銷',
+        ],
+      },
+    ]}
+  />
+  <p>兩者的共同點：都是可委託的令牌、持有者能自行加限制、無法移除既有限制、以密碼學驗證完整性。</p>
 
-Rune Structure:
-rune = base64(
-  sha256(secret + restrictions) +
-  restrictions_string
-)
-
-Restriction Examples:
-  method=listpeers       // 只允許 listpeers 命令
-  method^list            // 允許所有 list* 命令
-  time<1700000000        // 時間限制
-  rate=10                // 每分鐘最多 10 次`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用 Commando</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Commando Operations
-
-Creating a Rune:
-
-# 創建無限制的 rune（危險！）
-lightning-cli commando-rune
-
-# 創建只讀 rune
-lightning-cli commando-rune restrictions='["method^list"]'
-
-# 創建有時間限制的 rune
-lightning-cli commando-rune restrictions='["time<1700000000"]'
-
-Remote Command Execution:
-
-# 從另一個節點執行命令
-lightning-cli commando \\
-  peer_id=<target_node_id> \\
-  rune=<rune_string> \\
-  method=listpeers
-
-# 使用 lnmessage（Python 庫）
-from lnmessage import LNMessage
-ln = LNMessage(node_id, rune)
-result = ln.call("listpeers")`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Rune Security Best Practices
-
-Least Privilege:
-
-# 只允許特定命令
-restrictions='["method=getinfo|method=listfunds"]'
-
-# 限制參數
-restrictions='["method=pay", "pmsatoshi<1000000"]'
-
-Time and Rate Limits:
+  <h2>建立 rune 與遠端呼叫</h2>
+  <pre><code>{`# 建立 rune（CLN 23.08 起為核心指令；舊版為 commando-rune）
+lightning-cli createrune                                   # 無限制：等同完整控制，危險！
+lightning-cli createrune restrictions=readonly             # 內建的唯讀限制組合
+lightning-cli createrune restrictions='["method^list"]'
+lightning-cli createrune restrictions='["method=getinfo|method=listfunds"]'
+lightning-cli createrune restrictions='["method=pay", "pnameamount_msat<1000000"]'
 
 # 24 小時後過期
-restrictions='["time<'$(( $(date +%s) + 86400 ))'"]'
+lightning-cli createrune restrictions='["time<'$(( $(date +%s) + 86400 ))'"]'
 
-# 限制調用頻率
-restrictions='["rate=10"]'  // 每分鐘 10 次`}</pre>
-  </div>
+# 在既有 rune 上再加限制
+lightning-cli createrune rune=<既有 rune> restrictions='["rate=10"]'
 
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">優點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        無需開放端口、使用閃電網路加密、靈活的權限控制。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">用途</h4>
-      <p class="text-sm text-[var(--text-secondary)]">移動錢包後端、監控工具、自動化腳本。</p>
-    </div>
-  </div>
+# 管理
+lightning-cli showrunes
+lightning-cli blacklistrune <unique_id>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>Rune 保管：</strong>
-      Rune 是敏感的認證令牌，應像密碼一樣妥善保管。洩漏的 Rune 應立即撤銷。
-    </p>
-  </div>
+# 從另一個 CLN 節點遠端呼叫
+lightning-cli commando <peer_id> listpeers '[]' <rune>`}</code></pre>
+  <p>指令與參數名稱隨版本演進，請以 <code>lightning-cli help createrune</code> 與官方文件為準。</p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
+  <h2>安全實務</h2>
+  <Compare
+    options={[
+      {
+        title: '優點',
+        tone: 'good',
+        points: [
+          '不需額外開放 API 埠，沿用閃電 p2p 連線（也可走 Tor）',
+          '傳輸由閃電的 Noise 協定加密',
+          '權限可細到參數與呼叫頻率',
+        ],
+      },
+      {
+        title: '用途',
+        tone: 'neutral',
+        points: ['手機錢包連回自己的節點', '監控與管理介面', '自動化腳本'],
+      },
+    ]}
+  />
+  <Callout type="warning" title="把 rune 當密碼保管">
+    沒有限制的 rune 等於完整控制節點。只發最小權限的 rune，加上 <code>id=</code> 綁定呼叫者、<code
+      >time&lt;</code
+    > 設定期限；一旦洩漏，立刻用 <code>blacklistrune</code> 撤銷。
+  </Callout>
 
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://docs.corelightning.org/docs/commando"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">CLN Commando 文檔</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/macaroons"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND Macaroons</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/node-operation"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">節點運營</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/macaroons">LND Macaroons</a>：HMAC 鏈的對應機制</li>
+    <li><a href="/tech/lightning/peer-connection">Peer Connection</a>：BOLT 8 加密連線</li>
+    <li><a href="/tech/lightning/node-operation">節點運營</a>：整體安全清單</li>
   </ul>
 </ArticleLayout>

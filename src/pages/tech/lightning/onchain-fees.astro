@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB8CommitFee from '@/components/doc/LnB8CommitFee.astro';
 ---
 
 <ArticleLayout
@@ -11,152 +16,125 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Onchain Fees' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['BOLT 3', 'Anchor Outputs']}
   prevPage={{ title: 'Fees', href: '/tech/lightning/fees' }}
   nextPage={{ title: 'Anchor Outputs', href: '/tech/lightning/anchor-outputs' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">鏈上操作類型</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路最小化鏈上交易，但某些操作仍需要與比特幣主鏈互動。 理解費用結構對於成本控制至關重要。
+  <TLDR tone="bitcoin">
+    <p>① 閃電把大多數支付移到鏈下，但<strong>開通道、關通道</strong>仍是鏈上交易，要付礦工費。</p>
+    <p>
+      ② 最貴的是<strong>強制關閉</strong>：承諾交易每多一個 HTLC
+      輸出就更大，還可能需要第二階段交易。
+    </p>
+    <p>
+      ③ <strong>Anchor outputs</strong> 讓費用可以在廣播時用 CPFP 補上，代價是錢包必須預留 UTXO。
+    </p>
+  </TLDR>
+
+  <h2>哪些操作會上鏈</h2>
+  <table>
+    <thead>
+      <tr><th>交易</th><th>大約大小</th><th>誰付費</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Funding（開通道）</td>
+        <td>約 150–250 vB：1–2 個輸入、1 個 funding 輸出（P2WSH／P2TR）、0–1 個找零</td>
+        <td>通道發起者；dual-funded 通道雙方各付自己輸入的部分</td>
+      </tr>
+      <tr>
+        <td>協作關閉</td>
+        <td>約 170 vB：1 個 2-of-2 funding 輸入、2 個輸出</td>
+        <td>從通道餘額扣除，雙方在關閉時協商</td>
+      </tr>
+      <tr>
+        <td>強制關閉：承諾交易</td>
+        <td>隨 HTLC 數量增加（每個 HTLC 輸出約 +43 vB）</td>
+        <td>通道發起者（funder）</td>
+      </tr>
+      <tr>
+        <td>強制關閉：第二階段</td>
+        <td>HTLC-success／timeout 每筆約 170 vB；to_local 掃回約 110 vB</td>
+        <td>廣播者</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    以 10 sat/vB 估算，單輸入無找零的 funding 約 1,500 sats、協作關閉約 1,700
+    sats；強制關閉若帶著多個 HTLC，總費用可能高出許多。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>費用波動：</strong>
-      比特幣網路費用變化很大，選擇適當時機進行鏈上操作可以節省大量費用。
-    </p>
-  </div>
+  <h2>強制關閉的費用怎麼算</h2>
+  <p>
+    承諾交易的費用依 BOLT 3 的權重公式計算：<code>fee = feerate_per_kw × weight / 1000</code>（1
+    sat/vB = 250 sat/kw）。調整費率與 HTLC 數量，並切換通道類型比較：
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">各類交易費用</h2>
+  <LnB8CommitFee label="Fig. 1" />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`通道開設費用：
+  <Callout type="info" title="小額 HTLC 會被「修剪」">
+    金額低於該承諾交易持有者所設的 <code>dust_limit_satoshis</code>（加上第二階段交易所需費用）的
+    HTLC 不會產生輸出，而是併入手續費。它們不增加交易大小，但在強制關閉時也就拿不回來。
+  </Callout>
 
-Funding 交易：
-大小：約 150-250 vbytes
-• 1-2 個輸入（取決於 UTXO）
-• 1 個 funding 輸出（P2WSH/P2TR）
-• 0-1 個找零輸出
+  <h2>Anchor outputs：把費率決定延後到廣播時</h2>
+  <Compare
+    options={[
+      {
+        title: '傳統承諾交易',
+        tone: 'bad',
+        points: [
+          '費率在簽署時就固定',
+          '費率過低 → 強制關閉時交易卡住；過高 → 浪費資金',
+          '雙方需不斷用 <code>update_fee</code> 追蹤市場費率',
+        ],
+      },
+      {
+        title: 'Anchor outputs',
+        tone: 'good',
+        points: [
+          '承諾交易加上兩個 330 sat 的 anchor 輸出，雙方各一',
+          '廣播時用 CPFP 花費自己的 anchor，依當下費率加速',
+          'HTLC 交易預簽零手續費，廣播時再加入輸入付費',
+          '代價：錢包必須保留可用的 UTXO 作為準備金',
+        ],
+      },
+    ]}
+  />
+  <p>
+    LND 會為 anchor 通道在鏈上錢包保留一筆準備金，並由 sweeper 依截止高度逐步提高費率；可用
+    <code>sweeper.maxfeerate</code>（sat/vB）設定上限。
+  </p>
 
-費用估算（10 sat/vB）：
-• 單輸入無找零：~1,500 sats
-• 雙輸入有找零：~2,500 sats
+  <h2>省錢技巧</h2>
+  <Steps
+    steps={[
+      {
+        title: '批次開通道',
+        body: '一筆交易開多條通道，分攤固定開銷。LND 有 <code>batchopenchannel</code>。',
+      },
+      { title: '挑低費率時段', body: '非緊急的開關與整理 UTXO，留到 mempool 清空時再做。' },
+      {
+        title: 'UTXO 管理',
+        body: '在低費率時合併小額 UTXO，未來的交易就更小；但也要保留足夠的 UTXO 給 anchor CPFP。',
+      },
+      { title: 'Splicing', body: '用 splicing 調整通道大小，避免「先關再開」付兩次費用。' },
+      {
+        title: '優先協作關閉',
+        body: '協作關閉最小、最便宜，也沒有時間鎖；強制關閉留給對方失聯時。',
+      },
+    ]}
+  />
+  <Callout type="warning" title="預留費用預算">
+    營運閃電節點時要為鏈上費用預留預算，尤其在高費率環境——你可能在最不想付費的時候被迫強制關閉。
+  </Callout>
 
-誰付費：通道發起者
-Dual-Funded：雙方按比例分擔
-
-協商關閉費用：
-大小：約 170 vbytes
-• 1 個 funding 輸入（2-of-2 multisig）
-• 2 個 P2WPKH 輸出
-
-費用估算（10 sat/vB）：~1,700 sats
-誰付費：從通道餘額扣除，雙方協商分配
-
-強制關閉費用：
-承諾交易大小：~300-1000+ vbytes
-• 取決於進行中的 HTLC 數量
-• 每個 HTLC 輸出約 +43 vbytes
-
-第二階段交易：
-• HTLC-Success/Timeout：~170 vbytes 每個
-• to_local 掃描：~110 vbytes
-
-總費用可能高達數萬 sats！`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用管理策略</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Anchor Outputs 動態費用：
-
-傳統問題：
-• 承諾交易在創建時就固定了費率
-• 如果費率過低 → 交易無法確認
-• 如果費率過高 → 浪費資金
-
-Anchor 解決方案：
-• 承諾交易使用低費率
-• 添加 330 sat 的 anchor 輸出
-• 廣播時用 CPFP 加速
-
-優點：
-• 費率可以動態調整
-• 不會因費率估計錯誤而卡住
-
-缺點：
-• 需要保留額外 UTXO 用於 CPFP
-• anchor 輸出增加交易大小
-
-LND 錢包預留：
---maxbtcfees=0.5        # 最大 BTC 交易費占比
---sweeper.maxfeerate=1000  # 最大費率（sat/vB）
-
-預留 UTXO 用於 anchor CPFP`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用優化技巧</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">批量開通道</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用一筆交易開多個通道，分攤費用。LND 支援 batchopenchannel。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">低費率時段</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        週末和夜間通常費率較低，適合進行非緊急操作。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">UTXO 管理</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        合併小額 UTXO 在低費率時，減少未來交易大小。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Splicing</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 Splicing 調整通道大小，避免開關通道的雙重費用。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>費用預算：</strong>
-      運營閃電節點時，應該為鏈上費用預留足夠的預算，尤其是在高費率環境中。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/anchor-outputs"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Anchor Outputs</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/force-close"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">強制關閉</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/splicing"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Splicing</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/anchor-outputs">Anchor Outputs</a>：CPFP 加速的細節</li>
+    <li><a href="/tech/lightning/force-close">強制關閉</a>：時間鎖與第二階段交易</li>
+    <li><a href="/tech/lightning/dust-limits">Dust Limits</a>：HTLC 何時被修剪</li>
+    <li><a href="/tech/lightning/splicing">Splicing</a>：不關通道調整容量</li>
   </ul>
 </ArticleLayout>

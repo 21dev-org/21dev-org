@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -11,285 +15,171 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Autopilot' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="7 分鐘"
+  tags={['LND', '節點營運']}
   prevPage={{ title: 'Channel Management', href: '/tech/lightning/channel-management' }}
   nextPage={{ title: 'Node Operation', href: '/tech/lightning/node-operation' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Autopilot？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Autopilot 是閃電網路節點的自動通道管理功能。它根據網路拓撲和節點指標
-    自動選擇對手方並開設通道，減少手動管理的複雜性。
+  <TLDR tone="bitcoin">
+    <p>① Autopilot 依<strong>錢包餘額與目標分配比例</strong>，自動決定何時、要開幾條通道。</p>
+    <p>② 它從 gossip 得到的通道圖替候選節點<strong>打分數</strong>，再挑分數高的節點開通道。</p>
+    <p>③ 它只會開<strong>出站</strong>通道，不保證入站容量；認真的路由節點多半仍手動挑選對手。</p>
+  </TLDR>
+
+  <h2>Autopilot 一輪在做什麼</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="Autopilot 的決策迴圈"
+    actors={['錢包', 'Autopilot', '通道圖', '候選節點']}
+    messages={[
+      {
+        from: '錢包',
+        to: 'Autopilot',
+        label: '可用餘額',
+        note: '錢包中可用來開通道的已確認 UTXO（受 <code>minconfs</code> 限制）。',
+      },
+      {
+        from: 'Autopilot',
+        to: 'Autopilot',
+        label: '需要更多通道嗎？',
+        note: '比較「已投入通道的資金」與「總資金 × allocation」，並檢查通道數是否已達 <code>maxchannels</code>。',
+      },
+      {
+        from: 'Autopilot',
+        to: '通道圖',
+        label: '讀取節點與通道',
+        note: '通道圖由 gossip 的 <code>node_announcement</code>、<code>channel_announcement</code> 建立。',
+      },
+      {
+        from: '通道圖',
+        to: 'Autopilot',
+        label: '候選清單',
+      },
+      {
+        from: 'Autopilot',
+        to: 'Autopilot',
+        label: '啟發式打分',
+        note: '依設定的 heuristic（例如 preferential attachment、外部評分）替每個候選節點評分，可加權組合多種策略。',
+      },
+      {
+        from: 'Autopilot',
+        to: '候選節點',
+        label: 'connect + open_channel',
+        note: '對分數最高的節點建立連線並開通道，通道大小介於 <code>minchansize</code> 與 <code>maxchansize</code> 之間。',
+      },
+      {
+        from: 'Autopilot',
+        to: 'Autopilot',
+        label: '等待下一次觸發',
+        note: '錢包餘額變化、通道開／關、通道圖更新時重新評估。',
+      },
+    ]}
+  />
+
+  <h2>節點選擇策略</h2>
+  <Compare
+    options={[
+      {
+        title: 'Preferential Attachment',
+        tag: '優先連接',
+        points: [
+          '通道越多的節點越可能被選中',
+          '選中機率 ∝（通道數）<sup>a</sup>：a > 1 偏向超級節點，a < 1 減少偏好',
+          '優點：路徑短、可達性高；缺點：加劇中心化',
+        ],
+      },
+      {
+        title: 'Betweenness Centrality',
+        tag: '介數中心性',
+        points: [
+          '選擇落在許多最短路徑上的節點',
+          '越多支付會經過它，連上後路由成功率較高',
+          '缺點：在大型圖上計算成本高',
+        ],
+      },
+      {
+        title: '加權隨機',
+        tag: '多因子',
+        points: [
+          '綜合通道數、總容量、在線時間、費用結構、地理多樣性',
+          '以加權隨機選擇避免所有人都連到同一批節點',
+        ],
+      },
+    ]}
+  />
+
+  <h2>LND Autopilot 設定</h2>
+  <pre><code>{`[autopilot]
+autopilot.active=true          # 啟用
+autopilot.maxchannels=5        # 最多由 autopilot 管理的通道數
+autopilot.allocation=0.6       # 錢包資金投入通道的目標比例（60%）
+autopilot.minchansize=20000    # 單一通道最小容量（sats）
+autopilot.maxchansize=16777215 # 單一通道最大容量（sats）
+autopilot.private=false        # 是否開私人通道
+autopilot.minconfs=1           # 可動用 UTXO 的最少確認數
+autopilot.conftarget=3         # funding 交易的確認目標
+
+# 組合多種啟發式（權重總和為 1）
+autopilot.heuristic=externalscore:0.5
+autopilot.heuristic=preferential:0.5`}</code></pre>
+  <pre><code>{`lncli autopilot status     # 查看狀態
+lncli autopilot enable     # 啟用 / 停用
+lncli autopilot disable
+lncli autopilot query      # 查詢各啟發式給候選節點的分數`}</code></pre>
+  <p>
+    <code>externalscore</code> 讓你從外部餵入分數（例如社群的節點評分），<code>preferential</code> 是優先連接策略，另有以介數中心性為基礎的
+    <code>top_centrality</code>。<code>lncli autopilot</code> 子命令需要 LND 以 autopilotrpc 編譯。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>自動化管理：</strong>
-      Autopilot 適合不想深入研究網路拓撲的用戶， 但經驗豐富的節點運營者通常偏好手動選擇通道對手。
-    </p>
-  </div>
+  <h2>Core Lightning：CLBOSS</h2>
+  <p>
+    Core Lightning 沒有內建 autopilot，常用的是插件 <a href="https://github.com/ZmnSCPxj/clboss"
+      >CLBOSS</a
+    >：除了自動開通道，還會自動調整費用、再平衡並管理流動性。
+  </p>
+  <pre><code>{`# 依專案 README 編譯安裝後，在 config 中載入
+plugin=/path/to/clboss
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
+# 或在執行中載入
+lightning-cli plugin start /path/to/clboss`}</code></pre>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Autopilot 決策流程：
+  <h2>適合誰、不適合誰</h2>
+  <Compare
+    options={[
+      {
+        title: '適合',
+        tone: 'good',
+        points: [
+          '剛開始執行節點的新手',
+          '主要用來付款、不打算做路由',
+          '小額資金測試',
+          '不想研究網路拓撲',
+        ],
+        verdict: '可先用 autopilot 建立基礎連線，再手動加入關鍵節點。',
+      },
+      {
+        title: '不建議',
+        tone: 'bad',
+        points: [
+          '認真的路由節點營運者',
+          '需要特定入站容量的商家',
+          '大額資金部署',
+          '追求最佳費用結構',
+        ],
+        verdict: '可能選到次優節點，且不考慮你的特定需求。',
+      },
+    ]}
+  />
 
-輸入因素：
+  <Callout type="warning" title="Autopilot 只管出站">
+    它開出的通道資金都在你這一側。入站容量需要用其他方式取得：Loop Out、Lightning Pool、向 LSP
+    購買，或請他人對你開通道。定期審查路由成功率、支付費用與通道利用率，關閉低效通道。
+  </Callout>
 
-1. 可用資金：
-   錢包中可用於開通道的比特幣
-
-2. 目標分配：
-   希望分配到閃電通道的資金比例
-
-3. 網路拓撲：
-   從 gossip 獲取的節點和通道資訊
-
-4. 節點指標：
-   連接數、容量、中心性等
-
-決策邏輯：
-
-           Evaluate Wallet Balance
-                    |
-                    v
-    Balance > Target * Current Channel Total?
-                    |
-                   Yes
-                    |
-                    v
-          Calculate Node Scores
-                    |
-                    v
-          Select Best Candidates
-                    |
-                    v
-             Open Channels`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">節點選擇演算法</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`常見的節點選擇策略：
-
-1. Preferential Attachment（優先連接）：
-
-原理：連接數越多的節點，越可能被選中
-
-公式：
-P(選擇節點 i) ~ (節點 i 的通道數)^a
-
-a > 1：傾向超級節點（更中心化）
-a = 1：線性偏好
-a < 1：減少對大節點的偏好
-
-優點：短路徑、高可達性
-缺點：增加網路中心化
-
-2. Betweenness Centrality（介數中心性）：
-
-原理：選擇位於多條最短路徑上的節點
-
-高介數節點 = 更多支付會經過
-連接到這些節點 = 更好的網路連通性
-
-優點：提高路由成功率
-缺點：計算開銷大
-
-3. 隨機選擇 + 加權：
-
-結合多個因素：
-• 通道數量
-• 總容量
-• 正常運行時間
-• 費用結構
-• 地理多樣性
-
-加權隨機選擇避免過度集中`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">LND Autopilot</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND Autopilot 配置：
-
-lnd.conf 設置：
-
-[autopilot]
-autopilot.active=true        # 啟用 autopilot
-autopilot.maxchannels=5      # 最大通道數
-autopilot.allocation=0.6     # 資金分配比例（60%）
-autopilot.minchansize=20000  # 最小通道大小
-autopilot.maxchansize=16777215 # 最大通道大小
-autopilot.private=false      # 是否開設私有通道
-autopilot.minconfs=1         # 最小確認數
-autopilot.conftarget=3       # 確認目標區塊數
-
-啟發式策略（heuristics）：
-
-LND 支援可插拔的啟發式：
-
-preferential：
-  優先連接（預設）
-
-externalscore：
-  使用外部評分（如 BOS score）
-
-設置：
-autopilot.heuristic=externalscore:0.5,preferential:0.5
-
-CLI 控制：
-# 查看 autopilot 狀態
-lncli autopilot status
-
-# 啟用/禁用
-lncli autopilot enable
-lncli autopilot disable
-
-# 查詢推薦的節點
-lncli autopilot query`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Core Lightning (CLN)</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`CLN 自動化選項：
-
-內建功能：
-
-CLN 沒有內建 autopilot，但提供：
-
-1. clboss 插件：
-   • 自動通道管理
-   • 自動費用調整
-   • 自動再平衡
-   • 流動性管理
-
-2. 其他社群插件：
-   • autopilot-plugin
-   • 各種自定義解決方案
-
-clboss 安裝：
-# 編譯安裝
-git clone https://github.com/ZmnSCPxj/clboss.git
-cd clboss
-autoreconf -i
-./configure
-make
-sudo make install
-
-# 配置
-lightning-cli plugin start /path/to/clboss
-
-# 或在 config 中
-plugin=/path/to/clboss`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">優缺點分析</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">優點</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>減少手動管理工作</li>
-        <li>適合新手入門</li>
-        <li>自動維持通道數量</li>
-        <li>無需研究網路拓撲</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">缺點</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>可能選擇次優節點</li>
-        <li>不考慮特定需求</li>
-        <li>無法保證入站容量</li>
-        <li>費用可能不優化</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">最佳實踐</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Autopilot 使用建議：
-
-適合使用 Autopilot：
-[Y] 剛開始運行節點的新手
-[Y] 不想花時間研究網路的用戶
-[Y] 主要用於發送支付（不做路由）
-[Y] 小額資金測試
-
-不建議使用 Autopilot：
-[X] 認真的路由節點運營者
-[X] 需要特定入站容量的商家
-[X] 大額資金部署
-[X] 追求最優費用結構
-
-混合策略：
-1. 使用 autopilot 建立基礎連接
-2. 手動添加關鍵節點（高質量、低費用）
-3. 定期審查並關閉低效通道
-4. 隨著經驗增長逐步轉向手動管理
-
-監控指標：
-• 路由成功率
-• 平均路徑長度
-• 支付費用
-• 通道利用率`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>謹慎使用：</strong>
-      Autopilot 只管理出站通道。入站容量需要其他方式獲取 （Loop In、Pool、請求他人開通道等）。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightningnetwork/lnd/blob/master/docs/autopilot.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND Autopilot 文檔</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/channel-management"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道管理</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/network-topology"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">網路拓撲</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/channel-management">通道管理</a>：手動開關通道與費用策略</li>
+    <li><a href="/tech/lightning/network-topology">網路拓撲</a>：中心化與連通性</li>
+    <li><a href="/tech/lightning/inbound-liquidity">入站容量</a>：autopilot 解決不了的那一半</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/node-operation"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">節點運營</a
-      >
-      的完整指南。
-    </p>
-  </div>
 </ArticleLayout>

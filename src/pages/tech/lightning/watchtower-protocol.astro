@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
@@ -11,284 +16,209 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Watchtower Protocol' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BOLT 13 草案', 'LND']}
   prevPage={{ title: 'Watchtowers', href: '/tech/lightning/watchtowers' }}
   nextPage={{ title: 'Channel Jamming', href: '/tech/lightning/channel-jamming' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">瞭望塔協議概述</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    瞭望塔協議定義了客戶端和瞭望塔服務器之間的通訊方式。 協議設計需要平衡安全性、隱私和效率。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 客戶端先和瞭望塔建立一個<strong>session</strong>，約定 blob 格式、最多能上傳幾次更新與 sweep
+      費率。
+    </p>
+    <p>
+      ② 每撤銷一個狀態，就上傳一組 <strong
+        >locator（txid 前 16 bytes）+ 以 txid 衍生金鑰加密的 blob</strong
+      >。
+    </p>
+    <p>③ 瞭望塔逐區塊比對 locator；命中時以完整 txid 解密，組出 justice 交易廣播。</p>
+  </TLDR>
+
+  <Callout type="info" title="尚未標準化">
+    瞭望塔協議（BOLT
+    13）仍是草案，不同實作的協議細節不同、彼此不互通，但核心概念一致。以下的訊息名稱以 LND 的 <code
+      >wtwire</code
+    > 為例。
+  </Callout>
+
+  <h2>Session 與狀態更新</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="客戶端 ↔ 瞭望塔：建立 session、上傳更新、命中作弊"
+    actors={['客戶端', '瞭望塔', '比特幣鏈']}
+    messages={[
+      {
+        from: '客戶端',
+        to: '瞭望塔',
+        label: 'Init',
+        note: '透過與閃電 peer 相同的 BOLT 8 加密連線交換功能位元。每個 session 使用獨立的客戶端金鑰，瞭望塔難以把不同 session 關聯到同一個人。',
+      },
+      {
+        from: '客戶端',
+        to: '瞭望塔',
+        label: 'CreateSession',
+        note: '提出 blob 類型（例如是否含 reward 輸出、通道類型）、<code>MaxUpdates</code>、reward 參數與 justice 交易的 sweep 費率。',
+      },
+      {
+        from: '瞭望塔',
+        to: '客戶端',
+        label: 'CreateSessionReply',
+        note: '接受或拒絕；reward 模式下附上瞭望塔的收款腳本。',
+      },
+      {
+        from: '客戶端',
+        to: '客戶端',
+        label: '通道狀態被撤銷',
+        note: '每收到一次 <code>revoke_and_ack</code>，客戶端就為那個舊承諾交易準備 justice 資料。',
+        kind: 'secret',
+      },
+      {
+        from: '客戶端',
+        to: '瞭望塔',
+        label: 'StateUpdate',
+        note: '帶 <code>SeqNum</code>、<code>Hint</code>（locator）與 <code>EncryptedBlob</code>。',
+        kind: 'secret',
+      },
+      {
+        from: '瞭望塔',
+        to: '客戶端',
+        label: 'StateUpdateReply',
+        note: '回覆結果碼與 <code>LastApplied</code>，讓客戶端知道哪些更新已被保存，斷線後從哪裡續傳。',
+      },
+      {
+        from: '比特幣鏈',
+        to: '瞭望塔',
+        label: '新區塊',
+        note: '某筆交易 txid 的前 16 bytes 命中資料庫中的 locator。',
+        kind: 'onchain',
+      },
+      {
+        from: '瞭望塔',
+        to: '瞭望塔',
+        label: '解密 + 組 justice tx',
+        kind: 'secret',
+      },
+      {
+        from: '瞭望塔',
+        to: '比特幣鏈',
+        label: '廣播 justice 交易',
+        kind: 'onchain',
+      },
+      {
+        from: '客戶端',
+        to: '瞭望塔',
+        label: 'DeleteSession',
+        note: '通道都已關閉、session 用不到時，請瞭望塔刪除資料、釋放資源。',
+      },
+    ]}
+    caption="一個 session 可以涵蓋多條通道的多次更新；用完 MaxUpdates 後客戶端再開新 session。"
+  />
+
+  <h2>Locator 與加密</h2>
+  <KeyFacts
+    facts={[
+      { label: 'locator / hint', value: '16 B', note: '違約交易 txid 的前 16 bytes' },
+      { label: '加密金鑰', value: 'SHA256(txid)', note: '只有見到完整 txid 才算得出來' },
+      {
+        label: '加密演算法',
+        value: 'ChaCha20',
+        note: 'ChaCha20-Poly1305 AEAD；LND 用 XChaCha20 變體',
+      },
+    ]}
+  />
+  <p>
+    Locator 夠長，碰撞機率極低；又夠短，可以節省儲存，而且不洩漏完整
+    txid。即使碰撞發生，解密也會失敗，瞭望塔只需忽略。
+  </p>
+  <pre><code>{`for tx in new_block.transactions:
+    locator = tx.txid[:16]
+    if locator not in db:
+        continue
+    blob = db[locator]
+    key  = sha256(tx.txid)
+    try:
+        justice_data = aead_decrypt(key, blob)
+    except DecryptionError:
+        continue                     # locator 碰撞：不是我們要找的交易
+    justice_tx = build_justice_tx(tx, justice_data)
+    broadcast(justice_tx)`}</code></pre>
+
+  <h2>Blob 裡裝什麼</h2>
+  <Compare
+    options={[
+      {
+        title: '金鑰與簽名（LND）',
+        tag: 'justice kit',
+        points: [
+          'sweep 地址：懲罰資金的目的地',
+          'revocation 公鑰、local delay 公鑰、CSV 延遲：用來重建違約交易的 to_local 腳本',
+          '客戶端預先簽好的簽名：花費 to_local（撤銷路徑）與 to_remote',
+          '瞭望塔<strong>不拿任何私鑰</strong>，只能組出把錢送到 sweep 地址的交易',
+        ],
+      },
+      {
+        title: '完整懲罰交易（TEOS／BOLT 13 草案）',
+        tag: 'penalty tx',
+        points: [
+          '客戶端直接把簽好的 justice 交易加密上傳',
+          '瞭望塔解密後原封不動廣播',
+          '格式簡單，但每次更新的資料量較大',
+        ],
+      },
+    ]}
+  />
+  <p>
+    justice 交易會花費違約承諾交易的 to_local（以撤銷路徑），視 blob 類型也可能包括
+    to_remote；費率在簽名時就已決定（即 session 約定的 sweep 費率）。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>BOLT 13 草案：</strong>
-      瞭望塔協議尚未完全標準化。不同實現可能有不同的協議細節， 但核心概念相似。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">核心資料結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Watchtower Data Structures:
-
-Justice Transaction Blob:
-
-Encrypted data sent from client to watchtower:
-
-Plaintext contents:
-  • sweep_address: Destination for penalty funds
-  • revocation_key: Revocation private key
-  • to_local_delay_key: Delayed payment private key
-  • to_remote_key: Remote payment private key (optional)
-
-Or directly contains:
-  • Pre-signed Justice Transaction
-
-Locator:
-
-For matching breach transactions on blockchain:
-
-locator = txid[:16] (first 16 bytes)
-
-Design considerations:
-  • Long enough to avoid collisions
-  • Short enough to save storage
-  • Doesn't reveal full txid (privacy)
-
-Encryption Key:
-
-Blob encrypted using txid:
-
-encryption_key = SHA256(breach_txid)
-
-Encryption schemes:
-  • ChaCha20-Poly1305
-  • AES-GCM (alternative)
-
-Result:
-  • Watchtower cannot read blob contents
-  • Can only decrypt when breach tx appears
-  • Breach tx txid is the decryption key`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">協議訊息</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Client-Watchtower Communication:
-
-Session Establishment:
-
-  Client                              Watchtower
-     |                                    |
-     |---- CreateSession ---------------->|
-     |     {                              |
-     |       blob_type,                   |
-     |       max_updates,                 |
-     |       reward_address (optional)    |
-     |     }                              |
-     |                                    |
-     |<--- CreateSessionReply ------------|
-     |     {                              |
-     |       session_id,                  |
-     |       accepted / rejected,         |
-     |       fee_rate                     |
-     |     }                              |
-
-State Update:
-
-  Client                              Watchtower
-     |                                    |
-     |---- StateUpdate ------------------>|
-     |     {                              |
-     |       session_id,                  |
-     |       seq_num,                     |
-     |       locator,                     |
-     |       encrypted_blob               |
-     |     }                              |
-     |                                    |
-     |<--- StateUpdateReply --------------|
-     |     {                              |
-     |       code: ACCEPTED / REJECTED,   |
-     |       last_applied                 |
-     |     }                              |
-
-Delete Session:
-
-DeleteSession {
-  session_id
-}
-
-Used to clean up resources after channel closes`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">瞭望塔處理流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Watchtower Monitoring and Response:
-
-Monitoring Phase:
-
-For each new block:
-
-for each tx in block:
-  locator = tx.txid[:16]
-  if locator in database:
-    # Possible breach!
-    blob = database.get(locator)
-    key = SHA256(tx.txid)
-    try:
-      justice_data = decrypt(blob, key)
-      broadcast_justice_tx(justice_data, tx)
-    except DecryptionError:
-      # False positive (locator collision)
-      continue
-
-Building Justice Transaction:
-
-Using decrypted data:
-
-1. Identify breach commitment tx outputs
-   • to_local output (delayed)
-   • to_remote output
-   • HTLC outputs
-
-2. Build spending transaction
-   • Sign using revocation private key
-   • Set appropriate fee rate
-   • Send to sweep_address
-
-3. Broadcast Justice Transaction
-   • Use highest fee rate
-   • Monitor for confirmation`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私保護</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Privacy Design:
-
-What Watchtower Does NOT Know:
-
-[X] Client identity (can use Tor)
-[X] Channel counterparty
-[X] Channel capacity
-[X] Normal transaction activity
-[X] Fund amounts (until breach occurs)
-[X] Blob contents (until breach occurs)
-
-What Watchtower DOES Know:
-
-[O] Client has Lightning channels
-[O] Frequency of channel state updates
-[O] Approximate number of channels (by session count)
-[O] Full transaction when breach occurs
-
-Further Privacy Enhancements:
-
-1. Use multiple watchtowers
-   Distribute trust, no single point of knowledge
-
-2. Add fake updates
-   Obscure real activity patterns
-
-3. Delay updates
-   Batch send, hide real-time activity
-
-4. Tor connection
-   Hide IP address`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">獎勵機制</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Altruistic 模式</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        瞭望塔免費提供服務。所有懲罰資金歸客戶端。 適合個人運行的瞭望塔。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Reward 模式</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        瞭望塔從懲罰資金中獲得部分獎勵。 激勵第三方提供可靠服務。
-      </p>
-    </div>
-  </div>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Reward Transaction Structure:
-
-Justice Transaction with Reward:
-
-Inputs:
-  Breach commitment transaction outputs
-
-Outputs:
-  [0] Watchtower reward: X sats
-      to: reward_address (provided by watchtower)
-  [1] Client balance: remainder - fees
-      to: sweep_address (provided by client)
-
-Reward Ratio Negotiation:
-  • Fixed amount
-  • Percentage
-  • Composite model`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>可靠性考量：</strong>
-      選擇瞭望塔時考慮其在線率、響應時間和聲譽。 使用多個瞭望塔增加可靠性。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightningnetwork/lnd/blob/master/watchtower/wtclient/client.go"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND Watchtower Client</a
+  <h2>隱私與獎勵</h2>
+  <Compare
+    options={[
+      {
+        title: '瞭望塔不知道',
+        tone: 'good',
+        points: [
+          '通道對手與容量',
+          '日常的支付活動與資金金額',
+          'blob 內容（直到作弊發生）',
+          '客戶端 IP（若透過 Tor 連線）',
+        ],
+      },
+      {
+        title: '瞭望塔知道',
+        tone: 'bad',
+        points: [
+          '客戶端擁有閃電通道',
+          '狀態更新的頻率（約略反映通道活動量）',
+          '作弊發生時那筆交易的完整內容',
+        ],
+      },
+    ]}
+  />
+  <p>進一步保護隱私的方法：同時使用多個瞭望塔、延遲並批次上傳更新、透過 Tor 連線。</p>
+  <table>
+    <thead>
+      <tr><th>模式</th><th>justice 交易輸出</th><th>適合</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>Altruist</td><td>全部資金（扣礦工費）送到客戶的 sweep 地址</td><td
+          >自架或朋友間互助；LND 目前提供此模式</td
+        ></tr
       >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/watchtowers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">瞭望塔概述</a
+      <tr
+        ><td>Reward</td><td>一部分（固定額或比例）付給瞭望塔的 reward 地址，其餘歸客戶</td><td
+          >激勵第三方提供可靠的商業服務</td
+        ></tr
       >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/penalty-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">懲罰交易</a
-      >
-    </li>
+    </tbody>
+  </table>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/watchtowers">瞭望塔概述</a>：為什麼需要瞭望塔</li>
+    <li><a href="/tech/lightning/penalty-tx">懲罰交易</a>：撤銷路徑如何花費</li>
+    <li><a href="/tech/lightning/peer-connection">Peer Connection</a>：BOLT 8 加密連線</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/channel-jamming"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道堵塞</a
-      >
-      問題及其防禦。
-    </p>
-  </div>
 </ArticleLayout>

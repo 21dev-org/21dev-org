@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -11,334 +16,215 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Simple Taproot Channels' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="12 分鐘"
+  tags={['BOLT 2', 'BOLT 3', 'BIP 327']}
   prevPage={{ title: 'Taproot Channels', href: '/tech/lightning/taproot-channels' }}
   nextPage={{ title: 'MuSig2', href: '/tech/lightning/musig2' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">
-    什麼是 Simple Taproot Channels？
-  </h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Simple Taproot Channels (STC) 是閃電網路向 Taproot 過渡的第一階段。 它保持現有通道結構，同時引入
-    MuSig2 和 Taproot 的優勢。
+  <TLDR tone="bitcoin">
+    <p>
+      ① Simple Taproot Channels 把 funding 輸出換成 <strong>MuSig2 聚合公鑰的 P2TR</strong
+      >，承諾交易的各輸出改用 tapscript。
+    </p>
+    <p>② 通道結構（承諾交易、撤銷、HTLC）<strong>和現在一樣</strong>，仍用 HTLC，不是 PTLC。</p>
+    <p>
+      ③ 最大的工程變化是 <strong>nonce 管理</strong>：每份承諾簽名都要事先交換好一次性的 MuSig2
+      nonce。
+    </p>
+  </TLDR>
+
+  <Callout type="info" title="規格狀態">
+    Simple Taproot Channels 的規格草案在 lightning/bolts PR #995。LND 自 v0.17
+    起以實驗功能支援，且目前僅限未公告通道；可公告的 Taproot 通道需要新的 gossip
+    格式，仍在制定中。以下欄位與腳本以草案為準，定稿時可能調整。
+  </Callout>
+
+  <h2>Funding 輸出：從多簽腳本到一把公鑰</h2>
+  <Compare
+    options={[
+      {
+        title: '傳統 P2WSH',
+        tone: 'neutral',
+        points: [
+          '<code>OP_2 &lt;pubkeyA&gt; &lt;pubkeyB&gt; OP_2 OP_CHECKMULTISIG</code>',
+          '花費時見證露出兩個 ECDSA 簽名與整段腳本',
+          '一眼可辨識為 2-of-2 多簽，極可能是閃電通道',
+        ],
+      },
+      {
+        title: 'Simple Taproot',
+        tone: 'good',
+        points: [
+          '<code>OP_1 &lt;output_key&gt;</code>，標準 P2TR',
+          '內部金鑰 = MuSig2(funding_key_A, funding_key_B)，<strong>沒有腳本樹</strong>（BIP 86 式 tweak）',
+          '合作關閉時只有一個 64 位元組的 Schnorr 簽名，看起來就像單簽',
+        ],
+      },
+    ]}
+  />
+  <pre><code>aggregate_key = MuSig2_KeyAgg(pubkey_A, pubkey_B)
+output_key    = aggregate_key + H_TapTweak(aggregate_key)·G   # 無 merkle root
+scriptPubKey  = OP_1 &lt;output_key&gt;</code></pre>
+
+  <h2>承諾交易的輸出</h2>
+  <p>單方關閉時，承諾交易仍會揭露所用到的那一片腳本，但其他分支保持隱藏：</p>
+  <table>
+    <thead>
+      <tr><th>輸出</th><th>Key path</th><th>Script path（tapscript 葉）</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>to_local</code></td>
+        <td>NUMS 點（無人知道私鑰，等於停用）</td>
+        <td
+          >延遲葉：<code>&lt;local_delayedpubkey&gt; CHECKSIG &lt;to_self_delay&gt; CSV DROP</code
+          >；撤銷葉：對方以撤銷金鑰花費</td
+        >
+      </tr>
+      <tr>
+        <td><code>to_remote</code></td>
+        <td>NUMS 點</td>
+        <td
+          ><code>&lt;remotepubkey&gt; CHECKSIG 1 CSV DROP</code>（與 anchor 通道相同的 1 區塊延遲）</td
+        >
+      </tr>
+      <tr>
+        <td>HTLC 輸出</td>
+        <td>撤銷金鑰：對方抓到作弊時直接 key path 花費</td>
+        <td>成功葉：出示 preimage 加簽名；逾時葉：雙方預先簽好的第二階段交易</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    HTLC 的 preimage 照樣放在見證裡，時間鎖仍由第二階段的 HTLC-timeout
+    交易執行——和傳統通道的結構一致，只是腳本搬進了 tapscript 葉。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>LND 0.17+：</strong>
-      Simple Taproot Channels 已在 LND 0.17 中實驗性支援。 這是邁向完整 Taproot 閃電網路的重要一步。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與傳統通道的比較</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Traditional Channels vs Simple Taproot Channels:
-
-Traditional P2WSH Channel:
-
-Funding Output:
-  OP_2 <pubkeyA> <pubkeyB> OP_2 OP_CHECKMULTISIG
-
-Characteristics:
-  • 2-of-2 multisig clearly visible
-  • Script exposed on-chain
-  • Obviously a Lightning channel
-
-Simple Taproot Channel:
-
-Funding Output:
-  OP_1 <aggregated_pubkey>
-
-Internal Structure:
-  • Internal Key: MuSig2(pubkeyA, pubkeyB)
-  • Taproot Tree: (empty for keypath spend)
-
-Characteristics:
-  • Looks like ordinary single-sig output
-  • No script exposure on cooperative close
-  • Significantly improved on-chain privacy`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Funding 輸出結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Simple Taproot Funding Output:
-
-Key Aggregation:
-
-1. Both parties exchange public keys
-   Alice: pubkey_a
-   Bob: pubkey_b
-
-2. MuSig2 key aggregation
-   aggregate_key = MuSig2_KeyAgg(pubkey_a, pubkey_b)
-
-3. Build Taproot output
-   internal_key = aggregate_key
-   merkle_root = (empty)
-   output_key = internal_key + H(internal_key || merkle_root)*G
-
-4. Funding output
-   scriptPubKey: OP_1 <output_key>
-   This is a standard P2TR output
-
-Why Use Empty Taproot Tree?
-
-Simple Taproot = keypath spend only
-
-Advantages:
-  • Cooperative close looks completely ordinary
-  • No script exposure
-  • Minimal on-chain footprint
-
-Disadvantages:
-  • Non-cooperative case still reveals commitment tx structure
-  • Less flexible than full Taproot channels`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">承諾交易結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Simple Taproot Commitment Transaction:
-
-Input Signing Method:
-
-Traditional: Two separate ECDSA signatures
-
-Simple Taproot:
-  • MuSig2 aggregated signature
-  • Single Schnorr signature
-  • 64 bytes (vs traditional ~144 bytes)
-
-Commitment Transaction Outputs (similar structure):
-
-to_local Output (using P2TR):
-  Internal Key: revocation_pubkey
-
-  Script Path (leaf):
-    <local_delayedpubkey>
-    OP_CHECKSIG
-    <to_self_delay>
-    OP_CHECKSEQUENCEVERIFY
-    OP_DROP
-
-to_remote Output (using P2TR):
-  Simple P2TR output
-  Counterparty can spend directly via keypath
-
-HTLC Output (using P2TR):
-
-Offered HTLC:
-  Internal Key: revocation_pubkey
-
-  Script Leaves:
-  [0] Success path: <remote_htlcpubkey> CHECKSIG
-      (with preimage in annex)
-
-  [1] Timeout path: <local_htlcpubkey> CHECKSIG
-      <cltv_expiry> CHECKLOCKTIMEVERIFY
-
-Received HTLC: Similar but paths reversed`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">MuSig2 簽名流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Commitment Transaction MuSig2 Signing:
-
-Two-Round Protocol:
-
-  Alice                                    Bob
-    |                                        |
-    |  [Round 1: Nonce Exchange]             |
-    |                                        |
-    |---- nonce_a -------------------------->|
-    |<--- nonce_b ---------------------------|
-    |                                        |
-    |  [Compute aggregate nonce]             |
-    |  R = R_a + R_b                         |
-    |                                        |
-    |  [Round 2: Partial Signature]          |
-    |                                        |
-    |---- partial_sig_a -------------------->|
-    |<--- partial_sig_b ---------------------|
-    |                                        |
-    |  [Combine signatures]                  |
-    |  sig = partial_sig_a + partial_sig_b   |
-
-Difference from Traditional Signing:
-
-Traditional 2-of-2:
-  • Alice signs -> sig_a
-  • Bob signs -> sig_b
-  • Witness: <sig_a> <sig_b> <script>
-
-MuSig2:
-  • Alice partial_sig -> s_a
-  • Bob partial_sig -> s_b
-  • Aggregate -> sig = (R, s_a + s_b)
-  • Witness: <sig> (single signature)
-
-Savings: ~80 bytes per commitment tx`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通道生命週期</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Simple Taproot Channel Lifecycle:
-
-Opening:
-
-1. open_channel2 message
-   • channel_type = option_taproot
-   • funding_pubkey (for MuSig2)
-
-2. accept_channel2 message
-   • funding_pubkey
-
-3. MuSig2 key aggregation
-   • Compute aggregate public key
-
-4. tx_add_input / tx_add_output
-   • Dual-funded (if used)
-
-5. commitment_signed (using MuSig2 nonces)
-   • Exchange nonces
-   • Exchange partial signatures
-
-6. tx_signatures
-   • Funding transaction signatures
-
-Operation:
-
-Updating commitment transaction:
-
-1. update_add_htlc / update_fulfill_htlc / ...
-
-2. commitment_signed
-   • Contains MuSig2 nonce
-   • Contains partial signature
-
-3. revoke_and_ack
-   • Reveal previous state's revocation key
-   • Send new nonce (for next round)
-
-Note: Requires additional nonce state management
-
-Closing:
-
-Cooperative close (ideal case):
-  • shutdown message
-  • closing_signed (using MuSig2)
-  • On-chain shows only P2TR -> P2TR/P2WPKH
-    Looks like ordinary single-sig transaction!
-
-Non-cooperative close:
-  • Broadcast commitment transaction
-  • Reveals Taproot script path
-  • Still smaller than traditional channels`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Gossip 與隱私</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Taproot Channel Gossip:
-
-channel_announcement Changes:
-
-Traditional:
-  • bitcoin_key_1, bitcoin_key_2
-  • Signature proves ownership of funding output
-
-Taproot:
-  • Need to prove ownership of aggregate key
-  • Uses MuSig2 signature
-  • New message format (pending standardization)
-
-Chain Analysis Resistance:
-
-On cooperative close:
-  • Input: P2TR (looks like single-sig)
-  • Output: P2TR/P2WPKH
-  • Cannot determine from chain that it's a Lightning channel
-
-Even for public channels:
-  • Gossip participation is optional
-  • Private channels completely hidden
-  • Channel capacity no longer easily trackable`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">優點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        隱私提升、費用降低、向後兼容。 是 Taproot 閃電的第一步。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">限制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        非合作關閉仍揭露腳本。 完整 PTLCs 需要更多工作。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>實驗性功能：</strong>
-      Simple Taproot Channels 仍在開發中。 生產環境使用前請確認節點版本和對等節點支援。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>MuSig2 nonce 跟著訊息走</h2>
+  <p>
+    MuSig2 是兩輪協議：先交換 nonce，再交換部分簽名。為了不讓每次更新多一來一回，nonce 被<strong
+      >預先</strong
+    >夾帶在前一則訊息裡（just-in-time nonces）：
+  </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="一條 Simple Taproot 通道的生命週期"
+    actors={['Alice', 'Bob', '比特幣鏈']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'open_channel + nonce',
+        note: '<code>channel_type</code> 為 simple taproot；附上 funding 公鑰，以及對方簽 Alice 第一份承諾交易時要用的公開 nonce。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'accept_channel + nonce',
+        note: 'Bob 附上下一份承諾簽名要用的公開 nonce。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'funding_created',
+        note: '內含 Alice 對 Bob 第一份承諾交易的 MuSig2 <strong>部分簽名</strong>（連同 Alice 的 nonce）。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'funding_signed',
+        note: 'Bob 回以部分簽名。',
+        kind: 'secret',
+      },
+      { from: 'Alice', to: '比特幣鏈', label: '廣播 funding', kind: 'onchain' },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'channel_ready + nonce',
+        note: '送出下一輪要用的 nonce，讓之後的 commitment_signed 可以直接簽。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'commitment_signed',
+        note: '新增 HTLC 後簽新的承諾交易：<code>partial_signature_with_nonce</code>。HTLC 的第二階段交易則用一般 Schnorr 簽名。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'revoke_and_ack + nonce',
+        note: '撤銷舊狀態，同時附上下一輪的新 nonce。nonce 一用即棄。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'shutdown + nonce',
+        note: '合作關閉：shutdown 也帶 nonce，之後以 MuSig2 簽關閉交易。',
+      },
+      {
+        from: 'Alice',
+        to: '比特幣鏈',
+        label: '關閉交易（key path）',
+        note: '鏈上只看到一把公鑰、一個簽名——與一般單簽 P2TR 花費無法區分。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="紫色：攜帶 MuSig2 nonce 或部分簽名的訊息。實際欄位名稱依規格草案而定。"
+  />
+
+  <h2>工程上的取捨</h2>
+  <Steps
+    steps={[
+      {
+        title: 'Nonce 狀態必須正確保存與丟棄',
+        body: '同一個秘密 nonce 簽兩份不同的交易會洩漏私鑰。斷線重連時要重新交換 nonce，絕不能沿用舊的。見 <a href="/tech/lightning/musig2">MuSig2</a>。',
+      },
+      {
+        title: '重連流程變複雜',
+        body: '<code>channel_reestablish</code> 需要攜帶新的 nonce，才能重送未完成的簽名。',
+      },
+      {
+        title: '無法直接升級舊通道',
+        body: '既有 P2WSH 通道要換成 Taproot，目前需要關閉後重開，或等待能更換 funding 輸出的機制（例如 splicing）。',
+      },
+    ]}
+  />
+  <Compare
+    options={[
+      {
+        title: '帶來的好處',
+        tone: 'good',
+        points: [
+          '合作關閉與 funding 輸出在鏈上看起來像單簽',
+          'Key path 花費的見證更小，手續費較低',
+          '為之後的 PTLC 與 Taproot 版 gossip 鋪路',
+        ],
+      },
+      {
+        title: '仍有的限制',
+        tone: 'bad',
+        points: [
+          '單方關閉仍會揭露用到的腳本葉',
+          '仍使用 HTLC，同一筆付款各跳的 payment hash 相同',
+          '公開通道的 gossip 格式尚未定稿',
+        ],
+      },
+    ]}
+  />
+
+  <h2>延伸閱讀</h2>
+  <ul>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/pull/995"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Simple Taproot Channels PR</a
-      >
+      <a href="/tech/lightning/taproot-channels">Taproot Channels</a>：Taproot 對閃電的整體影響
     </li>
-    <li>
-      <a href="/tech/lightning/musig2" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >MuSig2 簽名</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/taproot-channels"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Taproot Channels 概述</a
-      >
-    </li>
+    <li><a href="/tech/lightning/musig2">MuSig2</a>：兩輪多方 Schnorr 簽名</li>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：傳統承諾交易的輸出結構</li>
+    <li><a href="/tech/lightning/ptlcs">PTLCs</a>：Taproot 之後的下一步</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/musig2"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">MuSig2</a
-      >
-      如何實現安全的多方簽名。
-    </p>
-  </div>
 </ArticleLayout>

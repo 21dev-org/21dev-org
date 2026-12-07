@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB1Commitment from '@/components/doc/LnB1Commitment.astro';
 ---
 
 <ArticleLayout
@@ -11,310 +17,178 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Anchor Outputs' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BOLT 3', 'BOLT 9']}
   prevPage={{ title: 'Onion Messages', href: '/tech/lightning/onion-messages' }}
   nextPage={{ title: 'Channel Reserve', href: '/tech/lightning/channel-reserve' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Anchor Outputs？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Anchor Outputs（錨定輸出）是閃電網路承諾交易的一項重要改進。它在承諾交易中
-    添加兩個小額「錨定」輸出，讓任一方都可以通過 CPFP（Child-Pays-For-Parent）
-    在廣播時動態增加交易手續費，解決了預估未來費率的難題。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>核心問題：</strong>
-      傳統承諾交易的手續費在簽名時就固定了。如果之後網路擁堵導致費率飆升， 你的通道關閉交易可能卡住無法確認，HTLC
-      可能超時，資金面臨風險。
+  <TLDR tone="bitcoin">
+    <p>① 承諾交易要預先簽好，但沒人知道幾個月後廣播時的鏈上費率。</p>
+    <p>
+      ② <code>option_anchors</code> 在承諾交易上加兩個 330 sat 的<strong>錨點輸出</strong
+      >，雙方各一個，廣播時用 CPFP 補手續費。
     </p>
-  </div>
+    <p>③ HTLC 二階段交易改為零手續費，廣播時自行加輸入付費。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費率問題</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Traditional Commitment TX Fee Rate Dilemma:
-
-Time T0: Open channel
-• Current fee rate: 10 sat/vB
-• Commitment tx signed at 20 sat/vB (buffer)
-• Looks fine
-
-Time T0 + 6 months: Need to close channel
-• Current fee rate: 200 sat/vB (network congestion)
-• Your commitment tx only has 20 sat/vB
-• Transaction stuck in mempool!
-• HTLC may timeout, funds at risk!
-
-Or the opposite:
-
-Time T0: Open channel
-• Anticipating future congestion
-• Set high fee rate: 100 sat/vB
-• Sacrificing channel capacity for fees
-
-Time T0 + 6 months: Close channel
-• Current fee rate: 5 sat/vB
-• Overpaid by 95 sat/vB!
-• Money wasted
-
-Neither approach works!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Anchor Outputs 解決方案</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Anchor Outputs Commitment Transaction Structure:
-
-Commitment Transaction
-+---------------------------------------------------+
-| Inputs:                                           |
-|   Funding TX output                               |
-+---------------------------------------------------+
-| Outputs:                                          |
-|   to_local (Alice's balance)                      |
-|   to_remote (Bob's balance)                       |
-|   HTLC outputs (if any)                           |
-|   anchor_alice (330 sats)  <- anchor output       |
-|   anchor_bob (330 sats)    <- anchor output       |
-+---------------------------------------------------+
-| Fee: minimum rate (e.g., 1 sat/vB)                |
-+---------------------------------------------------+
-
-Using CPFP to accelerate:
-
-+--------------------+
-| Commitment TX      |------> low fee rate
-| (parent)           |
-+--------+-----------+
-         |
-         | spend anchor_alice
-         v
-+--------------------+
-| CPFP TX            |------> high fee rate
-| (child)            |        covers total fee
-+--------------------+
-
-Miners will include parent and child together!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Anchor 腳本</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Anchor Output Script:
-
-<anchor_pubkey> CHECKSIG
-IFDUP
-NOTIF
-  16 CHECKSEQUENCEVERIFY
-ENDIF
-
-Explanation:
-1. Owner can immediately spend with anchor_pubkey
-2. If signature fails (someone else tries to spend)
-   -> Must wait 16 blocks
-3. This allows anyone to clean up unused anchors after 16 blocks
-
-Why 330 sats?
-• This is the dust limit
-• Smaller outputs would be rejected by nodes
-• Small enough to not waste channel capacity
-• Large enough to be recognized as valid output
-
-Feature bits:
-• option_anchor_outputs (bit 20/21) - original
-• option_anchors_zero_fee_htlc_tx (bit 22/23) - improved`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Zero-Fee HTLC Anchors</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    改進版的 Anchor Outputs 還解決了 HTLC 交易的費率問題：
+  <h2>預簽手續費的兩難</h2>
+  <Compare
+    options={[
+      {
+        title: '費率簽得太低',
+        tone: 'bad',
+        points: [
+          '鏈上突然擁擠，承諾交易卡在 mempool',
+          'HTLC 可能在交易確認前就逾時',
+          '強制關閉這條逃生口失靈',
+        ],
+      },
+      {
+        title: '費率簽得太高',
+        tone: 'bad',
+        points: [
+          '平常就得預留一大筆手續費',
+          '開通者的可用餘額被吃掉',
+          '真的關閉時，費率早已回落，白白多付',
+        ],
+      },
+    ]}
+  />
+  <p>
+    舊格式只能靠 <code>update_fee</code> 隨時調整預簽費率，但雙方得在線，而且一旦廣播就再也改不了。錨點的做法是：承諾交易的費率只要足以進入
+    mempool，真正的手續費等廣播時再補。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Zero-Fee HTLC Transactions:
+  <h2>錨點怎麼解決</h2>
+  <p>
+    切換持有者看看：兩份承諾交易都有 <code>to_local_anchor</code> 與 <code>to_remote_anchor</code
+    >，分別鎖在雙方各自的 <code>funding_pubkey</code>：
+  </p>
+  <LnB1Commitment
+    label="Fig. 1"
+    title="option_anchors 承諾交易"
+    types={['anchors']}
+    initialType="anchors"
+  />
 
-Problem: HTLC-Success and HTLC-Timeout txs also need fees
+  <SeqFlow
+    label="Fig. 2"
+    title="用錨點做 CPFP"
+    actors={['Alice', 'Bitcoin 鏈', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: '承諾交易（低費率）',
+        note: '費率是當初簽的，現在偏低，交易卡在 mempool。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: 'CPFP 子交易',
+        note: '子交易花費 Alice 的錨點（330 sat）加上她錢包裡的一個 UTXO，付出足夠高的手續費。礦工為了子交易的手續費，會把父交易一起打包。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Bob',
+        to: 'Bitcoin 鏈',
+        label: '（或 Bob 的 CPFP）',
+        note: '急著確認的一方都可以用自己的錨點加速，不論是誰廣播的。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Bitcoin 鏈',
+        to: 'Alice',
+        label: '父子一起確認',
+        note: '承諾交易確認後，其他輸出照常處理；沒用到的錨點 16 個區塊後任何人都能清掉。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="每一方只能動自己的錨點，對方就無法掛上低費率的子交易來「釘住」你的 CPFP。也因此承諾交易上其他非錨點輸出都加了 1 區塊的 CSV。"
+  />
 
-Traditional approach:
-  Commitment TX --> HTLC Output
-                         |
-                         v
-                    HTLC-Success TX (fixed fee rate)
-                    or HTLC-Timeout TX (fixed fee rate)
+  <h2>錨點腳本</h2>
+  <pre><code>{`<local_funding_pubkey/remote_funding_pubkey> OP_CHECKSIG OP_IFDUP
+OP_NOTIF
+    OP_16 OP_CHECKSEQUENCEVERIFY
+OP_ENDIF
 
-  These second-stage tx fee rates are also pre-signed!
+# 擁有者隨時可花：     <local_sig/remote_sig>
+# 16 個區塊後任何人可花：<>`}</code></pre>
+  <KeyFacts
+    facts={[
+      { label: '每個錨點金額', value: '330 sat', note: 'P2WSH 的預設 dust limit' },
+      { label: '公開清理', value: '16 區塊', note: '確認後任何人都能掃掉，避免 UTXO 汙染' },
+      { label: '鎖定金鑰', value: 'funding_pubkey', note: '第三方看得到，才組得出清理用的腳本' },
+      { label: '誰出這 660 sat', value: '開通者', note: '和承諾交易手續費一起從開通者餘額扣' },
+    ]}
+  />
+  <p>
+    兩個錨點通常都會加上；例外是沒有 HTLC、且某一方的餘額輸出因低於 dust limit
+    而不存在時，只為存在的那一側加錨點（例如開通後立刻關閉，對方還沒有餘額）。
+  </p>
 
-Zero-Fee HTLC approach:
-  Commitment TX --> HTLC Output
-                         |
-                         v
-                    HTLC TX (0 fee rate)
-                         |
-                         | add extra input to pay fee
-                         v
-                    Complete tx with CPFP
+  <h2>零手續費的 HTLC 交易</h2>
+  <Compare
+    options={[
+      {
+        title: '舊做法',
+        tone: 'neutral',
+        points: [
+          'HTLC-timeout / success 交易的手續費也預先簽死',
+          '費率由 <code>feerate_per_kw</code> 乘上 663 / 703 weight',
+          '鏈上擁擠時同樣會卡住',
+        ],
+      },
+      {
+        title: 'option_anchors',
+        tone: 'good',
+        points: [
+          '這兩筆交易的預簽手續費 = 0',
+          '對方以 <code>SIGHASH_SINGLE|SIGHASH_ANYONECANPAY</code> 簽名',
+          '廣播時可以自行加入輸入（與找零輸出）付手續費',
+        ],
+      },
+    ]}
+  />
+  <p>
+    第一版 <code>option_anchor_outputs</code>（bits 20/21）只處理了承諾交易，HTLC
+    交易仍帶預簽手續費，而預簽手續費搭配 <code>SIGHASH_SINGLE</code> 後來被指出可能遭濫用（BOLT 9 引用了這段
+    lightning-dev 討論）；現行的 <code>option_anchors</code>（bits 22/23，必須搭配 <code
+      >static_remotekey</code
+    >）取代了它，舊版已從 BOLT 9 移除。
+  </p>
 
-Benefits:
-• HTLC txs can also dynamically adjust fee rate
-• More flexibility in HTLC timeout races
-• Can use wallet UTXOs to pay fees`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">UTXO 需求</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">新的運營需求</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 Anchor Outputs 的節點需要維護額外的鏈上 UTXO 用於 CPFP。 如果沒有可用
-        UTXO，可能無法及時加速交易。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">UTXO 管理</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>LND 有專用的「anchor 錢包」</li>
-        <li>自動維護最低餘額</li>
-        <li>監控 UTXO 可用性</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 Watchtower 的關係</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Watchtower + Anchor Outputs:
-
-Traditional Watchtower:
-• Stores pre-signed penalty transactions
-• Fee rate fixed at signing time
-• If fee rate too low, penalty may fail!
-
-Anchor-aware Watchtower:
-• Stores penalty tx + has CPFP capability
-• Needs its own UTXO pool
-• Can dynamically adjust fee rate
-• Increases Watchtower costs
-
-Challenges for Watchtower:
-1. Maintain UTXO pool
-2. Monitor fee rate market
-3. Ready to pay CPFP fees
-4. May need to charge users to cover costs`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">版本演進</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">原版 (option_anchor_outputs)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        第一版 Anchor Outputs，承諾交易有 anchors，但 HTLC 交易仍使用預簽費率。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">
-        改進版 (option_anchors_zero_fee_htlc_tx)
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        當前推薦版本。HTLC 交易使用零費率，也可以通過 CPFP 加速。
-        <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">static_remotekey</code> 是必需的。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-blue-500/30 bg-blue-500/10">
-      <h4 class="font-semibold text-blue-700 dark:text-blue-400 mb-2">
-        Simple Taproot Channels（未來）
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Taproot 通道會使用不同的 anchor 設計，可能只需要單個共享 anchor。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LND</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">默認啟用</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LND 0.12+ 默認使用 anchor channels，自動管理 anchor 錢包。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Core Lightning</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">CLN 支持 anchor channels，可通過配置啟用。</p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Eclair</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">Eclair 和 Phoenix 支持 anchor channels。</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>代價與下一步</h2>
+  <Callout type="warning" title="要準備鏈上 UTXO">
+    <p>
+      CPFP 與 HTLC 交易的手續費都要從錢包的鏈上資金出。節點如果沒有可用的
+      UTXO，錨點就派不上用場。主流實作都支援 anchors 通道，並會保留一部分鏈上餘額做這件事。
+    </p>
+  </Callout>
+  <ul>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/pull/688"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Anchor Outputs BOLT 提案</a
-      >
+      <strong>瞭望塔</strong>：<a href="/tech/lightning/penalty-tx">懲罰交易</a
+      >只需要受害方的簽名，本來就能自訂費率；但交給瞭望塔的懲罰資料費率在交付時就決定了，要預留空間。
     </li>
     <li>
-      <a
-        href="/tech/lightning/commitment-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">承諾交易</a
-      >
+      <strong>zero_fee_commitments</strong>（bits 40/41）：承諾交易本身也零手續費（version 3
+      交易），改用一個最多 240 sat、任何人都能花的共享錨點（P2A，<code>OP_1 &lt;0x4e73&gt;</code
+      >）。
     </li>
     <li>
-      <a
-        href="/tech/lightning/watchtowers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Watchtowers</a
-      >
+      <strong>Taproot 通道</strong>：<a href="/tech/lightning/taproot-channels"
+        >Simple Taproot Channels</a
+      > 提案同樣使用錨點，細節以提案為準。
     </li>
   </ul>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/channel-reserve"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道儲備金</a
-      >
-      如何保護雙方免受欺詐。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：錨點之外的其他輸出</li>
+    <li><a href="/tech/lightning/force-close">強制關閉</a>：錨點實際派上用場的時候</li>
+    <li><a href="/tech/lightning/channel-types">通道類型</a>：anchors 在演進中的位置</li>
+    <li><a href="/tech/lightning/onchain-fees">鏈上手續費</a>：CPFP 與 RBF</li>
+  </ul>
 </ArticleLayout>

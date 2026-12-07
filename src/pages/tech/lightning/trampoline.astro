@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB5PathView from '@/components/doc/LnB5PathView.astro';
 ---
 
 <ArticleLayout
@@ -11,308 +16,156 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Trampoline Routing' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="11 分鐘"
+  tags={['BOLT 4']}
   prevPage={{ title: '路由與尋路', href: '/tech/lightning/routing' }}
   nextPage={{ title: 'Route Blinding', href: '/tech/lightning/route-blinding' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">
-    什麼是 Trampoline Routing？
-  </h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Trampoline Routing（蹦床路由）是一種路由委託機制。輕量級客戶端（如手機錢包）
-    不需要維護完整的網路圖譜，而是將支付發送給一個或多個「蹦床節點」，
-    由它們負責計算到目的地的路徑。這大幅降低了移動設備的資源需求。
-  </p>
+  <TLDR tone="bitcoin">
+    <p>① 手機錢包不想同步整張通道圖，於是只指定幾個「蹦床」節點，讓它們替自己找路。</p>
+    <p>② 封包是<strong>洋蔥中的洋蔥</strong>：外層照常逐跳轉發，內層只寫給蹦床節點看的下一站。</p>
+    <p>③ 錢包給每個蹦床一筆手續費預算，蹦床用自己的圖找路，賺差額。</p>
+  </TLDR>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>核心價值：</strong>
-      完整的閃電網路圖譜需要數十 MB 的存儲空間和持續的同步。蹦床路由讓手機錢包 可以在不知道完整網路拓撲的情況下發送支付。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">傳統路由的問題</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Traditional Source Routing:
-
-Sender requirements:
-1. Complete network graph (~50-100 MB)
-2. Continuously sync gossip messages
-3. Calculate optimal path to destination
-4. Build complete onion packet
-
-Impact on mobile wallets:
-• Storage: need large space for graph
-• Bandwidth: constantly downloading channel_update
-• Battery: path calculation consumes CPU
-• Time: initial sync takes long time
-• Staleness: graph may be outdated after offline
-
-Problem example:
-User opens App -> needs sync -> waits minutes -> finally can pay
-This is disastrous for user experience!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Trampoline 解決方案</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Trampoline 路由架構：
-
-┌──────────┐    ┌───────────┐    ┌───────────┐    ┌──────────┐
-│  Alice   │───>│Trampoline │───>│Trampoline │───>│   Bob    │
-│ (手機)   │    │  Node 1   │    │  Node 2   │    │ (接收方) │
-└──────────┘    └───────────┘    └───────────┘    └──────────┘
-      │               │                │                │
-      │  只知道       │   計算路徑      │   計算路徑      │
-      │  T1 的位置    │   到 T2        │   到 Bob       │
-      └───────────────┴────────────────┴────────────────┘
-
-Alice 只需要知道：
-1. 自己的直接連接節點
-2. 一些知名的 Trampoline 節點
-3. Bob 的節點 ID（不需要知道 Bob 的位置）
-
-Trampoline 節點負責：
-1. 維護完整的網路圖譜
-2. 計算到下一跳的路徑
-3. 轉發支付`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">洋蔥結構</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Trampoline 使用嵌套的洋蔥結構來保護隱私：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Nested Onion Structure:
-
-Outer onion (traditional BOLT 4):
-  Hop 1: Alice -> direct peer Node A
-    payload: forward to Node B
-  Hop 2: Node A -> Node B
-    payload: forward to Trampoline T1
-  Hop 3: Node B -> Trampoline T1
-    payload: [inner Trampoline onion]
-
-Inner onion (Trampoline):
-  T-Hop 1: T1 -> T2
-    payload: amount, expiry, next trampoline
-  T-Hop 2: T2 -> Bob
-    payload: final payment details
-
-When T1 receives:
-1. Decrypt outer onion, discover Trampoline payment
-2. Decrypt first layer of inner onion
-3. Find need to forward to T2
-4. Calculate path to T2
-5. Build new outer onion to T2
-6. Keep inner onion (peel one layer)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私保護</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">發送方隱私</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>T1 不知道 Alice 是發送方還是中間節點</li>
-        <li>可以使用多個 Trampoline 節點增加混淆</li>
-        <li>洋蔥路由保護路徑隱私</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">接收方隱私</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>Trampoline 節點只知道下一個 Trampoline</li>
-        <li>最終目的地隱藏在內層洋蔥中</li>
-        <li>可結合 Route Blinding 進一步保護</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用計算</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Trampoline Fee Structure:
-
-Traditional routing:
-  Total fee = sum of each hop's routing fee
-  Sender knows exact fee for each hop
-
-Trampoline routing:
-  Total fee = Alice->T1 fee + T1 budget + T2 budget + ...
-
-  Alice specifies:
-  • T1 budget: 1000 sats (max allowed)
-  • T2 budget: 800 sats
-
-  T1 actually routes to T2 for 500 sats
-  -> T1 keeps 500 sats as service fee
-
-Challenges:
-• Budget too low: payment fails
-• Budget too high: overpay fees
-• Need experience to set reasonable budget
-
-Optimizations:
-• Trampoline nodes can return fee estimates
-• Clients can gradually adjust budget
-• Use historical data to optimize`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">TLV 格式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Trampoline Onion TLV 欄位：
-
-在 hop_payload 中添加：
-
-trampoline_onion_packet (type 66100)
-├── version: 0
-├── public_key: 33 bytes
-├── hop_payloads: encrypted
-└── hmac: 32 bytes
-
-trampoline_hop_payload:
-├── amt_to_forward (type 2)
-├── outgoing_cltv_value (type 4)
-├── outgoing_node_id (type 14)  // 下一個 Trampoline
-├── invoice_features (type 66102)
-└── invoice_routing_info (type 66103)
-
-功能位：
-- trampoline_routing_optional: bit 56
-- trampoline_routing_required: bit 57`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">移動錢包</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        手機錢包不需要同步完整圖譜，只需知道幾個 Trampoline 節點即可發送支付。 Phoenix、Breez
-        等錢包使用此技術。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">瀏覽器擴展</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        WebLN 錢包如 Alby 可以使用 Trampoline 來減少資源佔用。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">非同步支付</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Trampoline 節點可以持有支付直到接收方上線，實現非同步支付。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Eclair</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">已支援</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        ACINQ 的 Eclair 是 Trampoline 的主要推動者，Phoenix 錢包使用 ACINQ 節點作為 Trampoline。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-yellow-500/20 text-yellow-600 dark:text-yellow-400"
-          >LND</span
-        >
-        <span class="text-sm font-semibold text-yellow-700 dark:text-yellow-400">部分支援</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LND 可以轉發 Trampoline 支付，但不能作為 Trampoline 節點主動路由。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-blue-500/30 bg-blue-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-blue-500/20 text-blue-600 dark:text-blue-400"
-          >CLN</span
-        >
-        <span class="text-sm font-semibold text-blue-700 dark:text-blue-400">計劃中</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Core Lightning 計劃支援 Trampoline，但尚未正式實現。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與其他技術的關係</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Route Blinding</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        可以結合使用，接收方使用 blinded path，Trampoline 節點負責路由到 blinded 入口點。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">BOLT 12 Offers</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Offers 可以包含 Trampoline 節點資訊，讓輕量級客戶端知道如何路由。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/pull/829"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Trampoline BOLT 提案</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://medium.com/@ACINQ/introducing-phoenix-5c5cc76c7f9e"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Phoenix 介紹</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/routing" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >路由與尋路</a
-      >
-    </li>
+  <h2>來源路由對手機不友善</h2>
+  <p>一般的來源路由要求發送方：</p>
+  <ul>
+    <li>保存並持續同步完整的通道圖（gossip 量大，且離線一陣子就會過時）</li>
+    <li>在本地計算到收款方的路徑、建出完整的洋蔥</li>
   </ul>
+  <p>
+    對手機來說，這代表儲存空間、頻寬、電量，以及打開 App
+    後要先等同步才能付款。蹦床路由把「找路」這件事外包出去。
+  </p>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/route-blinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Route Blinding</a
-      >
-      如何保護接收方的隱私。
-    </p>
-  </div>
+  <h2>誰知道什麼</h2>
+  <LnB5PathView
+    label="Fig. 1"
+    title="同一筆付款，三個視角"
+    views={['Alice（錢包）', 'T1（蹦床節點）', '實際路徑']}
+    nodes={[
+      { labels: ['Alice', '?', 'Alice'], hidden: [false, true, false] },
+      { labels: ['T1', 'T1（我）', 'T1'] },
+      { labels: ['…', 'X → Y', 'X → Y'], hidden: [true, false, false] },
+      { labels: ['T2', 'T2', 'T2'] },
+      { labels: ['…', '?', 'Z'], hidden: [true, true, false] },
+      { labels: ['Bob', '?', 'Bob'], hidden: [false, true, false] },
+    ]}
+    edges={[
+      { labels: ['直連通道', '從上一跳收到', '直連通道'] },
+      { labels: ['T1 自己找', 'T1 找的路', 'T1 找的路'], hidden: [true, false, false] },
+      { labels: ['', '', ''] },
+      { labels: ['T2 自己找', '?', 'T2 找的路'], hidden: [true, true, false] },
+      { labels: ['', '', ''] },
+    ]}
+    notes={[
+      'Alice 只需要知道自己的通道、T1 與 T2 的節點 ID，以及 Bob 的節點 ID。中間怎麼走，她不必知道。',
+      'T1 剝開內層洋蔥，只看到「下一站是 T2，轉這麼多、CLTV 這麼多」。它不確定上一跳是不是發送方，也不知道 T2 之後還有沒有其他蹦床。',
+      '真正的路徑由 Alice、T1、T2 三方各算一段拼起來。',
+    ]}
+    caption="若只用一個蹦床節點，它會直接知道收款方是誰；用兩個以上可以分散資訊。"
+  />
+
+  <h2>洋蔥中的洋蔥</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="外層洋蔥與內層蹦床洋蔥"
+    actors={['Alice', 'T1', 'X', 'T2', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '建兩層洋蔥',
+        kind: 'secret',
+        note: '內層：蹦床洋蔥，各層寫給 T1、T2、Bob（下一站節點 ID、金額、CLTV）。外層：一般 BOLT 4 洋蔥，只走到 T1，最後一跳的 payload 內嵌整個蹦床洋蔥。',
+      },
+      {
+        from: 'Alice',
+        to: 'T1',
+        label: 'update_add_htlc',
+        note: 'Alice 與 T1 通常有直連通道（例如錢包的 LSP 就是 T1）。',
+      },
+      {
+        from: 'T1',
+        to: 'T1',
+        label: '剝內層、找路',
+        note: 'T1 解外層發現自己是終點，取出蹦床洋蔥剝一層：下一站是 T2。用自己的完整通道圖找到 T1 → X → T2。',
+      },
+      {
+        from: 'T1',
+        to: 'X',
+        label: 'update_add_htlc',
+        note: 'T1 建一顆<strong>新的外層洋蔥</strong>送往 T2，把剩下的蹦床洋蔥塞進最後一跳。X 只是普通轉發節點，不需支援蹦床。',
+      },
+      { from: 'X', to: 'T2', label: 'update_add_htlc' },
+      {
+        from: 'T2',
+        to: 'T2',
+        label: '剝內層、找路',
+        note: '下一站是 Bob，而且是終點。T2 找路並建最後一段洋蔥。',
+      },
+      { from: 'T2', to: 'Bob', label: 'update_add_htlc', note: '可能經過更多普通節點，圖中省略。' },
+      { from: 'Bob', to: 'T2', label: 'update_fulfill_htlc', kind: 'secret' },
+      { from: 'T2', to: 'X', label: 'update_fulfill_htlc', kind: 'secret' },
+      { from: 'X', to: 'T1', label: 'update_fulfill_htlc', kind: 'secret' },
+      {
+        from: 'T1',
+        to: 'Alice',
+        label: 'update_fulfill_htlc',
+        kind: 'secret',
+        note: '仍然是同一個 <code>payment_hash</code>，preimage 沿原路回到 Alice。',
+      },
+    ]}
+    caption="蹦床洋蔥本身也是固定長度的 Sphinx 封包（比外層小），中間的普通節點完全看不到它。"
+  />
+
+  <h2>手續費預算</h2>
+  <p>
+    一般路由中，發送方精確知道每一跳的手續費。蹦床路由中，Alice 只能給每個蹦床一筆<strong
+      >預算</strong
+    >：交給 T1 的金額減去要求 T1 轉給 T2 的金額，就是 T1 可用的費用。T1
+    找到的路若比預算便宜，差額就是它的收入；若找不到夠便宜的路，就回傳錯誤。
+  </p>
+  <Compare
+    options={[
+      {
+        title: '預算太低',
+        tone: 'bad',
+        points: ['蹦床找不到路，付款失敗', '錢包需提高預算重試'],
+      },
+      {
+        title: '預算太高',
+        tone: 'neutral',
+        points: ['付款成功，但多付了手續費', '多出的部分成為蹦床的收入'],
+      },
+    ]}
+  />
+  <p>實務上錢包會依蹦床節點公布的費率或歷史經驗逐步調整預算。</p>
+
+  <h2>現況</h2>
+  <Callout type="info" title="仍是提案中的規格">
+    蹦床路由的 BOLT 提案仍在討論中，TLV 編號與 feature bit 可能變動。ACINQ 是主要推動者：Eclair
+    實作了蹦床，Phoenix 錢包以 ACINQ 節點作為蹦床。由於蹦床之間的普通節點只看到一般
+    HTLC，它們不需要任何升級。
+  </Callout>
+  <Compare
+    options={[
+      {
+        title: '搭配 Route Blinding',
+        points: ['收款方提供盲化路徑', '蹦床負責路由到盲化路徑的入口'],
+      },
+      {
+        title: '搭配非同步支付',
+        points: ['研究中的方案讓收款方的 LSP 暫時扣住付款', '等收款方上線再完成'],
+      },
+    ]}
+  />
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/routing">路由與尋路</a>：傳統來源路由的流程</li>
+    <li><a href="/tech/lightning/bolt-onion">洋蔥路由</a>：外層洋蔥的格式</li>
+    <li><a href="/tech/lightning/route-blinding">Route Blinding</a>：與蹦床互補的收款方隱私</li>
+    <li><a href="/tech/lightning/lsp">LSP</a>：常擔任蹦床節點的服務商</li>
+  </ul>
 </ArticleLayout>

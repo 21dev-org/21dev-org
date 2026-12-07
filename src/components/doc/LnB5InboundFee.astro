@@ -1,0 +1,114 @@
+---
+/**
+ * Inbound + outbound fee calculator for one forwarding node.
+ * outbound fee is set on the outgoing channel, inbound fee (may be negative) on the incoming one.
+ * Per-hop total is floored at 0.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const field = (key: string, name: string, value: number, min: number) => ({
+  key,
+  name,
+  value,
+  min,
+});
+const fields = [
+  field('amt', '轉出金額（sat）', 1000, 1),
+  field('ob', '出站 base_fee（msat）', 1000, 0),
+  field('op', '出站 fee_rate（ppm）', 500, 0),
+  field('ib', '入站 base（msat，可為負）', 0, -100000),
+  field('ip', '入站 rate（ppm，可為負）', -200, -100000),
+];
+---
+
+<VizFrame
+  label={label}
+  title="一個轉發節點的入站 + 出站費用"
+  hint="改任何數字"
+  tone="bitcoin"
+  caption="Bob 從 Alice 的通道收進、往 Carol 的通道轉出。出站費設在 Bob→Carol 方向，入站費設在 Alice→Bob 這條進來的通道上。本圖把兩種費率都套在轉出金額上做示意；實作的精確計算基準以各實作文件為準。單跳總費用不會低於 0。"
+>
+  <div data-lnb5-inbound>
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      {
+        fields.map((f) => (
+          <label class="block">
+            <span class="v-label">{f.name}</span>
+            <input
+              type="number"
+              step="1"
+              min={f.min}
+              value={f.value}
+              data-k={f.key}
+              aria-label={f.name}
+              class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+            />
+          </label>
+        ))
+      }
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">出站費</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-out>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">入站費（負值 = 折扣）</p>
+        <p class="v-stat mt-1 text-xl text-[var(--quantum-ink)]" data-in>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">Bob 實收的單跳費用</p>
+        <p class="v-stat mt-1 text-xl text-[var(--accent-ink)]" data-total>—</p>
+      </div>
+    </div>
+    <p
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-note
+      aria-live="polite"
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const val = (k: string) =>
+      Number(root.querySelector<HTMLInputElement>(`[data-k="${k}"]`)!.value) || 0;
+    const fmt = (msat: number) =>
+      `${msat < 0 ? '−' : ''}${Math.abs(msat).toLocaleString(undefined, { maximumFractionDigits: 0 })} msat`;
+
+    function calc() {
+      const amt = Math.max(1, val('amt')) * 1000;
+      const out = Math.floor(val('ob') + (amt * val('op')) / 1e6);
+      const inn = Math.ceil(val('ib') + (amt * val('ip')) / 1e6);
+      const raw = out + inn;
+      const total = Math.max(0, raw);
+      root.querySelector('[data-out]')!.textContent = fmt(out);
+      root.querySelector('[data-in]')!.textContent = fmt(inn);
+      root.querySelector('[data-total]')!.textContent = fmt(total);
+      const note = root.querySelector<HTMLElement>('[data-note]')!;
+      if (raw < 0) {
+        note.textContent = `出站費 + 入站費 = ${fmt(raw)}，低於 0，所以被截成 0：轉發節點不會倒貼錢給發送方。`;
+      } else if (inn < 0) {
+        note.textContent = `懂入站費的發送方只需付 ${fmt(total)}；不懂的舊版發送方照出站費付 ${fmt(out)}——多付 ${fmt(out - total)}，但付款仍會成功，所以負入站費不會破壞相容性。`;
+      } else if (inn > 0) {
+        note.textContent = `正的入站費會讓不懂入站費的發送方付不夠而失敗，因此實作預設只開放負值（折扣）。`;
+      } else {
+        note.textContent = '沒有入站費時，就是傳統只看出站方向的收費。';
+      }
+    }
+    root.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb5-inbound]').forEach(mount)
+  );
+</script>

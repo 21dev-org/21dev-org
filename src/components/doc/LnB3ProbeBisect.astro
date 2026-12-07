@@ -1,0 +1,138 @@
+---
+/**
+ * Balance probing by bisection: each probe uses a random payment_hash.
+ * Reaching the destination (incorrect_or_unknown_payment_details) means the
+ * channel could carry the amount; temporary_channel_failure means it could not.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  capacity?: number;
+}
+const { label = '互動圖', capacity = 1_000_000 } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="用探測二分搜尋通道餘額"
+  hint="按「送出探測」"
+  caption="簡化模型：只看 Bob→Carol 這一條通道的出站餘額，忽略通道保留金、手續費與其他在途 HTLC。每次探測都用隨機 <code>payment_hash</code>，所以永遠不會真的結算。"
+  tone="bitcoin"
+>
+  <div data-lnb3-probe data-cap={capacity}>
+    <p class="text-sm text-[var(--text-secondary)]">
+      你想知道 <strong class="text-[var(--text-primary)]">Bob → Carol</strong> 這條容量
+      <span class="v-stat">{capacity.toLocaleString()}</span> sats 的通道裡，Bob 那一側有多少錢。
+    </p>
+
+    <div class="mt-4">
+      <div
+        class="relative h-8 overflow-hidden rounded-lg bg-[var(--border-default)]"
+        aria-hidden="true"
+      >
+        <span
+          class="absolute inset-y-0 bg-[var(--accent-soft)] outline outline-1 outline-[var(--accent)]"
+          data-range></span>
+        <span class="absolute inset-y-0 w-0.5 bg-[var(--danger)] hidden" data-truth></span>
+      </div>
+      <div class="mt-1 flex justify-between font-mono text-[11px] text-[var(--text-tertiary)]">
+        <span>0</span><span>{capacity.toLocaleString()} sats</span>
+      </div>
+    </div>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-3" aria-live="polite">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">已知範圍</p>
+        <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-o="range">—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">下一次探測金額</p>
+        <p class="v-stat mt-1 text-sm text-[var(--accent-ink)]" data-o="next">—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">已探測次數</p>
+        <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-o="n">0</p>
+      </div>
+    </div>
+
+    <div class="mt-4 flex flex-wrap gap-2">
+      <button type="button" class="v-btn v-btn-primary" data-act="probe">送出探測</button>
+      <button type="button" class="v-btn" data-act="reveal">揭曉真實餘額</button>
+      <button type="button" class="v-btn" data-act="reset">換一條通道</button>
+    </div>
+
+    <ol
+      class="mt-4 max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 font-mono text-xs text-[var(--text-secondary)]"
+      data-log
+    >
+      <li class="text-[var(--text-tertiary)]">尚未探測</li>
+    </ol>
+  </div>
+</VizFrame>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const cap = Number(root.dataset.cap);
+    const range = root.querySelector<HTMLElement>('[data-range]')!;
+    const truthEl = root.querySelector<HTMLElement>('[data-truth]')!;
+    const log = root.querySelector<HTMLElement>('[data-log]')!;
+    const out = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    let truth = 0;
+    let lo = 0;
+    let hi = cap;
+    let n = 0;
+
+    const fmt = (v: number) => v.toLocaleString();
+    const next = () => Math.max(1, Math.round((lo + hi) / 2));
+
+    const render = () => {
+      range.style.left = `${(lo / cap) * 100}%`;
+      range.style.width = `${((hi - lo) / cap) * 100}%`;
+      out('range').textContent = `${fmt(lo)} ～ ${fmt(hi)} sats`;
+      out('next').textContent = hi - lo <= 1 ? '已收斂' : `${fmt(next())} sats`;
+      out('n').textContent = String(n);
+    };
+    const reset = () => {
+      truth = Math.floor(Math.random() * cap);
+      lo = 0;
+      hi = cap;
+      n = 0;
+      truthEl.classList.add('hidden');
+      log.innerHTML = '<li class="text-[var(--text-tertiary)]">尚未探測</li>';
+      render();
+    };
+
+    root.addEventListener('click', (e) => {
+      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (!act) return;
+      if (act === 'reset') return reset();
+      if (act === 'reveal') {
+        truthEl.style.left = `${(truth / cap) * 100}%`;
+        truthEl.classList.remove('hidden');
+        return;
+      }
+      if (hi - lo <= 1) return;
+      const amt = next();
+      const ok = amt <= truth;
+      if (ok) lo = amt;
+      else hi = amt - 1;
+      n++;
+      if (n === 1) log.innerHTML = '';
+      const li = document.createElement('li');
+      li.innerHTML = ok
+        ? `#${n} 探測 ${fmt(amt)} sats → 抵達終點：<span style="color:var(--ok)">incorrect_or_unknown_payment_details</span>  餘額 ≥ ${fmt(amt)}`
+        : `#${n} 探測 ${fmt(amt)} sats → Bob 回報：<span style="color:var(--danger)">temporary_channel_failure</span>  餘額 &lt; ${fmt(amt)}`;
+      log.appendChild(li);
+      log.scrollTop = log.scrollHeight;
+      render();
+    });
+    reset();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb3-probe]').forEach(mount)
+  );
+</script>

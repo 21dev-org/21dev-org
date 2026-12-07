@@ -1,0 +1,151 @@
+---
+/**
+ * AMP secret-sharing demo.
+ * The sender picks n random 32-byte shares whose XOR is the root seed; each shard i
+ * carries share_i and child_index i. Child preimage_i = SHA256(root ‖ i), hash_i = SHA256(preimage_i).
+ * The receiver can only rebuild root — and therefore any preimage — once every shard has arrived.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  n?: number;
+}
+const { label = '互動圖', n = 3 } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="AMP：收齊所有分片，才算得出 preimage"
+  hint="勾選哪些分片已抵達"
+  tone="bitcoin"
+  caption="數值為瀏覽器即時產生的隨機值，只顯示前 8 bytes。依 LND 的設計：<code>root = share₁ ⊕ … ⊕ shareₙ</code>，<code>preimageᵢ = SHA256(root ‖ i)</code>，<code>hashᵢ = SHA256(preimageᵢ)</code>。"
+>
+  <div data-lnshares data-n={n}>
+    <div class="flex flex-wrap items-center gap-3">
+      <label class="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+        分片數
+        <select
+          data-n
+          class="h-9 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-2 font-mono text-sm text-[var(--text-primary)]"
+        >
+          {
+            [2, 3, 4, 5].map((k) => (
+              <option value={k} selected={k === n}>
+                {k}
+              </option>
+            ))
+          }
+        </select>
+      </label>
+      <button type="button" class="v-btn" data-regen>重新產生</button>
+      <button type="button" class="v-btn" data-all>全部抵達</button>
+    </div>
+
+    <div class="mt-5 overflow-x-auto">
+      <table class="w-full min-w-[520px] text-sm">
+        <thead>
+          <tr class="text-left text-xs text-[var(--text-tertiary)]">
+            <th class="py-2 pr-3 font-medium">抵達</th>
+            <th class="py-2 pr-3 font-medium">分片</th>
+            <th class="py-2 pr-3 font-medium">shareᵢ（洋蔥內，只有收款方看得到）</th>
+            <th class="py-2 font-medium">payment_hashᵢ（路由節點看得到）</th>
+          </tr>
+        </thead>
+        <tbody data-rows></tbody>
+      </table>
+    </div>
+
+    <div
+      class="mt-5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+    >
+      <p class="v-label">收款方的計算</p>
+      <p class="mt-1 font-mono text-xs" data-xor></p>
+      <p class="mt-2 font-semibold" data-verdict></p>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  const hex = (b: Uint8Array, k = 8) =>
+    [...b.slice(0, k)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const sha = async (b: Uint8Array) =>
+    new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource));
+  const xor = (a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> =>
+    new Uint8Array(a.map((v, i) => v ^ b[i]));
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const sel = root.querySelector<HTMLSelectElement>('[data-n]')!;
+    const rows = root.querySelector<HTMLElement>('[data-rows]')!;
+    const xorOut = root.querySelector<HTMLElement>('[data-xor]')!;
+    const verdict = root.querySelector<HTMLElement>('[data-verdict]')!;
+    let shares: Uint8Array[] = [];
+    let seed = new Uint8Array(32);
+    let arrived: boolean[] = [];
+    let gen = 0;
+
+    const build = async () => {
+      const my = ++gen;
+      const n = Number(sel.value);
+      shares = Array.from({ length: n }, () => crypto.getRandomValues(new Uint8Array(32)));
+      seed = shares.reduce<Uint8Array<ArrayBuffer>>((a, b) => xor(a, b), new Uint8Array(32));
+      arrived = shares.map((_, i) => i < n - 1);
+      const hashes: string[] = [];
+      for (let i = 0; i < n; i++) {
+        const msg = new Uint8Array(36);
+        msg.set(seed);
+        new DataView(msg.buffer).setUint32(32, i);
+        hashes.push(hex(await sha(await sha(msg))));
+      }
+      if (my !== gen) return;
+      rows.innerHTML = shares
+        .map(
+          (s, i) => `<tr class="border-t border-[var(--border-default)]">
+            <td class="py-2.5 pr-3"><input type="checkbox" data-arr="${i}" ${arrived[i] ? 'checked' : ''} aria-label="分片 ${i + 1} 已抵達" class="h-4 w-4 accent-[var(--accent)]" /></td>
+            <td class="py-2.5 pr-3 font-semibold text-[var(--text-primary)]">#${i + 1}</td>
+            <td class="py-2.5 pr-3 font-mono text-xs text-[var(--text-secondary)]">${hex(s)}…</td>
+            <td class="py-2.5 font-mono text-xs text-[var(--accent-ink)]">${hashes[i]}…</td>
+          </tr>`
+        )
+        .join('');
+      render();
+    };
+
+    const render = () => {
+      const got = shares.filter((_, i) => arrived[i]);
+      const partial = got.reduce((a, b) => xor(a, b), new Uint8Array(32));
+      const missing = shares.length - got.length;
+      xorOut.textContent = `已收到 ${got.length} 片的 XOR = ${hex(partial)}…  真正的 root = ${missing ? '？（未知）' : hex(seed) + '…'}`;
+      if (missing) {
+        verdict.textContent = `還缺 ${missing} 片：算不出 root，因此任何一片的 preimage 都算不出來，一片也領不走。`;
+        verdict.style.color = 'var(--danger)';
+      } else {
+        verdict.textContent = '全部到齊：XOR 得到 root，推出每一片的 preimage，同時結算所有 HTLC。';
+        verdict.style.color = 'var(--ok)';
+      }
+    };
+
+    rows.addEventListener('change', (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.dataset.arr) {
+        arrived[Number(t.dataset.arr)] = t.checked;
+        render();
+      }
+    });
+    sel.addEventListener('change', build);
+    root.querySelector('[data-regen]')!.addEventListener('click', build);
+    root.querySelector('[data-all]')!.addEventListener('click', () => {
+      arrived = arrived.map(() => true);
+      rows.querySelectorAll<HTMLInputElement>('[data-arr]').forEach((c) => (c.checked = true));
+      render();
+    });
+    build();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnshares]').forEach(mount)
+  );
+</script>

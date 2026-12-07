@@ -1,0 +1,122 @@
+---
+/**
+ * Trimmed-HTLC calculator (BOLT 3).
+ * An HTLC is left out of the commitment tx ("trimmed") when its amount minus the fee of
+ * its second-stage tx would fall below the commitment owner's dust_limit_satoshis.
+ *  - legacy:  HTLC-timeout weight 663, HTLC-success weight 703, fee = feerate_per_kw × weight / 1000
+ *  - anchors (option_anchors_zero_fee_htlc_tx): second-stage fee is 0
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  amountSat?: number;
+  feerate?: number;
+  dustLimit?: number;
+}
+const { label = '互動圖', amountSat = 5000, feerate = 20, dustLimit = 354 } = Astro.props;
+const field =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="這個 HTLC 會被修剪（trimmed）嗎？"
+  hint="改任何數字"
+  tone="bitcoin"
+  caption="依 BOLT 3：offered HTLC 與 HTLC-timeout 交易（權重 663）比較，received HTLC 與 HTLC-success 交易（權重 703）比較；<code>fee = feerate_per_kw × weight / 1000</code>，1 sat/vB = 250 sat/kw。anchor 通道（zero-fee HTLC）的第二階段交易不預付手續費，門檻就是 dust limit 本身。"
+>
+  <div data-dusttrim>
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <label class="block">
+        <span class="v-label">HTLC 金額（sats）</span>
+        <input type="number" min="0" step="1" value={amountSat} data-amt class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">承諾交易費率（sat/vB）</span>
+        <input type="number" min="1" step="1" value={feerate} data-fee class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">dust_limit_satoshis</span>
+        <input type="number" min="0" step="1" value={dustLimit} data-dust class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">通道類型</span>
+        <select data-type class={field}>
+          <option value="legacy">傳統（非 anchor）</option>
+          <option value="anchors">Anchor（zero-fee HTLC）</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="mt-6 grid gap-3 sm:grid-cols-2">
+      {
+        (['offered', 'received'] as const).map((k) => (
+          <div class="rounded-xl bg-[var(--bg-secondary)] p-4" data-card={k}>
+            <p class="v-label">
+              {k === 'offered' ? 'Offered HTLC（我送出的）' : 'Received HTLC（我收到的）'}
+            </p>
+            <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-verdict>
+              —
+            </p>
+            <p class="mt-1 text-xs text-[var(--text-tertiary)]" data-detail />
+            <div class="relative mt-3 h-3 overflow-hidden rounded-full bg-[var(--border-default)]">
+              <span
+                class="absolute inset-y-0 left-0 rounded-full"
+                data-bar
+                style="background:var(--accent)"
+              />
+              <span
+                class="absolute inset-y-0 w-0.5 bg-[var(--danger)]"
+                data-line
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const amt = q<HTMLInputElement>('[data-amt]');
+    const fee = q<HTMLInputElement>('[data-fee]');
+    const dust = q<HTMLInputElement>('[data-dust]');
+    const type = q<HTMLSelectElement>('[data-type]');
+    const W = { offered: 663, received: 703 } as const;
+
+    const render = () => {
+      const a = Math.max(0, Number(amt.value) || 0);
+      const perKw = Math.max(1, Number(fee.value) || 1) * 250;
+      const d = Math.max(0, Number(dust.value) || 0);
+      const anchors = type.value === 'anchors';
+      (['offered', 'received'] as const).forEach((k) => {
+        const card = q<HTMLElement>(`[data-card="${k}"]`);
+        const txFee = anchors ? 0 : Math.floor((perKw * W[k]) / 1000);
+        const threshold = d + txFee;
+        const trimmed = a < threshold;
+        const verdict = card.querySelector<HTMLElement>('[data-verdict]')!;
+        verdict.textContent = trimmed ? '修剪：不出現在鏈上' : '保留：成為獨立輸出';
+        verdict.style.color = trimmed ? 'var(--danger)' : 'var(--ok)';
+        card.querySelector<HTMLElement>('[data-detail]')!.textContent =
+          `門檻 = ${d.toLocaleString()} + ${txFee.toLocaleString()}（${anchors ? 'anchor：0' : `${k === 'offered' ? 'HTLC-timeout' : 'HTLC-success'} 手續費`}）= ${threshold.toLocaleString()} sats`;
+        const scale = Math.max(a, threshold) * 1.25 || 1;
+        card.querySelector<HTMLElement>('[data-bar]')!.style.width = `${(a / scale) * 100}%`;
+        card.querySelector<HTMLElement>('[data-line]')!.style.left =
+          `${(threshold / scale) * 100}%`;
+      });
+    };
+    root.addEventListener('input', render);
+    root.addEventListener('change', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-dusttrim]').forEach(mount)
+  );
+</script>

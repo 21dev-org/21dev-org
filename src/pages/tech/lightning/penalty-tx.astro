@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB1Breach from '@/components/doc/LnB1Breach.astro';
 ---
 
 <ArticleLayout
@@ -11,429 +16,166 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Penalty Transactions' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="12 分鐘"
+  tags={['BOLT 3', 'BOLT 5']}
   prevPage={{ title: 'Channel Reserve', href: '/tech/lightning/channel-reserve' }}
   nextPage={{ title: 'Channel Rebalancing', href: '/tech/lightning/rebalancing' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是懲罰交易？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    懲罰交易（Penalty Transaction，也稱為 Justice Transaction 或 Breach Remedy Transaction）
-    是閃電網路的核心安全機制。當通道一方試圖通過廣播舊的承諾交易來欺詐時，
-    受害方可以使用懲罰交易沒收作弊者在通道中的全部資金。
+  <TLDR tone="bitcoin">
+    <p>① 有人廣播已撤銷的承諾交易時，受害方用撤銷私鑰把作弊者的輸出<strong>整筆拿走</strong>。</p>
+    <p>
+      ② 這筆交易叫懲罰交易（justice / breach remedy transaction），必須在 <code>to_self_delay</code> 內上鏈。
+    </p>
+    <p>③ 作弊的期望報酬是負的——前提是受害方或他的瞭望塔及時發現。</p>
+  </TLDR>
+
+  <h2>作弊的帳怎麼算</h2>
+  <p>
+    Alice 與 Bob 有一條 1 BTC 的通道，經過幾次付款後，最新狀態是 Alice 0.3、Bob 0.7。Alice
+    想廣播舊的狀態 #1（Alice 0.8）多拿 0.5 BTC。選一個狀態、調整等待期與 Bob 的反應時間，看看結果：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>威懾機制：</strong>
-      懲罰交易的存在使得作弊成為「全輸」的行為。理性的參與者不會冒著失去所有資金的風險 去嘗試廣播舊狀態，這就是閃電網路無需信任的安全基礎。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">欺詐場景</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Fraud Attempt Example:
-
-Channel History:
-State #0: Alice 1.0 BTC, Bob 0 BTC      (channel open)
-State #1: Alice 0.8 BTC, Bob 0.2 BTC    (Alice pays Bob)
-State #2: Alice 0.5 BTC, Bob 0.5 BTC    (Alice pays 0.3 more)
-State #3: Alice 0.3 BTC, Bob 0.7 BTC    (current state)
-
-Alice attempts to cheat:
-• Alice broadcasts State #1 commitment tx
-• Trying to get 0.8 BTC instead of current 0.3 BTC
-
-Result:
-• Bob detects old state
-• Bob uses penalty tx to seize all of Alice's funds
-• Alice loses entire 1.0 BTC channel capacity!
-
-Lesson:
-• Alice tried to gain 0.5 BTC (0.8 - 0.3)
-• Alice instead loses all 1.0 BTC
-• Expected return of cheating is negative!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">撤銷密鑰機制</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`How Revocation Keys Work:
-
-On each state update:
-1. Both parties create new commitment tx
-2. Both parties exchange revocation keys for old state
-3. Old state is "revoked", new state becomes valid
-
-Revocation Key Generation (simplified):
-Each party has:
-• revocation_basepoint
-• per_commitment_point
-
-revocation_pubkey = f(revocation_basepoint,
-                      per_commitment_point)
-
-Only knowing the corresponding private key allows spending the revocation output
-
-Key Exchange Flow (State N -> State N+1):
-
-Alice                           Bob
-  |                              |
-  |---- commit_sig (N+1) ------->|
-  |                              |
-  |<--- revoke_and_ack (N) ------|  Bob revokes State N
-  |                              |
-  |<--- commit_sig (N+1) --------|
-  |                              |
-  |---- revoke_and_ack (N) ----->|  Alice revokes State N
-  |                              |
-
-After this, broadcasting State N can be penalized`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">懲罰交易結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Commitment tx to_local output script:
-
-OP_IF
-    <revocationpubkey>
-OP_ELSE
-    <to_self_delay>
-    OP_CHECKSEQUENCEVERIFY
-    OP_DROP
-    <local_delayedpubkey>
-OP_ENDIF
-OP_CHECKSIG
-
-Explanation:
-• Path 1 (IF): Holder of revocation key can spend immediately
-• Path 2 (ELSE): Owner must wait to_self_delay blocks
-
-Penalty Transaction Construction:
-
-After Alice broadcasts old commitment tx...
-
-Old commitment tx outputs:
-• to_local_alice (delayed)
-• to_remote_bob (Bob can spend directly)
-• HTLCs (if any)
-
-Bob's penalty transaction:
-
-Inputs:
-  to_local_alice (using revocation key, no wait needed)
-
-Outputs:
-  Bob's address (minus fees)
-
-Witness:
-  <signature> <revocation_privkey> 1`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">時間窗口競賽</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Penalty Time Window:
-
-to_self_delay parameter (e.g., 144 blocks ~ 1 day)
-
-Timeline:
-T0: Alice broadcasts old commitment tx
-    |
-    | Block confirmation
-    v
-T1: Commitment tx confirmed
-    |
-    | to_self_delay begins
-    | (Bob has 144 blocks to execute penalty)
-    |
-    +-- Bob online: detects fraud, broadcasts penalty tx
-    |   Result: Bob gets all of Alice's funds
-    |
-    |   OR
-    |
-    +-- Bob offline: but Watchtower monitoring
-    |   Result: Watchtower broadcasts penalty tx
-    |
-    |   OR
-    |
-    +-- T1 + 144 blocks: delay ends
-        Result: Alice can spend to_local output
-                (If Bob doesn't respond, Alice succeeds)
-
-Key Points:
-• Victim must respond within delay period
-• Longer delay = more secure but slower channel close
-• Common settings: 144-2016 blocks (1 day to 2 weeks)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">懲罰 HTLC</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC outputs can also be penalized:
-
-HTLC output script in old commitment tx (simplified):
-
-Offered HTLC (from Alice):
-OP_IF
-    # Revocation path
-    <revocationpubkey>
-OP_ELSE
-    OP_IF
-        # Success path (Bob provides preimage)
-        <remote_htlcpubkey>
-        OP_CHECKSIGVERIFY
-        OP_HASH160 <payment_hash> OP_EQUALVERIFY
-    OP_ELSE
-        # Timeout path (Alice reclaims)
-        <to_self_delay> OP_CSV OP_DROP
-        <local_htlcpubkey>
-    OP_ENDIF
-OP_ENDIF
-OP_CHECKSIG
-
-All outputs from old commitment tx have revocation paths:
-
-• to_local        -> can be penalized
-• Offered HTLCs   -> can be penalized
-• Received HTLCs  -> can be penalized
-• to_remote       -> owned by Bob directly, no penalty needed
-
-Bob needs to create multiple penalty transactions:
-• Penalize to_local
-• Penalize each Offered HTLC
-• Penalize each Received HTLC (second-stage tx)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Watchtower 角色</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">為什麼需要 Watchtower</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        用戶不可能 24/7 在線監控。Watchtower 代為監控區塊鏈， 發現欺詐時自動廣播預簽的懲罰交易。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Watchtower 數據</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Watchtower 只存儲加密的懲罰交易和觸發器（txid 的哈希）。
-        只有當舊承諾交易出現在鏈上時才能解密並廣播。
-      </p>
-    </div>
-  </div>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Watchtower Workflow:
-
-Setup Phase:
-1. User creates penalty tx for each old state
-2. Encrypt penalty tx:
-   encrypted_blob = encrypt(penalty_tx, breach_txid[:16])
-3. Send to Watchtower:
-   (breach_hint, encrypted_blob)
-   breach_hint = sha256(breach_txid)[:16]
-
-Monitoring Phase:
-Watchtower monitors each new block:
-for each tx in block:
-    hint = sha256(tx.txid)[:16]
-    if hint in stored_hints:
-        # Potential fraud detected!
-        key = tx.txid[:16]
-        penalty_tx = decrypt(stored_blob, key)
-        broadcast(penalty_tx)
-
-Privacy Protection:
-• Watchtower doesn't know user identity
-• Watchtower doesn't know channel details
-• Can only decrypt when fraud occurs
-• Even if Watchtower is compromised, no info is leaked`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">懲罰交易費用</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Penalty Transaction Fee Considerations:
-
-Problem: Pre-signed penalty tx fee rate may become outdated
-
-Case 1: Fee rate too low
-• Penalty tx may not confirm in time
-• Cheater may win the time race
-• Funds could be lost!
-
-Case 2: Fee rate too high
-• Deducts too much from penalty amount
-• Small channels may not be worth penalizing
-• Economically inefficient
-
-Solutions:
-
-1. CPFP (Child-Pays-For-Parent)
-   Use additional UTXO to boost fee rate
-
-2. Anchor Outputs
-   Specifically designed for CPFP acceleration
-
-3. Dynamic Fee Estimation
-   Watchtower decides fee rate at broadcast time
-
-4. Pre-sign Multiple Fee Versions
-   Low/medium/high fee rate penalty transactions
-
-Modern Implementation (with Anchor Outputs):
-• Penalty tx fee rate = minimum fee rate
-• Actual fee adjusted dynamically via CPFP
-• Requires additional UTXO for CPFP`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">懲罰機制的局限</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">數據丟失風險</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果你丟失了撤銷密鑰，就無法懲罰作弊者。這就是為什麼通道備份和 Watchtower 很重要。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">離線風險</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果你在整個延遲期間都離線，作弊者可能成功。必須在 to_self_delay 內響應。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">意外廣播</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果因為軟件錯誤或數據恢復問題意外廣播了舊狀態，你自己會被懲罰！ 這是 <a
-          href="/tech/lightning/channel-backup"
-          class="underline">通道備份</a
-        > 需要小心的原因。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Eltoo 替代方案</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Eltoo (LN-Symmetry) Mode:
-
-Uses state replacement instead of penalties:
-
-Traditional Penalty Mode:
-State N (old) -> broadcast -> penalty -> cheater loses all
-
-Eltoo Mode:
-State N (old) -> broadcast -> State N+1 overwrites -> correct settlement
-                                 ^
-                            No penalty needed
-
-Advantages:
-• Simpler, no need to store all revocation keys
-• Accidentally broadcasting old state won't be penalized
-• Better suited for multi-party channels
-• More efficient state updates
-
-Disadvantages:
-• Requires SIGHASH_ANYPREVOUT (not yet activated)
-• Cheater has no economic loss (except fees)
-• May encourage more cheating attempts?
-
-See: /tech/lightning/eltoo`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >所有實現</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">核心功能</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        懲罰機制是 LN-Penalty（當前閃電網路）的核心。所有實現（LND、CLN、Eclair、LDK）
-        都完整支持懲罰交易的創建和廣播。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Watchtower</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">可用</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LND 內建 Watchtower 客戶端和服務器。Eye of Satoshi 是開源的第三方 Watchtower。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/03-transactions.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 3 - Transactions</a
+  <LnB1Breach label="Fig. 1" />
+
+  <p>
+    懲罰成功時，Bob 除了本來就屬於他的 <code>to_remote</code>，還拿走 Alice 的 <code>to_local</code
+    >。Alice 想多拿 0.5 BTC，結果連應得的 0.3 BTC 也賠掉。這就是<a
+      href="/tech/lightning/channel-reserve">儲備金</a
+    >存在的理由：確保作弊者永遠有東西可以賠。
+  </p>
+
+  <h2>懲罰交易怎麼組</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="舊狀態上鏈到懲罰完成"
+    actors={['Alice', 'Bitcoin 鏈', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: '舊承諾交易 #1',
+        note: 'Alice 補上自己的簽名，廣播已撤銷的版本。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Bitcoin 鏈',
+        to: 'Bob',
+        label: '偵測到 breach',
+        note: 'Bob 從交易的 locktime / sequence 解出被混淆的 commitment number，對照自己存的撤銷秘密，確認這是已撤銷的狀態。',
+        kind: 'fail',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '算出撤銷私鑰',
+        note: '用自己的 <code>revocation_basepoint_secret</code> 加上 Alice 交出的 <code>per_commitment_secret</code>。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Bitcoin 鏈',
+        label: 'justice tx',
+        note: '花費 Alice 的 <code>to_local</code> 與所有 HTLC 輸出，全部付給 Bob。不需要 Alice 的簽名，也不用等時間鎖。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Bitcoin 鏈',
+        to: 'Bob',
+        label: 'to_remote',
+        note: 'Bob 自己的 <code>to_remote</code> 本來就能直接領（anchors 通道要等 1 個確認）。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="懲罰交易只需要受害方自己的簽名，所以可以在廣播當下才決定手續費，必要時用 RBF 加價。"
+  />
+  <p>
+    花費 <code>to_local</code> 的撤銷路徑，見證只需要撤銷簽名與一個 <code>1</code>（選 <code
+      >OP_IF</code
+    > 分支）：
+  </p>
+  <pre><code>{`# to_local 的撤銷路徑
+<revocation_sig> 1
+
+# offered / received HTLC 輸出的撤銷路徑（腳本先比對 HASH160(revocationpubkey)）
+<revocation_sig> <revocationpubkey>
+
+# 二階段 HTLC-timeout / HTLC-success 交易的輸出
+<revocation_sig> 1`}</code></pre>
+  <Callout type="info" title="私鑰不會上鏈">
+    <p>見證裡放的是用撤銷私鑰產生的<strong>簽名</strong>，私鑰本身從不出現在鏈上。</p>
+  </Callout>
+
+  <h2>每一種輸出都要處理</h2>
+  <table>
+    <thead>
+      <tr><th>舊承諾交易的輸出</th><th>Bob 怎麼處理</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>to_local</code>（Alice）</td><td>撤銷路徑，立即取走</td></tr>
+      <tr><td><code>to_remote</code>（Bob）</td><td>本來就是 Bob 的，正常領取</td></tr>
+      <tr><td>offered HTLC（Alice → Bob）</td><td>撤銷路徑，立即取走</td></tr>
+      <tr><td>received HTLC（Bob → Alice）</td><td>撤銷路徑，立即取走</td></tr>
+      <tr
+        ><td>Alice 搶先廣播的 HTLC-timeout / success 交易</td><td
+          >它們的輸出同樣有撤銷路徑；Alice 還得等 <code>to_self_delay</code>，Bob 可以先拿走</td
+        ></tr
       >
-    </li>
+      <tr><td>錨點輸出</td><td>各自的 330 sat，與懲罰無關</td></tr>
+    </tbody>
+  </table>
+  <p>這些輸出可以合併在一筆交易裡處理，也可以分成多筆；HTLC 很多時，分批可以避免交易過大。</p>
+
+  <h2>時間與手續費</h2>
+  <Compare
+    options={[
+      {
+        title: '自己出手',
+        tone: 'good',
+        points: [
+          '在 <code>to_self_delay</code> 內任何時候都能組懲罰交易',
+          '廣播當下依鏈上行情決定費率，可以 RBF',
+          '前提是節點在線、撤銷資料沒遺失',
+        ],
+      },
+      {
+        title: '交給瞭望塔',
+        tone: 'neutral',
+        points: [
+          '你離線時也有人盯鏈',
+          '瞭望塔拿到的是事先做好的懲罰資料，費率在交付時就決定了',
+          '交付時要預留足夠的手續費空間',
+        ],
+      },
+    ]}
+  />
+  <p>
+    <code>to_self_delay</code> 由<strong>對方</strong
+    >在開通時要求，越長越安全，但誠實的強制關閉也要等越久。各實作的預設值不同，常見設定落在一天到兩週之間。
+  </p>
+
+  <h2>懲罰機制的局限</h2>
+  <ul>
+    <li><strong>資料遺失</strong>：撤銷秘密不見了，就無法懲罰作弊者，這也是要做通道備份的原因。</li>
+    <li><strong>離線太久</strong>：整個等待期都沒人出手，作弊就會得逞。</li>
     <li>
-      <a
-        href="/tech/lightning/commitment-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">承諾交易</a
-      >
+      <strong>誤觸</strong>：用過時的備份重新上線並廣播舊狀態，會被當成作弊（見 <a
+        href="/tech/lightning/channel-backup">通道備份</a
+      >）。
     </li>
-    <li>
-      <a
-        href="/tech/lightning/watchtowers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Watchtowers</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/eltoo" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Eltoo</a
-      >
-    </li>
+    <li><strong>小額不划算</strong>：通道或 HTLC 很小時，懲罰交易的手續費可能吃掉大半金額。</li>
   </ul>
+  <p>
+    <a href="/tech/lightning/eltoo">Eltoo（LN-Symmetry）</a
+    >用「新狀態覆蓋舊狀態」取代懲罰：廣播舊狀態只會被更新、不會被沒收，也不必保存舊秘密，但需要 <code
+      >SIGHASH_ANYPREVOUT</code
+    > 軟分叉，目前尚未啟用。
+  </p>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/rebalancing"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道再平衡</a
-      >
-      如何優化流動性分佈。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/revocation">撤銷機制</a>：撤銷秘密從哪裡來</li>
+    <li><a href="/tech/lightning/watchtowers">Watchtowers</a>：把監看工作外包出去</li>
+    <li><a href="/tech/lightning/force-close">強制關閉</a>：誠實的單方關閉長什麼樣</li>
+    <li><a href="/tech/lightning/eltoo">Eltoo</a>：沒有懲罰的通道設計</li>
+  </ul>
 </ArticleLayout>

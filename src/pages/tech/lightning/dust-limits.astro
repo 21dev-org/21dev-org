@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB4DustTrim from '@/components/doc/LnB4DustTrim.astro';
 ---
 
 <ArticleLayout
@@ -12,140 +17,126 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="8 分鐘"
+  tags={['BOLT 2', 'BOLT 3']}
   prevPage={{ title: 'Channel Reserve', href: '/tech/lightning/channel-reserve' }}
   nextPage={{ title: 'HTLC Limits', href: '/tech/lightning/htlc-limits' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是粉塵限制？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    粉塵（Dust）指的是金額太小、不值得在區塊鏈上結算的輸出。 在閃電網路中，低於粉塵限制的 HTLC
-    不會出現在承諾交易中。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 花費成本比本身價值還高的輸出叫<strong>粉塵（dust）</strong
+      >，比特幣節點不轉發含粉塵輸出的交易。
+    </p>
+    <p>
+      ② 太小的 HTLC 會被<strong>修剪（trimmed）</strong>：仍在通道狀態裡，但不在承諾交易中產生輸出。
+    </p>
+    <p>③ 平時照常鏈下結算；只有強制關閉時，被修剪的金額會變成礦工手續費。</p>
+  </TLDR>
+
+  <h2>什麼是粉塵</h2>
+  <p>
+    如果花費一個輸出所需的手續費超過輸出本身的價值，這個輸出就是「粉塵」。Bitcoin Core
+    以中繼政策拒絕含粉塵輸出的交易，門檻依輸出類型而定（以預設的 dust relay fee 3 sat/vB 計算）：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>經濟考量：</strong>
-      如果花費一個輸出的手續費超過輸出本身的價值，這個輸出就是「粉塵」。
-    </p>
-  </div>
+  <KeyFacts
+    facts={[
+      { label: 'P2PKH', value: '546', note: 'sats；輸出 34 B + 花費輸入 148 B' },
+      { label: 'P2WPKH', value: '294', note: 'sats；輸出 31 B + 花費輸入約 67.75 vB' },
+      { label: 'P2TR', value: '330', note: 'sats' },
+      { label: 'BOLT 2 下限', value: '354', note: 'dust_limit_satoshis 不得低於此值' },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">粉塵限制計算</h2>
+  <p>
+    閃電通道的雙方在開通道時各自宣告 <code>dust_limit_satoshis</code>。每一方的承諾交易都套用<strong
+      >持有者自己</strong
+    >的 dust limit，所以同一個 HTLC 可能在一方的承諾交易中被修剪、在另一方的卻保留。
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Bitcoin Dust Limits
+  <h2>HTLC 何時會被修剪</h2>
+  <p>
+    門檻不只是 dust limit：HTLC 輸出上鏈後還要再花一筆第二階段交易（HTLC-success 或
+    HTLC-timeout）才能領取。傳統通道裡這筆手續費從 HTLC 金額中預扣，所以費率越高、門檻越高。試試看：
+  </p>
 
-P2PKH Output:
-  • 輸出大小：34 bytes
-  • 花費輸入：148 bytes
-  • 總計：182 bytes
-  • 粉塵限制 = 182 x 3 x minRelayTxFee
-            = 546 satoshis（預設 1 sat/vB）
+  <LnB4DustTrim label="Fig. 1" />
 
-P2WPKH Output:
-  • 輸出大小：31 bytes
-  • 花費輸入：67.75 vbytes
-  • 總計：98.75 vbytes
-  • 粉塵限制 = 294 satoshis
+  <p>
+    預設 5,000 sats、20 sat/vB 時兩個方向都保留；把費率調到 30 sat/vB，同一筆 HTLC
+    在傳統通道就會被修剪；切到 anchor 通道，門檻回到 dust limit 本身，因為第二階段交易改由領取者用
+    CPFP 或額外輸入付費。
+  </p>
 
-P2TR Output:
-  • 粉塵限制 = 330 satoshis`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">閃電網路中的處理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Dust HTLC Handling
-
-Commitment Transaction Structure:
-  Input: funding_tx
+  <h2>承諾交易長什麼樣子</h2>
+  <pre><code>Commitment Transaction
+  Input:  funding output
 
   Outputs:
-    to_local:  500,000 sats
-    to_remote: 400,000 sats
-    HTLC #1:    50,000 sats  (normal output)
-    HTLC #2:       200 sats  (dust - not in tx)
-    HTLC #3:       100 sats  (dust - not in tx)
+    to_local:   500,000 sats
+    to_remote:  400,000 sats
+    HTLC #1:     50,000 sats   # 正常輸出
+    （HTLC #2:      200 sats   # 修剪：不產生輸出）
+    （HTLC #3:      100 sats   # 修剪：不產生輸出）</code></pre>
 
-粉塵 HTLC 的處理：
-  • 金額加到承諾交易手續費中
-  • 如果 HTLC 成功：礦工獲得這筆費用
-  • 如果 HTLC 失敗：同樣歸礦工
+  <Compare
+    options={[
+      {
+        title: '通道正常運作',
+        tone: 'good',
+        points: [
+          '被修剪的 HTLC 仍在通道狀態中，照常以 <code>update_fulfill_htlc</code> / <code>update_fail_htlc</code> 結算',
+          '收款方照樣收到錢，發送方照樣拿到 preimage',
+        ],
+      },
+      {
+        title: '強制關閉時',
+        tone: 'bad',
+        points: [
+          '被修剪的 HTLC 沒有對應輸出，無法在鏈上主張',
+          '它們的金額實際上計入承諾交易的手續費，歸礦工',
+          '無論那筆 HTLC 原本會成功或失敗，鏈上都拿不回來',
+        ],
+      },
+    ]}
+  />
 
-Risk Analysis:
-小額 HTLC 的風險：
-  • 發送者：可能損失粉塵金額
-  • 路由節點：轉發費用可能不值得風險
-  • 接收者：強制關閉時損失小額支付`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">配置選項</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND Configuration:
-
-# 設定 HTLC 最小金額
-[Application Options]
-minchansize=100000        # 最小通道大小
-min-htlc-out=1000         # 最小 HTLC 輸出（毫聰）
-
-CLN Configuration:
-# lightningd 選項
---min-capacity-sat=10000  # 最小通道容量
-
-Dynamic Dust Limits:
-粉塵限制隨費率變化：
-  • 低費率環境：較低的粉塵限制
-  • 高費率環境：較高的粉塵限制
-  • 節點可以協商 dust_limit_satoshis`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">最佳實踐</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        設定合理的最小 HTLC 限制，避免處理太多粉塵支付。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">用戶影響</h4>
-      <p class="text-sm text-[var(--text-secondary)]">微支付（如每秒付費串流）需要考慮粉塵限制。</p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>Trimmed HTLCs：</strong>
-      低於粉塵限制的 HTLC 稱為「trimmed HTLCs」，它們仍然存在於通道狀態中，但不會出現在鏈上交易中。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>風險：粉塵曝險</h2>
+  <p>小額 HTLC 雖然省下鏈上空間，但累積起來是一筆「關通道就消失」的金額：</p>
+  <ul>
+    <li><strong>發送者</strong>：通道在付款途中被強制關閉，可能損失這筆小額付款。</li>
+    <li><strong>路由節點</strong>：轉發手續費可能不足以補償這個風險。</li>
     <li>
-      <a
-        href="/tech/lightning/htlc-limits"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">HTLC 限制</a
-      >
+      <strong>攻擊面</strong>：攻擊者可以塞入大量粉塵
+      HTLC，再設法讓通道上鏈，讓受害者的錢變成手續費。
     </li>
+  </ul>
+
+  <Callout type="warning" title="限制粉塵總曝險">
+    規格建議節點限制同一通道上被修剪 HTLC 的總額（常見名稱為
+    <code>max_dust_htlc_exposure_msat</code>），超過就拒絕新的粉塵
+    HTLC。各實作的參數名稱與預設值不同，請查閱所用實作的文件。
+  </Callout>
+
+  <h2>相關設定</h2>
+  <pre><code># LND（lnd.conf）
+minchansize=100000         # 接受的最小通道容量（sats）
+bitcoin.minhtlc=1000       # 接受的最小入站 HTLC（msat）
+
+# CLN（config）
+min-capacity-sat=10000     # 接受的最小通道容量
+htlc-minimum-msat=1000     # 通道接受的最小 HTLC</code></pre>
+
+  <Callout type="tip" title="對微支付的影響">
+    每秒付費的串流支付、遊戲內小額付款常常低於門檻。它們在鏈下運作完全正常，只是在強制關閉的那一刻沒有鏈上保障——金額小，所以通常可以接受。
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：HTLC 輸出如何放進交易</li>
+    <li><a href="/tech/lightning/htlc-limits">HTLC 限制</a>：數量與金額上限</li>
     <li>
-      <a
-        href="/tech/lightning/commitment-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">承諾交易</a
-      >
+      <a href="/tech/lightning/anchor-outputs">Anchor Outputs</a>：為什麼 anchor 通道的門檻較低
     </li>
-    <li>
-      <a href="/tech/lightning/fees" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >費用結構</a
-      >
-    </li>
+    <li><a href="/tech/lightning/onchain-fees">鏈上手續費</a>：費率如何影響通道</li>
   </ul>
 </ArticleLayout>

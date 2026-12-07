@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB5PathView from '@/components/doc/LnB5PathView.astro';
 ---
 
 <ArticleLayout
@@ -11,89 +16,95 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Route Hints' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="7 分鐘"
+  tags={['BOLT 11']}
   prevPage={{ title: 'Private Channels', href: '/tech/lightning/private-channels' }}
   nextPage={{ title: 'Invoice Encoding', href: '/tech/lightning/invoice-encoding' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是路由提示？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    路由提示是 BOLT 11 發票中包含的額外路由資訊，告訴付款人如何到達使用私有通道的接收者。
+  <TLDR tone="bitcoin">
+    <p>① 私人通道不在 gossip 圖上，付款方找不到只靠私人通道收款的節點。</p>
+    <p>② BOLT 11 發票的 <code>r</code> 欄位補上「最後一段路」：鄰居節點、通道 ID 與這段的費率。</p>
+    <p>③ 代價是把私人通道公開給拿到發票的人；BOLT 12 改用盲化路徑解決。</p>
+  </TLDR>
+
+  <h2>為什麼需要路由提示</h2>
+  <p>Bob 只有一條私人通道連到 Hub B。切換看看付款方 Alice 在有、無路由提示時的視野：</p>
+
+  <LnB5PathView
+    label="Fig. 1"
+    title="路由提示補上的最後一段"
+    views={['沒有路由提示', '發票帶路由提示']}
+    nodes={[
+      { labels: ['Alice', 'Alice'] },
+      { labels: ['Hub A', 'Hub A'] },
+      { labels: ['Hub B', 'Hub B'] },
+      { labels: ['Bob？', 'Bob'], hidden: [true, false] },
+    ]}
+    edges={[
+      { labels: ['公開通道', '公開通道'] },
+      { labels: ['公開通道', '公開通道'] },
+      { labels: ['圖上沒有', '提示：scid + 費率'], hidden: [true, false] },
+    ]}
+    notes={[
+      'Alice 的通道圖裡沒有任何通往 Bob 的邊，找路直接失敗。',
+      '發票寫著「從 Hub B 經通道 <code>scid</code> 可到 Bob，費率與 CLTV delta 如下」。Alice 找路到 Hub B，再把這一段接上去。',
+    ]}
+  />
+
+  <h2>BOLT 11 的 r 欄位</h2>
+  <p>
+    一個 <code>r</code> 欄位描述一條路徑（一或多跳），每一跳固定 51 bytes；發票可以帶多個 <code
+      >r</code
+    > 欄位，提供多個入口。
+  </p>
+  <KeyFacts
+    facts={[
+      { label: 'pubkey', value: '33 B', note: '這一跳起點節點（如 Hub B）' },
+      { label: 'short_channel_id', value: '8 B', note: '通往下一個節點的通道' },
+      { label: 'fee_base_msat + fee_proportional_millionths', value: '4 B + 4 B' },
+      { label: 'cltv_expiry_delta', value: '2 B' },
+    ]}
+  />
+  <p>
+    這些參數就是 Hub B 在這條私人通道上本來會用 <code>channel_update</code> 公告的值。付款方把它當成一般的邊，從收款方往回算手續費與
+    CLTV。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>私有通道必需：</strong>
-      如果接收者只有私有通道，發票必須包含路由提示。
-    </p>
-  </div>
+  <h2>隱私問題與替代方案</h2>
+  <Callout type="warning" title="路由提示會洩漏">
+    拿到發票的人可以看到收款方的節點 ID、它的鄰居（Hub B），以及私人通道的 ID——若用的是真實 <code
+      >short_channel_id</code
+    >，還能對應到鏈上的 funding 交易。
+  </Callout>
+  <Compare
+    options={[
+      {
+        title: 'SCID Alias',
+        tag: '緩解',
+        points: [
+          '提示裡放通道別名，不放真實的 short_channel_id',
+          '外人無法從 ID 找到鏈上交易',
+          '收款節點與鄰居仍然可見',
+        ],
+      },
+      {
+        title: 'Blinded Paths',
+        tag: 'BOLT 12',
+        tone: 'good',
+        points: [
+          '只公開入口節點，後段全部盲化',
+          '收款節點 ID 也一併隱藏',
+          '需付款方支援 route blinding',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Route Hints Solve This Problem
-
-Without Route Hints:
-[Alice] --> [Hub A] --> [Hub B] --> ???
-Bob 只有私有通道，Alice 看不到 Bob
-
-With Route Hints:
-發票包含：{ pubkey: Hub B, scid: 私有通道, fee: ... }
-Alice 知道：找到 Hub B，使用私有通道到 Bob
-[Alice] --> [Hub A] --> [Hub B] --private--> [Bob]`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">BOLT 11 格式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Each Hop Hint Contains:
-
-pubkey: 33 bytes
-  • 前一節點公鑰
-
-short_channel_id: 8 bytes
-
-fee_base_msat: 4 bytes
-
-fee_proportional_millionths: 4 bytes
-
-cltv_expiry_delta: 2 bytes`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">BOLT 11 限制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        路由提示會暴露私有通道資訊。BOLT 12 盲化路徑解決這問題。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">SCID Alias</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用通道別名而非真實 ID，提供一定程度的隱私保護。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/private-channels"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">私有通道</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/blinded-paths"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">盲化路徑</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/private-channels">私人通道</a>：為什麼不公告通道</li>
+    <li><a href="/tech/lightning/scid-alias">SCID Alias</a>：用別名取代真實通道 ID</li>
+    <li><a href="/tech/lightning/blinded-paths">盲化路徑</a>：BOLT 12 的接班方案</li>
+    <li><a href="/tech/lightning/invoice-encoding">發票編碼</a>：r 欄位在 bech32 中怎麼編</li>
   </ul>
 </ArticleLayout>

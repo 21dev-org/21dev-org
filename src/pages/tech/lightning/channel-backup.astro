@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -11,308 +16,204 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Channel Backup' },
   ]}
   difficulty="intermediate"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BOLT 2', 'BOLT 3']}
   prevPage={{ title: 'Gossip Protocol', href: '/tech/lightning/gossip' }}
   nextPage={{ title: 'BOLT 規範概覽', href: '/tech/lightning/bolt-overview' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼需要通道備份？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路的通道狀態存儲在本地，如果丟失這些數據（硬盤故障、軟件錯誤等），
-    你可能無法正確關閉通道並取回資金。更糟的是，使用過時的備份可能導致
-    你被對方懲罰，損失全部通道資金。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>警告：</strong>
-      在 LN-Penalty 機制下，恢復過時的通道狀態等同於嘗試詐騙，會觸發對方的懲罰交易， 你可能損失通道中的全部資金。這就是所謂的「有毒備份」問題。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 通道狀態一直在變，<strong>舊的完整備份是有毒的</strong>：拿它廣播舊狀態會被對方全額懲罰。
     </p>
-  </div>
+    <p>
+      ② 靜態通道備份（SCB）<strong>不存狀態</strong
+      >，只存「找得到對方、認得出通道」的資訊，恢復時請對方關閉通道。
+    </p>
+    <p>③ 搭配 DLP 與 <code>static_remotekey</code>，只要種子加 SCB 就能取回主餘額。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">備份的挑戰</h2>
+  <h2>為什麼不能隨便備份</h2>
+  <p>假設 Alice 在通道剛開時做了一次完整備份，之後付了兩次款，然後硬碟壞了：</p>
+  <Steps
+    steps={[
+      { title: '狀態 0：開通道並備份', body: 'Alice 1 BTC，Bob 0 BTC。' },
+      {
+        title: '狀態 1：付 Bob 0.3 BTC',
+        body: 'Alice 0.7，Bob 0.3。Alice 把狀態 0 的撤銷秘密交給 Bob。',
+      },
+      {
+        title: '狀態 2：再付 0.2 BTC',
+        body: 'Alice 0.5，Bob 0.5。狀態 1 也被撤銷。',
+      },
+      { title: '硬碟故障', body: 'Alice 從備份恢復，手上只有狀態 0。' },
+      {
+        title: '廣播狀態 0 的承諾交易',
+        body: 'Bob 持有它的撤銷秘密，立刻廣播懲罰交易，<strong>拿走整整 1 BTC</strong>。比完全沒備份還糟。',
+      },
+    ]}
+  />
+  <Callout type="danger" title="有毒備份">
+    在 LN-penalty
+    機制下，恢復過時的通道狀態等同於嘗試詐騙。任何「定期把資料庫複製一份」的做法，都可能在恢復時讓你損失全部通道資金。
+  </Callout>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Dynamic Nature of Channel State:
+  <h2>靜態通道備份（SCB）</h2>
+  <p>
+    LND 首先推出的 SCB 換了個思路：不備份狀態，只備份<strong>每條通道開通後就不會再變的資訊</strong
+    >。因此它不會過期，通道開關時更新即可：
+  </p>
+  <pre><code>SCB（每條通道一筆，加密保存）
+  channel_point   funding txid:vout
+  remote_pubkey   對方節點公鑰
+  addresses       對方節點的連線位址
+  …               派生本通道金鑰所需的資訊等</code></pre>
 
-Problem: Channel state keeps changing
+  <SeqFlow
+    label="Fig. 1"
+    title="用種子 + SCB 恢復"
+    actors={['Alice（新機器）', 'Bob', '比特幣鏈']}
+    messages={[
+      {
+        from: 'Alice（新機器）',
+        to: 'Alice（新機器）',
+        label: '種子 + 匯入 SCB',
+        note: '用助記詞恢復錢包金鑰，再匯入 SCB 檔案。此時 Alice 不知道任何通道的最新餘額。',
+      },
+      {
+        from: 'Alice（新機器）',
+        to: 'Bob',
+        label: '連線',
+        note: '依 SCB 裡的位址連到每一位通道對手。',
+      },
+      {
+        from: 'Alice（新機器）',
+        to: 'Bob',
+        label: 'channel_reestablish',
+        note: '送出代表「我已遺失狀態」的編號。DLP 機制讓 Bob 知道 Alice 落後，並讓 Alice 驗證 Bob 確實握有較新的狀態。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '以最新狀態關閉',
+        note: 'Bob 是唯一知道最新狀態的人，由他強制關閉通道。',
+      },
+      {
+        from: 'Bob',
+        to: '比特幣鏈',
+        label: '廣播最新承諾交易',
+        kind: 'onchain',
+      },
+      {
+        from: 'Alice（新機器）',
+        to: '比特幣鏈',
+        label: '掃回 to_remote',
+        note: '有 <code>option_static_remotekey</code>，Alice 的餘額付到固定金鑰，種子就能花費。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="SCB 恢復的前提是對方仍在線且照規矩關閉通道。通道會被關閉，並不是「恢復」成可繼續使用的狀態。"
+  />
 
-Timeline:
-T0: Open channel, state 0
-    Alice: 1 BTC, Bob: 0 BTC
+  <h2>DLP 與 static_remotekey</h2>
+  <Compare
+    options={[
+      {
+        title: 'option_data_loss_protect',
+        tag: 'bit 0/1',
+        tone: 'neutral',
+        points: [
+          '重連時在 <code>channel_reestablish</code> 交換最後的 per-commitment secret',
+          '讓落後方發現自己落後，並證實對方真的有新狀態',
+          '落後方因此知道<strong>不能</strong>廣播自己的承諾交易',
+        ],
+      },
+      {
+        title: 'option_static_remotekey',
+        tag: 'bit 12/13',
+        tone: 'good',
+        points: [
+          '<code>to_remote</code> 永遠付到固定的 <code>payment_basepoint</code>',
+          '不管對方廣播哪個狀態，只靠種子就能花費',
+          '<code>to_local</code> 與 HTLC 輸出仍需要額外資料',
+        ],
+      },
+    ]}
+  />
+  <p>細節見 <a href="/tech/lightning/data-loss-protection">Data Loss Protection</a>。</p>
 
-T1: Backup state 0
+  <h2>各實作的備份方式</h2>
+  <table>
+    <thead>
+      <tr><th>實作</th><th>做法</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>LND</td>
+        <td
+          ><code>channel.backup</code> 檔案，每次通道開關自動更新；可用 <code
+            >lncli exportchanbackup</code
+          > 匯出，或自動複製到遠端位置。</td
+        >
+      </tr>
+      <tr>
+        <td>Core Lightning</td>
+        <td
+          ><code>hsm_secret</code> 是所有金鑰的根；<code>emergency.recover</code> 檔案提供類似 SCB 的恢復資訊；也可用資料庫即時複製（如
+          PostgreSQL 或 SQLite 備份目標）保存完整狀態。</td
+        >
+      </tr>
+      <tr>
+        <td>Eclair / Phoenix</td>
+        <td>加密的自動備份，配合種子恢復，流程針對行動錢包最佳化。</td>
+      </tr>
+    </tbody>
+  </table>
+  <Callout type="warning" title="即時複製 ≠ 定期快照">
+    資料庫的<strong>同步</strong
+    >複製能保證備份永遠和主機一樣新，所以可以用來恢復狀態；定期快照則可能落後，就是有毒備份。
+  </Callout>
 
-T2: Pay 0.3 BTC to Bob, state 1
-    Alice: 0.7 BTC, Bob: 0.3 BTC
-
-T3: Pay 0.2 BTC to Bob, state 2
-    Alice: 0.5 BTC, Bob: 0.5 BTC
-
-T4: Disk failure!
-
-What happens when restoring backup (state 0)?
-
-Alice tries to broadcast commitment tx 0
--> Bob detects this is an old state
--> Bob broadcasts penalty transaction
--> Alice loses entire 1 BTC!
-
-This is worse than losing the backup entirely!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">
-    Static Channel Backup (SCB)
-  </h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    LND 引入的靜態通道備份是一種安全的恢復機制：
+  <h2>最佳實踐與未來</h2>
+  <Compare
+    options={[
+      {
+        title: '應該做',
+        tone: 'good',
+        points: [
+          '離線保存種子詞',
+          '設定 SCB 自動備份到另一台裝置或雲端',
+          '使用支援 <code>static_remotekey</code> 的通道',
+          '在測試網演練恢復流程',
+          '搭配 <a href="/tech/lightning/watchtowers">瞭望塔</a>：遺失資料時，若對方趁機廣播舊狀態，瞭望塔仍能懲罰',
+        ],
+      },
+      {
+        title: '不應該做',
+        tone: 'bad',
+        points: [
+          '恢復過時的完整資料庫',
+          '在兩台節點同時使用同一份錢包與通道',
+          '忽略備份警告',
+          '把種子詞存在線上',
+          '假設對方一定會合作',
+        ],
+      },
+    ]}
+  />
+  <p>
+    <a href="/tech/lightning/eltoo">Eltoo（LN-Symmetry）</a
+    >能根本改善這個問題：舊狀態不再被懲罰，只會被較新的狀態覆蓋，所以舊備份不再有毒，瞭望塔也只需保存最新狀態。但它需要
+    <code>SIGHASH_ANYPREVOUT</code> 軟分叉，目前尚未啟用。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Static Channel Backup (SCB) Principle:
-
-SCB does NOT contain channel state!
-
-SCB Contents:
-  version: backup format version
-  channels: [
-    {
-      channel_point: funding txid:vout
-      remote_pubkey: peer node public key
-      capacity: channel capacity
-      addresses: peer node addresses
-    },
-    ...
-  ]
-
-Recovery Flow:
-1. Restore wallet using seed words
-2. Import SCB file
-3. Node connects to each channel peer
-4. Request peer to initiate cooperative close
-5. Peer uses latest state to close
-6. Funds return on-chain
-
-Key Points:
-• Does not attempt to restore state (avoids toxic backup)
-• Relies on peer's honest cooperation
-• Funds will return, but must wait for on-chain confirmation`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">
-    Data Loss Protection (DLP)
-  </h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`option_data_loss_protect (BOLT feature):
-
-Detects data loss when nodes reconnect:
-
-Normal case:
-  Alice ---channel_reestablish---> Bob
-         my_current_per_commitment_point
-         your_last_per_commitment_secret
-  Alice <------------------------- Bob
-
-If Alice loses data:
-  Alice (after recovery) sends outdated commitment point
-       ----------------------------------> Bob
-                                           Bob detects mismatch!
-  Alice <-- sends latest per_commitment_secret
-            + suggests closing channel
-
-Bob's options:
-1. Initiate cooperative close (friendly)
-2. Force close (using latest state)
-
-Alice can verify if Bob's state is newer than hers,
-ensuring Bob isn't maliciously using an old state.
-
-Feature bit: option_data_loss_protect (bit 0/1)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">option_static_remotekey</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">這個功能簡化了資金恢復：</p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`option_static_remotekey:
-
-Traditional mode:
-  to_remote output uses derived keys
-  Key differs with each state update
-  Recovery requires knowing exact state number
-
-static_remotekey mode:
-  to_remote output uses fixed payment_basepoint
-  Regardless of which state is broadcast, output is same address
-
-Benefits:
-Even if peer unilaterally closes channel,
-you only need seed words to spend to_remote output!
-
-Not required:
-• Knowing current state number
-• Saving any channel data
-• Peer cooperation
-
-Note: to_local and HTLCs still need extra data for recovery
-
-Feature bit: option_static_remotekey (bit 12/13)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">各實現的備份機制</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">LND</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>
-          <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">channel.backup</code> 文件
-        </li>
-        <li>每次通道變更自動更新</li>
-        <li>支持自動複製到遠程位置</li>
-        <li>
-          <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">lncli exportchanbackup</code>
-        </li>
-      </ul>
-    </div>
-
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Core Lightning</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>
-          <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">hsm_secret</code> 是核心密鑰
-        </li>
-        <li>使用 PostgreSQL 後端可實現實時複製</li>
-        <li>
-          <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">emergency.recover</code> 文件
-        </li>
-        <li>依賴 option_static_remotekey</li>
-      </ul>
-    </div>
-
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Eclair / Phoenix</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>自動雲端備份（加密）</li>
-        <li>種子詞 + 備份恢復通道</li>
-        <li>專門優化的恢復流程</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">備份最佳實踐</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">應該做</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>安全保存種子詞（離線）</li>
-        <li>設置 SCB 自動備份</li>
-        <li>使用支持 static_remotekey 的通道</li>
-        <li>定期測試恢復流程</li>
-        <li>使用可靠的存儲（RAID、雲端）</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">不應該做</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>恢復過時的完整數據庫</li>
-        <li>在多個節點使用同一個錢包</li>
-        <li>忽略備份警告</li>
-        <li>將種子詞存在線上</li>
-        <li>假設對方會誠實合作</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Watchtower 與備份</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Watchtower as Backup Supplement:
-
-Scenario: You lose data, peer maliciously broadcasts old state
-
-Without Watchtower:
-• You cannot penalize (no revocation key)
-• Can only accept peer's claimed state
-• May lose funds
-
-With Watchtower:
-• Watchtower has penalty transactions stored
-• Even if you're offline/lost data
-• Watchtower can protect you
-
-However:
-• Watchtower needs new data uploaded on each update
-• Storage requirements can be large
-• Must trust Watchtower is online and reliable`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Eltoo 的改進</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">Eltoo 將徹底解決備份問題：</p>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">當前（LN-Penalty）</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>舊備份是「有毒」的</li>
-        <li>需要存儲所有舊狀態</li>
-        <li>Watchtower 存儲需求大</li>
-        <li>恢復複雜且有風險</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">未來（Eltoo）</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>任何備份都安全</li>
-        <li>只需存儲最新狀態</li>
-        <li>Watchtower 只需一份數據</li>
-        <li>恢復簡單可靠</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
     <li>
-      <a
-        href="https://docs.lightning.engineering/lightning-network-tools/lnd/recovery-planning-for-failure"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND 恢復規劃</a
-      >
+      <a href="/tech/lightning/data-loss-protection">Data Loss Protection</a
+      >：重連時如何偵測資料遺失
     </li>
-    <li>
-      <a
-        href="/tech/lightning/watchtowers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Watchtowers</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/eltoo" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Eltoo</a
-      >
-    </li>
+    <li><a href="/tech/lightning/static-remote-key">Static Remote Key</a>：只靠種子取回餘額</li>
+    <li><a href="/tech/lightning/key-derivation">Key Derivation</a>：哪些金鑰能從種子重建</li>
+    <li><a href="/tech/lightning/watchtowers">Watchtowers</a>：離線時的監看服務</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">重要：</strong>
-      閃電網路資金的安全高度依賴正確的備份策略。在運行節點前，請確保你完全理解 備份機制和恢復流程。永遠不要在生產環境測試恢復！
-    </p>
-  </div>
 </ArticleLayout>

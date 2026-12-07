@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
@@ -12,303 +18,192 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BIP 157', 'BIP 158']}
   prevPage={{ title: 'AMP', href: '/tech/lightning/amp' }}
   nextPage={{ title: 'WebLN', href: '/tech/lightning/webln' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Neutrino？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Neutrino 是比特幣的輕客戶端協議（BIP 157/158），允許節點在不下載完整區塊鏈的情況下
-    驗證交易。對於閃電網路，這意味著可以在手機或低資源設備上運行完整的閃電節點， 而不需要數百 GB
-    的儲存空間。
+  <TLDR tone="bitcoin">
+    <p>① 全節點替每個區塊算出一個很小的<strong>過濾器</strong>，列出區塊裡出現過的腳本。</p>
+    <p>
+      ② 輕客戶端下載過濾器、在本地比對自己關心的腳本，命中才下載整個區塊——伺服器不知道你在找什麼。
+    </p>
+    <p>③ 這讓手機也能跑非託管的閃電節點，代價是要信任至少一個誠實的過濾器來源。</p>
+  </TLDR>
+
+  <h2>為什麼閃電節點需要輕客戶端</h2>
+  <p>
+    閃電節點必須持續監看鏈上：通道開了沒、對方有沒有廣播舊狀態。跑完整的比特幣全節點最安全，但對手機不現實。Neutrino（<a
+      href="https://github.com/bitcoin/bips/blob/master/bip-0157.mediawiki">BIP 157</a
+    >／<a href="https://github.com/bitcoin/bips/blob/master/bip-0158.mediawiki">BIP 158</a
+    >）提供折衷：
+  </p>
+  <Compare
+    options={[
+      {
+        title: '全節點後端',
+        tone: 'good',
+        points: [
+          '下載並驗證每一個區塊，儲存需求以數百 GB 計',
+          '初次同步要數小時到數天',
+          '可在本地估算手續費，不依賴他人',
+          '適合路由節點、大額資金',
+        ],
+      },
+      {
+        title: 'Neutrino 後端',
+        tone: 'neutral',
+        points: [
+          '只存區塊標頭與過濾器，資料量小得多',
+          '初次同步快，可在手機上執行',
+          '只驗證和自己有關的交易',
+          '保持非託管：私鑰與通道狀態仍在自己手上',
+        ],
+      },
+    ]}
+  />
+
+  <h2>Compact Block Filters 怎麼運作</h2>
+  <p>
+    BIP 158 的 basic 過濾器收錄區塊中兩類資料：每個輸入<strong>所花費的前一個輸出的腳本</strong
+    >（coinbase 除外），以及每個輸出的
+    <code>scriptPubKey</code>（<code>OP_RETURN</code> 輸出除外），再用 Golomb-Rice 編碼壓縮。任何全節點都會算出完全相同的過濾器。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>BIP 157/158：</strong>
-      Compact Block Filters（緊湊區塊過濾器）是 Neutrino 的核心技術， 提供隱私友好的輕客戶端驗證方式。
-    </p>
-  </div>
+  <KeyFacts
+    facts={[
+      { label: 'Golomb-Rice 參數 P', value: '19' },
+      { label: '參數 M', value: '784931' },
+      {
+        label: '單一項目的誤判率',
+        value: '≈ 1/M',
+        note: '命中不一定真的相關，所以要下載整個區塊確認',
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼需要輕客戶端？</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="輕客戶端用 BIP 157 找到自己的交易"
+    actors={['輕客戶端', '全節點 A', '全節點 B']}
+    messages={[
+      {
+        from: '輕客戶端',
+        to: '全節點 A',
+        label: 'getheaders',
+        note: '先同步區塊標頭（每個 80 bytes），驗證工作量證明鏈。',
+      },
+      {
+        from: '輕客戶端',
+        to: '全節點 A',
+        label: 'getcfheaders',
+        note: '索取過濾器標頭鏈：每個標頭承諾該區塊過濾器的雜湊與前一個過濾器標頭。',
+      },
+      {
+        from: '輕客戶端',
+        to: '全節點 B',
+        label: 'getcfheaders',
+        note: '向另一個來源要同一段，兩邊一致才相信；不一致就代表至少有一方說謊，需要進一步下載區塊判斷。',
+      },
+      {
+        from: '全節點 A',
+        to: '輕客戶端',
+        label: 'cfilter',
+        note: '回覆 <code>getcfilters</code> 要求的過濾器；客戶端可用剛才的過濾器標頭檢查它沒被竄改。',
+      },
+      {
+        from: '輕客戶端',
+        to: '輕客戶端',
+        label: '本地比對腳本',
+        note: '拿自己錢包與通道相關的腳本（funding 輸出、承諾交易輸出…）去比對。比對完全在本地進行。',
+        kind: 'secret',
+      },
+      {
+        from: '輕客戶端',
+        to: '全節點 B',
+        label: 'getdata（整個區塊）',
+        note: '命中才下載完整區塊；可以向任何一個節點要，對方只知道你要了某個區塊。',
+      },
+      {
+        from: '輕客戶端',
+        to: '輕客戶端',
+        label: '驗證並更新狀態',
+        note: '用區塊標頭的 Merkle root 檢查區塊內容，找出相關交易，更新通道狀態。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="與舊式 Bloom filter（BIP 37）相反：Bloom filter 要客戶端把自己的地址特徵交給伺服器，隱私很差；compact filter 則是伺服器把同一份過濾器給所有人。"
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Lightning Node Requirements
+  <h2>閃電節點要監看什麼</h2>
+  <Steps
+    steps={[
+      {
+        title: 'funding 交易確認',
+        body: '通道要等 funding 交易達到約定的確認數才能使用、才能公告。',
+      },
+      { title: '通道關閉', body: '監看 funding 輸出何時被花費：合作關閉、強制關閉，還是 splice。' },
+      {
+        title: 'HTLC 上鏈結算',
+        body: '強制關閉後，追蹤 HTLC-success／HTLC-timeout 交易，必要時自己上鏈取回。',
+      },
+      { title: '對手作弊', body: '偵測對方是否廣播了已撤銷的舊承諾交易，並在時限內發出懲罰交易。' },
+      { title: '懲罰交易確認', body: '確認懲罰交易真的被打包，否則要提高手續費重發。' },
+    ]}
+  />
+  <p>
+    節點啟動時先同步標頭與過濾器，針對這些腳本比對；之後每個新區塊都重複一次。若手機長時間離線，可搭配
+    <a href="/tech/lightning/watchtowers">瞭望塔</a> 代為監看作弊。
+  </p>
 
-Full Node Mode:
-• Storage: ~600 GB (and growing)
-• Initial sync: hours to days
-• Memory: at least 2-4 GB
-• Network: continuous block downloads
+  <h2>安全考量與設定</h2>
+  <Compare
+    options={[
+      {
+        title: '信任假設',
+        tone: 'bad',
+        points: [
+          '需要至少一個誠實的過濾器來源；惡意節點可以藏起交易（不給、給錯過濾器）',
+          '但無法偽造不存在的交易——區塊受工作量證明與 Merkle root 約束',
+          '連線的服務節點離線會影響錢包可用性',
+        ],
+      },
+      {
+        title: '緩解方式',
+        tone: 'good',
+        points: [
+          '同時連多個提供過濾器的節點，交叉比對過濾器標頭',
+          '搭配瞭望塔，彌補可能漏看的作弊',
+          '大額資金或路由節點仍建議用全節點',
+        ],
+      },
+    ]}
+  />
+  <p>其他限制：錢包還原時要回頭掃描大量過濾器與區塊，比較慢；手續費估算需要外部來源。</p>
 
-Problems:
-• Cannot run on mobile
-• Cannot run on low-end devices
-• High barrier to entry
-
-Neutrino Light Client:
-• Storage: ~100 MB (filters) + channel data
-• Initial sync: minutes
-• Memory: few hundred MB
-• Network: on-demand downloads
-
-Advantages:
-• Runs on mobile
-• Fast startup
-• Maintains non-custodial nature`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Compact Block Filters</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BIP 157/158 How It Works
-
-Block Filter:
-• Each block generates a small filter (~20KB)
-• Filters use Golomb-Rice encoding compression
-• Contains all output scripts and input outpoints in the block
-• Filter corresponds to block height
-• Filters are deterministically generated
-• Any full node can generate identical filters
-
-Light Client Flow:
-1. Download block headers (80 bytes each)
-2. Download corresponding block filters
-3. Query filters with local addresses/scripts
-4. If filter matches, download full block
-5. Verify relevant transactions in block
-
-Privacy Advantages (vs SPV/Bloom):
-
-Bloom Filter (old method):
-• Client tells server which addresses it cares about
-• Server knows client's addresses
-• Serious privacy leak
-
-Compact Block Filter (Neutrino):
-• Client downloads all filters
-• Local queries, server doesn't know what client cares about
-• Good privacy protection`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Neutrino 與閃電網路</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Lightning Node Using Neutrino
-
-Events to Monitor:
-1. Channel funding transaction confirmation
-   - Monitor if funding_txid enters a block
-
-2. Channel close transactions
-   - Monitor commitment or closing transactions
-
-3. HTLC on-chain settlement
-   - Monitor HTLC-Success/Timeout transactions
-
-4. Counterparty fraud detection
-   - Monitor if old commitment transactions are published
-
-5. Penalty transaction confirmation
-   - Ensure penalty transaction succeeds
-
-Workflow:
-1. Lightning node starts
-2. Neutrino syncs block headers and filters
-3. Query scripts related to channels
-4. Download full block when match is found
-5. Verify transactions and update channel state
-6. Continue monitoring new blocks`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考慮</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">信任假設</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Neutrino 依賴至少一個誠實的全節點提供正確的過濾器。
-        惡意節點可能隱藏交易，但無法偽造不存在的交易。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">過濾器驗證</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        可以從多個來源獲取過濾器並比較。不一致的過濾器表示可能有惡意節點。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">瞭望塔輔助</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        配合瞭望塔使用可以彌補輕客戶端可能錯過的欺詐嘗試。 瞭望塔運行全節點監控。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">連接多節點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        連接多個 Neutrino 服務節點減少單點依賴風險。 交叉驗證增加安全性。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">配置 Neutrino</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND Neutrino 配置：
-
-lnd.conf：
+  <p>
+    LND 以 Neutrino 模式啟動的最小設定（對方全節點需提供 BIP 157 服務，例如 Bitcoin Core 開啟 <code
+      >blockfilterindex=1</code
+    > 與 <code>peerblockfilters=1</code>）：
+  </p>
+  <pre><code>{`# lnd.conf
 [Bitcoin]
-bitcoin.active=true
 bitcoin.mainnet=true
-
-# 使用 Neutrino 模式
 bitcoin.node=neutrino
 
-[Neutrino]
-# 連接的 Neutrino 服務節點
-neutrino.addpeer=btcd-mainnet.lightning.computer
-neutrino.addpeer=mainnet1-btcd.zaphq.io
-neutrino.addpeer=mainnet2-btcd.zaphq.io
+[neutrino]
+neutrino.addpeer=<你信任、支援 BIP 157 的全節點>
 
-# 費率估算來源
-neutrino.feeurl=https://nodes.lightning.computer/fees/v1/btc-fee-estimates.json
+# Neutrino 模式沒有本地費率估算，需另外指定費率來源；
+# 設定項名稱依 LND 版本而異，請查所用版本的 lnd --help`}</code></pre>
+  <Callout type="tip" title="誰在用">
+    行動錢包如 Blixt，以及 Zeus 的內建節點模式，都是在手機上執行 LND 並以 Neutrino 作為鏈上後端。
+  </Callout>
 
-# 同步模式
-neutrino.validatechannels=true
-
-啟動命令：
-lnd --bitcoin.node=neutrino
-
-查看同步狀態：
-lncli getinfo
-# recovery_mode: false
-# synced_to_chain: true
-# synced_to_graph: true`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用 Neutrino 的錢包</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Neutrino-Enabled Lightning Wallets
-
-Mobile Wallets:
-
-Blixt Wallet
-• Platform: Android, iOS
-• Type: Full LND node + Neutrino
-• Feature: True non-custodial mobile Lightning wallet
-• Initial sync: ~5-10 minutes
-
-Breez
-• Platform: Android, iOS
-• Type: Neutrino backend
-• Feature: User-friendly interface
-
-Zeus
-• Platform: Android, iOS
-• Type: Supports built-in LND + Neutrino
-• Feature: Can also connect to remote nodes
-
-Desktop Apps:
-
-Zap Desktop
-• Optional Neutrino mode
-• Fast startup without full node`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">限制與權衡</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Neutrino Limitations
-
-Functional Limitations:
-1. Cannot verify all transactions
-   - Can only verify transactions related to yourself
-
-2. Historical transaction queries
-   - Need to download and scan old blocks
-   - Wallet recovery may be slower
-
-3. Fee estimation
-   - Requires external sources
-   - Full nodes can estimate locally
-
-4. Network dependency
-   - Requires connection to Neutrino service nodes
-   - Node availability affects wallet functionality
-
-Trade-off Considerations:
-
-Use Neutrino when:
-• Mobile devices
-• Limited storage space
-• Need fast startup
-• Managing small amounts
-
-Use Full Node when:
-• Large amounts
-• Running routing node
-• Maximum security requirements
-• Supporting Bitcoin network`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>建議：</strong>
-      對於大額資金或路由節點，建議使用全節點。 Neutrino 非常適合個人使用和移動錢包場景。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0157.mediawiki"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >BIP 157 - Client Side Block Filtering</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0158.mediawiki"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >BIP 158 - Compact Block Filters</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/watchtowers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">瞭望塔</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/watchtowers">瞭望塔</a>：離線時誰替你盯著鏈上</li>
+    <li><a href="/tech/lightning/penalty-tx">懲罰交易</a>：偵測到作弊後要做什麼</li>
+    <li><a href="/tech/lightning/gossip-sync">Gossip 同步</a>：輕量節點的另一個同步問題</li>
+    <li><a href="/tech/lightning/lightning-wallets">閃電錢包</a>：不同錢包架構的取捨</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/webln"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">WebLN</a
-      >
-      如何在瀏覽器中整合閃電支付。
-    </p>
-  </div>
 </ArticleLayout>

@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB3ProbeBisect from '@/components/doc/LnB3ProbeBisect.astro';
 ---
 
 <ArticleLayout
@@ -12,111 +17,142 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 4']}
   prevPage={{ title: 'Pathfinding', href: '/tech/lightning/pathfinding' }}
   nextPage={{ title: 'Shadow Routes', href: '/tech/lightning/shadow-routes' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是支付探測？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    支付探測是發送「假」支付來測試路由可行性的技術。探測使用隨機的 payment_hash，
-    會在最終節點失敗，但可以驗證路由是否通暢、通道是否有足夠流動性。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 探測是一筆用<strong>隨機 payment_hash</strong> 的「假」付款：沒有人知道 preimage，它一定會失敗。
+    </p>
+    <p>② 失敗在哪裡、回什麼錯誤，就透露了路徑是否可行、通道有沒有足夠餘額。</p>
+    <p>③ 探測不付手續費，但會暫時佔用流動性，也能被拿來窺探別人的通道餘額。</p>
+  </TLDR>
+
+  <h2>探測原理</h2>
+  <p>
+    正常付款的 <code>payment_hash</code> 是收款方 preimage 的雜湊；探測則直接用 32 個隨機位元組當雜湊。HTLC
+    照常沿路建立，但終點不可能認得這個雜湊，只能拒絕：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>免費探測：</strong>
-      探測不會實際轉移資金，因此不需要支付路由費用。 這使得在支付前驗證路由成為可能。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="探測抵達終點，然後被退回"
+    actors={['發送方', '中繼 1', '中繼 2', '目標']}
+    messages={[
+      {
+        from: '發送方',
+        to: '發送方',
+        label: '隨機雜湊',
+        note: '<code>payment_hash = random_32_bytes()</code>——沒有對應的 preimage。',
+      },
+      { from: '發送方', to: '中繼 1', label: 'update_add_htlc' },
+      { from: '中繼 1', to: '中繼 2', label: 'update_add_htlc' },
+      { from: '中繼 2', to: '目標', label: 'update_add_htlc' },
+      {
+        from: '目標',
+        to: '目標',
+        label: '不認得這個雜湊',
+        note: '終點檢查 <code>payment_hash</code>，找不到對應的發票。',
+        kind: 'fail',
+      },
+      {
+        from: '目標',
+        to: '中繼 2',
+        label: 'update_fail_htlc',
+        note: '錯誤碼 <code>incorrect_or_unknown_payment_details</code>，加密後沿原路傳回。',
+        kind: 'fail',
+      },
+      { from: '中繼 2', to: '中繼 1', label: 'update_fail_htlc', kind: 'fail' },
+      {
+        from: '中繼 1',
+        to: '發送方',
+        label: 'update_fail_htlc',
+        note: '發送方解開錯誤，發現是<strong>終點</strong>回報的：整條路徑都能承載這個金額。',
+        kind: 'fail',
+      },
+    ]}
+    caption="所有 HTLC 都被移除，資金回到原處，沒有人收到手續費。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">探測原理</h2>
+  <h2>怎麼解讀結果</h2>
+  <table>
+    <thead>
+      <tr><th>錯誤</th><th>誰回報</th><th>代表什麼</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>incorrect_or_unknown_payment_details</code></td>
+        <td>終點</td>
+        <td>探測成功抵達：整條路徑在這個金額下可行</td>
+      </tr>
+      <tr>
+        <td><code>temporary_channel_failure</code></td>
+        <td>中間節點</td>
+        <td>它往下一跳的通道暫時無法承載（常見原因是餘額不足）</td>
+      </tr>
+      <tr>
+        <td><code>unknown_next_peer</code></td>
+        <td>中間節點</td>
+        <td>洋蔥指定的下一條通道不存在</td>
+      </tr>
+      <tr>
+        <td><code>channel_disabled</code></td>
+        <td>中間節點</td>
+        <td>往下一跳的通道已停用</td>
+      </tr>
+      <tr>
+        <td><code>fee_insufficient</code></td>
+        <td>中間節點</td>
+        <td>手續費資訊過時，需要更新後再試</td>
+      </tr>
+    </tbody>
+  </table>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Probe Workflow:
+  <h2>二分搜尋通道餘額</h2>
+  <p>
+    同一條路徑用不同金額反覆探測：抵達終點代表餘額至少這麼多，在某一跳失敗代表不夠。每次把範圍砍半，幾次之後就能把某條通道的餘額估得相當準：
+  </p>
 
-Basic Principle:
+  <LnB3ProbeBisect label="Fig. 2" />
 
-• Normal Payment:
-  payment_hash = SHA256(preimage)
-  Receiver knows preimage, can settle
+  <h2>好處與代價</h2>
+  <Compare
+    options={[
+      {
+        title: '優點',
+        tone: 'good',
+        points: [
+          '付款前驗證路徑，提高真正付款的成功率',
+          '探測失敗不付手續費',
+          '探測結果可以餵給路徑演算法的成功機率模型',
+        ],
+      },
+      {
+        title: '缺點',
+        tone: 'bad',
+        points: [
+          '多一輪往返，增加付款延遲',
+          '探測期間 HTLC 仍佔用路徑上的流動性與 HTLC 額度',
+          '大量探測增加網路負擔',
+        ],
+      },
+    ]}
+  />
 
-• Probe:
-  payment_hash = random_32_bytes()
-  No one knows preimage, cannot settle
-  -> Always fails at final node
+  <Callout type="warning" title="隱私影響">
+    任何人都能用 Fig. 2 的方法估計別人公開通道的餘額，連續觀察還可能推測出付款流向。<code
+      >payment_secret</code
+    >
+    不能阻止這種探測——它防的是轉發節點確認某筆真實付款的收款方。相關防禦見
+    <a href="/tech/lightning/probing-privacy">探測與隱私</a>。
+  </Callout>
 
-Probe Flow:
-
-  Sender          Relay1         Relay2         Target
-     |               |              |              |
-     |--- HTLC ----->|--- HTLC ---->|--- HTLC ---->|
-     |               |              |   [Unknown]  |
-     |<-- FAIL ------|<-- FAIL -----|<-- FAIL -----|
-     |                                             |
-     |  Error: INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS
-     |  Conclusion: Route is viable!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錯誤解讀</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Probe Result Analysis:
-
-Successfully Reached Target:
-
-  INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS
-  • Reached target, payment_hash unknown
-  • Conclusion: Route is fully viable
-
-Failed Midway:
-
-  TEMPORARY_CHANNEL_FAILURE  -> Channel temporarily unavailable
-  UNKNOWN_NEXT_PEER          -> Next hop unknown
-  CHANNEL_DISABLED           -> Channel disabled
-  FEE_INSUFFICIENT           -> Fee outdated`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">優點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        免費驗證路由、提高成功率、支援智能路由選擇。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">缺點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        增加延遲、可能被濫用探測餘額、增加網路負擔。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>隱私影響：</strong>
-      惡意探測可以用來估計通道餘額，這是隱私威脅。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/pathfinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">路徑搜索</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/probing-privacy"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">探測與隱私</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/pathfinding">路徑搜尋</a>：探測結果如何影響找路</li>
+    <li><a href="/tech/lightning/probing-privacy">探測與隱私</a>：餘額探測的風險與防禦</li>
+    <li><a href="/tech/lightning/failure-codes">錯誤代碼</a>：每個錯誤碼的意義</li>
+    <li><a href="/tech/lightning/payment-retries">支付重試</a>：失敗之後怎麼辦</li>
   </ul>
 </ArticleLayout>

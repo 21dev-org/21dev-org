@@ -1,5 +1,12 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB5OnionPeel from '@/components/doc/LnB5OnionPeel.astro';
 ---
 
 <ArticleLayout
@@ -12,303 +19,179 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="12 分鐘"
+  tags={['BOLT 4']}
   prevPage={{ title: 'Channel Announcements', href: '/tech/lightning/channel-announcements' }}
   nextPage={{ title: 'Network Topology', href: '/tech/lightning/network-topology' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Sphinx？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Sphinx 是一種密碼學封包格式，用於實現洋蔥路由的隱私保護。 在閃電網路中，發送者使用 Sphinx
-    封裝支付資訊，每個中繼節點只能看到 下一跳的資訊，無法得知完整路徑或發送者/接收者的身份。
+  <TLDR tone="bitcoin">
+    <p>① Sphinx 是一種<strong>固定長度</strong>的洋蔥封包：每一跳只解得開屬於自己的那一層。</p>
+    <p>② 發送方用一把臨時金鑰對每一跳做 ECDH，得到各跳的共享秘密，從最後一跳往外加密。</p>
+    <p>③ 每跳剝掉一層後補上 filler、換掉臨時公鑰，下一跳看到的封包長度和外觀都一樣。</p>
+  </TLDR>
+
+  <h2>封包長什麼樣</h2>
+  <KeyFacts
+    facts={[
+      { label: 'version', value: '1 B', note: '目前為 0' },
+      { label: '臨時公鑰（public_key）', value: '33 B', note: '每跳都換' },
+      { label: 'hop_payloads', value: '1300 B', note: '各跳 payload + filler' },
+      { label: 'HMAC', value: '32 B', note: '完整性檢查' },
+    ]}
+  />
+  <p>
+    總長 1366 bytes，不論路徑多長都一樣。每一跳的 payload 長度可變（TLV 格式，前面帶 BigSize
+    長度、後面接 32 bytes 的下一跳 HMAC），所以能塞幾跳取決於每一跳的 payload 有多大；早期固定 65
+    bytes 的 legacy 格式上限是 20 跳。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>洋蔥類比：</strong>
-      Sphinx 封包像洋蔥一樣有多層加密。每個節點剝開一層， 看到自己的指令，然後將剩餘部分傳遞給下一跳。
-    </p>
-  </div>
+  <h2>一層一層剝開</h2>
+  <p>按「下一跳」，看封包在每個節點手上的樣子：</p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">封包結構</h2>
+  <LnB5OnionPeel label="Fig. 1" />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Sphinx Onion Packet Structure (1366 bytes)
+  <h2>加密與解密</h2>
+  <h3>發送方怎麼包</h3>
+  <Steps
+    steps={[
+      {
+        title: '產生 session key',
+        body: '隨機選一把臨時私鑰 <code>e₀</code>，對應公鑰 <code>E₀ = e₀·G</code> 放進封包。',
+      },
+      {
+        title: '對每一跳做 ECDH',
+        body: '<code>ss_i = SHA256(e_i · N_i)</code>，其中 <code>N_i</code> 是第 i 跳的節點公鑰。',
+      },
+      {
+        title: '盲化臨時金鑰',
+        body: '<code>b_i = SHA256(E_i ‖ ss_i)</code>，下一跳的臨時金鑰是 <code>e_{i+1} = b_i · e_i</code>。每一跳看到的公鑰都不同，但都能和自己的私鑰算出正確的共享秘密。',
+      },
+      {
+        title: '從共享秘密導出子金鑰',
+        body: '以 HMAC-SHA256 與不同字串導出：<code>rho</code>（加密 payload 的 ChaCha20 串流）、<code>mu</code>（算 HMAC）、<code>um</code> 與 <code>ammag</code>（錯誤回傳用）、<code>pad</code>（初始填充）。',
+      },
+      {
+        title: '從最後一跳往外加密',
+        body: '先放入收款方的 payload，再把整個 1300 bytes 區塊依序用 Carol、Bob 的 <code>rho</code> 串流加密。發送方事先算好 filler，讓每一跳剝完後的尾端仍通得過 HMAC 檢查。',
+      },
+    ]}
+  />
 
-┌──────────────────────────────────────────────────────────┐
-│ Version (1 byte)                                         │
-├──────────────────────────────────────────────────────────┤
-│ Ephemeral Public Key (33 bytes)                          │
-├──────────────────────────────────────────────────────────┤
-│ Routing Info (1300 bytes)                                │
-│ ┌────────────────────────────────────────────────────┐  │
-│ │ Hop 1 payload (encrypted)                          │  │
-│ ├────────────────────────────────────────────────────┤  │
-│ │ Hop 2 payload (double encrypted)                   │  │
-│ ├────────────────────────────────────────────────────┤  │
-│ │ Hop 3 payload (triple encrypted)                   │  │
-│ ├────────────────────────────────────────────────────┤  │
-│ │ ...                                                │  │
-│ ├────────────────────────────────────────────────────┤  │
-│ │ Padding (random data)                              │  │
-│ └────────────────────────────────────────────────────┘  │
-├──────────────────────────────────────────────────────────┤
-│ HMAC (32 bytes) - verifies packet integrity              │
-└──────────────────────────────────────────────────────────┘
+  <h3>中繼節點怎麼拆</h3>
+  <SeqFlow
+    label="Fig. 2"
+    title="Bob 處理收到的洋蔥"
+    actors={['Alice', 'Bob', 'Carol']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'update_add_htlc + onion',
+        note: '洋蔥放在 <code>onion_routing_packet</code> 欄位，<code>payment_hash</code> 作為 associated data 參與 HMAC。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: 'ECDH 求 ss',
+        kind: 'secret',
+        note: '<code>ss = SHA256(k_Bob · E)</code>，再導出 <code>mu</code>、<code>rho</code>。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '驗 HMAC',
+        note: '用 <code>mu</code> 對 hop_payloads ‖ associated data 算 HMAC，不符就回 <code>invalid_onion_hmac</code>。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '解密並讀 payload',
+        kind: 'secret',
+        note: '在 hop_payloads 後面接上 1300 bytes 的 0，整串與 <code>rho</code> 串流 XOR，讀出自己的 TLV payload 與下一跳 HMAC。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '移位 + 換公鑰',
+        note: '丟掉自己的 payload，剩餘內容左移，尾端自然補上解密後的 filler；臨時公鑰乘上 <code>SHA256(E ‖ ss)</code>。',
+      },
+      {
+        from: 'Bob',
+        to: 'Carol',
+        label: 'update_add_htlc + onion',
+        note: '新的封包長度不變，Carol 無法從外觀判斷自己在第幾跳。',
+      },
+    ]}
+    caption="下一跳 HMAC 全為 0 時，代表自己就是最後一跳。"
+  />
 
-Why Fixed Size Matters:
-• Every node sees same size packet
-• Cannot infer remaining hops from size
-• Supports up to 20 hops`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">加密過程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Sender Builds Onion
-
-Path: Alice -> Bob -> Carol -> Dave
-
-1. Generate Ephemeral Key Pair
-ephemeral_privkey = random()
-ephemeral_pubkey = ephemeral_privkey * G
-
-2. Compute Shared Secret for Each Hop (using ECDH)
-
-shared_secret_bob = SHA256(
-  ephemeral_privkey * Bob_pubkey
-)
-
-shared_secret_carol = SHA256(
-  ephemeral_privkey' * Carol_pubkey
-)
-(ephemeral_privkey' is derived blinded key)
-
-shared_secret_dave = SHA256(
-  ephemeral_privkey'' * Dave_pubkey
-)
-
-3. Encrypt in Reverse Order (start from last hop)
-• First encrypt Dave's payload
-• Then encrypt entire packet with Carol's key
-• Then encrypt entire packet with Bob's key
-• Result: outermost layer is Bob's encryption`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">解密過程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Relay Node Processes Onion
-
-Bob receives onion:
-
-1. Compute shared secret
-   shared_secret = SHA256(Bob_privkey * ephemeral_pubkey)
-
-2. Verify HMAC
-   expected_hmac = HMAC(shared_secret, routing_info)
-   if hmac != expected_hmac: reject
-
-3. Decrypt routing info
-   decrypted = ChaCha20(routing_info, shared_secret)
-
-4. Read own payload
-   • short_channel_id: next hop channel
-   • amt_to_forward: forward amount
-   • outgoing_cltv_value: CLTV
-
-5. Build new onion for next hop
-   • Blind ephemeral pubkey
-   • Remove own payload
-   • Add padding
-   • Update HMAC
-
-Ephemeral Pubkey Blinding:
-blinding_factor = SHA256(ephemeral_pubkey || shared_secret)
-new_ephemeral = ephemeral_pubkey * blinding_factor
-
-Each hop changes ephemeral pubkey, but next hop can still
-compute correct shared secret`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Payload 格式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`TLV Payload Format (Modern)
-
-┌──────────────────────────────────────────────────────────┐
-│ length (BigSize): payload length                         │
-├──────────────────────────────────────────────────────────┤
-│ TLV Records:                                             │
-│   type=2: amt_to_forward (tu64)                          │
-│   type=4: outgoing_cltv_value (tu32)                     │
-│   type=6: short_channel_id (8 bytes)                     │
-│   type=8: payment_data (for final hop)                   │
-│           -> payment_secret + total_msat                 │
-│   [other optional TLVs...]                               │
-├──────────────────────────────────────────────────────────┤
-│ hmac (32 bytes): HMAC for next packet                    │
-└──────────────────────────────────────────────────────────┘
-
-Relay Node vs Final Node Payload:
-
-Relay Node:
-• short_channel_id: required
-• amt_to_forward: required
-• outgoing_cltv_value: required
-
-Final Node:
-• amt_to_forward: payment amount
-• outgoing_cltv_value: final CLTV
-• payment_secret: prevents probing
-• total_msat: MPP total
-• NO short_channel_id`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私保護</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">發送者匿名</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        中繼節點不知道誰是發送者。第一跳只知道它是第一跳， 但不知道是發送者還是另一個中繼。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">接收者匿名</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        中繼節點不知道誰是接收者。每跳只知道下一跳， 不知道剩餘多少跳。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">路徑長度隱藏</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        固定大小的封包使得無法從大小推斷路徑長度。 填充確保短路徑看起來和長路徑一樣。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">不可關聯性</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        臨時公鑰每跳變化，使得無法將入站和出站封包關聯。 （但 payment_hash 仍可關聯）
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錯誤返回</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Error Message Onion Encryption
-
-When error occurs:
-
-Failing node builds error message:
-• failure_code: error type
-• data: additional info
-
-Hop-by-hop encrypted return:
-1. Failing node encrypts error with shared secret
-2. Each relay node re-encrypts with its shared secret
-3. Sender receives multi-layer encrypted error
-
-Sender decryption:
-1. Try decrypting with each hop's key
-2. Successfully decrypted layer corresponds to failing node
-3. Read error code and info
-
-Error Message Structure:
-┌──────────────────────────────────────────────────────────┐
-│ hmac (32 bytes)                                          │
-│ failure_len (2 bytes)                                    │
-│ failuremsg (failure_len bytes)                           │
-│ pad_len (2 bytes)                                        │
-│ pad (pad_len bytes)                                      │
-└──────────────────────────────────────────────────────────┘`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 Route Blinding 結合</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Route Blinding Enhancement
-
-Traditional Sphinx:
-• Sender knows complete path
-• Sender knows receiver node
-• Invoice exposes receiver location
-
-Sphinx + Route Blinding:
-
-Receiver pre-builds blinded path:
-• Entry node pubkey (visible)
-• Blinded subsequent nodes
-• Encrypted payloads
-
-Sender:
-• Builds Sphinx to entry node
-• Appends blinded path to onion end
-• Does not know path after entry
-
-Result: Sender does not know receiver's real location`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>限制：</strong>
-      雖然 Sphinx 保護路徑隱私，但 payment_hash 在所有跳間相同， 使得這些 HTLC 可被關聯。PTLCs 將解決此問題。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/04-onion-routing.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 4 - Onion Routing</a
+  <h3>Payload 的 TLV 欄位</h3>
+  <table>
+    <thead><tr><th>type</th><th>欄位</th><th>中繼節點</th><th>最後一跳</th></tr></thead>
+    <tbody>
+      <tr><td>2</td><td><code>amt_to_forward</code></td><td>必填</td><td>必填（收款金額）</td></tr>
+      <tr
+        ><td>4</td><td><code>outgoing_cltv_value</code></td><td>必填</td><td>必填（最終 CLTV）</td
+        ></tr
       >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/bolt-onion"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">洋蔥路由</a
+      <tr
+        ><td>6</td><td><code>short_channel_id</code></td><td>必填（下一跳通道）</td><td>不填</td
+        ></tr
       >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/route-blinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Route Blinding</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/ptlcs" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >PTLCs</a
-      >
-    </li>
+      <tr>
+        <td>8</td><td><code>payment_data</code></td><td>—</td><td
+          ><code>payment_secret</code> + <code>total_msat</code>（MPP 總額）</td
+        >
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>錯誤怎麼送回來</h2>
+  <p>
+    失敗的節點用自己的 <code>um</code> 金鑰對錯誤訊息算 HMAC，再用 <code>ammag</code> 串流加密；回程上的每一跳都再用自己的
+    <code>ammag</code> 加密一層。發送方依序用每一跳的金鑰剝開，哪一層的 HMAC 驗得過，錯誤就是那一跳發出的。
+  </p>
+  <pre><code>{`failure packet
+  hmac         32 bytes
+  failure_len  u16
+  failuremsg   failure_len bytes   # 開頭是 2 bytes 的 failure_code
+  pad_len      u16
+  pad          pad_len bytes       # 讓所有錯誤看起來一樣長`}</code></pre>
+
+  <h2>保護了什麼、沒保護什麼</h2>
+  <Compare
+    options={[
+      {
+        title: 'Sphinx 提供的',
+        tone: 'good',
+        points: [
+          '發送方匿名：第一跳不知道上一跳是不是發送方',
+          '收款方匿名：每跳只知道下一跳',
+          '路徑長度隱藏：封包固定長度',
+          '封包不可關聯：每跳的臨時公鑰與密文都不同',
+        ],
+      },
+      {
+        title: '它管不到的',
+        tone: 'bad',
+        points: [
+          '所有跳共用同一個 <code>payment_hash</code>，HTLC 可被串連',
+          '金額與 CLTV 的遞減模式透露位置',
+          '收款方位置寫在發票裡',
+        ],
+      },
+    ]}
+  />
+  <Callout type="info" title="接下來的改進">
+    <a href="/tech/lightning/route-blinding">Route blinding</a> 讓收款方事先包好最後幾跳，發送方看不到真正的終點；<a
+      href="/tech/lightning/ptlcs">PTLCs</a
+    > 讓每一跳使用不同的鎖，切斷 <code>payment_hash</code> 的關聯。
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/bolt-onion">洋蔥路由</a>：BOLT 4 整體流程與錯誤代碼</li>
+    <li><a href="/tech/lightning/route-blinding">Route Blinding</a>：把洋蔥的後半段交給收款方</li>
+    <li><a href="/tech/lightning/onion-messages">Onion Messages</a>：同一套洋蔥用來傳訊息</li>
+    <li><a href="/tech/lightning/ptlcs">PTLCs</a>：解決 hash 關聯</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/network-topology"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">網路拓撲</a
-      >
-      如何影響支付路由。
-    </p>
-  </div>
 </ArticleLayout>

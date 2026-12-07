@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import RouteMath from '@/components/doc/RouteMath.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -11,294 +17,232 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: '路由與尋路' },
   ]}
   difficulty="intermediate"
-  readingTime="15 分鐘"
+  readingTime="12 分鐘"
+  tags={['BOLT 4', 'BOLT 7']}
   prevPage={{ title: '發票格式', href: '/tech/lightning/bolt-invoice' }}
   nextPage={{ title: '流動性管理', href: '/tech/lightning/liquidity' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">路由基礎</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路是一個由支付通道組成的圖網路。當你想支付給一個沒有直接通道的節點時，
-    需要找到一條由多個通道串連的「路徑」，這就是路由問題。
+  <TLDR tone="bitcoin">
+    <p>① 閃電網路是<strong>來源路由</strong>：發送方自己在本地的通道圖上算出整條路徑。</p>
+    <p>② 通道圖來自 <strong>gossip</strong>，只有容量、費率等公開資訊，看不到即時餘額。</p>
+    <p>③ 所以路由是「猜測 + 重試」：失敗就從錯誤學到資訊，換一條路再試。</p>
+  </TLDR>
+
+  <h2>網路是一張圖</h2>
+  <p>
+    節點是頂點（以 33 bytes 公鑰識別），通道是邊（以 <code>short_channel_id</code>
+    識別）。每條通道有<strong>兩個方向</strong>，各自有獨立的手續費、CLTV delta 與 HTLC 上下限。
+  </p>
+  <p>節點透過 BOLT 7 的 gossip 訊息學到這張圖：</p>
+  <Steps
+    steps={[
+      {
+        title: 'channel_announcement',
+        body: '宣告新通道：包含兩端節點 ID 與各自的比特幣資金公鑰。收到的人必須在鏈上驗證 funding 交易確實存在。',
+      },
+      {
+        title: 'channel_update',
+        body: '某個方向的參數：<code>fee_base_msat</code>、<code>fee_proportional_millionths</code>、<code>cltv_expiry_delta</code>、<code>htlc_minimum_msat</code> / <code>htlc_maximum_msat</code>，也能把該方向標成 disabled。',
+      },
+      {
+        title: 'node_announcement',
+        body: '節點資訊：別名、顏色、網路地址、支援的 feature bits。',
+      },
+    ]}
+  />
+  <p>
+    訊息會轉傳給其他 peer；每則都帶 <code>timestamp</code>，舊的不會覆蓋新的，過舊的直接忽略。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>核心挑戰：</strong>
-      路由需要考慮通道容量、手續費、在線狀態等因素， 而且這些資訊可能不完整或過時。
-    </p>
-  </div>
+  <Callout type="warning" title="核心挑戰">
+    gossip 只告訴你通道<strong>容量</strong>，不告訴你兩端各有多少<strong>餘額</strong
+    >。圖上看起來走得通的路，實際上可能流動性不足。
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">網路拓撲</h2>
+  <h2>從找路到重試</h2>
+  <p>按「下一步」看一次典型的付款嘗試：第一條路失敗，發送方學到資訊後換路成功。</p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Lightning Network Graph Structure:
+  <SeqFlow
+    label="Fig. 1"
+    title="找路、失敗、學習、重試"
+    actors={['Alice', 'Bob', 'Carol', 'Erin', 'Dave']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '在本地圖上找路',
+        note: '從收款方<strong>往回</strong>搜尋（需要先知道最後一跳的 CLTV 與金額，才能一跳跳往前算），成本考慮手續費、成功機率、時間鎖。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'update_add_htlc',
+        note: '第一條路：Alice → Bob → Carol → Dave。',
+      },
+      { from: 'Bob', to: 'Carol', label: 'update_add_htlc' },
+      {
+        from: 'Carol',
+        to: 'Carol',
+        label: '往 Dave 餘額不足',
+        kind: 'fail',
+        note: '容量夠，但 Carol 這一側的餘額不夠——這正是 gossip 看不到的部分。',
+      },
+      {
+        from: 'Carol',
+        to: 'Bob',
+        label: 'update_fail_htlc',
+        kind: 'fail',
+        note: '帶回加密的 <code>temporary_channel_failure</code>。',
+      },
+      { from: 'Bob', to: 'Alice', label: 'update_fail_htlc', kind: 'fail' },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '扣分 Carol→Dave',
+        note: '記住「這個金額過不了 Carol→Dave」，暫時避開，重新計算路徑。',
+      },
+      {
+        from: 'Alice',
+        to: 'Erin',
+        label: 'update_add_htlc',
+        note: '第二條路：Alice → Erin → Dave。',
+      },
+      { from: 'Erin', to: 'Dave', label: 'update_add_htlc' },
+      { from: 'Dave', to: 'Erin', label: 'update_fulfill_htlc', kind: 'secret' },
+      {
+        from: 'Erin',
+        to: 'Alice',
+        label: 'update_fulfill_htlc',
+        kind: 'secret',
+        note: 'preimage 回到 Alice，付款完成。',
+      },
+    ]}
+    caption="失敗的 HTLC 會整條撤回，資金回到原處。實作通常會限制重試次數或總時間。"
+  />
 
-Nodes:
-• Each entity running LN software
-• Identified by 33-byte public key
-• Broadcast via node_announcement
+  <h3>常見失敗與對策</h3>
+  <table>
+    <thead>
+      <tr><th>錯誤</th><th>意義</th><th>發送方怎麼做</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>temporary_channel_failure</code></td>
+        <td>通道暫時無法轉發（常見是餘額不足）</td>
+        <td>暫時避開該通道，稍後再試</td>
+      </tr>
+      <tr>
+        <td><code>fee_insufficient</code></td>
+        <td>手續費給太少</td>
+        <td>套用錯誤中附帶的新 <code>channel_update</code> 後重試</td>
+      </tr>
+      <tr>
+        <td><code>unknown_next_peer</code></td>
+        <td>下一跳不存在或已離線</td>
+        <td>換路</td>
+      </tr>
+      <tr>
+        <td><code>amount_below_minimum</code></td>
+        <td>金額低於該通道的 <code>htlc_minimum_msat</code></td>
+        <td>換一條通道</td>
+      </tr>
+      <tr>
+        <td><code>expiry_too_soon</code></td>
+        <td>CLTV 離現在太近</td>
+        <td>加大 CLTV 或換路</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>完整列表見 <a href="/tech/lightning/failure-codes">錯誤代碼</a>。</p>
 
-Channels (Edges):
-• Payment channel between two nodes
-• Identified by short_channel_id
-• Two directions, each with independent fees and limits
-
-┌───────┐   Channel A   ┌───────┐   Channel B   ┌───────┐
-│ Alice │ ───────────── │  Bob  │ ───────────── │ Carol │
-└───────┘               └───────┘               └───────┘
-    │                                               │
-    │               Channel C                       │
-    └───────────────────────────────────────────────┘`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Gossip 協議</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    節點通過 Gossip 協議學習網路拓撲：
+  <h2>成本怎麼算</h2>
+  <p>
+    多數實作用 Dijkstra
+    的變體，從收款方往回搜尋，把每條邊的「成本」相加，選總成本最低的路徑。成本通常由幾項組成：
   </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Gossip Message Types:
-
-1. channel_announcement
-   • New channel online
-   • Contains both node IDs and Bitcoin pubkeys
-   • Requires on-chain funding tx verification
-
-2. channel_update
-   • Channel parameter changes
-   • Fee rate, CLTV delta, min/max HTLC
-   • Can mark channel as disabled
-
-3. node_announcement
-   • Node info update
-   • Alias, color, addresses, features
-
-Gossip Propagation:
-• Node forwards new messages to all peers
-• Uses timestamp to prevent old messages overwriting new
-• Too old messages are ignored`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">尋路算法</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Dijkstra 變體</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    大多數實現使用 Dijkstra 或類似的最短路徑算法：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Pathfinding Process:
-
-1. Start reverse search from destination
-   • Why reverse? Need to know final CLTV to calculate each hop
-
-2. Calculate edge "cost"
-   cost = base_fee + (amount * fee_rate) + risk_factor
-
-3. Select path with lowest total cost
-
-4. Validate path feasibility
-   • Each hop amount <= channel capacity
-   • HTLC count limit
-   • CLTV within reasonable range
-
-Cost factors:
-• Fees (most important)
-• Success probability (based on history)
-• Timelock risk (longer CLTV = higher risk)
-• Channel age (newer may be unstable)`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">機率評估</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Success Probability Estimation:
-
-Problem: Public info is channel capacity, not current balance
-
-Assumption: Uniform balance distribution
-For channel capacity C, forwarding amount A:
-Success probability = (C - A) / C
-
-More precise estimation (history-based):
-• Record success/failure for each channel
-• Use Bayesian methods to update balance estimate
-• Consider time decay (balances change)
-
-LND Mission Control:
-• Maintains success probability per channel
-• Lowers probability after failure
-• Gradually recovers over time`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">多路徑支付 (MPP)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    當單一路徑無法處理大額支付時，可以拆分成多個小額支付：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`MPP (Multi-Path Payments):
-
-Paying 1 BTC:
-  Path 1: Alice -> X -> Y -> Carol (0.4 BTC)
-  Path 2: Alice -> M -> N -> Carol (0.3 BTC)
-  Path 3: Alice -> P -> Carol (0.3 BTC)
-
-All parts use same payment_hash
-Receiver waits for all parts, then reveals preimage
-
-Advantages:
-• Break single channel capacity limit
-• Increase large payment success rate
-• Better utilization of network liquidity
-
-Requirements:
-• Receiver supports MPP (feature bit 16/17)
-• Sender intelligently splits amount
-• All parts must use same payment_secret`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">路由失敗處理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Common Failure Reasons and Handling:
-
-1. TEMPORARY_CHANNEL_FAILURE
-   • Channel temporarily can't forward
-   • Avoid temporarily, retry later
-
-2. FEE_INSUFFICIENT
-   • Fee too low
-   • Retry after updating channel_update
-
-3. UNKNOWN_NEXT_PEER
-   • Next hop node offline
-   • Choose different path
-
-4. AMOUNT_BELOW_MINIMUM
-   • Amount below channel minimum
-   • Choose different channel
-
-5. EXPIRY_TOO_SOON
-   • CLTV too close
-   • Increase CLTV or choose other path
-
-Retry strategy:
-• Exclude failed edges
-• Recalculate path
-• Retry up to N times`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">手續費計算</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`每一跳的手續費：
-
-fee = base_fee_msat + (amount_msat × fee_rate / 1000000)
-
-範例路徑手續費：
-Alice → Bob → Carol → Dave
-
-Carol → Dave: 1000 sat, fee = 0
-Bob → Carol:  1001 sat, fee = 1 sat
-Alice → Bob:  1003 sat, fee = 2 sat
-
-總手續費 = 3 sat (0.3%)
-
-計算方向：從終點反向計算
-每一跳金額 = 下一跳金額 + 下一跳手續費`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私考量</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">保護發送方</h4>
-      <p class="text-sm text-[var(--text-secondary)]">洋蔥路由確保中間節點不知道發送方身份。</p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">保護接收方</h4>
-      <p class="text-sm text-[var(--text-secondary)]">Route blinding 可隱藏接收方的最後幾跳。</p>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">金額隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        中間節點只知道轉發金額，不知道總金額（MPP 情況下）。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">路徑隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">封包長度固定，中間節點無法推測路徑長度。</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">優化策略</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Routing Optimization Tips:
-
-1. Pre-compute Routes
-   • Calculate paths to common destinations ahead
-   • Reduce payment latency
-
-2. Route Caching
-   • Remember successful paths
-   • Prioritize for same destination
-
-3. Local Channel Priority
-   • Try direct channels first
-   • Reduce fees and hop count
-
-4. Parallel Attempts
-   • Try multiple paths simultaneously
-   • Use first one that succeeds
-
-5. Smart Splitting (MPP)
-   • Decide splits based on channel capacity
-   • Balance success rate and fees`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">未來發展</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li><strong>流動性廣告：</strong>節點可以主動廣播可用流動性</li>
-    <li><strong>PTLCs：</strong>用 Schnorr 簽名取代 HTLC，增強隱私</li>
-    <li><strong>Trampoline 路由：</strong>委託路由計算給大節點</li>
-    <li><strong>Rendezvous 路由：</strong>發送方和接收方各負責一半路徑</li>
-  </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/liquidity"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">流動性管理</a
+  <ul>
+    <li><strong>手續費</strong>：<code>base_fee + 金額 × fee_rate / 10⁶</code></li>
+    <li>
+      <strong>成功機率</strong>：依容量與歷史成敗估計，詳見 <a
+        href="/tech/lightning/channel-scoring">通道評分</a
       >
-      如何確保支付順利進行。
-    </p>
-  </div>
+    </li>
+    <li><strong>時間鎖風險</strong>：CLTV 越長，失敗時資金卡住越久</li>
+    <li><strong>可行性檢查</strong>：金額要落在每條通道的 HTLC 上下限內，總 CLTV 不能超過上限</li>
+  </ul>
+  <p>手續費和 CLTV 都要從終點往回累加。改改看每一跳的費率：</p>
+
+  <RouteMath label="Fig. 2" />
+
+  <h2>大額付款：MPP</h2>
+  <p>
+    單一路徑過不了的金額，可以拆成多份走不同路徑（Multi-Path Payments）。所有分片使用同一個
+    <code>payment_hash</code> 與 <code>payment_secret</code>，收款方等到總額到齊才揭露
+    preimage。收款方需支援
+    <code>basic_mpp</code>（feature bit 16/17）。
+  </p>
+  <Compare
+    options={[
+      {
+        title: '單一路徑',
+        tone: 'neutral',
+        points: ['受限於路上最小的通道餘額', '金額越大，成功率越低', '手續費計算最簡單'],
+      },
+      {
+        title: 'MPP 拆單',
+        tag: 'feature 16/17',
+        tone: 'good',
+        points: [
+          '突破單一通道的容量限制',
+          '小額分片各自成功率較高',
+          '發送方要決定怎麼拆、失敗的分片要重新找路',
+        ],
+      },
+    ]}
+  />
+
+  <h2>隱私與優化</h2>
+  <Compare
+    options={[
+      {
+        title: '路由提供的隱私',
+        tone: 'good',
+        points: [
+          '洋蔥路由：中間節點只知道上一跳與下一跳',
+          '固定長度封包：看不出剩下幾跳',
+          'Route blinding：隱藏收款方的最後幾跳',
+          'MPP 下，單一節點只看到一個分片的金額',
+        ],
+      },
+      {
+        title: '仍然存在的洩漏',
+        tone: 'bad',
+        points: [
+          '所有跳共用同一個 <code>payment_hash</code>，可被串連',
+          '剩餘 CLTV 與金額可用來猜測位置',
+          '時間關聯：HTLC 在各節點出現的時間點',
+        ],
+      },
+    ]}
+  />
+  <p>實務上常見的優化：</p>
+  <ul>
+    <li><strong>優先直連通道</strong>：自己的通道餘額是已知的，最可靠也最便宜。</li>
+    <li><strong>記住成功的路徑</strong>：對同一收款方優先重用。</li>
+    <li><strong>平行嘗試</strong>：MPP 分片同時送出，失敗的分片重新找路。</li>
+  </ul>
+  <p>
+    未來方向包括 <a href="/tech/lightning/trampoline">Trampoline 路由</a
+    >（把找路委託給其他節點）、<a href="/tech/lightning/ptlcs">PTLCs</a>（消除跨跳的 hash 關聯）與 <a
+      href="/tech/lightning/liquidity-ads">流動性廣告</a
+    >。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/pathfinding">Pathfinding 路徑搜索</a>：演算法與成本函數的細節</li>
+    <li><a href="/tech/lightning/fees">手續費與經濟</a>：節點怎麼定價</li>
+    <li><a href="/tech/lightning/mpp">MPP 多路徑支付</a>：拆單的協定細節</li>
+    <li><a href="/tech/lightning/liquidity">流動性管理</a>：讓支付順利通過的前提</li>
+  </ul>
 </ArticleLayout>

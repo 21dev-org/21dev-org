@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -12,147 +16,224 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 7']}
   prevPage={{ title: 'Gossip Protocol', href: '/tech/lightning/gossip' }}
   nextPage={{ title: 'Network Topology', href: '/tech/lightning/network-topology' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">同步挑戰</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    新節點加入網路時需要獲取完整的網路拓撲。隨著網路增長，完整同步變得越來越昂貴。
-    各種優化技術被開發出來解決這個問題。
+  <TLDR tone="bitcoin">
+    <p>① 新節點先用 <code>query_channel_range</code> 問「某段區塊裡有哪些通道」，拿到一串 SCID。</p>
+    <p>② 再用 <code>query_short_channel_ids</code> 只索取自己缺的公告與更新。</p>
+    <p>
+      ③ <code>gossip_timestamp_filter</code> 決定之後要收哪段時間的 gossip——不送它，對方就什麼都不會轉給你。
+    </p>
+  </TLDR>
+
+  <h2>為什麼同步是個問題</h2>
+  <p>
+    閃電網路採用來源路由：付款方必須在本地擁有整張通道圖才能找路。新節點上線時圖是空的，而公開網路有數萬條通道、每條兩個方向各有
+    <code>channel_update</code>，全部重新下載既慢又浪費頻寬。<a
+      href="https://github.com/lightning/bolts/blob/master/07-routing-gossip.md">BOLT 7</a
+    > 因此定義了一組<strong>查詢訊息</strong>，讓節點只拿自己缺少的部分。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>數據量：</strong>
-      完整的閃電網路圖可能超過 100MB，包含數萬個通道。
-    </p>
-  </div>
+  <Callout type="info" title="先過濾，才會收到">
+    依 BOLT 7，節點在收到對方的 <code>gossip_timestamp_filter</code> 之前，<strong>不得</strong
+    >轉送不是自己產生的 gossip。所以想收 gossip
+    的一方一定要先送出過濾器；只想自己廣播、不想收的人可以把
+    <code>first_timestamp</code> 設成 <code>0xFFFFFFFF</code>、<code>timestamp_range</code> 設成 0。
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">同步方法</h2>
+  <h2>一次完整的初始同步</h2>
+  <p>按「下一步」看新節點如何向一個已有完整圖的對等節點補齊資料：</p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`1. 完整同步（Full Sync）：
+  <SeqFlow
+    label="Fig. 1"
+    title="query_channel_range → query_short_channel_ids"
+    actors={['新節點', '對等節點']}
+    messages={[
+      {
+        from: '新節點',
+        to: '對等節點',
+        label: 'init',
+        note: '交換 feature bits。<code>gossip_queries</code> 位元表示「我存有值得查詢的 gossip」；<code>gossip_queries_ex</code> 表示支援帶時間戳與 checksum 的擴充查詢。',
+      },
+      {
+        from: '新節點',
+        to: '對等節點',
+        label: 'gossip_timestamp_filter',
+        note: '例如 <code>first_timestamp</code> = 現在時間，表示「之後新產生的 gossip 請轉給我」。歷史資料則靠下面的查詢補齊。',
+      },
+      {
+        from: '新節點',
+        to: '對等節點',
+        label: 'query_channel_range',
+        note: '指定 <code>first_blocknum</code> 與 <code>number_of_blocks</code>。可附 <code>query_option</code>，要求回覆一併帶上每條通道的更新時間戳與 checksum。',
+      },
+      {
+        from: '對等節點',
+        to: '新節點',
+        label: 'reply_channel_range',
+        note: '回傳這段區塊內的 <code>encoded_short_ids</code>。範圍大時會分成多則，最後一則的 <code>sync_complete</code> 為 true。',
+      },
+      {
+        from: '新節點',
+        to: '新節點',
+        label: '比對缺少的 SCID',
+        note: '只挑本地沒有、或時間戳／checksum 顯示已經過時的通道。',
+      },
+      {
+        from: '新節點',
+        to: '對等節點',
+        label: 'query_short_channel_ids',
+        note: '列出要的 SCID，並可用 <code>encoded_query_flags</code> 逐條指定要公告、哪個方向的更新、哪個節點的 node_announcement。',
+      },
+      {
+        from: '對等節點',
+        to: '新節點',
+        label: 'channel_announcement',
+        note: '每條通道一則，附兩個節點金鑰與兩個 funding 金鑰的簽名。',
+      },
+      {
+        from: '對等節點',
+        to: '新節點',
+        label: 'channel_update ×2',
+        note: '兩個方向各一則，帶手續費、CLTV 與 HTLC 上下限。',
+      },
+      {
+        from: '對等節點',
+        to: '新節點',
+        label: 'node_announcement',
+        note: '如果請求了，附上兩端節點的別名、地址與功能位元。',
+      },
+      {
+        from: '對等節點',
+        to: '新節點',
+        label: 'reply_short_channel_ids_end',
+        note: '<code>full_information</code> = 0 代表對方對這條鏈的資訊不完整，應改問其他節點。在收到它之前不可再送下一個 <code>query_short_channel_ids</code>。',
+      },
+    ]}
+    caption="所有回傳的 gossip 都帶簽名，收到的一方仍要逐則驗證（簽名、funding UTXO、時間戳），不必信任提供資料的對等節點。"
+  />
 
-init 訊息協商：
-A → B: init { features, networks }
-B → A: init { features, networks }
-
-如果需要完整圖：
-A → B: query_channel_range {
-  chain_hash,
-  first_blocknum: 0,
-  number_of_blocks: 0xFFFFFFFF
-}
-
-B → A: reply_channel_range {
-  complete: true/false,
-  encoded_short_ids: [scid1, scid2, ...]
-}
-
-2. 時間戳過濾同步：
-A → B: gossip_timestamp_filter {
-  chain_hash,
-  first_timestamp: <last_sync_time>,
-  timestamp_range: 0xFFFFFFFF
-}
-
-B 只發送 timestamp > first_timestamp 的更新
-大大減少同步數據量`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Rapid Gossip Sync</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`RGS（Rapid Gossip Sync）：
-
-原理：
-• 中心化服務器預處理 gossip 數據
-• 客戶端下載壓縮的快照
-• 大幅減少同步時間和帶寬
-
-LDK 實現：
-1. 服務器維護網路圖快照
-2. 定期生成差異更新
-3. 客戶端請求：GET /snapshot/<timestamp>
-4. 返回二進制編碼的更新
-
-優點：
-• 同步時間從分鐘級降到秒級
-• 適合移動設備和輕客戶端
-
-缺點：
-• 依賴中心化服務
-• 需要信任服務提供者`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">查詢協議</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`詳細資訊查詢：
-
-query_short_channel_ids：
-A → B: query_short_channel_ids {
-  chain_hash,
-  encoded_short_ids: [scid1, scid2, ...],
-  query_flags: WANT_ANNOUNCE | WANT_UPDATES_1 | WANT_UPDATES_2
-}
-
-B → A:
-• channel_announcement（如果請求）
-• channel_update（方向 1）
-• channel_update（方向 2）
-• reply_short_channel_ids_end
-
-壓縮編碼：
-• encoding_type = 0: 無壓縮
-• encoding_type = 1: zlib 壓縮
-
-大量 SCID 時使用壓縮可節省 50%+ 帶寬`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">同步策略</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        連接多個 peer 並行同步，選擇最新最完整的數據。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">驗證</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        所有 gossip 訊息都有簽名，可以獨立驗證真實性。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a href="/tech/lightning/gossip" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Gossip 協議</a
+  <h2>查詢訊息一覽</h2>
+  <table>
+    <thead>
+      <tr><th>類型</th><th>訊息</th><th>用途</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>261</td><td><code>query_short_channel_ids</code></td><td>索取指定通道的公告與更新</td
+        ></tr
       >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/channel-announcements"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道公告</a
+      <tr><td>262</td><td><code>reply_short_channel_ids_end</code></td><td>標記上述回覆結束</td></tr
       >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/neutrino"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Neutrino 輕客戶端</a
+      <tr
+        ><td>263</td><td><code>query_channel_range</code></td><td>問某段區塊高度內有哪些通道</td
+        ></tr
       >
+      <tr
+        ><td>264</td><td><code>reply_channel_range</code></td><td
+          >回傳 SCID 清單（可附時間戳、checksum）</td
+        ></tr
+      >
+      <tr
+        ><td>265</td><td><code>gossip_timestamp_filter</code></td><td
+          >設定之後要接收的 gossip 時間範圍</td
+        ></tr
+      >
+    </tbody>
+  </table>
+
+  <p><code>encoded_query_flags</code> 的每個位元代表一種想要的訊息：</p>
+  <table>
+    <thead>
+      <tr><th>位元</th><th>要求</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0</td><td><code>channel_announcement</code></td></tr>
+      <tr><td>1</td><td>node_1 方向的 <code>channel_update</code></td></tr>
+      <tr><td>2</td><td>node_2 方向的 <code>channel_update</code></td></tr>
+      <tr><td>3</td><td>node_1 的 <code>node_announcement</code></td></tr>
+      <tr><td>4</td><td>node_2 的 <code>node_announcement</code></td></tr>
+    </tbody>
+  </table>
+
+  <Callout type="warning" title="zlib 編碼已停用">
+    SCID 陣列前面有一個 <code>encoding_type</code> 位元組。<code>0</code> 是依序排列的未壓縮陣列；<code
+      >1</code
+    > 過去代表 zlib 壓縮，現行 BOLT 7 規定<strong>不得再使用</strong>。
+  </Callout>
+
+  <h2>增量同步：只拿變動的部分</h2>
+  <Compare
+    options={[
+      {
+        title: '時間戳過濾',
+        tag: 'gossip_timestamp_filter',
+        tone: 'neutral',
+        points: [
+          '對方只送 <code>timestamp</code> 落在 [first, first + range) 的 gossip',
+          '新的過濾器會取代舊的，可隨時調整',
+          '適合「從上次斷線時間開始補」',
+        ],
+      },
+      {
+        title: '時間戳 + checksum 查詢',
+        tag: 'gossip_queries_ex',
+        tone: 'good',
+        points: [
+          '<code>reply_channel_range</code> 附每條通道兩個方向的更新時間戳與 checksum',
+          '本地已有相同內容的更新就不再索取',
+          '省掉「內容沒變、只是重新簽名」的冗餘更新',
+        ],
+      },
+    ]}
+  />
+  <p>
+    實務上節點會同時連多個對等節點平行同步，把不同來源的資料合併；因為每則 gossip
+    都能獨立驗證簽名，惡意節點最多只能「少給」，不能「偽造」。
+  </p>
+
+  <h2>Rapid Gossip Sync：給手機的捷徑</h2>
+  <p>
+    對手機或輕量錢包來說，即使只做增量查詢、逐則驗簽仍然很耗電。LDK 的 Rapid Gossip
+    Sync（RGS）改成由伺服器先整理好圖，客戶端依上次同步時間下載壓縮過的差異快照。
+  </p>
+  <Compare
+    options={[
+      {
+        title: 'P2P gossip 查詢',
+        tag: 'BOLT 7',
+        tone: 'good',
+        points: [
+          '資料來自多個對等節點',
+          '每則訊息逐一驗證簽名',
+          '不需信任任何單一服務',
+          '頻寬與 CPU 成本較高',
+        ],
+      },
+      {
+        title: 'Rapid Gossip Sync',
+        tag: 'LDK',
+        tone: 'bad',
+        points: [
+          '伺服器預先處理、去掉簽名等冗餘資料',
+          '客戶端下載精簡的二進位快照或差異',
+          '同步時間大幅縮短，適合行動裝置',
+          '需要信任快照提供者給的圖是完整、正確的',
+        ],
+      },
+    ]}
+  />
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/gossip">Gossip 協議</a>：三種公告訊息與傳播規則</li>
+    <li>
+      <a href="/tech/lightning/channel-announcements">通道公告</a>：<code>channel_announcement</code
+      > 怎麼驗證
     </li>
+    <li><a href="/tech/lightning/channel-update-gossip">通道更新廣播</a>：手續費政策如何傳播</li>
+    <li><a href="/tech/lightning/neutrino">Neutrino 輕客戶端</a>：輕量節點如何追蹤鏈上狀態</li>
   </ul>
 </ArticleLayout>

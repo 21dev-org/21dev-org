@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB4CltvLadder from '@/components/doc/LnB4CltvLadder.astro';
 ---
 
 <ArticleLayout
@@ -12,299 +18,176 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="12 分鐘"
+  tags={['HTLC', 'LND']}
   prevPage={{ title: 'HTLC 詳解', href: '/tech/lightning/htlc' }}
   nextPage={{ title: 'Onion Messages', href: '/tech/lightning/onion-messages' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Hold Invoice？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Hold Invoice（持有發票，也稱為 HODL Invoice）是一種特殊的閃電網路發票， 接收方不會立即揭示
-    preimage 來結算支付，而是「持有」HTLC 直到滿足某些條件。
-    這讓閃電網路可以實現類似託管、條件支付等更複雜的應用場景。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 普通發票收到 HTLC 就立刻揭露 preimage；<strong>Hold Invoice</strong> 讓收款方先「持有」HTLC，晚點再決定。
+    </p>
+    <p>② 收款方可以結算（揭露 preimage）、主動取消，或什麼都不做讓它逾時退回。</p>
+    <p>③ 持有期間整條路徑的流動性都被鎖住，而且必須在最後一跳 HTLC 到期前做決定。</p>
+  </TLDR>
+
+  <h2>持有，然後決定</h2>
+  <p>
+    Hold Invoice（也叫 HODL Invoice）在技術上就是一張普通的 BOLT 11 發票，差別在收款方的節點<strong
+      >收到 HTLC 後不自動結算</strong
+    >，而是把它掛著，等應用程式下指令：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>核心概念：</strong>
-      普通發票會立即結算（接收方馬上揭示 preimage）。Hold Invoice 讓接收方可以 選擇何時結算、是否結算，或者讓支付超時返還給發送方。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="Hold Invoice：先接住，再結算或取消"
+    actors={['Alice', 'Bob', 'Dave']}
+    messages={[
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '只把 hash 交給節點',
+        note: '應用程式自己保存 preimage，只把 <code>payment_hash</code> 交給節點建立發票。節點手上沒有 preimage，就不可能自動結算。',
+        kind: 'secret',
+      },
+      {
+        from: 'Dave',
+        to: 'Alice',
+        label: 'BOLT 11 發票',
+        note: '對付款方而言，它和普通發票看起來一模一樣。',
+      },
+      { from: 'Alice', to: 'Bob', label: 'update_add_htlc' },
+      { from: 'Bob', to: 'Dave', label: 'update_add_htlc' },
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '狀態 ACCEPTED',
+        note: 'HTLC 已鎖定在路徑上。Alice 的付款「卡住」，等待 Dave 決定；這段時間 Alice、Bob 的流動性都被佔用。',
+      },
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '業務檢查',
+        note: '例如：確認庫存、完成 KYC、等鏈上交易確認、等仲裁結果。',
+      },
+      {
+        from: 'Dave',
+        to: 'Bob',
+        label: 'update_fulfill_htlc',
+        note: '條件滿足：揭露 preimage，狀態變成 SETTLED。若不滿足，改送 <code>update_fail_htlc</code>（CANCELED），資金立即退回。',
+        kind: 'secret',
+      },
+      { from: 'Bob', to: 'Alice', label: 'update_fulfill_htlc', kind: 'secret' },
+    ]}
+    caption="收款方的三個選擇：結算（揭露 preimage）、取消（主動回傳失敗）、或什麼都不做讓 HTLC 逾時——最後一種會讓上游被迫上鏈，應該避免。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
+  <h3>LND 的狀態機</h3>
+  <pre><code>OPEN ──▶ ACCEPTED ──▶ SETTLED
+              │
+              └──────▶ CANCELED</code></pre>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Hold Invoice 流程：
+  <h2>能持有多久？</h2>
+  <p>
+    持有的上限是<strong>最後一跳 HTLC 的到期高度</strong>——它是整條路徑上最早到期的。Bob
+    必須在他轉給 Dave 的 HTLC 到期前保有安全餘裕，否則他會強制關閉通道到鏈上處理。拖動滑桿模擬 Dave
+    一直不做決定：
+  </p>
 
-普通發票：
-┌─────────┐    HTLC    ┌─────────┐
-│  Alice  │──────────>│   Bob   │
-└─────────┘            └────┬────┘
-                            │ 立即揭示 preimage
-                            ▼
-                       支付完成
+  <LnB4CltvLadder
+    label="Fig. 2"
+    title="持有時間 vs 每一跳的到期高度"
+    sliderLabel="Dave 已持有的區塊數"
+    hops={[
+      { from: 'Alice', to: 'Bob', expiry: 120 },
+      { from: 'Bob', to: 'Dave', expiry: 40 },
+    ]}
+    margin={10}
+    caption="最後一跳先到期。Dave 持有超過 <code>到期 − 安全餘裕</code>，Bob 就會關閉與 Dave 的通道，把 HTLC 放到鏈上用逾時路徑取回。數字為示意，實際值取決於發票的 min_final_cltv_expiry 與路徑。"
+  />
 
-Hold Invoice：
-┌─────────┐    HTLC    ┌─────────┐
-│  Alice  │──────────>│   Bob   │
-└─────────┘            └────┬────┘
-                            │
-                            │ 等待...
-                            │ (HTLC 被「持有」)
-                            │
-                    ┌───────┴───────┐
-                    ▼               ▼
-              揭示 preimage    讓 HTLC 超時
-              (接受支付)       (拒絕支付)
+  <Callout type="warning" title="持有時間越短越好">
+    時間以區塊計，但實務上應以分鐘為單位思考：持有越久，佔用的流動性越多，越像<a
+      href="/tech/lightning/channel-jamming">通道堵塞</a
+    >。為上游節點留足餘裕、監控每個 HTLC 的到期高度，並在逾時前主動取消。
+  </Callout>
 
-Bob 可以選擇：
-1. 接受：揭示 preimage，完成支付
-2. 拒絕：不揭示，等待 HTLC 超時返還
-3. 取消：主動發送錯誤訊息取消`}</pre>
-  </div>
+  <h2>使用場景</h2>
+  <Compare
+    options={[
+      {
+        title: '先確認再收款',
+        tone: 'good',
+        points: [
+          '<strong>交易所存款</strong>：完成合規檢查才結算',
+          '<strong>電商結帳</strong>：有貨才結算，缺貨就取消',
+          '<strong>P2P 託管</strong>：賣方出貨後，買方或仲裁方決定是否結算，資金不必交給第三方保管',
+        ],
+      },
+      {
+        title: '跨系統的原子性',
+        tone: 'good',
+        points: [
+          '<strong><a href="/tech/lightning/submarine-swaps">Submarine Swaps</a></strong>：讓鏈上與鏈下兩邊同時成立或同時失敗',
+          '<strong>離線收款</strong>：LSP 暫時持有，等用戶上線再處理（見 <a href="/tech/lightning/async-payments">非同步支付</a>）',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現方式</h2>
+  <h2>在 LND 中使用</h2>
+  <Steps
+    steps={[
+      {
+        title: '產生 preimage 並建立發票',
+        body: '應用程式保存 preimage，只把雜湊交給節點。',
+        code: 'lncli addholdinvoice <payment_hash> --amt 100000',
+      },
+      {
+        title: '付款方照常付款',
+        body: '付款會停在 ACCEPTED 狀態，付款方看起來像「處理中」。',
+        code: 'lncli payinvoice <hold_invoice>',
+      },
+      { title: '結算', body: '條件滿足：交出 preimage。', code: 'lncli settleinvoice <preimage>' },
+      {
+        title: '或取消',
+        body: '條件不滿足：立即回傳失敗，資金退回付款方。',
+        code: 'lncli cancelinvoice <payment_hash>',
+      },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND Hold Invoice API：
-
-1. 創建 Hold Invoice（接收方）
-
-// 生成隨機 preimage（接收方保存）
-preimage = random_bytes(32)
-hash = sha256(preimage)
-
-// 創建發票，但不自動結算
-lncli addholdinvoice \\
-  --hash <payment_hash> \\
-  --amt 100000
-
-2. 發送方支付
-
-lncli payinvoice <hold_invoice>
-// 支付會卡住，等待結算
-
-3. 接收方選擇結算或取消
-
-// 結算（接受支付）
-lncli settleinvoice <preimage>
-
-// 或取消（拒絕支付）
-lncli cancelinvoice <payment_hash>
-
-狀態轉換：
-OPEN → ACCEPTED → SETTLED
-          ↓
-       CANCELED`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">1. 交易所即時存款</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        用戶發起存款，交易所在驗證區塊鏈確認或完成 KYC 後才結算發票， 確保合規後才接收資金。
-      </p>
-    </div>
-
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">2. 購物車結帳</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        電商網站可以在用戶支付後檢查庫存，有貨才結算，缺貨則取消支付。
-      </p>
-    </div>
-
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">3. 非同步接收</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        離線錢包可以讓 LSP 持有支付，等用戶上線後再結算。 用於實現 <a
-          href="/tech/lightning/async-payments"
-          class="text-yellow-600 dark:text-yellow-400 hover:underline">非同步支付</a
-        >。
-      </p>
-    </div>
-
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">4. P2P 交易託管</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        買方先支付 Hold Invoice，賣方發貨後，買方（或仲裁方）決定是否結算。
-        類似傳統託管但無需第三方持有資金。
-      </p>
-    </div>
-
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">5. Submarine Swaps</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        原子交換服務使用 Hold Invoice 確保鏈上和鏈下交易原子性。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">風險與注意事項</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">通道堵塞風險</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Hold Invoice 會鎖定整條路徑的流動性。長時間持有會導致
-        <a href="/tech/lightning/channel-jamming" class="underline">通道堵塞</a>， 影響網路可用性。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">超時風險</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果接收方持有太久超過 HTLC 時間鎖，支付會自動失敗。 接收方必須在超時前做出決定。
-      </p>
-    </div>
-  </div>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Hold Invoice 超時處理：
-
-時間線示例：
-T0: Alice 支付 Hold Invoice
-T1: HTLC 到達 Bob
-    └── Bob 開始「持有」
-
-T0+30min: 路由節點的 HTLC 即將超時
-          ├── 如果 Bob 不結算
-          └── 路由節點被迫強制關閉通道！
-
-T0+1hour: Bob 的入站 HTLC 超時
-          └── 支付自動失敗，資金返還 Alice
-
-最佳實踐：
-- 持有時間不應超過幾分鐘
-- 為上游節點留足超時餘量
-- 考慮使用推送通知快速處理
-- 監控 HTLC 過期時間`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LND</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">完整支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        通過 <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">AddHoldInvoice</code>、
-        <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">SettleInvoice</code>、
-        <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">CancelInvoice</code> API。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Core Lightning</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">通過插件支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">hodl</code> 插件實現類似功能。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LDK</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">完整支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        通過 <code class="text-xs bg-[var(--bg-secondary)] px-1 rounded">ChannelManager</code> 的事件處理實現。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">代碼示例</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`// LND gRPC 示例 (Node.js)
-
-const lnrpc = require('@lightningnetwork/lnd-grpc');
-
-// 1. 創建 Hold Invoice
+  <pre><code>{`// LND gRPC 示例（Node.js，示意）
 const preimage = crypto.randomBytes(32);
 const hash = crypto.createHash('sha256').update(preimage).digest();
 
 const invoice = await lnd.addHoldInvoice({
-  hash: hash,
-  value: 100000,  // sats
-  expiry: 3600,   // 1 hour
-  memo: "Hold Invoice Demo"
+  hash,
+  value: 100000, // sats
+  expiry: 3600,  // 發票有效 1 小時
+  memo: 'Hold Invoice Demo',
 });
 
-console.log("Invoice:", invoice.payment_request);
-console.log("Save preimage:", preimage.toString('hex'));
-
-// 2. 監聽支付
 const call = lnd.subscribeSingleInvoice({ r_hash: hash });
-call.on('data', (invoice) => {
-  if (invoice.state === 'ACCEPTED') {
-    console.log("Payment received, deciding...");
-
-    // 業務邏輯決定是否接受
+call.on('data', (inv) => {
+  if (inv.state === 'ACCEPTED') {
     if (shouldAccept()) {
-      // 3a. 結算
-      lnd.settleInvoice({ preimage: preimage });
-      console.log("Payment settled!");
+      lnd.settleInvoice({ preimage });          // 結算
     } else {
-      // 3b. 取消
-      lnd.cancelInvoice({ payment_hash: hash });
-      console.log("Payment canceled!");
+      lnd.cancelInvoice({ payment_hash: hash }); // 取消
     }
   }
-});`}</pre>
-  </div>
+});`}</code></pre>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
+  <Callout type="info" title="其他實作">
+    LND 提供 <code>AddHoldInvoice</code>、<code>SettleInvoice</code>、<code>CancelInvoice</code> API。Core
+    Lightning 可透過社群的 hold invoice 插件實現。LDK 在收到 <code>PaymentClaimable</code> 事件後，由應用自行決定何時領取，天生就能延後結算。
+  </Callout>
 
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://docs.lightning.engineering/lightning-network-tools/lnd/hold-invoices"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND Hold Invoices 文檔</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/htlc" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >HTLC 詳解</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/submarine-swaps"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Submarine Swaps</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/htlc">HTLC 詳解</a>：被持有的到底是什麼</li>
+    <li><a href="/tech/lightning/timelocks">時間鎖</a>：為什麼持有時間有上限</li>
+    <li><a href="/tech/lightning/submarine-swaps">Submarine Swaps</a>：Hold Invoice 的經典應用</li>
+    <li><a href="/tech/lightning/channel-jamming">通道堵塞</a>：長時間持有的副作用</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/onion-messages"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Onion Messages</a
-      >
-      如何實現無需支付的節點間通訊。
-    </p>
-  </div>
 </ArticleLayout>

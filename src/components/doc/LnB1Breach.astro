@@ -1,0 +1,184 @@
+---
+/**
+ * Breach race: Alice broadcasts a chosen (possibly revoked) commitment.
+ * Bob must publish the justice transaction before to_self_delay expires.
+ * Shows the time window and who ends up with what.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+}
+const { label = '互動圖', title = '作弊競賽：舊狀態上鏈之後' } = Astro.props;
+const states = [
+  { a: 1.0, b: 0.0, note: '開通道' },
+  { a: 0.8, b: 0.2, note: 'Alice 付 0.2' },
+  { a: 0.5, b: 0.5, note: 'Alice 再付 0.3' },
+  { a: 0.3, b: 0.7, note: '目前狀態' },
+];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="選狀態、拉時間"
+  tone="bitcoin"
+  caption="容量 1 BTC 的通道，狀態 #3 是最新的，#0–#2 都已被撤銷。to_local 輸出要等 <code>to_self_delay</code> 個區塊才屬於廣播者；在這段時間內，持有撤銷秘密的一方可以用懲罰交易把它整筆拿走。圖中忽略手續費。"
+>
+  <div data-lnb1-breach data-states={JSON.stringify(states)}>
+    <p class="v-label">Alice 廣播哪一份承諾交易？</p>
+    <div class="mt-2 flex flex-wrap gap-2">
+      {
+        states.map((s, i) => (
+          <button type="button" class="v-btn" data-st={i} aria-pressed={i === 1 ? 'true' : 'false'}>
+            #{i} · A {s.a} / B {s.b}
+            {i === 3 ? '（最新）' : ''}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="mt-5 grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >to_self_delay（Bob 給 Alice 設的等待期）：<span class="v-stat" data-dv></span></span
+        >
+        <input
+          type="range"
+          min="144"
+          max="2016"
+          step="72"
+          value="432"
+          data-delay
+          class="mt-2"
+          aria-label="to_self_delay"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >Bob（或他的瞭望塔）多久後發現：<span class="v-stat" data-rv></span></span
+        >
+        <input
+          type="range"
+          min="1"
+          max="2400"
+          step="1"
+          value="30"
+          data-resp
+          class="mt-2"
+          aria-label="Bob 的反應時間"
+        />
+      </label>
+    </div>
+
+    <div class="mt-5" aria-hidden="true">
+      <div class="relative h-9 overflow-hidden rounded-xl bg-[var(--bg-secondary)]">
+        <span
+          class="absolute inset-y-0 left-0"
+          style="background:color-mix(in srgb, var(--danger) 18%, transparent)"
+          data-win></span>
+        <span class="absolute inset-y-0 w-0.5" style="background:var(--quantum)" data-mark></span>
+      </div>
+      <div class="mt-1.5 flex justify-between text-[11px] text-[var(--text-tertiary)]">
+        <span>承諾交易確認</span>
+        <span>紅色：懲罰窗口 · 紫線：Bob 出手</span>
+        <span>2,400 區塊</span>
+      </div>
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">Alice 最後拿到</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-oa>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">Bob 最後拿到</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-ob>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">Alice 相對誠實關閉</p>
+        <p class="v-stat mt-1 text-xl" data-od>—</p>
+      </div>
+    </div>
+    <p
+      class="mt-4 min-h-[3rem] rounded-xl border border-[var(--border-default)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-msg
+      aria-live="polite"
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<script>
+  interface St {
+    a: number;
+    b: number;
+    note: string;
+  }
+  const MAX = 2400;
+  const btc = (n: number) => `${n.toFixed(2)} BTC`;
+  const days = (b: number) => `${b} 區塊（約 ${(b / 144).toFixed(1)} 天）`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const states: St[] = JSON.parse(root.dataset.states || '[]');
+    const latest = states.length - 1;
+    let st = 1;
+    const delay = root.querySelector<HTMLInputElement>('[data-delay]')!;
+    const resp = root.querySelector<HTMLInputElement>('[data-resp]')!;
+    const q = (s: string) => root.querySelector<HTMLElement>(s)!;
+
+    function render() {
+      const d = Number(delay.value);
+      const r = Number(resp.value);
+      q('[data-dv]').textContent = days(d);
+      q('[data-rv]').textContent = days(r);
+      q('[data-win]').style.width = `${(d / MAX) * 100}%`;
+      q('[data-mark]').style.left = `calc(${(Math.min(r, MAX) / MAX) * 100}% - 1px)`;
+      const s = states[st];
+      const honest = states[latest];
+      let a: number;
+      let b: number;
+      let msg: string;
+      if (st === latest) {
+        a = s.a;
+        b = s.b;
+        msg = `這是最新狀態，Bob 手上沒有它的撤銷秘密。Bob 的 ${btc(s.b)} 立即可領；Alice 等 ${d} 個區塊後領回自己的 ${btc(s.a)}。這就是正常的強制關閉。`;
+      } else if (r < d) {
+        a = 0;
+        b = s.a + s.b;
+        msg = `<strong>懲罰成功。</strong>狀態 #${st} 已被撤銷，Bob 有它的 per_commitment_secret，算得出撤銷私鑰。他在第 ${r} 個區塊、等待期結束前廣播懲罰交易，連 Alice 的 to_local（${btc(s.a)}）一起拿走。`;
+      } else {
+        a = s.a;
+        b = s.b;
+        msg = `<strong>作弊得逞。</strong>Bob 第 ${r} 個區塊才出手，但等待期在第 ${d} 個區塊就結束了，Alice 已經把 to_local 領走。這就是為什麼要一直在線，或把監看工作交給瞭望塔。`;
+      }
+      const diff = a - honest.a;
+      q('[data-oa]').textContent = btc(a);
+      q('[data-ob]').textContent = btc(b);
+      const od = q('[data-od]');
+      od.textContent = `${diff > 0 ? '+' : ''}${diff.toFixed(2)} BTC`;
+      od.style.color = diff > 0 ? 'var(--danger)' : diff < 0 ? 'var(--ok)' : 'var(--text-primary)';
+      q('[data-msg]').innerHTML = msg;
+      root
+        .querySelectorAll<HTMLButtonElement>('[data-st]')
+        .forEach((btn) => btn.setAttribute('aria-pressed', String(Number(btn.dataset.st) === st)));
+    }
+
+    root.querySelectorAll<HTMLButtonElement>('[data-st]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        st = Number(btn.dataset.st);
+        render();
+      })
+    );
+    delay.addEventListener('input', render);
+    resp.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb1-breach]').forEach(mount)
+  );
+</script>

@@ -1,0 +1,206 @@
+---
+/**
+ * Lightning Address (LUD-16) resolver + LNURL (LUD-01) bech32 encoder.
+ * Type user@domain (or a raw https URL) to see the endpoint a wallet would
+ * GET and the equivalent bech32 `LNURL1…` string. Nothing is fetched.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  initial?: string;
+}
+const {
+  label = '互動圖',
+  title = 'Lightning Address → LNURL-pay 端點',
+  initial = 'satoshi@bitcoin.org',
+} = Astro.props;
+const examples = [
+  'satoshi@bitcoin.org',
+  'alice+tips@example.com',
+  '@example.com',
+  'Alice@Example.com',
+  'https://service.com/api?q=3fc3645b439ce8e7f2553a69e5267081d96dcd340693afabe04be7b0ccd178df',
+];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="輸入地址或網址"
+  tone="bitcoin"
+  caption="規則依 LUD-16 與 LUD-01：使用者名稱只允許 <code>a-z0-9-_.</code>（服務支援時可加 <code>+tag</code>），<code>@domain</code> 可視為 <code>_@domain</code>。最後一個範例是 LUD-01 文件中的網址，編碼結果應與該文件的範例一致。本工具只在瀏覽器內計算，不會發出任何請求。"
+>
+  <div data-lnb6-addr>
+    <div class="flex flex-wrap gap-2">
+      {
+        examples.map((e) => (
+          <button type="button" class="v-btn max-w-full truncate" data-ex={e}>
+            {e.length > 28 ? e.slice(0, 26) + '…' : e}
+          </button>
+        ))
+      }
+    </div>
+    <label class="mt-4 block">
+      <span class="v-label">Lightning Address 或 https 網址</span>
+      <input
+        type="text"
+        spellcheck="false"
+        autocapitalize="off"
+        value={initial}
+        data-in
+        aria-label="Lightning Address 或網址"
+        class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+      />
+    </label>
+    <ol class="mt-4 space-y-2" data-steps aria-live="polite"></ol>
+  </div>
+</VizFrame>
+
+<script>
+  const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  const polymod = (values: number[]) => {
+    let chk = 1;
+    for (const v of values) {
+      const b = chk >>> 25;
+      chk = ((chk & 0x1ffffff) << 5) ^ v;
+      for (let i = 0; i < 5; i++) if ((b >>> i) & 1) chk ^= GEN[i];
+    }
+    return chk >>> 0;
+  };
+  const hrpExpand = (h: string) => [
+    ...[...h].map((c) => c.charCodeAt(0) >> 5),
+    0,
+    ...[...h].map((c) => c.charCodeAt(0) & 31),
+  ];
+  const toWords = (bytes: Uint8Array) => {
+    let acc = 0;
+    let bits = 0;
+    const out: number[] = [];
+    for (const b of bytes) {
+      acc = (acc << 8) | b;
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        out.push((acc >> bits) & 31);
+      }
+      acc &= (1 << bits) - 1;
+    }
+    if (bits > 0) out.push((acc << (5 - bits)) & 31);
+    return out;
+  };
+  const lnurlEncode = (url: string) => {
+    const hrp = 'lnurl';
+    const words = toWords(new TextEncoder().encode(url));
+    const mod = polymod([...hrpExpand(hrp), ...words, 0, 0, 0, 0, 0, 0]) ^ 1;
+    const chk = Array.from({ length: 6 }, (_, i) => (mod >>> (5 * (5 - i))) & 31);
+    return (hrp + '1' + [...words, ...chk].map((w) => CHARSET[w]).join('')).toUpperCase();
+  };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  type Step = { title: string; body: string; tone?: 'ok' | 'bad' };
+
+  function resolve(raw: string): Step[] {
+    const s = raw.trim();
+    if (/^https?:\/\//i.test(s)) {
+      return [
+        {
+          title: '這是一般網址',
+          body: 'LNURL 就是把 HTTPS（或 onion 的 HTTP）網址以 bech32 編碼，hrp 為 <code>lnurl</code>。',
+        },
+        {
+          title: 'bech32 編碼（QR code 建議大寫）',
+          body: `<span class="font-mono text-xs break-all">${lnurlEncode(s)}</span>`,
+        },
+        {
+          title: '錢包解碼後',
+          body: '若網址帶 <code>tag</code> 參數（例如 <code>tag=login</code>），依該 tag 處理；否則先 GET，回應的 JSON 裡會有 <code>tag</code>。',
+        },
+      ];
+    }
+    const m = /^([^@\s]*)@([^@\s]+)$/.exec(s);
+    if (!m)
+      return [
+        {
+          title: '格式不符',
+          body: '請輸入 <code>user@domain</code> 或以 https:// 開頭的網址。',
+          tone: 'bad',
+        },
+      ];
+    let [, user, domain] = m;
+    const steps: Step[] = [];
+    if (user === '') {
+      user = '_';
+      steps.push({
+        title: '預設識別碼',
+        body: '<code>@domain</code> 可視為 <code>_@domain</code>（錢包與服務可選擇是否支援）。',
+      });
+    }
+    const base = user.split('+')[0];
+    const tag = user.includes('+') ? user.slice(user.indexOf('+') + 1) : '';
+    const okUser = /^[a-z0-9\-_.]+$/.test(base) && (tag === '' || /^[a-z0-9\-_.]+$/.test(tag));
+    if (!okUser) {
+      steps.push({
+        title: '使用者名稱不合規',
+        body: `<code>${esc(user)}</code> 含有不允許的字元。LUD-16 只允許小寫 <code>a-z</code>、<code>0-9</code>、<code>-</code>、<code>_</code>、<code>.</code>（以及服務支援時的 <code>+</code>）——比 email 嚴格，<strong>不接受大寫</strong>。`,
+        tone: 'bad',
+      });
+      return steps;
+    }
+    if (tag) {
+      steps.push({
+        title: '帶 tag 的地址',
+        body: `<code>+${esc(tag)}</code> 會原樣放進路徑；服務應去掉它、照常處理，並可在 metadata 加 <code>text/tag</code>。`,
+      });
+    }
+    const onion = /\.onion$/i.test(domain);
+    const url = `${onion ? 'http' : 'https'}://${domain}/.well-known/lnurlp/${user}`;
+    steps.push({
+      title: '錢包發出 GET',
+      body: `<span class="font-mono text-xs break-all">${esc(url)}</span>${onion ? '<br>onion 網域使用 http。' : ''}`,
+    });
+    steps.push({
+      title: '服務回應 payRequest',
+      body: '與 LUD-06 第 3 步相同：<code>callback</code>、<code>minSendable</code>、<code>maxSendable</code>（msat）、<code>metadata</code>（需含 <code>text/identifier</code> 或 <code>text/email</code>）、<code>tag: "payRequest"</code>。',
+    });
+    steps.push({
+      title: '等價的 LNURL',
+      body: `<span class="font-mono text-xs break-all">${lnurlEncode(url)}</span>`,
+    });
+    return steps;
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const inp = root.querySelector<HTMLInputElement>('[data-in]')!;
+    const list = root.querySelector<HTMLElement>('[data-steps]')!;
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-ex]')];
+    const render = () => {
+      btns.forEach((b) =>
+        b.setAttribute('aria-pressed', String(b.dataset.ex === inp.value.trim()))
+      );
+      list.innerHTML = resolve(inp.value)
+        .map(
+          (s, i) =>
+            `<li class="flex gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3" style="border-left:3px solid ${s.tone === 'bad' ? 'var(--danger)' : 'var(--accent)'}"><span class="v-stat text-[11px] text-[var(--text-tertiary)]">${String(i + 1).padStart(2, '0')}</span><div class="min-w-0 text-sm leading-relaxed text-[var(--text-secondary)]"><strong class="text-[var(--text-primary)]">${s.title}</strong><br>${s.body}</div></li>`
+        )
+        .join('');
+    };
+    btns.forEach((b) =>
+      b.addEventListener('click', () => {
+        inp.value = b.dataset.ex!;
+        render();
+      })
+    );
+    inp.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb6-addr]').forEach(mount)
+  );
+</script>

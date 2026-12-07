@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB5SuccessProb from '@/components/doc/LnB5SuccessProb.astro';
 ---
 
 <ArticleLayout
@@ -11,86 +16,108 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Channel Scoring' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
   prevPage={{ title: 'Pathfinding', href: '/tech/lightning/pathfinding' }}
   nextPage={{ title: 'Payment Probes', href: '/tech/lightning/payment-probes' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是通道評分？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    通道評分是路由算法用來評估通道和路徑優劣的機制。好的評分系統能提高支付成功率。
+  <TLDR tone="bitcoin">
+    <p>① 通道評分把「這條邊值不值得走」變成一個數字，供尋路演算法比較。</p>
+    <p>② 靜態資訊（手續費、CLTV、容量）來自 gossip；動態資訊（成敗歷史）來自自己的付款嘗試。</p>
+    <p>③ 核心是<strong>成功機率</strong>：越可能失敗的邊，評分越差。</p>
+  </TLDR>
+
+  <h2>評分看哪些因素</h2>
+  <Compare
+    options={[
+      {
+        title: '靜態因素',
+        tag: '來自 gossip',
+        points: ['手續費：越低越好', 'CLTV delta：越小越好', '通道容量', '通道存在多久'],
+      },
+      {
+        title: '動態因素',
+        tag: '來自歷史',
+        tone: 'good',
+        points: [
+          '過去在這條邊成功 / 失敗的金額',
+          '最近一次失敗的時間',
+          '推估出的可用餘額範圍',
+          '回應速度',
+        ],
+      },
+    ]}
+  />
+
+  <h2>把機率算進成本</h2>
+  <p>
+    一條路徑的成功機率是各跳機率相乘。四跳、每跳 90%，整體只剩 0.9⁴ ≈
+    65.6%。評分器會把機率換算成成本，讓演算法願意多付一點手續費換取更高的成功率。概念上：
   </p>
+  <pre><code>{`expected_cost ≈ fees + time_lock_penalty + attempt_cost / success_probability
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>動態學習：</strong>
-      現代評分系統根據成功/失敗歷史動態調整。
-    </p>
-  </div>
+P(path) = P(hop₁) × P(hop₂) × … × P(hopₙ)`}</code></pre>
+  <p>確切公式與權重因實作而異。下圖用最常見的「均勻餘額」模型，看看成功與失敗如何改變估計：</p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">評分因素</h2>
+  <LnB5SuccessProb label="Fig. 1" title="評分器如何從成敗中學習" />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Scoring Factors
+  <Callout type="tip" title="試試看">
+    先在 Bob→Carol
+    按「在此失敗」，再把金額往下拖：上限被壓低後，大額的機率直接歸零，小額仍保有一定機率。這就是評分器避開「剛失敗過的大額路徑」、但不完全放棄那條通道的原因。
+  </Callout>
 
-Static Factors (from Gossip):
-  • 費用（越低越好）
-  • CLTV Delta（越小越好）
-  • 通道容量
-  • 通道年齡
+  <h2>學習與遺忘</h2>
+  <Steps
+    steps={[
+      {
+        title: '冷啟動',
+        body: '新節點沒有歷史，只能用先驗假設（例如均勻分布，或假設餘額多半集中在一側）。',
+      },
+      {
+        title: '從結果更新',
+        body: '失敗壓低上限、成功抬高下限，估計逐步收斂。',
+      },
+      {
+        title: '隨時間衰減',
+        body: '其他人的付款會改變餘額，舊資訊的可信度要逐漸降低，讓上下界慢慢放回原本的範圍。',
+      },
+    ]}
+  />
+  <Compare
+    options={[
+      {
+        title: 'LND',
+        tag: 'Mission Control',
+        points: ['依節點對記錄成敗', '可選 apriori 或 bimodal 機率估計器'],
+      },
+      { title: 'Core Lightning', tag: 'renepay', points: ['機率模型 + 最小成本流拆單'] },
+      {
+        title: 'LDK',
+        tag: 'ProbabilisticScorer',
+        points: ['追蹤每條通道的流動性上下界', '可客製'],
+      },
+    ]}
+  />
 
-Dynamic Factors (from History):
-  • 歷史成功率
-  • 最近失敗記錄
-  • 觀察到的可用容量
-  • 響應延遲`}</pre>
-  </div>
+  <h2>取捨</h2>
+  <Compare
+    options={[
+      {
+        title: '冷啟動問題',
+        tone: 'neutral',
+        points: ['沒有歷史時只能靠先驗', '有些錢包會主動送探測付款來暖機'],
+      },
+      {
+        title: '隱私權衡',
+        tone: 'bad',
+        points: ['評分資料記錄了你的付款模式', '主動探測也會在網路上留下痕跡'],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">LND Mission Control</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`期望成本計算：
-
-expected_cost = (fees + time_lock_penalty)
-                / success_probability
-                + attempt_cost
-
-路徑成功機率 = P(hop1) × P(hop2) × ... × P(hopN)
-
-範例：4 跳，每跳 90%：
-P(路徑) = 0.9^4 = 65.6%`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">冷啟動問題</h4>
-      <p class="text-sm text-[var(--text-secondary)]">新節點沒有歷史數據，需要依賴先驗假設。</p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">隱私權衡</h4>
-      <p class="text-sm text-[var(--text-secondary)]">評分數據會暴露支付模式。</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/pathfinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">路徑搜索</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/payment-probes"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">支付探測</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/pathfinding">路徑搜索</a>：評分怎麼被演算法使用</li>
+    <li><a href="/tech/lightning/payment-probes">支付探測</a>：主動收集評分資料</li>
+    <li><a href="/tech/lightning/payment-retries">支付重試</a>：失敗後如何換路</li>
   </ul>
 </ArticleLayout>

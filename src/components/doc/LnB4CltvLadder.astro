@@ -1,0 +1,174 @@
+---
+/**
+ * CLTV ladder: every HTLC along a route has its own absolute expiry height.
+ * Drag the "blocks elapsed" slider to see which HTLC is safe, which one forces
+ * its upstream node to go on-chain (inside the safety margin), and which has expired.
+ *
+ *  hops:   [{ from, to, expiry }] — expiry is in blocks counted from the moment the payment starts
+ *  margin: blocks a node wants left before it must close the channel to claim on-chain
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Hop {
+  from: string;
+  to: string;
+  expiry: number;
+}
+interface Props {
+  title?: string;
+  label?: string;
+  hops?: Hop[];
+  margin?: number;
+  caption?: string;
+  sliderLabel?: string;
+}
+const {
+  title = 'CLTV 階梯：每一跳的到期高度',
+  label = '互動圖',
+  hops = [
+    { from: 'Alice', to: 'Bob', expiry: 258 },
+    { from: 'Bob', to: 'Carol', expiry: 178 },
+    { from: 'Carol', to: 'Dave', expiry: 98 },
+  ],
+  margin = 18,
+  caption,
+  sliderLabel = '已經過的區塊數',
+} = Astro.props;
+const maxExp = Math.max(...hops.map((h) => h.expiry));
+---
+
+<VizFrame label={label} title={title} hint="拖動滑桿" caption={caption} tone="bitcoin">
+  <div data-cltvladder data-hops={JSON.stringify(hops)} data-max={maxExp}>
+    <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+      <label class="block">
+        <span class="v-label">{sliderLabel}：<span class="v-stat" data-now-out>0</span> 區塊</span>
+        <input
+          type="range"
+          min="0"
+          max={maxExp + 10}
+          step="1"
+          value="0"
+          data-now
+          class="mt-3"
+          aria-label={sliderLabel}
+        />
+      </label>
+      <label class="block">
+        <span class="v-label">上鏈安全餘裕（區塊）</span>
+        <input
+          type="number"
+          min="0"
+          step="1"
+          value={margin}
+          data-margin
+          aria-label="上鏈安全餘裕"
+          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+        />
+      </label>
+    </div>
+
+    <div class="mt-6 space-y-4">
+      {
+        hops.map((h, i) => (
+          <div data-row={i}>
+            <div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+              <span class="font-semibold text-[var(--text-primary)]">
+                {h.from} → {h.to}
+                <span class="ml-2 font-mono text-xs font-normal text-[var(--text-tertiary)]">
+                  到期：+{h.expiry}
+                </span>
+              </span>
+              <span class="chip !py-0 !text-[11px]" data-status>
+                —
+              </span>
+            </div>
+            <div class="relative mt-2 h-3 overflow-hidden rounded-full bg-[var(--border-default)]">
+              <span
+                class="absolute inset-y-0 left-0 rounded-full"
+                style={`width:${(h.expiry / (maxExp + 10)) * 100}%;background:color-mix(in srgb, var(--accent) 30%, transparent)`}
+                aria-hidden="true"
+              />
+              <span
+                class="absolute inset-y-0 rounded-full"
+                data-danger
+                style="background:color-mix(in srgb, var(--danger) 35%, transparent)"
+                aria-hidden="true"
+              />
+              <span
+                class="absolute inset-y-0 w-0.5 bg-[var(--text-primary)]"
+                data-cursor
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+        ))
+      }
+    </div>
+
+    <p
+      class="mt-5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+      data-summary
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<script>
+  interface Hop {
+    from: string;
+    to: string;
+    expiry: number;
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const hops: Hop[] = JSON.parse(root.dataset.hops || '[]');
+    const span = Number(root.dataset.max) + 10;
+    const now = root.querySelector<HTMLInputElement>('[data-now]')!;
+    const marginEl = root.querySelector<HTMLInputElement>('[data-margin]')!;
+    const nowOut = root.querySelector<HTMLElement>('[data-now-out]')!;
+    const summary = root.querySelector<HTMLElement>('[data-summary]')!;
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')];
+
+    const render = () => {
+      const t = Number(now.value);
+      const m = Math.max(0, Math.round(Number(marginEl.value) || 0));
+      nowOut.textContent = String(t);
+      const notes: string[] = [];
+      rows.forEach((row, i) => {
+        const h = hops[i];
+        const left = h.expiry - t;
+        const status = row.querySelector<HTMLElement>('[data-status]')!;
+        const danger = row.querySelector<HTMLElement>('[data-danger]')!;
+        const cursor = row.querySelector<HTMLElement>('[data-cursor]')!;
+        const start = Math.max(0, h.expiry - m);
+        danger.style.left = `${(start / span) * 100}%`;
+        danger.style.width = `${((h.expiry - start) / span) * 100}%`;
+        cursor.style.left = `${(Math.min(t, span) / span) * 100}%`;
+        if (left <= 0) {
+          status.textContent = '已到期：可退款';
+          status.style.color = 'var(--danger)';
+          notes.push(`${h.from} 已可用時間鎖路徑取回給 ${h.to} 的 HTLC。`);
+        } else if (left <= m) {
+          status.textContent = `剩 ${left} 區塊：須上鏈`;
+          status.style.color = 'var(--danger)';
+          notes.push(`${h.from} 擔心來不及，會強制關閉與 ${h.to} 的通道，把 HTLC 放到鏈上處理。`);
+        } else {
+          status.textContent = `剩 ${left} 區塊`;
+          status.style.color = 'var(--ok)';
+        }
+      });
+      summary.textContent = notes.length
+        ? notes.join(' ')
+        : '所有 HTLC 都還在安全範圍內，可以在鏈下正常結算或失敗。';
+    };
+    root.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-cltvladder]').forEach(mount)
+  );
+</script>

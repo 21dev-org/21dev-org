@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB6InvoiceDecoder from '@/components/doc/LnB6InvoiceDecoder.astro';
 ---
 
 <ArticleLayout
@@ -12,141 +18,136 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="beginner"
   readingTime="8 分鐘"
+  tags={['BOLT 11', 'BOLT 12']}
   prevPage={{ title: 'Invoice Encoding', href: '/tech/lightning/invoice-encoding' }}
   nextPage={{ title: 'Hold Invoices', href: '/tech/lightning/hold-invoices' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼發票會過期？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電發票包含過期時間，這是出於安全和實用性的考量。 過期機制防止了多種潛在問題。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 發票的到期時間 = <code>timestamp</code> + <code>x</code>（expiry 秒數）；沒寫 <code>x</code> 就是預設
+      3600 秒。
+    </p>
+    <p>② 過期後，付款方<strong>不應</strong>再嘗試付款，收款方也<strong>不應</strong>接受。</p>
+    <p>③ 這是「牆上時間」的期限，和以區塊計算的 CLTV 時間鎖是兩回事。</p>
+  </TLDR>
+
+  <h2>到期時間怎麼算</h2>
+  <p>
+    BOLT 11 發票裡沒有「到期日」欄位，而是用建立時間加上有效秒數。下面這張規格測試向量的 <code
+      >x</code
+    > 是 60 秒；換成其他範例看看沒寫 <code>x</code> 時的預設值：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>預設過期：</strong>
-      BOLT 11 發票的預設過期時間是 1 小時（3600 秒）。
-    </p>
-  </div>
+  <LnB6InvoiceDecoder label="Fig. 1" focus="expiry" title="timestamp + expiry = 到期時間" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">過期的原因</h2>
+  <KeyFacts
+    facts={[
+      { label: 'BOLT 11 預設 expiry', value: '3600 s', note: '未填 x 欄位時' },
+      {
+        label: 'BOLT 12 預設 relative expiry',
+        value: '7200 s',
+        note: '未填 invoice_relative_expiry 時',
+      },
+      { label: 'BOLT 11 預設 min_final_cltv', value: '18', note: '區塊，未填 c 欄位時' },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`為什麼需要過期機制：
-
-安全考量：
-
-1. 匯率波動
-   • 發票金額以 satoshis 計價
-   • 法幣等值會隨時間變化
-   • 長期有效的發票可能導致價格爭議
-
-2. Payment Hash 安全
-   • 接收者需要保存 preimage
-   • 長期存儲增加洩漏風險
-   • 過期後可以安全刪除 preimage
-
-3. 路由資訊時效性
-   • 發票可能包含 route hints
-   • 通道狀態隨時間變化
-   • 舊的路由提示可能不再有效
-
-實用性考量：
-• 商家庫存管理
-• 訂單超時自動取消
-• 減少系統資源占用
-• 改善用戶體驗（明確的支付窗口）`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">BOLT 11 過期欄位</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`發票過期編碼：
-
-Tagged Field 'x'（expiry）：
-格式：x + 數據長度 + 秒數（big-endian）
-
-範例：
-• x = 3600        → 1 小時後過期
-• x = 86400       → 24 小時後過期
-• x = 604800      → 7 天後過期
-
-過期時間 = timestamp + expiry
-
-常見設定：
-• 即時支付（POS）：60-300 秒
-• 線上購物：3600 秒（1 小時）
-• 捐款/打賞：86400 秒（24 小時）
-• 訂閱預付：604800 秒（7 天）`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">過期處理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`發送者行為：
-支付前檢查：
-if (current_time > invoice.timestamp + invoice.expiry) {
-  return ERROR_INVOICE_EXPIRED;
-}
-
-錢包通常會：
-• 顯示剩餘時間倒計時
-• 過期前發出警告
-• 過期後拒絕支付
-
-接收者行為：
-收到過期發票的支付：
-• 技術上：接收者可以選擇接受或拒絕
-• 實踐中：大多數實現會拒絕
-• 返回錯誤：INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS
-
-最佳實踐：
-• 過期後刪除 preimage
-• 或標記發票為已過期`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">BOLT 12 改進</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Offers 支持動態生成發票，解決了靜態發票的過期問題。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">無過期發票</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        可以省略 expiry 欄位，但不建議 — 會帶來前述的安全風險。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>為什麼要過期</h2>
+  <ul>
+    <li><strong>匯率</strong>：金額以 BTC 計價，但商品常以法幣定價；發票有效越久，價差越大。</li>
     <li>
-      <a
-        href="/tech/lightning/invoice-encoding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">發票編碼</a
-      >
+      <strong>preimage 保管</strong>：收款方必須保存 preimage 直到發票失效；過期後就能安心清理。
     </li>
+    <li><strong>路由提示會過時</strong>：<code>r</code> 欄位描述的私人通道、手續費可能已改變。</li>
     <li>
-      <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT12 Offers</a
-      >
+      <strong>訂單管理</strong>：商家可據此自動取消逾時訂單、釋放庫存，使用者也有明確的付款時限。
     </li>
-    <li>
-      <a
-        href="/tech/lightning/hold-invoices"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Hold Invoices</a
-      >
-    </li>
+  </ul>
+  <p>
+    expiry 長度由收款方依情境決定：當面收款（POS）通常很短，線上結帳常用預設的 1
+    小時，捐款、打賞或預付可能更長。BOLT 11 沒有規定上限。
+  </p>
+
+  <h2>過期後付款會怎樣</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="錢包與收款方都會擋下過期發票"
+    actors={['錢包', '轉發節點', '收款方']}
+    messages={[
+      {
+        from: '錢包',
+        to: '錢包',
+        label: '檢查到期時間',
+        note: '付款前比較 <code>now</code> 與 <code>timestamp + expiry</code>。規格：過期後付款方 SHOULD NOT 嘗試付款。多數錢包會顯示倒數並直接拒絕。',
+      },
+      {
+        from: '錢包',
+        to: '轉發節點',
+        label: 'update_add_htlc',
+        note: '假設錢包沒有擋（或在到期前一刻送出），HTLC 照常轉發——轉發節點不知道發票內容。',
+      },
+      { from: '轉發節點', to: '收款方', label: 'update_add_htlc' },
+      {
+        from: '收款方',
+        to: '收款方',
+        label: '發票已過期',
+        note: '規格：過期後收款方 SHOULD NOT 接受付款。',
+        kind: 'fail',
+      },
+      {
+        from: '收款方',
+        to: '轉發節點',
+        label: 'update_fail_htlc',
+        note: '實作通常回傳 <code>incorrect_or_unknown_payment_details</code>，不透露是哪一項不符。',
+        kind: 'fail',
+      },
+      { from: '轉發節點', to: '錢包', label: 'update_fail_htlc', kind: 'fail' },
+    ]}
+    caption="兩邊都是 SHOULD（建議）而非 MUST，所以實作上收款方技術上可以選擇接受遲到的付款；常見做法是拒絕。"
+  />
+  <pre><code>{`// 付款方的檢查（概念）
+if (now > invoice.timestamp + invoice.expiry) {
+  throw new Error('invoice expired');
+}`}</code></pre>
+
+  <h2>過期 vs. CLTV</h2>
+  <Compare
+    options={[
+      {
+        title: '發票過期',
+        tag: 'x / expiry',
+        tone: 'neutral',
+        points: [
+          '以秒計算，從發票的 timestamp 起算',
+          '決定「還能不能開始付款」',
+          '由錢包與收款方在應用層檢查',
+        ],
+      },
+      {
+        title: 'CLTV 時間鎖',
+        tag: 'c 欄位',
+        tone: 'neutral',
+        points: [
+          '以區塊高度計算',
+          '決定 HTLC「多久後可以退回」',
+          '寫進承諾交易，由比特幣腳本強制執行',
+        ],
+      },
+    ]}
+  />
+
+  <Callout type="warning" title="省略 x 不等於永不過期">
+    BOLT 11 發票沒有 <code>x</code> 欄位時，會套用預設的 3600 秒，而不是永久有效。需要長期收款請設定較長的
+    <code>x</code>，或改用 BOLT 12 offer——offer 本身可重複使用（可選的 <code
+      >offer_absolute_expiry</code
+    >），每次付款再動態產生一張短效發票。
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/invoice-encoding">發票編碼</a>：timestamp 與 x 欄位如何編碼</li>
+    <li><a href="/tech/lightning/hold-invoices">Hold Invoices</a>：收到 HTLC 後延後結算</li>
+    <li><a href="/tech/lightning/cltv-expiry">CLTV Expiry</a>：以區塊計算的時間鎖</li>
+    <li><a href="/tech/lightning/bolt12-offers">BOLT 12 Offers</a>：可重複使用、動態開票</li>
   </ul>
 </ArticleLayout>

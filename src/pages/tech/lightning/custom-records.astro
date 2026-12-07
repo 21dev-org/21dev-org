@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB4TlvBuilder from '@/components/doc/LnB4TlvBuilder.astro';
 ---
 
 <ArticleLayout
@@ -12,304 +18,163 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="8 分鐘"
+  tags={['BOLT 1', 'BOLT 4', 'TLV']}
   prevPage={{ title: 'TLV Streams', href: '/tech/lightning/tlv-streams' }}
   nextPage={{ title: 'Keysend', href: '/tech/lightning/keysend' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Custom Records？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Custom Records 允許在閃電支付的洋蔥 payload 中附加任意資料。 這些資料使用 TLV
-    格式，可以被接收節點讀取和處理。
+  <TLDR tone="bitcoin">
+    <p>① Custom records 是塞在洋蔥最後一跳 payload 裡的額外 TLV 欄位，只有收款方讀得到。</p>
+    <p>② 慣例上 type ≥ 65536 給應用使用；奇數代表「看不懂可以忽略」，偶數代表「看不懂就拒絕」。</p>
+    <p>③ 整個洋蔥只有 1300 bytes、由所有跳共用，資料要精簡。</p>
+  </TLDR>
+
+  <h2>在付款裡夾帶資料</h2>
+  <p>
+    洋蔥 payload 採用 <a href="/tech/lightning/tlv-streams">TLV</a> 格式。協議欄位之外，發送方可以替最後一跳加上任意的自訂記錄，讓付款同時傳遞訊息、訂單編號或應用資料。中間節點只看得到自己那一層，讀不到這些內容。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>擴展協議：</strong>
-      Custom Records 實現了支付的可編程性，支援訊息傳遞、 身份驗證、應用層資料等多種用途。
-    </p>
-  </div>
+  <KeyFacts
+    facts={[
+      { label: '應用使用的 type', value: '≥ 65536', note: '實作慣例（2¹⁶ 以上）' },
+      { label: '整個洋蔥封包', value: '1300', note: 'bytes，所有跳共用' },
+      { label: 'keysend preimage', value: '5482373484', note: '偶數 type' },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">TLV 類型範圍</h2>
+  <h2>TLV 類型與奇偶規則</h2>
+  <pre><code>協議定義的 payload 欄位（BOLT 4，節錄）
+  2    amt_to_forward             轉發金額
+  4    outgoing_cltv_value        轉發 CLTV
+  6    short_channel_id           下一跳通道
+  8    payment_data               payment_secret + total_msat
+  10   encrypted_recipient_data   盲化路徑
+  16   payment_metadata           發票中的 metadata
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Onion Payload TLV Type Allocation:
+應用自訂（慣例）
+  65536 以上                   例如 65537、65539、…</code></pre>
 
-Type Ranges:
+  <Compare
+    options={[
+      {
+        title: '奇數 type',
+        tag: "it's ok to be odd",
+        tone: 'good',
+        points: ['可選欄位', '收款方看不懂可以安全忽略', '一般的自訂資料應該用奇數，確保向後相容'],
+      },
+      {
+        title: '偶數 type',
+        tag: '必須理解',
+        tone: 'neutral',
+        points: [
+          '收款方看不懂就必須讓付款失敗',
+          '用在「不懂就不該收下」的情境',
+          '例：keysend 的 5482373484——不支援 keysend 的節點應拒絕，而不是收下一筆自己無法結算的 HTLC',
+        ],
+      },
+    ]}
+  />
 
-0 - 63,999: Protocol-defined (reserved by BOLT spec)
+  <h2>動手編碼看看</h2>
+  <p>改 type 或內容，看它如何被排序、編碼，又觸發哪些檢查：</p>
 
-Common Protocol Types:
-  • 2: amt_to_forward (forward amount)
-  • 4: outgoing_cltv_value (outbound CLTV)
-  • 6: short_channel_id (next hop channel)
-  • 8: payment_data (payment_secret + total_msat)
-  • 10: encrypted_recipient_data (blinded paths)
-  • 16: payment_metadata
+  <LnB4TlvBuilder label="Fig. 1" />
 
-64,000+: Custom records (application use)
-  • Must be odd (odd type = optional)
-  • Receiver can safely ignore if unrecognized
+  <h2>常見用途與已知 type</h2>
+  <p>以下 type 並非 BOLT 規格，而是社群慣例：</p>
+  <table>
+    <thead>
+      <tr><th>type</th><th>用途</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>5482373484</code></td><td
+          ><a href="/tech/lightning/keysend">Keysend</a> preimage（32 bytes）</td
+        ></tr
+      >
+      <tr><td><code>34349334</code></td><td>文字訊息（WhatSat、Sphinx Chat 一類的聊天應用）</td></tr
+      >
+      <tr><td><code>7629169</code></td><td>Podcasting 2.0 的 boost / 串流資訊（JSON）</td></tr>
+    </tbody>
+  </table>
+  <p>
+    同一類應用常再定義發送者、簽章、時間戳等相鄰 type，細節以各應用的文件為準。也可以用自己的 type
+    傳訂單資訊，例如 <code>65537 = "order:12345"</code>，或把多個欄位包成一段 JSON。
+  </p>
 
-Odd/Even Rule ("it's ok to be odd"):
+  <h3>挑選新 type</h3>
+  <Steps
+    steps={[
+      { title: '夠大、夠隨機', body: '選 65536 以上的大隨機數，避免與他人衝突。' },
+      { title: '用奇數', body: '除非你真的希望不懂的收款方拒絕付款。' },
+      { title: '寫成文件', body: '公開說明格式，必要時向社群登記，方便其他實作相容。' },
+    ]}
+  />
+  <pre><code>import random
+type_id = (65536 + random.randint(0, 2**32)) | 1   # 確保是奇數</code></pre>
 
-Even types: Must understand, otherwise fail
-Odd types: Optional, can ignore if not understood
-
-Custom Records should use odd types:
-  65537, 65539, 65541, ...
-
-This ensures backward compatibility:
-  Old nodes can ignore unrecognized custom records`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見應用</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Custom Records Use Cases:
-
-1. Keysend (Spontaneous Payments):
-
-Type 5482373484 (0x1466a3ac): keysend preimage
-
-Payer generates preimage, sends in custom record
-Receiver extracts preimage to complete payment
-
-{
-  5482373484: <32-byte preimage>
-}
-
-2. Messaging:
-
-Whatsat / Sphinx Chat style:
-
-Type 34349334: Text message
-Type 34349337: Sender info
-Type 34349339: Timestamp
-
-{
-  34349334: "Hello, Lightning!",
-  34349337: <sender_pubkey>,
-  34349339: 1699999999
-}
-
-3. Application Identification:
-
-Identifying payment source application:
-
-Type 65535: Application identifier
-
-{
-  65535: "my-app-v1.0"
-}
-
-Receiver can apply special handling based on this info
-
-4. Order Information:
-
-E-commerce scenario:
-
-{
-  65537: "order_id:12345",
-  65539: "product:widget",
-  65541: "quantity:3"
-}
-
-Or using JSON:
-{
-  65537: '{"order":"12345","product":"widget","qty":3}'
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用方式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Sending and Receiving Custom Records:
-
-LND Sending (using lncli):
-
-# Keysend with custom record
-lncli sendpayment \\
-  --dest <pubkey> \\
-  --amt 1000 \\
-  --keysend \\
-  --data 65537=<hex_encoded_data>
-
-# Multiple custom records
-lncli sendpayment \\
-  --dest <pubkey> \\
-  --amt 1000 \\
-  --keysend \\
+  <h3>收發範例</h3>
+  <pre><code>{`# LND：keysend 附帶自訂記錄（值為 hex）
+lncli sendpayment --dest <pubkey> --amt 1000 --keysend \\
   --data 65537=48656c6c6f \\
   --data 65539=576f726c64
 
-LND Receiving (subscribe to invoices):
-
-// gRPC subscription
-stream := client.SubscribeInvoices(ctx, &lnrpc.InvoiceSubscription{})
-
+// LND 收款：訂閱發票，讀每個 HTLC 的 custom records（Go）
+stream, _ := client.SubscribeInvoices(ctx, &lnrpc.InvoiceSubscription{})
 for {
     invoice, _ := stream.Recv()
     for _, htlc := range invoice.Htlcs {
-        // Read custom records
         for typ, data := range htlc.CustomRecords {
             fmt.Printf("Type %d: %x\\n", typ, data)
         }
     }
 }
 
-Core Lightning:
+# Core Lightning：keysend 附帶記錄
+lightning-cli keysend <node_id> <amount_msat> extratlvs='{"65537": "48656c6c6f"}'`}</code></pre>
 
-# Send
-lightning-cli keysend <node_id> <amount> \\
-  extratlvs='{"65537": "48656c6c6f"}'
+  <h2>限制與考量</h2>
+  <Compare
+    options={[
+      {
+        title: '大小',
+        tone: 'neutral',
+        points: [
+          '1300 bytes 由路徑上所有跳的 payload 共用',
+          '路徑越長，最後一跳能用的空間越少',
+          '大資料改傳雜湊或連結',
+        ],
+      },
+      {
+        title: '隱私',
+        tone: 'neutral',
+        points: [
+          '洋蔥加密：中間節點讀不到',
+          '收款方看到明文，可以保存或轉給別人',
+          '敏感資料應另外加密',
+        ],
+      },
+      {
+        title: '相容性',
+        tone: 'neutral',
+        points: [
+          'LND 完整支援收發',
+          'Core Lightning 需設定允許的額外 TLV',
+          '其他實作支援不一，先測試收款方',
+        ],
+      },
+    ]}
+  />
 
-# Receive (via hook or listinvoices)
-{
-  "extra_tlvs": [
-    { "type": 65537, "value": "48656c6c6f" }
-  ]
-}`}</pre>
-  </div>
+  <Callout type="info" title="和其他做法比較">
+    <a href="/tech/lightning/onion-messages">Onion messages</a> 專門傳訊息、不必附帶付款；BOLT 11 發票的描述會被看到發票的每個人讀到，custom
+    records 則只有收款方讀得到。BOLT 12 的
+    <code>payer_note</code> 是把「付款附言」正式標準化的一步。
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">已知類型註冊</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Community-Used Custom Record Types:
-
-Known Types (unofficial, community consensus):
-
-5482373484 (0x1466a3ac): Keysend preimage
-  Used for spontaneous payments without invoices
-
-34349334: Whatsat text message
-34349337: Whatsat sender
-34349339: Whatsat timestamp
-34349343: Whatsat signature
-
-7629169: Podcasting 2.0 boost
-7629171: Podcasting 2.0 stream
-
-133773310: Zap (Nostr) sats
-
-Recommendations for Choosing New Types:
-
-1. Use sufficiently large random number (avoid collisions)
-2. Use odd number (ensure optional)
-3. Document your type usage
-4. Consider registering with community
-
-Example generation:
-import random
-type_id = 65536 + random.randint(0, 2**32) | 1  # ensure odd`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">限制與考量</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Custom Records Limitations:
-
-Size Limits:
-
-Onion payload total size is limited:
-  • Max ~1300 bytes per hop payload
-  • Need to subtract space for protocol fields
-  • Custom records available space ~1000 bytes
-
-Recommendations:
-  • Keep data concise
-  • Use hash references for large data
-  • Consider compression
-
-Privacy Considerations:
-
-Custom records only visible to final recipient:
-  • Intermediate nodes cannot read (onion encrypted)
-  • But receiver can see all content
-  • Don't send sensitive info to untrusted receivers
-
-Note:
-  • Data is not encrypted, only onion wrapped
-  • Receiver can store and share
-  • Consider additional encryption for sensitive data
-
-Compatibility:
-
-Not all nodes support custom records:
-  • Old versions may ignore
-  • Some implementations may have bugs
-  • Test target receiver's support
-
-LND: Full support
-Core Lightning: Supported (may need config)
-Eclair: Partial support`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">vs Onion Messages</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Onion messages 專門用於訊息傳遞，不需要支付。 Custom records 附加在支付中。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">vs Invoice Description</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        發票描述對所有人可見。 Custom records 只對接收者可見。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>標準化進行中：</strong>
-      Custom records 的使用正在標準化過程中。 BOLT 12 的 payer_note 是正式化的一步。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/04-onion-routing.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 4 Onion Routing</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/tlv-streams"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">TLV Streams</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/keysend" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Keysend</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/tlv-streams">TLV Streams</a>：BigSize 與 TLV 編碼規則</li>
+    <li><a href="/tech/lightning/keysend">Keysend</a>：最常見的 custom record 用法</li>
+    <li><a href="/tech/lightning/sphinx">Sphinx 洋蔥路由</a>：payload 如何被層層加密</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/keysend"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Keysend</a
-      >
-      如何使用 custom records 實現無發票支付。
-    </p>
-  </div>
 </ArticleLayout>

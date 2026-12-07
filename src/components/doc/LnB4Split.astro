@@ -1,0 +1,227 @@
+---
+/**
+ * MPP split simulator.
+ * Three candidate paths with estimated liquidity; pick a strategy and see how the
+ * amount is divided, whether each shard fits, how many HTLC slots it takes and
+ * how much extra base fee the split costs.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Path {
+  name: string;
+  cap: number; // sats
+}
+interface Props {
+  label?: string;
+  amountSat?: number;
+  paths?: Path[];
+  base?: number; // msat, whole path
+  ppm?: number; // whole path
+  strategy?: 'even' | 'prop' | 'halve';
+}
+const {
+  label = '互動圖',
+  amountSat = 1_000_000,
+  paths = [
+    { name: '路徑 A', cap: 400_000 },
+    { name: '路徑 B', cap: 300_000 },
+    { name: '路徑 C', cap: 500_000 },
+  ],
+  base = 1000,
+  ppm = 100,
+  strategy = 'prop',
+} = Astro.props;
+const field =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="MPP 分割模擬器"
+  hint="改金額、容量與策略"
+  tone="bitcoin"
+  caption="簡化模型：每條路徑只看「估計可用流動性」，手續費以整條路徑的 <code>base_fee + 金額 × ppm / 10⁶</code> 計。真實的發送方只能<em>估計</em>流動性，分片失敗後才會得知並重試。"
+>
+  <div data-lnsplit data-paths={JSON.stringify(paths)} data-strategy={strategy}>
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <label class="block">
+        <span class="v-label">付款總額（sats）</span>
+        <input type="number" min="1" step="1000" value={amountSat} data-amt class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">分割策略</span>
+        <select data-strat class={field}>
+          <option value="even">均勻分割</option>
+          <option value="prop">依估計流動性比例</option>
+          <option value="halve">二分法（失敗就對半切）</option>
+        </select>
+      </label>
+      <label class="block">
+        <span class="v-label">每條路徑 base_fee（msat）</span>
+        <input type="number" min="0" step="1" value={base} data-base class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">每條路徑 fee_rate（ppm）</span>
+        <input type="number" min="0" step="1" value={ppm} data-ppm class={field} />
+      </label>
+    </div>
+
+    <div class="mt-6 space-y-4">
+      {
+        paths.map((p, i) => (
+          <div data-path={i}>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span class="font-semibold text-[var(--text-primary)]">{p.name}</span>
+              <label class="flex items-center gap-2 text-xs text-[var(--text-tertiary)]">
+                估計容量
+                <input
+                  type="number"
+                  min="0"
+                  step="10000"
+                  value={p.cap}
+                  data-cap={i}
+                  aria-label={`${p.name} 估計容量`}
+                  class="h-8 w-28 rounded-lg border border-[var(--border-default)] bg-[var(--bg-secondary)] px-2 font-mono text-xs text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+                />
+              </label>
+            </div>
+            <div class="relative mt-2 flex h-4 gap-0.5 overflow-hidden rounded-full bg-[var(--border-default)]">
+              <span class="contents" data-shards />
+              <span
+                class="absolute inset-y-0 w-0.5 bg-[var(--text-primary)]"
+                data-capline
+                aria-hidden="true"
+              />
+            </div>
+            <p class="mt-1 font-mono text-xs text-[var(--text-secondary)]" data-pathinfo />
+          </div>
+        ))
+      }
+    </div>
+
+    <div class="mt-6 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">分片數（佔用的 HTLC 槽）</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o-parts>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">總手續費</p>
+        <p class="v-stat mt-1 text-xl text-[var(--accent-ink)]" data-o-fee>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">結果</p>
+        <p class="v-stat mt-1 text-xl" data-o-result>—</p>
+      </div>
+    </div>
+    <p class="mt-3 text-sm text-[var(--text-secondary)]" aria-live="polite" data-o-note></p>
+  </div>
+</VizFrame>
+
+<script>
+  interface Path {
+    name: string;
+    cap: number;
+  }
+
+  const fmt = (n: number) => Math.round(n).toLocaleString();
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const paths: Path[] = JSON.parse(root.dataset.paths || '[]');
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const strat = q<HTMLSelectElement>('[data-strat]');
+    strat.value = root.dataset.strategy || 'prop';
+
+    const render = () => {
+      const total = Math.max(1, Math.round(Number(q<HTMLInputElement>('[data-amt]').value) || 1));
+      const base = Math.max(0, Number(q<HTMLInputElement>('[data-base]').value) || 0);
+      const ppm = Math.max(0, Number(q<HTMLInputElement>('[data-ppm]').value) || 0);
+      const caps = paths.map((_, i) =>
+        Math.max(0, Number(q<HTMLInputElement>(`[data-cap="${i}"]`).value) || 0)
+      );
+      const shards: number[][] = paths.map(() => []);
+      let note = '';
+
+      if (strat.value === 'even') {
+        const each = Math.floor(total / paths.length);
+        paths.forEach((_, i) =>
+          shards[i].push(i === paths.length - 1 ? total - each * (paths.length - 1) : each)
+        );
+        note = '每條路徑分到一樣多，不管它實際能承載多少。';
+      } else if (strat.value === 'prop') {
+        const sum = caps.reduce((a, b) => a + b, 0) || 1;
+        let used = 0;
+        paths.forEach((_, i) => {
+          const v = i === paths.length - 1 ? total - used : Math.floor((total * caps[i]) / sum);
+          used += v;
+          shards[i].push(v);
+        });
+        note = '依估計容量按比例分配：容量越大的路徑分得越多。';
+      } else {
+        // halving: try the whole amount on the path with the most remaining room;
+        // on failure split in half, up to 16 shards
+        const left = [...caps];
+        const queue = [total];
+        let fails = 0;
+        let count = 0;
+        while (queue.length && count < 64) {
+          count++;
+          const s = queue.shift()!;
+          const best = left.indexOf(Math.max(...left));
+          if (s <= left[best]) {
+            left[best] -= s;
+            shards[best].push(s);
+          } else if (queue.length + shards.flat().length + 2 <= 16 && s >= 2) {
+            fails++;
+            queue.push(Math.ceil(s / 2), Math.floor(s / 2));
+          } else {
+            fails++;
+            shards[best].push(s); // could not split further: send anyway (will fail)
+          }
+        }
+        note = `先試整筆，失敗就對半切再試；這次共遇到 ${fails} 次失敗。每次失敗都是一來一回的延遲。`;
+      }
+
+      const parts = shards.flat().filter((v) => v > 0);
+      const fee = parts.reduce((a, v) => a + base + (v * 1000 * ppm) / 1e6, 0);
+      const single = base + (total * 1000 * ppm) / 1e6;
+      let ok = true;
+      const scale = Math.max(total, ...caps) * 1.05;
+
+      paths.forEach((p, i) => {
+        const row = q<HTMLElement>(`[data-path="${i}"]`);
+        const sum = shards[i].reduce((a, b) => a + b, 0);
+        const fits = sum <= caps[i];
+        if (!fits) ok = false;
+        row.querySelector<HTMLElement>('[data-shards]')!.innerHTML = shards[i]
+          .filter((v) => v > 0)
+          .map(
+            (v) =>
+              `<span style="width:${(v / scale) * 100}%;background:${fits ? 'var(--accent)' : 'var(--danger)'}" class="h-full shrink-0 rounded-sm" title="${fmt(v)} sats"></span>`
+          )
+          .join('');
+        row.querySelector<HTMLElement>('[data-capline]')!.style.left =
+          `${(caps[i] / scale) * 100}%`;
+        row.querySelector<HTMLElement>('[data-pathinfo]')!.textContent = sum
+          ? `${shards[i].filter((v) => v > 0).length} 片，共 ${fmt(sum)} / ${fmt(caps[i])} sats ${fits ? '✓' : '× 超過容量，這條會失敗'}`
+          : '未使用';
+      });
+
+      q<HTMLElement>('[data-o-parts]').textContent = String(parts.length);
+      q<HTMLElement>('[data-o-fee]').textContent = `${fmt(fee)} msat（單路徑 ${fmt(single)}）`;
+      const res = q<HTMLElement>('[data-o-result]');
+      res.textContent = ok ? '全部到齊 → 結算' : '有分片失敗 → 重試';
+      res.style.color = ok ? 'var(--ok)' : 'var(--danger)';
+      q<HTMLElement>('[data-o-note]').textContent =
+        `${note} 多出的手續費 = (分片數 − 1) × base_fee = ${fmt(fee - single)} msat。`;
+    };
+    root.addEventListener('input', render);
+    root.addEventListener('change', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnsplit]').forEach(mount)
+  );
+</script>

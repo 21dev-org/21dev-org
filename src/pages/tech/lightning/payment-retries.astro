@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -12,150 +17,183 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 4']}
   prevPage={{ title: 'Failure Codes', href: '/tech/lightning/failure-codes' }}
   nextPage={{ title: 'Pathfinding', href: '/tech/lightning/pathfinding' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼需要重試？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路支付可能因為多種原因失敗：流動性不足、節點離線、臨時網路問題等。
-    智能的重試機制對於良好的用戶體驗至關重要。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 支付失敗時，錯誤沿原路加密傳回，只有發送方解得開，並得知<strong>哪一跳、為什麼</strong
+      >失敗。
+    </p>
+    <p>② 發送方依錯誤碼的旗標決定：避開某條通道、避開整個節點，或直接放棄。</p>
+    <p>③ 實作會把每次結果記下來（如 LND 的 Mission Control），讓下一次找路更準。</p>
+  </TLDR>
+
+  <h2>一次付款，三次嘗試</h2>
+  <p>
+    閃電支付失敗很常見：通道餘額不足、節點離線、手續費政策剛改。好的錢包會自動重試，使用者通常感覺不到。逐步看一個典型過程：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>自動重試：</strong>
-      現代閃電實現會自動處理重試邏輯，用戶通常不需要手動干預。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="失敗 → 學習 → 換路"
+    actors={['Alice', 'Bob', 'Carol', 'Dave']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: '① update_add_htlc',
+        note: 'Alice 算出經 Bob 的路徑：Alice → Bob → Dave。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'temporary_channel_failure',
+        note: 'Bob 往 Dave 的通道出站餘額不足。錯誤碼只有 UPDATE 旗標、沒有 PERM：是暫時的通道問題。',
+        kind: 'fail',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '暫時避開 Bob→Dave',
+        note: '降低這條通道在這個金額下的成功機率估計，重新找路。',
+      },
+      {
+        from: 'Alice',
+        to: 'Carol',
+        label: '② update_add_htlc',
+        note: '改走 Alice → Carol → Dave。',
+      },
+      {
+        from: 'Carol',
+        to: 'Alice',
+        label: 'fee_insufficient',
+        note: 'Carol 剛調高手續費，Alice 的通道圖還是舊資料。錯誤可能附上 Carol 最新的 <code>channel_update</code>。',
+        kind: 'fail',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '用新費率重算',
+        note: '若附帶的 <code>channel_update</code> 有效且比較新，Alice 可以只在這次付款的重試中採用它（BOLT 4 禁止把它寫進公開的通道圖或轉送出去）。',
+      },
+      { from: 'Alice', to: 'Carol', label: '③ update_add_htlc' },
+      { from: 'Carol', to: 'Dave', label: 'update_add_htlc' },
+      { from: 'Dave', to: 'Carol', label: 'update_fulfill_htlc', kind: 'secret' },
+      {
+        from: 'Carol',
+        to: 'Alice',
+        label: 'update_fulfill_htlc',
+        note: '成功；Alice 也把這次成功記下來。',
+        kind: 'secret',
+      },
+    ]}
+    caption="每次嘗試的 HTLC 都完全失敗、資金退回之後，才算結束；三次嘗試共用同一個 <code>payment_hash</code>。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">重試策略</h2>
+  <h2>哪些錯誤值得重試</h2>
+  <p>
+    錯誤碼的旗標就是重試策略的依據（完整列表見 <a href="/tech/lightning/failure-codes">錯誤代碼</a
+    >）：
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Payment Retry Flow
+  <Compare
+    options={[
+      {
+        title: '換條路再試',
+        tone: 'good',
+        points: [
+          '<code>temporary_channel_failure</code>：暫時沒流動性',
+          '<code>fee_insufficient</code>、<code>incorrect_cltv_expiry</code>、<code>amount_below_minimum</code>：參數過時，用新參數重算',
+          '<code>expiry_too_soon</code>：到期高度太近，常見於發送方區塊高度落後',
+          '中間節點回的 PERM 錯誤：排除該通道，其他路徑仍可試',
+          'NODE 旗標：排除該節點所有通道',
+        ],
+      },
+      {
+        title: '應該放棄',
+        tone: 'bad',
+        points: [
+          '<strong>收款方</strong>回的 PERM 錯誤，例如 <code>incorrect_or_unknown_payment_details</code>：發票錯誤、已過期、金額不對或 secret 不符',
+          '<code>final_incorrect_cltv_expiry</code>、<code>final_incorrect_htlc_amount</code>：最後一跳收到的值比洋蔥裡寫的少，通常是倒數第二跳的問題',
+          '重試次數或總時間用盡',
+        ],
+      },
+    ]}
+  />
 
-First Attempt:
-1. 計算最佳路徑
-2. 構建洋蔥封包
-3. 發送 HTLC
-4. 等待結果
+  <Callout type="info" title="mpp_timeout">
+    多路徑支付若部分沒能及時抵達，收款方會用 <code>mpp_timeout</code> 讓整組失敗。這時應該重新送出<strong
+      >整組</strong
+    >部分，而不是只補上缺的那一段。
+  </Callout>
 
-Failure Handling:
-收到失敗回應：
-  • 解密錯誤訊息
-  • 識別失敗節點/通道
-  • 更新 Mission Control 數據
-  • 決定是否重試
+  <h2>從失敗中學習</h2>
+  <Steps
+    steps={[
+      {
+        title: '解密錯誤',
+        body: '逐層用每一跳的共享秘密嘗試，HMAC 對得上的那一層就是回報錯誤的節點。',
+      },
+      {
+        title: '依錯誤類型決定懲罰',
+        body: '暫時性錯誤只影響這條通道在這個金額附近的估計；NODE 錯誤影響整個節點。',
+      },
+      { title: '更新成功機率', body: '失敗降低、成功提高；舊的觀察隨時間衰減，逐漸回到預設估計。' },
+      {
+        title: '下一次找路時使用',
+        body: '路徑演算法把成功機率與手續費一起考慮，在「便宜」與「可能成功」之間取捨。',
+      },
+    ]}
+  />
 
-Retryable Errors:
-  • TEMPORARY_CHANNEL_FAILURE - 暫時流動性問題
-  • FEE_INSUFFICIENT - 費用不夠，需要調整
-  • EXPIRY_TOO_SOON - 時間鎖太短
+  <p>
+    LND 把這套機制稱為 Mission Control，相關參數放在 <code>routerrpc</code> 區段。以下名稱與預設值會隨版本變動，請以你使用版本的
+    <code>sample-lnd.conf</code> 為準：
+  </p>
 
-Non-Retryable Errors:
-  • INCORRECT_PAYMENT_DETAILS - 發票有誤
-  • PAYMENT_HASH_ALREADY_FULFILLED - 已支付
-  • FINAL_EXPIRY_TOO_SOON - 接收者拒絕`}</pre>
-  </div>
+  <pre><code>{`[routerrpc]
+routerrpc.minrtprob=0.01        ; 低於此成功機率的路徑不考慮
+routerrpc.attemptcost=100       ; 每次失敗嘗試的虛擬固定成本（sats）
+routerrpc.attemptcostppm=1000   ; 每次失敗嘗試的虛擬比例成本（ppm）
+routerrpc.maxmchistory=1000     ; Mission Control 保留的結果筆數
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Mission Control</h2>
+# SendPaymentV2 常用參數
+timeout_seconds     ; 整筆付款的重試期限
+fee_limit_sat       ; 手續費上限
+max_parts           ; MPP 最多拆成幾段
+no_inflight_updates ; 不回報中間狀態`}</code></pre>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Mission Control Learning
+  <h2>重試的安全性</h2>
+  <Compare
+    options={[
+      {
+        title: '同一個雜湊重試是安全的',
+        tone: 'good',
+        points: [
+          'preimage 只有一個，收款方不會收到兩次錢',
+          '前提：上一次嘗試的 HTLC 已經<strong>確定失敗</strong>並移除',
+          '若前一次還在途中（卡住），貿然以同額重試可能讓兩筆都抵達，多付錢',
+        ],
+      },
+      {
+        title: '設定合理的期限',
+        tone: 'neutral',
+        points: [
+          '重試期限只決定「何時停止送出新嘗試」',
+          '已送出的 HTLC 仍要等它失敗或到期才會釋放資金',
+          'MPP 可以只重送失敗的那幾段，其餘已抵達的部分保留',
+        ],
+      },
+    ]}
+  />
 
-Failure Record Example:
-{
-  "channel": "123x456x0",
-  "node": "02abc...",
-  "failure_time": 1700000000,
-  "failure_amt": 100000,
-  "success_probability": 0.3
-}
-
-Probability Updates:
-  • 失敗：降低該通道/節點的成功概率
-  • 成功：提高成功概率
-  • 時間衰減：舊數據逐漸失效
-
-Avoidance Strategy:
-
-Short-term:
-  • 剛失敗的通道暫時排除
-  • 通常幾分鐘到幾小時
-
-Long-term:
-  • 累積歷史數據
-  • 影響路由選擇權重`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">重試配置</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND Configuration
-
-# 支付相關設定
-[routerrpc]
-routerrpc.minrtprob=0.01        # 最小路由成功概率
-routerrpc.attemptcost=100       # 每次嘗試的虛擬成本(msat)
-routerrpc.attemptcostppm=1000   # 每次嘗試的比例成本
-routerrpc.maxmchistory=1000     # Mission Control 記錄數量
-routerrpc.mcflushinterval=1h    # 數據持久化間隔
-
-SendPaymentV2 Parameters:
-  • timeout_seconds - 總超時時間
-  • max_parts - MPP 最大分片數
-  • fee_limit_sat - 最大費用限制
-  • no_inflight_updates - 是否接收中間狀態`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">MPP 優勢</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        多路徑支付可以分散風險，部分失敗可以重試而不影響已成功的部分。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">超時處理</h4>
-      <p class="text-sm text-[var(--text-secondary)]">設定合理的超時，避免 HTLC 長時間懸掛。</p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>冪等性：</strong>
-      使用相同的 payment_hash 重試是安全的 — 接收者只能領取一次。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/failure-codes"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">錯誤代碼</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/pathfinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">路徑搜索</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/channel-scoring"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道評分</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/failure-codes">錯誤代碼</a>：每個錯誤碼與旗標的意義</li>
+    <li><a href="/tech/lightning/pathfinding">路徑搜尋</a>：找路演算法如何取捨</li>
+    <li><a href="/tech/lightning/channel-scoring">通道評分</a>：成功機率模型</li>
+    <li><a href="/tech/lightning/mpp">多路徑支付</a>：拆分後的重試</li>
   </ul>
 </ArticleLayout>

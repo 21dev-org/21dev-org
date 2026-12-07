@@ -1,0 +1,404 @@
+---
+/**
+ * BOLT 11 invoice decoder that runs entirely in the browser.
+ *
+ * Splits a bech32 invoice into human-readable part, timestamp, tagged fields,
+ * signature and checksum; click any coloured segment to see what it encodes.
+ * The bech32 checksum is verified; the signature is shown but NOT verified
+ * (that needs secp256k1, which this page does not load).
+ *
+ * Presets are copied verbatim from the BOLT 11 test vectors.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  /** index into the preset list that is shown first */
+  initial?: number;
+  /** show the expiry panel (timestamp + x field vs. now) prominently */
+  focus?: 'fields' | 'expiry';
+}
+const {
+  label = '互動圖',
+  title = 'BOLT 11 發票解碼器',
+  initial = 1,
+  focus = 'fields',
+} = Astro.props;
+
+const presets = [
+  {
+    name: '捐款（無金額）',
+    inv: 'lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql',
+  },
+  {
+    name: '一杯咖啡（60 秒到期）',
+    inv: 'lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh',
+  },
+  {
+    name: '雜湊描述 h',
+    inv: 'lnbc20m1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqhp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqs9qrsgq7ea976txfraylvgzuxs8kgcw23ezlrszfnh8r6qtfpr6cxga50aj6txm9rxrydzd06dfeawfk6swupvz4erwnyutnjq7x39ymw6j38gp7ynn44',
+  },
+];
+const start = presets[initial] ?? presets[1];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="點彩色片段"
+  tone="bitcoin"
+  caption="範例發票直接取自 BOLT 11 規格的測試向量。解碼器會驗證 bech32 checksum，但<strong>不驗證簽章</strong>（需要 secp256k1）。也可以貼上你自己的 <code>lnbc…</code> 發票——所有計算都在瀏覽器內完成，不會送出。"
+>
+  <div data-lnb6-inv data-focus={focus}>
+    <div class="flex flex-wrap gap-2">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-preset={p.inv}
+            aria-pressed={p.inv === start.inv ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+
+    <label class="mt-4 block">
+      <span class="v-label">發票字串（可貼上自己的）</span>
+      <textarea
+        data-input
+        rows="3"
+        spellcheck="false"
+        aria-label="BOLT 11 發票字串"
+        class="mt-1.5 w-full resize-y rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+        >{start.inv}</textarea
+      >
+    </label>
+
+    <p class="mt-3 text-xs text-[var(--text-tertiary)]" data-status aria-live="polite"></p>
+
+    <div
+      class="mt-3 break-all rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-[12.5px] leading-[1.9]"
+      data-segs
+    >
+    </div>
+
+    <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-tertiary)]">
+      <span><i class="lnb6-key" style="--c:var(--accent)"></i>前綴 hrp</span>
+      <span><i class="lnb6-key" style="--c:var(--text-tertiary)"></i>時間戳</span>
+      <span><i class="lnb6-key" style="--c:var(--quantum)"></i>tagged field</span>
+      <span><i class="lnb6-key" style="--c:var(--quantum-2)"></i>簽章</span>
+      <span><i class="lnb6-key" style="--c:var(--danger)"></i>checksum</span>
+    </div>
+
+    <div
+      class="mt-4 min-h-[4.5rem] rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-detail
+      aria-live="polite"
+    >
+    </div>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-3" data-expiry></div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-lnb6-inv] :global(.lnb6-seg) {
+    cursor: pointer;
+    border-radius: 4px;
+    padding: 1px 0;
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--c) 16%, transparent);
+    box-shadow: inset 0 -2px 0 var(--c);
+    transition: background var(--transition-fast);
+  }
+  [data-lnb6-inv] :global(.lnb6-seg:hover),
+  [data-lnb6-inv] :global(.lnb6-seg.is-on) {
+    background: color-mix(in srgb, var(--c) 38%, transparent);
+  }
+  [data-lnb6-inv] :global(.lnb6-seg:focus-visible) {
+    outline: 2px solid var(--c);
+    outline-offset: 1px;
+  }
+  .lnb6-key {
+    display: inline-block;
+    width: 0.7rem;
+    height: 0.7rem;
+    margin-right: 0.35rem;
+    vertical-align: -1px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--c) 40%, transparent);
+    box-shadow: inset 0 -2px 0 var(--c);
+  }
+</style>
+
+<script>
+  const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+
+  const polymod = (values: number[]) => {
+    let chk = 1;
+    for (const v of values) {
+      const b = chk >>> 25;
+      chk = ((chk & 0x1ffffff) << 5) ^ v;
+      for (let i = 0; i < 5; i++) if ((b >>> i) & 1) chk ^= GEN[i];
+    }
+    return chk >>> 0;
+  };
+  const hrpExpand = (h: string) => [
+    ...[...h].map((c) => c.charCodeAt(0) >> 5),
+    0,
+    ...[...h].map((c) => c.charCodeAt(0) & 31),
+  ];
+
+  const toBytes = (words: number[]) => {
+    let acc = 0;
+    let bits = 0;
+    const out: number[] = [];
+    for (const w of words) {
+      acc = (acc << 5) | w;
+      bits += 5;
+      while (bits >= 8) {
+        bits -= 8;
+        out.push((acc >> bits) & 0xff);
+      }
+      acc &= (1 << bits) - 1;
+    }
+    return out;
+  };
+  const hex = (b: number[]) => b.map((x) => x.toString(16).padStart(2, '0')).join('');
+  const wordsToInt = (w: number[]) => w.reduce((a, x) => a * 32 + x, 0);
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  const TAGS: Record<string, { name: string; desc: string }> = {
+    p: { name: 'payment_hash', desc: 'preimage 的 SHA-256，每一跳 HTLC 都鎖在它上面。' },
+    s: { name: 'payment_secret', desc: '只有付款方與收款方知道，防止轉發節點探測收款方。' },
+    d: { name: 'description', desc: '付款用途的 UTF-8 短描述。' },
+    h: {
+      name: 'description_hash',
+      desc: '描述太長（超過 639 bytes）時改放它的 SHA-256，原文另外傳遞。',
+    },
+    m: { name: 'payment_metadata', desc: '收款方要求付款方在洋蔥裡原樣帶回的資料。' },
+    n: { name: 'payee pubkey', desc: '收款節點公鑰；沒有時可從簽章還原。' },
+    x: { name: 'expiry', desc: '發票有效秒數，從時間戳起算；未填則預設 3600 秒。' },
+    c: {
+      name: 'min_final_cltv_expiry_delta',
+      desc: '最後一跳 HTLC 至少要保留的區塊數；未填則預設 18。',
+    },
+    f: { name: 'fallback address', desc: '閃電付款失敗時可用的鏈上地址。' },
+    r: { name: 'routing hints', desc: '通往私人通道的路由提示，可以有多個。' },
+    '9': { name: 'features', desc: '這張發票需要或支援的功能位（BOLT 9）。' },
+  };
+
+  type Seg = { text: string; color: string; html: string };
+
+  function decode(raw: string) {
+    const s = raw
+      .trim()
+      .toLowerCase()
+      .replace(/^lightning:/, '');
+    const sep = s.lastIndexOf('1');
+    if (sep < 1) throw new Error('找不到 bech32 分隔符號「1」');
+    const hrp = s.slice(0, sep);
+    const dataStr = s.slice(sep + 1);
+    const words = [...dataStr].map((c) => {
+      const v = CHARSET.indexOf(c);
+      if (v < 0) throw new Error(`字元「${c}」不在 bech32 字元集中`);
+      return v;
+    });
+    if (words.length < 7 + 104 + 6) throw new Error('資料部分太短，不像一張完整發票');
+    const checksumOk = polymod([...hrpExpand(hrp), ...words]) === 1;
+
+    const m = /^ln(bcrt|bc|tbs|tb)(\d+)?([munp])?$/.exec(hrp);
+    if (!m) throw new Error(`前綴「${hrp}」不是 BOLT 11 格式（應為 lnbc / lntb / lntbs / lnbcrt）`);
+    const net = { bc: '主網', tb: '測試網', bcrt: 'regtest', tbs: 'signet' }[m[1]]!;
+    let msat: number | null = null;
+    if (m[2]) {
+      const n = Number(m[2]);
+      const mult = { m: 1e8, u: 1e5, n: 100, p: 0.1, '': 1e11 }[m[3] ?? '']!;
+      msat = n * mult;
+    }
+
+    const segs: Seg[] = [];
+    const amountTxt =
+      msat === null
+        ? '沒有金額：付款方自行決定要付多少。'
+        : `金額 <code>${esc(m[2] + (m[3] ?? ''))}</code> = ${(msat / 1000).toLocaleString('zh-TW')} sats（${msat.toLocaleString('zh-TW')} msat）。乘數 m/u/n/p 分別是 10⁻³/10⁻⁶/10⁻⁹/10⁻¹² BTC。`;
+    segs.push({
+      text: hrp,
+      color: 'var(--accent)',
+      html: `<strong>Human-readable part</strong>  <code>ln</code> + 網路 <code>${m[1]}</code>（${net}）。${amountTxt}`,
+    });
+    segs.push({
+      text: '1',
+      color: 'var(--text-tertiary)',
+      html: '<strong>分隔符號</strong>  bech32 以最後一個「1」分開前綴與資料。',
+    });
+
+    const ts = wordsToInt(words.slice(0, 7));
+    segs.push({
+      text: dataStr.slice(0, 7),
+      color: 'var(--text-tertiary)',
+      html: `<strong>timestamp</strong>  7 個字元 = 35 bits，UNIX 秒數 <code>${ts}</code>（${new Date(ts * 1000).toISOString().replace('.000Z', 'Z')}）。`,
+    });
+
+    const sigStart = words.length - 6 - 104;
+    let i = 7;
+    let expiry = 3600;
+    let expirySet = false;
+    let minCltv = 18;
+    let cltvSet = false;
+    const fields: { tag: string; name: string; value: string }[] = [];
+    while (i < sigStart) {
+      if (i + 3 > sigStart) throw new Error('tagged field 被截斷');
+      const tag = CHARSET[words[i]];
+      const len = words[i + 1] * 32 + words[i + 2];
+      const body = words.slice(i + 3, i + 3 + len);
+      if (i + 3 + len > sigStart) throw new Error(`欄位 ${tag} 的長度超出資料範圍`);
+      const info = TAGS[tag];
+      let value: string;
+      if (tag === 'd') value = new TextDecoder().decode(new Uint8Array(toBytes(body)));
+      else if (tag === 'x') {
+        expiry = wordsToInt(body);
+        expirySet = true;
+        value = `${expiry} 秒`;
+      } else if (tag === 'c') {
+        minCltv = wordsToInt(body);
+        cltvSet = true;
+        value = `${minCltv} 個區塊`;
+      } else if (tag === '9') {
+        const bits: number[] = [];
+        body
+          .slice()
+          .reverse()
+          .forEach((w, wi) => {
+            for (let b = 0; b < 5; b++) if ((w >> b) & 1) bits.push(wi * 5 + b);
+          });
+        value = bits.length
+          ? `bits ${bits.join(', ')}（${bits.map((b) => (b % 2 ? '可選' : '必須')).join('、')}）`
+          : '（無）';
+      } else value = hex(toBytes(body));
+      const name = info ? info.name : `未知欄位（${tag}）`;
+      fields.push({ tag, name, value });
+      segs.push({
+        text: dataStr.slice(i, i + 3 + len),
+        color: 'var(--quantum)',
+        html: `<strong>${esc(tag)} · ${esc(name)}</strong>  類型 <code>${esc(tag)}</code>（${words[i]}）、長度 <code>${esc(dataStr.slice(i + 1, i + 3))}</code> = ${len} 個字元（${len * 5} bits）。${info ? info.desc : '不認識的欄位：讀取方應略過。'}<br><span class="font-mono text-xs break-all">${esc(value)}</span>`,
+      });
+      i += 3 + len;
+    }
+
+    const sig = toBytes(words.slice(sigStart, sigStart + 104));
+    segs.push({
+      text: dataStr.slice(sigStart, sigStart + 104),
+      color: 'var(--quantum-2)',
+      html: `<strong>signature</strong>  104 個字元 = 520 bits：64 bytes 簽章（r‖s）加 1 byte recovery id（${sig[64]}）。簽的是前綴與資料的 SHA-256；此處未驗證。<br><span class="font-mono text-xs break-all">${hex(sig.slice(0, 64))}</span>`,
+    });
+    segs.push({
+      text: dataStr.slice(-6),
+      color: 'var(--danger)',
+      html: `<strong>checksum</strong>  6 個字元的 bech32 校驗碼，用來抓打錯字。${checksumOk ? '✓ 驗證通過。' : '✗ 驗證失敗——字串有錯。'}`,
+    });
+
+    return {
+      segs,
+      checksumOk,
+      ts,
+      expiry,
+      expirySet,
+      minCltv,
+      cltvSet,
+      msat,
+      fields,
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLTextAreaElement>('[data-input]')!;
+    const status = root.querySelector<HTMLElement>('[data-status]')!;
+    const segBox = root.querySelector<HTMLElement>('[data-segs]')!;
+    const detail = root.querySelector<HTMLElement>('[data-detail]')!;
+    const exp = root.querySelector<HTMLElement>('[data-expiry]')!;
+    const presetBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-preset]')];
+
+    const card = (label: string, value: string, note = '') =>
+      `<div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"><p class="v-label">${label}</p><p class="v-stat mt-1 text-sm text-[var(--text-primary)]">${value}</p>${note ? `<p class="mt-1 text-[11px] text-[var(--text-tertiary)]">${note}</p>` : ''}</div>`;
+
+    const render = () => {
+      presetBtns.forEach((b) =>
+        b.setAttribute('aria-pressed', String(b.dataset.preset === input.value.trim()))
+      );
+      try {
+        const r = decode(input.value);
+        status.textContent = `${r.segs.length - 5} 個 tagged field · checksum ${r.checksumOk ? '通過' : '失敗'}`;
+        status.style.color = r.checksumOk ? 'var(--text-tertiary)' : 'var(--danger)';
+        segBox.innerHTML = '';
+        r.segs.forEach((sg, k) => {
+          const span = document.createElement('span');
+          span.className = 'lnb6-seg';
+          span.style.setProperty('--c', sg.color);
+          span.textContent = sg.text;
+          span.tabIndex = 0;
+          span.setAttribute('role', 'button');
+          const show = () => {
+            segBox.querySelectorAll('.lnb6-seg').forEach((e) => e.classList.remove('is-on'));
+            span.classList.add('is-on');
+            detail.innerHTML = sg.html;
+          };
+          span.addEventListener('click', show);
+          span.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              show();
+            }
+          });
+          segBox.append(span);
+          if (k === (root.dataset.focus === 'expiry' ? 2 : 0)) show();
+        });
+        const end = r.ts + r.expiry;
+        const now = Math.floor(Date.now() / 1000);
+        const left = end - now;
+        const fmt = (t: number) => new Date(t * 1000).toISOString().replace('.000Z', 'Z');
+        exp.innerHTML =
+          card('建立時間（timestamp）', fmt(r.ts)) +
+          card(
+            '有效期（x）',
+            `${r.expiry} 秒`,
+            r.expirySet ? '發票有填 x 欄位' : '未填 x，使用預設 3600 秒'
+          ) +
+          card(
+            '到期時間',
+            fmt(end),
+            left > 0
+              ? `尚餘約 ${Math.ceil(left / 60)} 分鐘`
+              : `<span style="color:var(--danger)">已過期</span>——錢包應拒絕付款`
+          );
+      } catch (e) {
+        status.textContent = `無法解碼：${(e as Error).message}`;
+        status.style.color = 'var(--danger)';
+        segBox.textContent = input.value.trim();
+        detail.textContent = '';
+        exp.innerHTML = '';
+      }
+    };
+
+    presetBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        input.value = b.dataset.preset!;
+        render();
+      })
+    );
+    input.addEventListener('input', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb6-inv]').forEach(mount)
+  );
+</script>

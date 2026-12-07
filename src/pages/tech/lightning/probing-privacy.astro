@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB5Probe from '@/components/doc/LnB5Probe.astro';
 ---
 
 <ArticleLayout
@@ -11,330 +17,167 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Probing & Privacy' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="13 分鐘"
   prevPage={{ title: 'Private Channels', href: '/tech/lightning/private-channels' }}
   nextPage={{ title: 'Channel Jamming', href: '/tech/lightning/channel-jamming' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">閃電網路隱私概覽</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路提供了比鏈上交易更好的隱私性——支付不記錄在公開區塊鏈上，使用洋蔥路由隱藏路徑。
-    但它並非完美匿名。節點可以看到經過它們的支付，通道餘額可以被探測，
-    支付可以被關聯。了解這些威脅對於保護隱私至關重要。
+  <TLDR tone="bitcoin">
+    <p>① 閃電網路的付款不上鏈、走洋蔥路由，隱私比鏈上好，但<strong>不是匿名系統</strong>。</p>
+    <p>② 用必定失敗的假付款做二分搜尋，就能免費探出別人通道的餘額。</p>
+    <p>
+      ③ 共用的 <code>payment_hash</code>、時序與 CLTV 都能用來關聯付款；目前只能緩解、無法根除。
+    </p>
+  </TLDR>
+
+  <h2>餘額探測</h2>
+  <p>
+    攻擊者想知道 Bob→Carol 這條通道上 Bob 那側有多少錢。他用一個隨機的 <code>payment_hash</code> 發出付款，終點根本沒有對應的
+    preimage，所以必定失敗——但<strong>在哪裡失敗</strong>洩漏了資訊：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>重要提醒：</strong>
-      閃電網路的隱私正在持續改進，但目前它不應被視為匿名系統。 如果你需要強隱私，需要採取額外措施並了解當前的限制。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="一次探測"
+    actors={['攻擊者', 'Bob', 'Carol']}
+    messages={[
+      {
+        from: '攻擊者',
+        to: 'Bob',
+        label: 'update_add_htlc（假 hash）',
+        note: '金額設為想測試的值，目的地設為 Carol。',
+      },
+      {
+        from: 'Bob',
+        to: 'Carol',
+        label: 'update_add_htlc',
+        note: '若 Bob 那側餘額足夠，HTLC 就會被轉出。',
+      },
+      {
+        from: 'Carol',
+        to: 'Carol',
+        label: '找不到 preimage',
+        kind: 'fail',
+        note: 'Carol 回 <code>incorrect_or_unknown_payment_details</code>：代表 Bob 那側餘額 ≥ 測試金額。',
+      },
+      { from: 'Carol', to: 'Bob', label: 'update_fail_htlc', kind: 'fail' },
+      { from: 'Bob', to: '攻擊者', label: 'update_fail_htlc', kind: 'fail' },
+      {
+        from: '攻擊者',
+        to: '攻擊者',
+        label: '換金額再試',
+        note: '若錯誤是 Bob 回的 <code>temporary_channel_failure</code>，就代表餘額不足。依結果把區間砍半再試。',
+      },
+    ]}
+    caption="失敗的付款不收手續費，所以探測幾乎免費，而且在節點眼中與一般失敗無法區分。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">餘額探測攻擊</h2>
+  <p>每次探測把可能區間砍半。自己試試，需要幾次才能把一百萬 sat 的通道探到精確值：</p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Balance Probing:
+  <LnB5Probe label="Fig. 2" />
 
-Attacker wants to know Alice-Bob channel balance distribution
+  <Callout type="warning" title="為什麼難防">
+    探測完全免費、看起來和正常的失敗一樣，而且可以大規模自動化。定期探測還能建出餘額的<strong
+      >變化歷史</strong
+    >，從中推測付款流向與金額。
+  </Callout>
 
-Method: Send intentionally failing payments
+  <h2>付款關聯與時序</h2>
+  <Steps
+    steps={[
+      {
+        title: '共用的 payment_hash',
+        body: '同一筆付款的每一跳 HTLC 都鎖在同一個 hash 上。攻擊者若同時控制 B 與 D，看到相同的 hash 就知道是同一筆付款，金額也只差幾跳的手續費。若控制的是發送方與收款方的直接鄰居，幾乎可以完全去匿名。',
+      },
+      {
+        title: '時序分析',
+        body: '入口處出現一個 HTLC，不久後出口處出現一個金額相近的 HTLC——在流量少的時候，這幾乎就是同一筆付款。緩解方式（隨機延遲、批次處理）都會犧牲速度或增加複雜度。',
+      },
+      {
+        title: 'CLTV 與金額推測位置',
+        body: '越靠近發送方，看到的剩餘 CLTV 越大；用剩餘 CLTV 除以常見的 delta，可以粗估離終點還有幾跳。',
+      },
+    ]}
+  />
+  <Callout type="info" title="根本解法：PTLCs">
+    <a href="/tech/lightning/ptlcs">PTLCs</a> 讓每一跳使用不同的點（point）上鎖，各跳之間無法以 hash 對應，切斷這條關聯線索。
+  </Callout>
 
-  Attacker -> ... -> Alice -> Bob -> non-existent destination
+  <h2>其他洩漏管道</h2>
+  <Compare
+    options={[
+      {
+        title: '通道圖',
+        points: ['公開通道的連線、容量、費率都在 gossip 裡', '在線時間模式也可被觀察'],
+      },
+      {
+        title: '鏈上足跡',
+        points: ['開關通道的交易在鏈上可見', '可追蹤資金來源與去向、關聯不同通道'],
+      },
+      {
+        title: '節點身分',
+        points: ['節點公鑰是長期身分', 'IP、Tor 位址、別名都可能洩漏真實身分'],
+      },
+    ]}
+  />
+  <p>
+    發送方的隱私通常比收款方好：發送方自己選路，收款方則必須在發票裡交出聯絡方式（節點
+    ID、路由提示），付款方至少知道最後一段。
+  </p>
 
-  Using wrong payment_hash, payment will definitely fail.
-  But the failure location reveals information!
-
-Probing Process:
-  1. Send 1 BTC probe payment
-     -> Fails: TEMPORARY_CHANNEL_FAILURE (Alice->Bob insufficient)
-     -> Conclusion: Alice's balance < 1 BTC
-
-  2. Send 0.5 BTC probe payment
-     -> Fails: UNKNOWN_PAYMENT_HASH (reached destination, then failed)
-     -> Conclusion: Alice's balance >= 0.5 BTC
-
-  3. Send 0.75 BTC...
-     -> Continue binary search
-
-  4. After ~10 probes
-     -> Know exact balance to sat level!
-
-Problems:
-  - Completely free (failed payments have no fee)
-  - Hard to prevent (looks like normal failures)
-  - Can be done at scale`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">支付關聯</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Payment Correlation Attack:
-
-HTLCs use same payment_hash across hops:
-
-A -> B -> C -> D
-     |        |
-     +--------+-- same payment_hash
-
-If attacker controls B and D:
-
-  B sees: from A, hash=abc123, amount=100k
-  D sees: to ?, hash=abc123, amount=99k (minus fees)
-
-  Correlation! Same payment.
-  Knows: A is paying someone after D
-  Amount: ~100k sats
-
-Worse case: First and last node control
-If attacker controls A and D's counterparties:
-  - Knows exact sender identity
-  - Knows exact receiver identity
-  - Knows exact amount
-  - Complete de-anonymization!
-
-PTLCs Solution:
-Use different points instead of same hash:
-  A -> B: point_AB
-  B -> C: point_BC (different!)
-  C -> D: point_CD (different!)
-
-Cannot correlate payments via point`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">時序分析</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Timing Analysis:
-
-Attacker can correlate payments via timing:
-
-Scenario: Attacker controls nodes near entry and exit
-
-Entry time: T0
-Intermediate delay: ~100ms (network latency)
-Exit time: T0 + ~100ms
-
-If at T0 there's only one inbound HTLC,
-and at T0+100ms only one matching outbound HTLC,
--> Very likely the same payment
-
-Mitigations:
-  - Add random delays (but increases payment time)
-  - Batch HTLC processing (high complexity)
-  - Use Tor for network layer anonymity
-
-Path Length Inference:
-CLTV timelock decrement reveals path position:
-  - Entry node sees large CLTV
-  - Exit node sees small CLTV
-  - Difference / delta = approximate hop count`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">網路圖分析</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">通道圖洩露</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        公開通道在網路圖中可見，洩露：節點連接、通道容量、費率設定、在線時間模式。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">資金追蹤</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        通道開設/關閉交易在鏈上可見。可以追蹤資金來源和流向，關聯不同通道。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">節點身份</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        節點公鑰是永久身份。IP 地址、Tor 地址、別名都可能洩露身份。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">餘額歷史</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        定期探測可以構建通道餘額的歷史變化，推斷支付流向和金額。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私保護措施</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">1. 私有通道</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 <a href="/tech/lightning/private-channels" class="underline">私有通道</a>
-        避免在網路圖中公開你的通道和連接。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">2. Route Blinding</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 <a href="/tech/lightning/route-blinding" class="underline">路徑盲化</a>
-        隱藏接收方的位置，發送方只知道入口節點。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">3. Tor 網路</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        通過 Tor 運行節點，隱藏真實 IP 地址。注意 Tor 也有其限制。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">4. 多路徑支付</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        <a href="/tech/lightning/mpp" class="underline">MPP</a> 將支付分割成多個部分， 增加關聯難度（但相同
-        payment_hash 仍可關聯）。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">5. PTLCs（未來）</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        <a href="/tech/lightning/ptlcs" class="underline">PTLCs</a> 消除跨跳的 hash 關聯， 是解決支付關聯問題的根本方案。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">探測防禦</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Balance Probing Defense Methods:
-
-1. Shadow Routing
-   - Add fake hops after real path
-   - CLTV appears longer
-   - Hard to determine real destination
-
-2. Randomized Errors
-   - Return failure even with sufficient balance
-   - Increases probing uncertainty
-   - But affects normal payment success rate
-
-3. Fee Rate Limiting
-   - Limit frequency of failed payments
-   - Slows down probing
-   - Need to balance normal usage
-
-4. Minimum HTLC Setting
-   - Set higher minimum value
-   - Reduces precise probing ability
-   - But limits small payments
-
-5. Regular Rebalancing
-   - Actively change balance distribution
-   - Probe results quickly outdated
-   - Has cost
-
-Reality:
-  Currently no perfect probing defense exists.
-  Best strategy is to accept some balance leakage
-  and use private channels to reduce probeable channels.`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">發送方 vs 接收方隱私</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Privacy Asymmetry:
-
-Sender Privacy (better):
-  - Chooses path, controls more info
-  - Can choose which nodes to route through
-  - Receiver doesn't know sender identity (unless in invoice)
-  - Can use Trampoline to reduce exposure
-
-Receiver Privacy (worse):
-  - Must provide contact method (invoice/BOLT12)
-  - Route hints leak private channel info
-  - Node ID is prerequisite to receive payments
-  - Sender knows at least the last hop
-
-Route Blinding Improves Receiver Privacy:
-  - Hides real node ID
-  - Hides last few hops of path
-  - Sender only knows entry point
-
-Best Practices:
-  - Sender: Use multi-hop paths, avoid direct connection
-  - Receiver: Use Route Blinding + private channels
-  - Both: Use Tor, periodically rotate nodes/channels`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私威脅模型</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">全局被動對手</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        可以觀察整個網路流量的對手（如 ISP 或國家級行為者）。 可以進行時序關聯和流量分析。Tor
-        可以部分緩解。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">路由節點對手</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        控制一個或多個路由節點的對手。可以看到經過的支付、進行探測、嘗試關聯。 多節點攻擊更強大。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">交易對手</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        你的直接通道對手方。完全知道你的支付活動（如果經過他們的通道）。 選擇可信任的對手方很重要。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://arxiv.org/abs/2003.12470"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">閃電網路隱私研究論文</a
+  <h2>能做什麼</h2>
+  <table>
+    <thead><tr><th>措施</th><th>效果</th><th>代價</th></tr></thead>
+    <tbody>
+      <tr
+        ><td><a href="/tech/lightning/private-channels">私人通道</a></td><td
+          >通道不出現在圖上，較難被探測</td
+        ><td>收款需路由提示或盲化路徑</td></tr
       >
+      <tr
+        ><td><a href="/tech/lightning/route-blinding">Route blinding</a></td><td>隱藏收款方位置</td
+        ><td>需雙方支援</td></tr
+      >
+      <tr><td>Tor</td><td>隱藏節點 IP</td><td>延遲較高，Tor 本身也有限制</td></tr>
+      <tr
+        ><td><a href="/tech/lightning/mpp">MPP</a></td><td>單一節點只看到部分金額</td><td
+          >各分片仍共用 hash</td
+        ></tr
+      >
+      <tr
+        ><td><a href="/tech/lightning/shadow-routes">影子路由</a></td><td
+          >讓 CLTV 看起來還有更多跳</td
+        ><td>HTLC 鎖得更久</td></tr
+      >
+      <tr><td>提高 <code>htlc_minimum_msat</code></td><td>降低探測精度</td><td>擋掉小額付款</td></tr
+      >
+      <tr><td>限制失敗頻率</td><td>減慢大規模探測</td><td>可能誤傷正常付款</td></tr>
+      <tr><td>定期再平衡</td><td>探測結果很快過時</td><td>要付再平衡成本</td></tr>
+      <tr><td>隨機回傳失敗</td><td>增加探測不確定性</td><td>降低真實付款成功率</td></tr>
+    </tbody>
+  </table>
+  <Compare
+    options={[
+      {
+        title: '全域被動對手',
+        points: ['能觀察大範圍網路流量（如 ISP、國家級）', '做時序與流量分析；Tor 可部分緩解'],
+      },
+      {
+        title: '路由節點對手',
+        points: ['控制一或多個路由節點', '看得到經過的付款、可探測、可關聯'],
+      },
+      { title: '交易對手', points: ['你的直接通道對手方', '看得到經過它的所有付款；慎選對手方'] },
+    ]}
+  />
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/lightning/payment-probes">支付探測</a>：探測的正當用途（估費、暖機評分器）
     </li>
+    <li><a href="/tech/lightning/route-blinding">Route Blinding</a>：保護收款方</li>
+    <li><a href="/tech/lightning/ptlcs">PTLCs</a>：消除 hash 關聯</li>
     <li>
-      <a
-        href="/tech/lightning/private-channels"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">私有通道</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/route-blinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Route Blinding</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/ptlcs" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >PTLCs</a
-      >
+      <a href="/tech/lightning/channel-jamming">Channel Jamming</a>：同樣利用「失敗不收費」的攻擊
     </li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/channel-jamming"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Channel Jamming</a
-      >
-      這一拒絕服務攻擊及其緩解措施。
-    </p>
-  </div>
 </ArticleLayout>

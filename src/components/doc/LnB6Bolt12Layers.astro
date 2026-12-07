@@ -1,0 +1,231 @@
+---
+/**
+ * BOLT 12 TLV layering: offer → invoice_request → invoice.
+ * Each later message copies every non-signature field of the earlier one,
+ * which is why the three messages use disjoint TLV ranges.
+ * Pick a message to see which fields it carries and where they came from.
+ * Field numbers are from lightning/bolts 12-offer-encoding.md.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  /** which tab is selected first */
+  initial?: 'offer' | 'invreq' | 'invoice' | 'refund';
+}
+const { label = '互動圖', title = 'BOLT 12 的 TLV 層層複製', initial = 'invoice' } = Astro.props;
+
+type Src = 'offer' | 'invreq' | 'invoice' | 'sig';
+const rows: { t: string; name: string; src: Src; note: string }[] = [
+  { t: '0', name: 'invreq_metadata', src: 'invreq', note: '不可預測的位元組，必填' },
+  { t: '2', name: 'offer_chains', src: 'offer', note: '非比特幣才需要' },
+  { t: '4', name: 'offer_metadata', src: 'offer', note: '發行者自用，例如驗證 cookie' },
+  { t: '6', name: 'offer_currency', src: 'offer', note: 'ISO 4217 貨幣代碼' },
+  { t: '8', name: 'offer_amount', src: 'offer', note: '每件金額' },
+  { t: '10', name: 'offer_description', src: 'offer', note: '有金額時必填' },
+  { t: '12', name: 'offer_features', src: 'offer', note: '功能位' },
+  { t: '14', name: 'offer_absolute_expiry', src: 'offer', note: 'UNIX 秒' },
+  { t: '16', name: 'offer_paths', src: 'offer', note: '通往發行者的盲化路徑' },
+  { t: '18', name: 'offer_issuer', src: 'offer', note: '發行者名稱' },
+  { t: '20', name: 'offer_quantity_max', src: 'offer', note: '最大數量，0 = 不限' },
+  { t: '22', name: 'offer_issuer_id', src: 'offer', note: '發行者公鑰（有 paths 時可省略）' },
+  { t: '80', name: 'invreq_chain', src: 'invreq', note: '' },
+  { t: '82', name: 'invreq_amount', src: 'invreq', note: 'msat' },
+  { t: '84', name: 'invreq_features', src: 'invreq', note: '' },
+  { t: '86', name: 'invreq_quantity', src: 'invreq', note: '' },
+  { t: '88', name: 'invreq_payer_id', src: 'invreq', note: '臨時公鑰，必填' },
+  { t: '89', name: 'invreq_payer_note', src: 'invreq', note: '' },
+  { t: '90', name: 'invreq_paths', src: 'invreq', note: '付款方的盲化路徑' },
+  { t: '91', name: 'invreq_bip_353_name', src: 'invreq', note: '' },
+  { t: '160', name: 'invoice_paths', src: 'invoice', note: '必填' },
+  { t: '162', name: 'invoice_blindedpay', src: 'invoice', note: '每條路徑的彙總費率' },
+  { t: '164', name: 'invoice_created_at', src: 'invoice', note: '必填' },
+  { t: '166', name: 'invoice_relative_expiry', src: 'invoice', note: '預設 7200 秒' },
+  { t: '168', name: 'invoice_payment_hash', src: 'invoice', note: '必填' },
+  { t: '170', name: 'invoice_amount', src: 'invoice', note: '必填，msat' },
+  { t: '172', name: 'invoice_fallbacks', src: 'invoice', note: '鏈上備援' },
+  { t: '174', name: 'invoice_features', src: 'invoice', note: '' },
+  { t: '176', name: 'invoice_node_id', src: 'invoice', note: '必填，簽發票的金鑰' },
+  { t: '240', name: 'signature', src: 'sig', note: 'BIP-340，簽 Merkle root' },
+];
+
+/*
+ * Which rows appear in each view, and how:
+ *  own  = new fields this message adds
+ *  copy = copied verbatim from the previous message
+ *  no   = not present
+ */
+const views = {
+  offer: {
+    label: 'offer（lno）',
+    text: '發行者公布的模板：只有 1–79 範圍的 <code>offer_*</code> 欄位，<strong>沒有簽章</strong>——有錯的話，對方根本拿不到發票。',
+  },
+  invreq: {
+    label: 'invoice_request（lnr）',
+    text: '付款方原樣複製 offer 的全部欄位（含不認識的），加上 0 與 80–159 的 <code>invreq_*</code> 欄位，再用 <code>invreq_payer_id</code> 簽名。',
+  },
+  invoice: {
+    label: 'invoice',
+    text: '收款方複製請求中所有非簽章欄位，加上 160–239 的 <code>invoice_*</code> 欄位，用 <code>invoice_node_id</code> 簽名。整條歷史都在一張發票裡。',
+  },
+  refund: {
+    label: '無 offer 的 invoice_request',
+    text: '退款／提款時由<strong>要付錢的一方</strong>直接發布 invoice_request：自己填 <code>offer_description</code> 等欄位，必須有 <code>invreq_amount</code> 與 <code>invreq_payer_id</code>，而且<strong>不能</strong>帶 <code>signature</code>、<code>offer_amount</code>、<code>offer_paths</code>、<code>offer_issuer_id</code> 等欄位。',
+  },
+} as const;
+
+const forbiddenInRefund = new Set([
+  'signature',
+  'offer_metadata',
+  'offer_chains',
+  'offer_amount',
+  'offer_currency',
+  'offer_features',
+  'offer_quantity_max',
+  'offer_paths',
+  'offer_issuer_id',
+]);
+
+const state = (src: Src, name: string, v: keyof typeof views) => {
+  if (v === 'offer') return src === 'offer' ? 'own' : 'no';
+  if (v === 'invreq')
+    return src === 'offer' ? 'copy' : src === 'invreq' || src === 'sig' ? 'own' : 'no';
+  if (v === 'invoice') return src === 'invoice' || src === 'sig' ? 'own' : 'copy';
+  // refund
+  if (forbiddenInRefund.has(name)) return 'ban';
+  return src === 'offer' || src === 'invreq' ? 'own' : 'no';
+};
+const srcColor: Record<Src, string> = {
+  offer: 'var(--accent)',
+  invreq: 'var(--quantum)',
+  invoice: 'var(--ok)',
+  sig: 'var(--quantum-2)',
+};
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="切換訊息"
+  tone="bitcoin"
+  caption="TLV 編號取自 BOLT 12 規格。實心：此訊息新增的欄位；虛線框：從上一層原樣複製；刪除線：此情境禁止出現。可選欄位只在需要時才出現，圖中列出的是「可能出現」的欄位。"
+>
+  <div data-lnb6-b12 data-initial={initial}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="選擇 BOLT 12 訊息">
+      {
+        Object.entries(views).map(([k, v]) => (
+          <button type="button" class="v-btn" data-view={k} aria-pressed="false">
+            {v.label}
+          </button>
+        ))
+      }
+    </div>
+
+    {
+      Object.entries(views).map(([k, v]) => (
+        <p
+          class="mt-4 hidden text-sm leading-relaxed text-[var(--text-secondary)]"
+          data-text={k}
+          set:html={v.text}
+        />
+      ))
+    }
+
+    <div class="mt-4 grid gap-1.5 sm:grid-cols-2" data-rows>
+      {
+        rows.map((r) => (
+          <div
+            class="lnb6-row flex items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px]"
+            style={`--c:${srcColor[r.src]}`}
+            data-offer={state(r.src, r.name, 'offer')}
+            data-invreq={state(r.src, r.name, 'invreq')}
+            data-invoice={state(r.src, r.name, 'invoice')}
+            data-refund={state(r.src, r.name, 'refund')}
+          >
+            <span class="v-stat w-8 shrink-0 text-right text-[var(--text-tertiary)]">{r.t}</span>
+            <span class="lnb6-name font-mono text-[var(--text-primary)]">{r.name}</span>
+            {r.note && (
+              <span class="ml-auto hidden text-[11px] text-[var(--text-tertiary)] md:inline">
+                {r.note}
+              </span>
+            )}
+          </div>
+        ))
+      }
+    </div>
+
+    <div class="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-tertiary)]">
+      <span><i class="lnb6-k" style="--c:var(--accent)"></i>offer 1–79</span>
+      <span><i class="lnb6-k" style="--c:var(--quantum)"></i>invoice_request 0、80–159</span>
+      <span><i class="lnb6-k" style="--c:var(--ok)"></i>invoice 160–239</span>
+      <span><i class="lnb6-k" style="--c:var(--quantum-2)"></i>簽章 240–1000</span>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  .lnb6-row {
+    border: 1px solid transparent;
+    transition:
+      opacity 240ms var(--ease-out),
+      background 240ms var(--ease-out);
+  }
+  .lnb6-row.is-own {
+    background: color-mix(in srgb, var(--c) 16%, transparent);
+    border-color: color-mix(in srgb, var(--c) 45%, transparent);
+  }
+  .lnb6-row.is-copy {
+    border: 1px dashed color-mix(in srgb, var(--c) 55%, transparent);
+  }
+  .lnb6-row.is-no {
+    opacity: 0.22;
+  }
+  .lnb6-row.is-ban {
+    opacity: 0.55;
+  }
+  .lnb6-row.is-ban .lnb6-name {
+    text-decoration: line-through;
+    text-decoration-color: var(--danger);
+    text-decoration-thickness: 2px;
+  }
+  .lnb6-k {
+    display: inline-block;
+    width: 0.7rem;
+    height: 0.7rem;
+    margin-right: 0.35rem;
+    vertical-align: -1px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--c) 40%, transparent);
+    border: 1px solid var(--c);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lnb6-row {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-view]')];
+    const texts = [...root.querySelectorAll<HTMLElement>('[data-text]')];
+    const rows = [...root.querySelectorAll<HTMLElement>('.lnb6-row')];
+    const show = (v: string) => {
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+      texts.forEach((t) => t.classList.toggle('hidden', t.dataset.text !== v));
+      rows.forEach((r) => {
+        const s = r.dataset[v] ?? 'no';
+        for (const c of ['own', 'copy', 'no', 'ban']) r.classList.toggle(`is-${c}`, s === c);
+      });
+    };
+    btns.forEach((b) => b.addEventListener('click', () => show(b.dataset.view!)));
+    show(root.dataset.initial || 'invoice');
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb6-b12]').forEach(mount)
+  );
+</script>

@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB6Bolt12Layers from '@/components/doc/LnB6Bolt12Layers.astro';
 ---
 
 <ArticleLayout
@@ -12,318 +17,193 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="20 分鐘"
+  tags={['BOLT 12', 'BOLT 4']}
   prevPage={{ title: 'Splicing', href: '/tech/lightning/splicing' }}
   nextPage={{ title: 'Taproot Channels', href: '/tech/lightning/taproot-channels' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 BOLT12？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BOLT12 是閃電網路規範的重大更新，引入了「Offers」概念——一種可重複使用的支付請求格式。 與一次性的
-    BOLT11 發票不同，Offers 可以永久有效，並支持更豐富的功能， 如訂閱支付、退款、和更好的隱私保護。
+  <TLDR tone="bitcoin">
+    <p>① Offer（<code>lno…</code>）是可重複使用的付款模板，本身不含 payment_hash，可以長期有效。</p>
+    <p>
+      ② 付款方用 onion message 送出 <code>invoice_request</code>，收款方回傳一張專屬的
+      invoice，再照常付款。
+    </p>
+    <p>③ 盲化路徑與臨時金鑰讓收付雙方都不必暴露節點身分；BOLT 12 已併入 lightning/bolts 規格。</p>
+  </TLDR>
+
+  <h2>為什麼需要 BOLT 12</h2>
+  <p>
+    BOLT 11 發票設計上是一次性的，每次付款都要新發票。規格本身也列出 BOLT 11
+    的幾個問題：簽章涵蓋整張發票，無法只證明部分內容；沒有「奇數可忽略」規則，難以擴充；pico-bitcoin
+    金額單位常被誤用；同一張發票被付兩次是危險的。BOLT 12 改用 TLV 編碼的 offer 來解決。
   </p>
+  <table>
+    <thead>
+      <tr><th scope="col">特性</th><th scope="col">BOLT 11</th><th scope="col">BOLT 12</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>使用次數</td><td>一次性</td><td>offer 可重複使用</td></tr>
+      <tr
+        ><td>金額</td><td>固定或留空</td><td>固定（可用法幣計價）、或由付款方決定；可加數量</td></tr
+      >
+      <tr
+        ><td>有效期</td><td>預設 1 小時</td><td>offer 可不設到期；每張 invoice 預設 7200 秒</td></tr
+      >
+      <tr
+        ><td>付款方隱私</td><td>有限</td><td>臨時 <code>invreq_payer_id</code> + 回程盲化路徑</td
+        ></tr
+      >
+      <tr
+        ><td>收款方隱私</td><td>節點 ID 暴露</td><td>可只給 <code>offer_paths</code>，隱藏節點</td
+        ></tr
+      >
+      <tr><td>退款</td><td>無標準</td><td>內建「商家付給使用者」流程</td></tr>
+      <tr
+        ><td>文字前綴</td><td><code>lnbc…</code></td><td
+          ><code>lno…</code>（offer）、<code>lnr…</code>（invoice_request）</td
+        ></tr
+      >
+      <tr
+        ><td>編碼</td><td>bech32 + checksum</td><td
+          >bech32 字元集的 TLV，無 checksum，可用 <code>+</code> 分段</td
+        ></tr
+      >
+    </tbody>
+  </table>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>為什麼需要 BOLT12？</strong>
-      BOLT11 發票設計上是一次性的，每次支付都需要新發票。 BOLT12 Offers 解決了這個問題，同時帶來了更好的隱私和功能。
-    </p>
-  </div>
+  <h2>一次付款的往返</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="Offer 付款流程"
+    actors={['付款方', '盲化路徑', '商家']}
+    messages={[
+      {
+        from: '商家',
+        to: '商家',
+        label: '建立 offer',
+        note: '寫入描述、金額（或不寫）、<code>offer_issuer</code>，並附上 <code>offer_paths</code> 或 <code>offer_issuer_id</code>。',
+      },
+      {
+        from: '商家',
+        to: '付款方',
+        label: 'lno1…',
+        note: '印在網頁、QR code 或 NFC 標籤上，可以無限次使用。',
+      },
+      {
+        from: '付款方',
+        to: '盲化路徑',
+        label: 'invoice_request',
+        note: '透過 onion message 送到 offer_paths 的入口；附上自己的 <code>reply_path</code>。',
+      },
+      {
+        from: '盲化路徑',
+        to: '商家',
+        label: 'invoice_request',
+        note: '中間節點看不到內容，也不知道終點是誰。',
+      },
+      {
+        from: '商家',
+        to: '盲化路徑',
+        label: 'invoice',
+        note: '新產生 preimage，回傳帶 <code>invoice_payment_hash</code> 與 <code>invoice_paths</code> 的發票。',
+      },
+      { from: '盲化路徑', to: '付款方', label: 'invoice' },
+      {
+        from: '付款方',
+        to: '商家',
+        label: 'HTLC',
+        note: '經發票中的盲化付款路徑送出 HTLC。',
+      },
+      {
+        from: '商家',
+        to: '付款方',
+        label: 'preimage',
+        note: '付款成功；preimage 加上簽名發票就是收據。',
+        kind: 'secret',
+      },
+    ]}
+    caption="前四步只有 onion message，不動用任何資金。詳細的欄位驗證見 Invoice Request。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">BOLT11 vs BOLT12</h2>
+  <h2>欄位：一層包一層</h2>
+  <p>
+    offer 的欄位會被原樣複製進 invoice_request，再被複製進 invoice，所以三者使用互不重疊的 TLV
+    編號。切換看看每個訊息帶了什麼：
+  </p>
+  <LnB6Bolt12Layers label="Fig. 2" initial="offer" />
+  <p>幾條重要規則：</p>
+  <ul>
+    <li>
+      <code>offer_amount</code> 是<strong>每件</strong>的金額；設了金額就必須有 <code
+        >offer_description</code
+      >。有 <code>offer_currency</code> 時，金額以該貨幣的最小單位計（例如美分）。
+    </li>
+    <li>
+      沒有 <code>offer_paths</code> 時必須有 <code>offer_issuer_id</code>；兩者都沒有的 offer
+      無法回應。
+    </li>
+    <li>超過 <code>offer_absolute_expiry</code> 後，付款方不得再送出請求。</li>
+    <li>offer 沒有簽章：如果內容被竄改，收款方根本不會回傳發票。</li>
+  </ul>
 
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >特性</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >BOLT11</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >BOLT12</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">使用次數</td>
-          <td class="py-3 px-4">一次性</td>
-          <td class="py-3 px-4">可重複使用</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">金額</td>
-          <td class="py-3 px-4">固定或為空</td>
-          <td class="py-3 px-4">固定、範圍或付款者決定</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">有效期</td>
-          <td class="py-3 px-4">通常 1 小時</td>
-          <td class="py-3 px-4">可永久有效</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">付款者隱私</td>
-          <td class="py-3 px-4">有限</td>
-          <td class="py-3 px-4">支持盲化路徑</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">收款者隱私</td>
-          <td class="py-3 px-4">節點 ID 暴露</td>
-          <td class="py-3 px-4">可隱藏節點 ID</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">退款支持</td>
-          <td class="py-3 px-4">無</td>
-          <td class="py-3 px-4">內建支持</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">格式前綴</td>
-          <td class="py-3 px-4">lnbc...</td>
-          <td class="py-3 px-4">lno...（offer）</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+  <h2>隱私：盲化路徑與 onion message</h2>
+  <Compare
+    options={[
+      {
+        title: '盲化路徑',
+        tag: 'Blinded Paths',
+        tone: 'good',
+        points: [
+          '收款方只公開路徑的入口節點，後半段以加密資料表示',
+          'offer 用 <code>offer_paths</code>，invoice 用 <code>invoice_paths</code>',
+          'invoice 一定要有盲化付款路徑；不在乎隱私時可給只含自己的單跳路徑',
+        ],
+      },
+      {
+        title: 'Onion Messages',
+        tag: 'BOLT 4',
+        tone: 'neutral',
+        points: [
+          '借用閃電網路節點與洋蔥加密傳訊息，不鎖定資金',
+          '端到端加密，中間節點看不到內容',
+          '支援 <code>reply_path</code>，對方能回覆而不知道你是誰',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Offers 工作流程</h2>
-
-  <div class="not-prose mb-8 space-y-3">
-    {
-      [
-        {
-          step: '1',
-          title: '創建 Offer',
-          desc: '商家創建一個 Offer（lno1...），包含描述、金額範圍等資訊',
-        },
-        {
-          step: '2',
-          title: '發送請求',
-          desc: '付款者掃描 Offer，通過洋蔥訊息發送 invoice_request',
-        },
-        { step: '3', title: '返回發票', desc: '商家收到請求，生成專屬發票並通過洋蔥訊息返回' },
-        { step: '4', title: '完成支付', desc: '付款者收到發票，按正常流程完成閃電支付' },
-      ].map((item) => (
-        <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border-default)]">
-          <div class="flex-shrink-0 w-8 h-8 rounded-full bg-yellow-500 text-white flex items-center justify-center font-bold text-sm">
-            {item.step}
-          </div>
-          <div>
-            <h4 class="font-semibold text-[var(--text-primary)]">{item.title}</h4>
-            <p class="text-sm text-[var(--text-secondary)]">{item.desc}</p>
-          </div>
-        </div>
-      ))
-    }
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Offer 格式解析</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code># 範例 Offer
-lno1qgsqvgjwvd...（bech32m 編碼）
-
-# 解碼後的內容
-offer_id: 8a3c...
-description: "Coffee Shop Tips"
-issuer: "Bitcoin Cafe"
-amount_msat: 0 (付款者決定)
-features: 0x0200
-paths: [blinded_path_1, blinded_path_2]
-node_id: (隱藏，使用盲化路徑)</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">關鍵功能</h2>
-
-  <div class="grid md:grid-cols-2 gap-6 mb-8">
-    <div class="p-6 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-3">
-        盲化路徑 (Blinded Paths)
-      </h3>
-      <p class="text-sm text-[var(--text-secondary)] mb-3">
-        收款者可以提供「盲化路徑」而非真實節點 ID。 付款者只知道路徑的入口點，無法得知最終目的地。
-      </p>
-      <div class="p-3 rounded bg-[var(--bg-secondary)] font-mono text-xs">
-        A → B → ??? → ??? → 收款者<br />
-        （後半段路徑被加密）
-      </div>
-    </div>
-
-    <div class="p-6 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-3">
-        洋蔥訊息 (Onion Messages)
-      </h3>
-      <p class="text-sm text-[var(--text-secondary)] mb-3">
-        BOLT12 使用洋蔥訊息進行通訊，無需建立通道即可發送訊息。 這允許匿名請求發票。
-      </p>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>無需支付即可通訊</li>
-        <li>端到端加密</li>
-        <li>支持回覆路徑</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">應用場景</h2>
-
-  <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
-    {
-      [
-        {
-          title: '靜態支付碼',
-          desc: '一個 Offer 可以永久使用，適合打賞、捐款',
-          icon: '🎁',
-        },
-        {
-          title: '訂閱服務',
-          desc: '定期支付服務費，無需每次生成新發票',
-          icon: '🔄',
-        },
-        {
-          title: '退款機制',
-          desc: '商家可以通過原支付路徑發起退款',
-          icon: '↩️',
-        },
-        {
-          title: '隱私支付',
-          desc: '盲化路徑保護收款者身份',
-          icon: '🔒',
-        },
-        {
-          title: 'NFC 支付',
-          desc: 'Offer 可嵌入 NFC 標籤，簡化線下支付',
-          icon: '📱',
-        },
-        {
-          title: '自動支付',
-          desc: '結合 LSP 實現自動化支付流程',
-          icon: '⚡',
-        },
-      ].map((item) => (
-        <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-          <div class="text-2xl mb-2">{item.icon}</div>
-          <h4 class="font-semibold text-[var(--text-primary)] mb-1">{item.title}</h4>
-          <p class="text-sm text-[var(--text-secondary)]">{item.desc}</p>
-        </div>
-      ))
-    }
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Offer 類型</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >類型</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >前綴</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >用途</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Offer</td>
-          <td class="py-3 px-4 font-mono">lno1...</td>
-          <td class="py-3 px-4">收款者發布，請求付款</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Invoice Request</td>
-          <td class="py-3 px-4 font-mono">lnr1...</td>
-          <td class="py-3 px-4">付款者發送，請求發票</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Invoice</td>
-          <td class="py-3 px-4 font-mono">lni1...</td>
-          <td class="py-3 px-4">收款者回應，包含支付詳情</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Invoice Error</td>
-          <td class="py-3 px-4">-</td>
-          <td class="py-3 px-4">錯誤回應</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >實現</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >狀態</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >備註</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">CLN (Core Lightning)</td>
-          <td class="py-3 px-4"><span class="text-green-500">✓ 完整支持</span></td>
-          <td class="py-3 px-4">Rusty Russell 主導開發</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">LDK</td>
-          <td class="py-3 px-4"><span class="text-green-500">✓ 已支持</span></td>
-          <td class="py-3 px-4">Spiral 開發</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Eclair</td>
-          <td class="py-3 px-4"><span class="text-green-500">✓ 已支持</span></td>
-          <td class="py-3 px-4">ACINQ</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">LND</td>
-          <td class="py-3 px-4"><span class="text-yellow-500">⏳ 開發中</span></td>
-          <td class="py-3 px-4">計劃支持</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Phoenix</td>
-          <td class="py-3 px-4"><span class="text-green-500">✓ 已支持</span></td>
-          <td class="py-3 px-4">移動端錢包</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">CLI 範例</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code># 創建 Offer (CLN)
+  <h2>應用與工具</h2>
+  <ul>
+    <li><strong>靜態收款碼</strong>：一個 offer 長期貼在網頁或店面，適合打賞與捐款。</li>
+    <li><strong>NFC／QR 線下付款</strong>：offer 精簡，適合放在標籤上；QR code 建議用大寫。</li>
+    <li>
+      <strong>退款與提款</strong>：商家發布 invoice_request（<code>lnr…</code>），使用者回一張
+      invoice 來領錢——見 <a href="/tech/lightning/offers-refunds">Offers 退款</a>。
+    </li>
+    <li>
+      <strong>定期付款</strong>：曾在草案中的 recurrence 欄位<strong>不在</strong
+      >目前併入的規格中，見 <a href="/tech/lightning/bolt12-recurrence">BOLT 12 Recurrence</a>。
+    </li>
+  </ul>
+  <p>Core Lightning 的指令範例（參數以各版本文件為準）：</p>
+  <pre><code>{`# 建立金額由付款方決定的 offer
 lightning-cli offer any "Coffee tips"
+# → 回傳 "bolt12": "lno1..."
 
-# 返回：
-# "bolt12": "lno1qgsqvgjwvd..."
-# "offer_id": "8a3c..."
+# 依 offer 索取發票（金額以 msat 計）
+lightning-cli fetchinvoice lno1... 10000
 
-# 從 Offer 獲取發票
-lightning-cli fetchinvoice lno1qgsqvgjwvd... 10000
+# 付款
+lightning-cli pay <fetchinvoice 回傳的 invoice>`}</code></pre>
+  <Callout type="info" title="實作支援">
+    Core Lightning、LDK、Eclair 等實作與 Phoenix 等錢包已支援
+    offers；各實作的支援程度變化很快，請以官方版本說明為準。
+  </Callout>
 
-# 支付 BOLT12 發票
-lightning-cli pay lni1qqs...</code></pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>最佳實踐：</strong>
-      對於需要接收多次支付的場景（如打賞、訂閱），優先使用 BOLT12 Offers 而非 BOLT11 發票。 這不僅提供更好的用戶體驗，還增強了隱私保護。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/invoice-request">Invoice Request</a>：請求的欄位與驗證</li>
+    <li><a href="/tech/lightning/onion-messages">Onion Messages</a>：BOLT 12 的傳輸層</li>
+    <li><a href="/tech/lightning/blinded-paths">Blinded Paths</a>：如何隱藏收款節點</li>
+    <li><a href="/tech/lightning/offers-refunds">Offers 退款</a>：商家付給使用者</li>
+  </ul>
 </ArticleLayout>

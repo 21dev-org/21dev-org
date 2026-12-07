@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB2FactoryCalc from '@/components/doc/LnB2FactoryCalc.astro';
 ---
 
 <ArticleLayout
@@ -11,316 +17,163 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Channel Factories' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="10 分鐘"
+  tags={['研究提案']}
   prevPage={{ title: 'Dual-Funded Channels', href: '/tech/lightning/dual-funded' }}
   nextPage={{ title: 'Eltoo', href: '/tech/lightning/eltoo' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Channel Factory？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Channel Factory（通道工廠）是一種讓多個參與者共享一筆鏈上交易來創建多個閃電通道的技術。
-    傳統上，每個通道需要單獨的鏈上交易。通道工廠可以讓 N 個參與者用一筆交易創建 最多 N×(N-1)/2
-    個通道，大幅降低鏈上成本。
+  <TLDR tone="bitcoin">
+    <p>① 通道工廠讓 N 個人<strong>共用一筆鏈上交易</strong>，在鏈下開出最多 N(N−1)/2 條通道。</p>
+    <p>② 工廠內重新分配通道<strong>不需上鏈</strong>，但每次都要所有參與者簽名。</p>
+    <p>③ 目前仍是研究提案；最乾淨的版本需要 <strong>ANYPREVOUT</strong> 之類的軟分叉。</p>
+  </TLDR>
+
+  <Callout type="warning" title="研究階段">
+    Channel Factories 由 Burchert、Decker 與 Wattenhofer
+    提出，尚未在主網部署。不靠軟分叉也能做出受限的版本，但多方狀態管理成本較高。
+  </Callout>
+
+  <h2>擴展性問題</h2>
+  <p>
+    每條通道都需要一筆鏈上 funding
+    交易。如果一群人想彼此兩兩相連，交易數會隨人數平方成長；就算只是每人連到同一個 LSP，也要 N
+    筆。拖動看看：
+  </p>
+  <LnB2FactoryCalc label="Fig. 1" />
+
+  <h2>三層結構</h2>
+  <Steps
+    steps={[
+      {
+        title: '第 1 層：工廠的 funding 交易（上鏈）',
+        body: '每位參與者放入自己的 UTXO，輸出是一個 N-of-N 多簽（或聚合公鑰）。例如 Alice、Bob、Carol 各 1 BTC，鎖進 3-of-3。',
+      },
+      {
+        title: '第 2 層：分配交易（鏈下）',
+        body: '花費第 1 層的輸出，切出多條通道的 funding 輸出：例如 Alice–Bob 1 BTC、Bob–Carol 1 BTC、Alice–Carol 1 BTC。這筆交易簽好但不廣播。',
+      },
+      {
+        title: '第 3 層：各通道的承諾交易（鏈下）',
+        body: '每條通道照一般閃電通道運作，只有該通道的兩人參與。',
+      },
+    ]}
+  />
+  <p>
+    平常只有第 1 層在鏈上。任何人都可以在必要時把第 2、3
+    層依序廣播上鏈，取回自己的資金——這就是安全性的來源，也是單方退出時的成本。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>研究階段：</strong>
-      Channel Factories 目前仍是研究提案，尚未在主網實現。 需要 SIGHASH_ANYPREVOUT 或類似的軟分叉來實現最佳版本。
-    </p>
-  </div>
+  <h2>在工廠內重新分配</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="Alice 想在工廠裡新開一條 Alice–Dave 通道"
+    actors={['Alice', 'Bob', 'Carol', 'Dave']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '提出新分配',
+        note: '目前通道：Alice–Bob、Bob–Carol、Carol–Dave。Alice 提議把部分資金切成新的 Alice–Dave 通道（總額不變）。',
+      },
+      { from: 'Alice', to: 'Bob', label: '新分配交易' },
+      { from: 'Alice', to: 'Carol', label: '新分配交易' },
+      { from: 'Alice', to: 'Dave', label: '新分配交易' },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: '簽名',
+        note: '每個人都必須簽——就算新通道跟 Bob 無關。',
+        kind: 'secret',
+      },
+      { from: 'Carol', to: 'Alice', label: '簽名', kind: 'secret' },
+      { from: 'Dave', to: 'Alice', label: '簽名', kind: 'secret' },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '作廢舊分配',
+        note: '新分配生效前，舊的分配交易必須失效：在 LN-penalty 下要交換撤銷資訊；在 Eltoo 下，新狀態可以直接覆蓋舊狀態。',
+      },
+      {
+        from: 'Carol',
+        to: 'Carol',
+        label: '若有人不簽……',
+        note: '只要一人離線或拒絕，整個工廠都無法更新——只能維持現狀，或把工廠上鏈關閉。',
+        kind: 'fail',
+      },
+    ]}
+    caption="通道內的日常付款只需要該通道的兩人；只有「改變通道的切法」才需要全體簽名。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">擴展性問題</h2>
+  <h2>為什麼 Eltoo 很重要</h2>
+  <Compare
+    options={[
+      {
+        title: 'LN-Penalty 下',
+        tone: 'bad',
+        points: [
+          '每次重新分配都要撤銷舊狀態，撤銷資訊隨參與者與更新次數膨脹',
+          '多方之間「懲罰誰、怎麼分」難以設計',
+          '原始論文改用遞減時間鎖的失效樹，更新次數受限',
+        ],
+      },
+      {
+        title: 'Eltoo 下',
+        tone: 'good',
+        points: [
+          '新狀態以 ANYPREVOUT 直接覆蓋舊狀態，不必保存撤銷資訊',
+          '有人廣播舊分配，其他人用最新的覆蓋即可',
+          '離線的參與者不會被懲罰，天然適合多方協議',
+        ],
+      },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Problem with Traditional Channel Opening:
-
-Assume 10 people want to open channels with each other:
-
-  Channels needed: 10 x 9 / 2 = 45 channels
-  On-chain TXs needed: 45
-  Assume fee per TX: 10,000 sats
-  Total cost: 450,000 sats
-
-As participants increase:
-  - 20 people: 190 channels -> 1,900,000 sats
-  - 100 people: 4,950 channels -> 49,500,000 sats
-  - Scalability is very poor!
-
-Channel Factory Solution:
-
-  10 people share one Factory
-  On-chain TXs needed: 1 (open) + 1 (close)
-  Total cost: ~20,000 sats (huge savings!)
-
-  Factory can create any channel configuration internally
-  No additional on-chain transactions needed`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">基本結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Factory Layer Structure:
-
-Layer 1: Funding Transaction
-
-  Inputs: Each participant's UTXO
-  Output: N-of-N multisig address
-
-  Alice: 1 BTC --+
-  Bob: 1 BTC ----+--> [3-of-3 multisig] = 3 BTC
-  Carol: 1 BTC --+
-
-Layer 2: Allocation Transaction
-
-  Spends Layer 1 multisig output
-  Creates multiple channel outputs
-
-  3 BTC --> Alice-Bob channel: 1 BTC
-        --> Bob-Carol channel: 1 BTC
-        --> Alice-Carol channel: 1 BTC
-
-  These channels are "virtual" - not on-chain!
-
-Layer 3: Commitment Transactions
-
-  Each channel has its own commitment TX
-  Normal Lightning channel mechanics
-
-Key Points:
-  - Only Layer 1 TX goes on-chain
-  - Layers 2 and 3 are off-chain state
-  - Can force any layer on-chain if needed
-  - State updates require all participants' signatures`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">狀態更新</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Factory State Updates:
-
-Scenario: Alice wants to open new channel with Dave
-
-Current State:
-  Factory: Alice, Bob, Carol, Dave
-  Channels: Alice-Bob, Bob-Carol, Carol-Dave
-  Balance allocation: 1 BTC each
-
-Update Flow:
-  1. Alice proposes new allocation state
-  2. All 4 people sign new allocation TX
-  3. Old state is revoked
-  4. New state takes effect
-
-New State:
-  Channels: Alice-Bob, Bob-Carol, Carol-Dave, Alice-Dave
-  Each channel allocated 0.8 BTC (total unchanged)
-
-Challenges:
-  - All participants must be online and agree
-  - Anyone refuses -> cannot update
-  - Coordination cost increases with more participants
-  - This is Factory's main limitation`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Eltoo 的重要性</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">沒有 Eltoo 的問題</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 LN-Penalty 機制時，每個狀態更新需要存儲撤銷密鑰。
-        多方參與時，撤銷密鑰數量爆炸性增長，實際不可行。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">有 Eltoo 的優勢</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        <a href="/tech/lightning/eltoo" class="underline">Eltoo</a> 使用狀態編號機制， 新狀態可以直接覆蓋舊狀態。無需存儲撤銷信息，完美適合多方協議。
-      </p>
-    </div>
-  </div>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Eltoo + Channel Factory:
-
-Using SIGHASH_ANYPREVOUT:
-
-Update TX #1 --+
-Update TX #2 --+--> Any can spend Funding TX
-Update TX #3 --+
-   ...
-Update TX #N ----> Latest state
-
-Settlement TX ----> Final settlement
-
-Flow:
-  1. Anyone broadcasts any old Update TX
-  2. Others can broadcast newer Update TX
-  3. Only latest state takes effect
-  4. Settlement TX completes settlement
-
-Benefits:
-  - No need to store revocation keys
-  - State can update infinitely
-  - Offline participants won't be punished
-  - Perfect for multi-party protocols`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">企業內部網路</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        公司內部的多個部門或子公司可以共享一個 Factory，
-        在內部進行頻繁的資金流轉而幾乎無需鏈上交易。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">交易所聯盟</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        多個交易所可以創建 Factory 進行清結算，大幅減少鏈上交易需求。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">LSP 聯盟</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        多個 LSP 可以共享 Factory，為用戶提供更好的連通性和更低的成本。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">社群/DAO</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        去中心化組織的成員可以使用 Factory 進行內部資金流轉， 治理決策可以調整通道配置。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">挑戰與限制</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Factory Challenges:
-
-1. Coordination Problem
-   - All participants must be online to update
-   - One offline -> everyone stuck
-   - Malicious participant can block updates
-   - Need incentive mechanism for cooperation
-
-2. Exit Cost
-   - Single exit requires closing entire Factory
-   - Or expensive on-chain split
-   - May need "virtual" exit mechanism
-
-3. Capital Efficiency
-   - Funds locked in Factory
-   - Cannot use for channels outside Factory
-   - Need to balance internal/external liquidity
-
-4. Soft Fork Dependency
-   - Best implementation needs SIGHASH_ANYPREVOUT
-   - Or similar covenant support
-   - Not yet activated on Bitcoin
-
-5. Complexity
-   - Multi-layer transaction structure
-   - Complex state management
-   - High implementation and audit difficulty
-
-Possible Mitigations:
-  - Small-scale Factory (5-10 people)
-  - Trust assumptions (e.g., within enterprise)
-  - Incentive mechanisms (deposit/reputation)
-  - Backup exit paths`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關概念</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Ark</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Ark 是另一種多方協議設計，使用不同的方法解決擴展性問題。
-        它允許用戶無需與其他參與者協調就能發送支付。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Statechains</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Statechains 允許 UTXO 所有權的鏈下轉移，是另一種 Layer 2 擴展方案。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Virtual Channels</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        虛擬通道是在現有通道之上創建的「虛擬」通道，不需要額外的鏈上交易。 Channel Factory
-        可以看作是虛擬通道概念的擴展。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-yellow-500/20 text-yellow-600 dark:text-yellow-400"
-          >研究階段</span
-        >
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Channel Factories 目前處於研究和提案階段。需要等待 SIGHASH_ANYPREVOUT
-        軟分叉激活後才能實現最佳版本。 部分簡化版本可以在現有 Bitcoin 上實現，但有更多限制。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://tik-old.ee.ethz.ch/file/a20a865ce40d40c8f942cf206a7cba96/Scalable_Funding_Of_Blockchain_Micropayment_Networks.pdf"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Channel Factories 原始論文</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/eltoo" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Eltoo / LN-Symmetry</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/dual-funded"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Dual-Funded Channels</a
-      >
-    </li>
+  <h2>使用場景與挑戰</h2>
+  <ul>
+    <li><strong>LSP 與其使用者</strong>：一筆交易替一批使用者開通道，降低每人分攤的費用。</li>
+    <li><strong>交易所或企業之間</strong>：已有信任關係的少數參與者頻繁清算。</li>
+    <li><strong>社群</strong>：成員在工廠內彈性調整彼此的通道。</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/eltoo"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Eltoo</a
+  <table>
+    <thead>
+      <tr><th>挑戰</th><th>說明</th><th>可能的緩解</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>協調</td><td>每次重新分配需要全員在線並同意，一人可卡住所有人</td><td
+          >小規模工廠、以 LSP 為中心的設計</td
+        ></tr
       >
-      如何簡化狀態更新並啟用 Channel Factories。
-    </p>
-  </div>
+      <tr
+        ><td>退出成本</td><td>單方退出可能要把多層交易一起上鏈</td><td
+          >樹狀分配，讓退出只需上鏈一條分支</td
+        ></tr
+      >
+      <tr
+        ><td>資金效率</td><td>鎖在工廠裡的資金不能用在工廠外的通道</td><td>平衡工廠內外的流動性</td
+        ></tr
+      >
+      <tr
+        ><td>軟分叉依賴</td><td>最佳版本需要 ANYPREVOUT 或類似 covenant</td><td
+          >先以現有腳本做受限版本</td
+        ></tr
+      >
+      <tr><td>複雜度</td><td>多層交易與狀態，實作與審計難度高</td><td>—</td></tr>
+    </tbody>
+  </table>
+  <p>
+    相關的多方設計還有 <strong>Ark</strong>（使用者不必與其他參與者協調即可付款）、<strong
+      >Statechains</strong
+    >（鏈下轉移整個 UTXO 的所有權），以及在既有通道上再疊一層的<strong>虛擬通道</strong>。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/eltoo">Eltoo / LN-Symmetry</a>：讓多方狀態更新變簡單</li>
+    <li>
+      <a href="/tech/lightning/dual-funded">Dual-Funded Channels</a>：多方一起拼一筆交易的先例
+    </li>
+    <li><a href="/tech/lightning/lsp">LSP</a>：工廠最可能的經營者</li>
+    <li><a href="/tech/lightning/payment-channels">支付通道</a>：一條通道的基本原理</li>
+  </ul>
 </ArticleLayout>

@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB6FeatureBits from '@/components/doc/LnB6FeatureBits.astro';
 ---
 
 <ArticleLayout
@@ -12,334 +16,203 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 9', 'BOLT 1']}
   prevPage={{ title: 'Failure Codes', href: '/tech/lightning/failure-codes' }}
   nextPage={{ title: 'Node Operation', href: '/tech/lightning/node-operation' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是功能位？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    功能位（Feature Bits）是閃電網路節點用來宣告和協商所支援功能的機制。
-    每個功能用一對位元表示：偶數位表示強制（compulsory），奇數位表示可選（optional）。
-    這種設計允許網路平滑升級，同時保持向後兼容。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 每個功能佔一對位元：偶數位 = <strong>必須</strong>（compulsory），奇數位 = <strong
+        >可選</strong
+      >（optional），從最低位 bit 0 開始編號。
+    </p>
+    <p>② 收到不認識的奇數位就忽略；收到不認識的偶數位就必須斷線——「it's ok to be odd」。</p>
+    <p>③ 新功能先以奇數位推出，普及後才升級為偶數位；普及到人人都有的功能，BOLT 9 標為 ASSUMED。</p>
+  </TLDR>
+
+  <h2>協商怎麼運作</h2>
+  <p>
+    連線建立後，雙方的第一個訊息都是 <code>init</code>，裡面的 <code>features</code> 欄位就是功能位向量（大端序位元組，應使用最短長度）。依
+    BOLT 1：一方以任一位元宣告就叫 <em>offered</em>；雙方都 offered，或自己以偶數位宣告，該功能就算 <em
+      >negotiated</em
+    >。試著切換下面的設定：
   </p>
+  <LnB6FeatureBits label="Fig. 1" />
+  <Steps
+    steps={[
+      {
+        title: '交換 init',
+        body: '雙方各送一個 <code>init</code>，在收到對方的 <code>init</code> 前不能送其他訊息。',
+      },
+      {
+        title: '合併位元圖',
+        body: '把舊的 <code>globalfeatures</code> 與 <code>features</code> 做 OR，當成一份功能清單。',
+      },
+      { title: '不認識的位元', body: '奇數位 → 忽略；偶數位 → 關閉連線。' },
+      {
+        title: '相依關係',
+        body: '功能向量沒有設好所有已知的遞移相依（例如 <code>basic_mpp</code> 需要 <code>payment_secret</code>）時，必須關閉連線。',
+      },
+      { title: '同時設兩個位元', body: '發送方不得同時設可選與必須位；若收到，視為必須。' },
+    ]}
+  />
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>功能協商：</strong>
-      節點在建立連接、開通道、發送發票時交換功能位。 雙方只使用共同支援的功能。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">功能位結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Feature Bit Encoding Rules
-
-Each feature uses a consecutive pair of bits:
-
-Bit 2N (even): Compulsory support
-  -> If peer doesn't support, must disconnect
-
-Bit 2N+1 (odd): Optional support
-  -> If peer doesn't support, can still connect
-
-Example: data_loss_protect (feature 0/1)
-
-Bit 0 (even) set to 1:
-• Means: I require this feature
-• Result: Peer must support, otherwise disconnect
-
-Bit 1 (odd) set to 1:
-• Means: I optionally support this feature
-• Result: Use if peer also supports
-
-Feature Bit Vector (from low to high bits):
-| 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10| 11| ...
-|-------|-------|-------|-------|-------|-------|
-|Feat 0 |Feat 1 |Feat 2 |Feat 3 |Feat 4 |Feat 5 | ...`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">功能位使用場景</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Feature Bits Appear in Different Contexts
-
-Context     | Message/Location       | Usage
-------------|------------------------|------------------
-init (I)    | init message           | Node connection
-node (N)    | node_announcement      | Network gossip
-channel (C) | channel_announcement   | Channel gossip
-invoice (9) | BOLT 11 invoice        | Payment request
-bolt12 (B)  | BOLT 12 offer/invoice  | Offer system
-
-Different contexts have different feature subsets:
-• init: All node features
-• node: Features to announce for node
-• channel: Channel-specific features
-• invoice: Payment-related features
-• bolt12: Offer-related features`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">已定義的功能</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT 9 定義的功能列表：
-
-位元   名稱                          上下文    狀態
-─────────────────────────────────────────────────────────
-0/1    option_data_loss_protect      IN        已棄用(v0.1)
-4/5    option_upfront_shutdown_script IN
-6/7    gossip_queries                IN
-8/9    var_onion_optin               IN9       必須(v0.1)
-10/11  gossip_queries_ex             IN
-12/13  option_static_remotekey       IN        已棄用(v0.1)
-14/15  payment_secret                IN9       必須(v0.1)
-16/17  basic_mpp                     IN9
-18/19  option_support_large_channel  IN
-20/21  option_anchor_outputs         IN        已棄用
-22/23  option_anchors_zero_fee_htlc_tx IN
-24/25  option_route_blinding         IN9
-26/27  option_shutdown_anysegwit     IN
-28/29  option_dual_fund              IN
-30/31  option_amp                    IN9
-38/39  option_onion_messages         IN
-44/45  option_channel_type           IN
-46/47  option_scid_alias             IN
-48/49  option_payment_metadata       9
-50/51  option_zeroconf               IN
-52/53  option_trampoline_routing     IN9
-54/55  option_simple_close           IN        `}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">重要功能詳解</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">var_onion_optin (8/9)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        TLV 格式的洋蔥 payload，替代固定格式。 現在是必須功能，所有現代節點都支援。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">payment_secret (14/15)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        防止支付探測攻擊，接收者驗證 payment_secret。 現在是必須功能。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">basic_mpp (16/17)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        支援基本多路徑支付。允許將一筆支付拆分成多個 HTLC， 通過不同路徑發送。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">option_anchor_outputs (20/21)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        錨點輸出，允許使用 CPFP 提升承諾交易費用。 已被 zero_fee_htlc_tx 版本取代。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">option_route_blinding (24/25)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        盲化路由，接收者可以隱藏自己的位置。 發送者只看到入口節點，不知道最終目的地。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">option_dual_fund (28/29)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        雙向注資通道，雙方都可以在開通道時投入資金。 支援互動式交易構建協議。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">option_scid_alias (46/47)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        短通道 ID 別名，增強隱私。 允許使用任意 SCID 而非真實的區塊位置。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">option_zeroconf (50/51)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        零確認通道，注資交易未確認就可使用。 需要信任對方不會雙花。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">功能協商流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Feature Negotiation on Connection
-
-Alice                                 Bob
-  |                                    |
-  |-------- init --------------------->|
-  |         features: 0x02aaa2         |
-  |                                    |
-  |<------- init ----------------------|
-  |         features: 0x028a2a         |
-  |                                    |
-  | [Calculate commonly supported]     |
-  |                                    |
-
-Feature Bit Comparison:
-Alice: 0x02aaa2 = 0000 0010 1010 1010 1010 0010
-Bob:   0x028a2a = 0000 0010 1000 1010 0010 1010
-
-Analysis:
-• Feature 0/1 (data_loss_protect): Both support
-• Feature 4/5 (upfront_shutdown): Alice has, Bob doesn't
-• Feature 8/9 (var_onion): Both support
-• ...
-
-Result: Use mutually supported features
-
-Compulsory Feature Check:
-• If peer lacks our required compulsory feature (even bit):
-  -> Disconnect
-
-• If peer has compulsory feature we don't recognize (even bit):
-  -> Disconnect
-
-• Optional feature (odd bit) mismatch:
-  -> Continue connection, but don't use that feature`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">查看節點功能</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`查看節點支援的功能：
-
-LND:
-# 查看本地節點功能
-lncli getinfo | jq '.features'
-
-# 查看遠端節點功能
-lncli getnodeinfo <pubkey> | jq '.node.features'
-
-CLN:
-# 查看本地節點
-lightning-cli getinfo | jq '.our_features'
-
-# 查看遠端節點
-lightning-cli listnodes <node_id> | jq '.[0].features'
-
-輸出示例：
-{
-  "0": { "name": "data-loss-protect", "is_required": false, "is_known": true },
-  "5": { "name": "upfront-shutdown-script", "is_required": false, "is_known": true },
-  "9": { "name": "var-onion-optin", "is_required": false, "is_known": true },
-  "15": { "name": "payment-addr", "is_required": false, "is_known": true },
-  "17": { "name": "multi-path-payments", "is_required": false, "is_known": true },
-  "23": { "name": "anchors-zero-fee-htlc-tx", "is_required": false, "is_known": true },
-  "45": { "name": "explicit-channel-type", "is_required": false, "is_known": true }
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通道類型功能</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`option_channel_type (44/45)
-
-Problem: Implicit channel type negotiation may cause inconsistency
-Solution: Explicitly specify channel type when opening channel
-
-channel_type in open_channel message:
-channel_type TLV:
-  -> Contains feature bit vector for channel to use
-
-Example channel types:
-• Basic channel: No special features
-• static_remotekey: option_static_remotekey
-• anchor: option_anchors_zero_fee_htlc_tx
-• anchors+scid_alias: above + option_scid_alias
-• Zero-conf anchor: + option_zeroconf
-
-Negotiation flow:
-1. Initiator proposes channel_type in open_channel
-2. Receiver confirms or proposes alternative in accept_channel
-3. Both agree, then use that type
-4. Type doesn't change during channel lifetime`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">發票中的功能</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT 11 Invoice Feature Bits
-
-Invoices can include "9" tag to specify feature requirements:
-lnbc...
-  9 = feature bits
-
-Common invoice features:
-• var_onion_optin (8/9): Must use TLV onion
-• payment_secret (14/15): Must include payment_secret
-• basic_mpp (16/17): Accept MPP
-• amp (30/31): Accept AMP
-
-Sender handling:
-• Check invoice feature bits
-• If unrecognized compulsory feature -> Cannot pay
-• If supports optional feature -> Use that feature
-• Build payment conforming to feature requirements`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>兼容性提示：</strong>
-      新增功能時總是使用奇數（可選）位。只有在功能已被廣泛採用後才升級為偶數（強制）位。 這樣可以避免破壞與舊節點的兼容性。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/09-features.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >BOLT 9 - Assigned Feature Flags</a
+  <h2>功能位出現在哪裡</h2>
+  <table>
+    <thead>
+      <tr><th scope="col">Context</th><th scope="col">位置</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>I</code></td><td><code>init</code> 訊息（點對點連線）</td></tr>
+      <tr><td><code>N</code></td><td><code>node_announcement</code>（gossip）</td></tr>
+      <tr
+        ><td><code>C</code> / <code>C-</code> / <code>C+</code></td><td
+          ><code>channel_announcement</code>（<code>C-</code> 一律奇數、<code>C+</code> 一律偶數）</td
+        ></tr
       >
+      <tr><td><code>9</code></td><td>BOLT 11 發票的 <code>9</code> 欄位</td></tr>
+      <tr><td><code>B</code></td><td>盲化路徑的 <code>allowed_features</code></td></tr>
+      <tr><td><code>T</code></td><td>開通道時的 <code>channel_type</code></td></tr>
+    </tbody>
+  </table>
+  <p>BOLT 12 的 offer、invoice_request、invoice 也各有自己的 features 欄位，同樣遵守奇偶規則。</p>
+
+  <h2>已定義的功能（節錄）</h2>
+  <table>
+    <thead>
+      <tr
+        ><th scope="col">Bits</th><th scope="col">名稱</th><th scope="col">Context</th><th
+          scope="col">備註</th
+        ></tr
+      >
+    </thead>
+    <tbody>
+      <tr><td>0/1</td><td><code>option_data_loss_protect</code></td><td></td><td>ASSUMED</td></tr>
+      <tr
+        ><td>4/5</td><td><code>option_upfront_shutdown_script</code></td><td>IN</td><td
+          >開通道時承諾關閉地址</td
+        ></tr
+      >
+      <tr><td>6/7</td><td><code>gossip_queries</code></td><td></td><td>有 gossip 可分享</td></tr>
+      <tr
+        ><td>8/9</td><td><code>var_onion_optin</code></td><td></td><td
+          >ASSUMED（TLV 洋蔥 payload）</td
+        ></tr
+      >
+      <tr><td>10/11</td><td><code>gossip_queries_ex</code></td><td>IN</td><td></td></tr>
+      <tr><td>12/13</td><td><code>option_static_remotekey</code></td><td></td><td>ASSUMED</td></tr>
+      <tr><td>14/15</td><td><code>payment_secret</code></td><td></td><td>ASSUMED</td></tr>
+      <tr
+        ><td>16/17</td><td><code>basic_mpp</code></td><td>IN9</td><td
+          >需要 <code>payment_secret</code></td
+        ></tr
+      >
+      <tr
+        ><td>18/19</td><td><code>option_support_large_channel</code></td><td>IN</td><td
+          >大額（wumbo）通道</td
+        ></tr
+      >
+      <tr
+        ><td>22/23</td><td><code>option_anchors</code></td><td>INT</td><td
+          >anchor 承諾交易，HTLC 交易零手續費</td
+        ></tr
+      >
+      <tr><td>24/25</td><td><code>option_route_blinding</code></td><td>IN9</td><td>盲化路徑</td></tr
+      >
+      <tr><td>26/27</td><td><code>option_shutdown_anysegwit</code></td><td>IN</td><td></td></tr>
+      <tr
+        ><td>28/29</td><td><code>option_dual_fund</code></td><td>IN</td><td>v2 開通道、雙方注資</td
+        ></tr
+      >
+      <tr
+        ><td>34/35</td><td><code>option_quiesce</code></td><td>IN</td><td><code>stfu</code> 訊息</td
+        ></tr
+      >
+      <tr
+        ><td>38/39</td><td><code>option_onion_messages</code></td><td>IN</td><td
+          >可轉發 onion message</td
+        ></tr
+      >
+      <tr><td>44/45</td><td><code>option_channel_type</code></td><td></td><td>ASSUMED</td></tr>
+      <tr
+        ><td>46/47</td><td><code>option_scid_alias</code></td><td>INT</td><td>短通道 ID 別名</td
+        ></tr
+      >
+      <tr><td>48/49</td><td><code>option_payment_metadata</code></td><td>9</td><td></td></tr>
+      <tr
+        ><td>50/51</td><td><code>option_zeroconf</code></td><td>INT</td><td
+          >需要 <code>option_scid_alias</code></td
+        ></tr
+      >
+      <tr
+        ><td>60/61</td><td><code>option_simple_close</code></td><td>IN</td><td
+          >需要 <code>option_shutdown_anysegwit</code></td
+        ></tr
+      >
+      <tr><td>62/63</td><td><code>option_splice</code></td><td>IN</td><td>替換注資交易</td></tr>
+    </tbody>
+  </table>
+  <p>完整而最新的清單請見 BOLT 9 原文（<code>09-features.md</code>）。</p>
+  <Callout type="info" title="舊文件中的位元">
+    較舊的資料可能寫 <code>20/21 option_anchor_outputs</code>、<code>30/31</code>（AMP）或 <code
+      >52/53</code
+    >（trampoline）。這些<strong>不在</strong>目前 BOLT 9 的表格中：原始 anchor outputs 已由 22/23 <code
+      >option_anchors</code
+    > 取代，AMP 與 trampoline 屬於個別實作或其他提案。
+  </Callout>
+
+  <h2>重要功能</h2>
+  <ul>
+    <li>
+      <strong>var_onion_optin（8/9）</strong>：TLV 格式的洋蔥 payload，取代舊的固定格式；BOLT 9
+      要求所有節點必須支援。
+    </li>
+    <li><strong>payment_secret（14/15）</strong>：收款方驗證 payment_secret，防止中間節點探測。</li>
+    <li><strong>basic_mpp（16/17）</strong>：一筆付款可拆成多個 HTLC 走不同路徑。</li>
+    <li>
+      <strong>option_anchors（22/23）</strong>：anchor 輸出讓關通道時可用 CPFP 加速，HTLC
+      交易本身零手續費。
     </li>
     <li>
-      <a href="/tech/lightning/gossip" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Gossip 協議</a
-      >
+      <strong>option_route_blinding（24/25）</strong>：收款方隱藏最後幾跳，付款方只看到入口節點。
     </li>
     <li>
-      <a
-        href="/tech/lightning/anchor-outputs"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Anchor Outputs</a
-      >
+      <strong>option_dual_fund（28/29）</strong>：雙方都可在開通道時注資，使用互動式交易建構協議。
+    </li>
+    <li><strong>option_scid_alias（46/47）</strong>：用別名取代真實的區塊位置，增強隱私。</li>
+    <li>
+      <strong>option_zeroconf（50/51）</strong>：注資交易未確認就能使用，需要信任對方不會雙花。
     </li>
   </ul>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/node-operation"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">節點運營</a
-      >
-      的最佳實踐。
-    </p>
-  </div>
+  <h2>channel_type 與發票中的功能</h2>
+  <p>
+    <strong>channel_type</strong>：開通道時以 <code>open_channel</code> / <code>accept_channel</code
+    > 的 <code>channel_type</code> TLV 明確指定通道使用哪些功能（Context <code>T</code>），例如
+    anchors、scid_alias、zeroconf 的組合，避免隱含協商造成雙方不一致。
+  </p>
+  <p>
+    <strong>BOLT 11 發票</strong>：<code>9</code> 欄位列出收款所需或支援的功能。付款方遇到不認識的偶數位就不能付款；支援的可選功能（例如
+    <code>basic_mpp</code>）則可以使用。同時出現在 node_announcement 與發票中的功能，以發票為準。
+  </p>
+  <pre><code>{`# LND：本地與遠端節點的功能
+lncli getinfo | jq '.features'
+lncli getnodeinfo <pubkey> | jq '.node.features'
+
+# Core Lightning
+lightning-cli getinfo | jq '.our_features'
+lightning-cli listnodes <node_id> | jq '.nodes[0].features'`}</code></pre>
+  <Callout type="tip" title="相容性原則">
+    新增功能時先只設奇數（可選）位；等功能被廣泛採用，才把它升級為偶數（必須）位，舊節點會在連線時被拒絕，而不是在使用中出錯。
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/tlv-streams">TLV 串流</a>：同樣的「奇數可忽略」規則</li>
+    <li><a href="/tech/lightning/bolt-messages">BOLT 訊息協議</a>：<code>init</code> 與連線流程</li>
+    <li>
+      <a href="/tech/lightning/channel-types">Channel Types</a>：<code>channel_type</code> 的組合
+    </li>
+    <li><a href="/tech/lightning/anchor-outputs">Anchor Outputs</a>：22/23 背後的機制</li>
+  </ul>
 </ArticleLayout>

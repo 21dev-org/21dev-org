@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
@@ -12,147 +17,139 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="8 分鐘"
+  tags={['BOLT 4', 'BOLT 11']}
   prevPage={{ title: 'Custom Records', href: '/tech/lightning/custom-records' }}
   nextPage={{ title: 'TLV Streams', href: '/tech/lightning/tlv-streams' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Payment Metadata？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Payment Metadata 允許發票接收者在發票中嵌入任意數據，發送者在支付時將其回傳。
-    這實現了無狀態發票處理。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 收款方在發票的 <code>m</code> 欄位放一段任意資料，付款人必須原封不動地放進最後一跳的洋蔥。
+    </p>
+    <p>② 收款方因此能把「這張發票的狀態」交給付款人保管，做到<strong>無狀態發票</strong>。</p>
+    <p>③ 資料長度會吃掉洋蔥空間：metadata 越長，可用的路由長度越短。</p>
+  </TLDR>
+
+  <h2>有狀態 vs 無狀態</h2>
+  <p>
+    傳統做法是商家每開一張發票，就把 <code>payment_hash → preimage、訂單編號、金額</code> 存進資料庫，等付款到來時再查。大量未付款的發票會讓資料庫成為瓶頸。有了
+    payment metadata，商家可以把需要的資料放進發票，讓付款人在付款時帶回來：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>功能位：</strong>
-      option_payment_metadata（bit 48/49）允許在發票和支付中包含元數據。
-    </p>
-  </div>
+  <Compare
+    options={[
+      {
+        title: '有狀態發票',
+        tone: 'bad',
+        points: [
+          '每張發票都要寫入資料庫',
+          '付款到來時查表取得 preimage',
+          '資料庫必須一直可用，擴展性差',
+        ],
+      },
+      {
+        title: '無狀態發票',
+        tone: 'good',
+        points: [
+          'preimage 由伺服器秘密金鑰與訂單資料<strong>推導</strong>出來',
+          '訂單資料加密後放進 <code>m</code> 欄位',
+          '付款到來時解密 metadata、重算 preimage 即可',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">無狀態發票</h2>
+  <h2>一筆無狀態付款</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="商家不存任何東西，付款人把狀態帶回來"
+    actors={['付款人', '路由節點', '商家']}
+    messages={[
+      {
+        from: '商家',
+        to: '商家',
+        label: '推導 preimage',
+        note: '一種常見設計：<code>preimage = HMAC(server_key, order_id ‖ amount ‖ nonce)</code>，<code>payment_hash = SHA256(preimage)</code>，<code>metadata = encrypt(order_id ‖ amount ‖ nonce)</code>。不寫資料庫。',
+        kind: 'secret',
+      },
+      {
+        from: '商家',
+        to: '付款人',
+        label: '發票（p、s、m…）',
+        note: '<code>p</code> 是 payment_hash、<code>s</code> 是 payment_secret、<code>m</code> 是 metadata。',
+      },
+      {
+        from: '付款人',
+        to: '路由節點',
+        label: 'update_add_htlc',
+        note: '付款人把 metadata 放進<strong>最後一跳</strong>的洋蔥 payload（type 16）。中間節點解不開那一層，看不到內容。',
+      },
+      { from: '路由節點', to: '商家', label: 'update_add_htlc' },
+      {
+        from: '商家',
+        to: '商家',
+        label: '解密並重算',
+        note: '讀出 metadata，解密得到訂單資料，重算 preimage 並確認 <code>SHA256(preimage)</code> 等於 HTLC 的雜湊。',
+        kind: 'secret',
+      },
+      { from: '商家', to: '路由節點', label: 'update_fulfill_htlc', kind: 'secret' },
+      { from: '路由節點', to: '付款人', label: 'update_fulfill_htlc', kind: 'secret' },
+    ]}
+    caption="上面的 HMAC 推導是應用層的設計範例，不是 BOLT 規範的一部分；規範只負責把 <code>m</code> 的內容原樣送到收款方。"
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`傳統發票問題：
+  <h2>協議細節</h2>
+  <KeyFacts
+    facts={[
+      { label: 'BOLT 11 tagged field', value: 'm (27)', note: '長度可變' },
+      { label: '洋蔥 payload TLV', value: 'type 16', note: 'payment_metadata' },
+      { label: '功能位', value: '48 / 49', note: 'option_payment_metadata' },
+    ]}
+  />
 
-有狀態處理：
-1. 商家創建發票
-   • 生成 preimage 和 payment_hash
-   • 存儲到數據庫：{hash → preimage, order_id, amount}
+  <pre><code>{`# 發票（BOLT 11）
+m (27): data_length 可變，任意位元組
 
-2. 等待支付
-   • 需要保持數據庫中的記錄
-   • 可能有大量未支付的發票
+# 最後一跳的洋蔥 payload（BOLT 4）
+type: 16 (payment_metadata)
+data:
+    [...*byte: payment_metadata]`}</code></pre>
 
-3. 收到支付
-   • 查詢數據庫獲取 preimage
-   • 需要數據庫可用
-
-問題：擴展性差，數據庫是瓶頸
-
-無狀態處理（使用 payment_metadata）：
-1. 商家創建發票
-   • preimage = HMAC(secret, order_id || amount || nonce)
-   • payment_hash = SHA256(preimage)
-   • metadata = encrypt(order_id || amount || nonce)
-   • 不需要存儲任何東西！
-
-2. 收到支付
-   • 從 TLV 中提取 payment_metadata
-   • 解密獲取 order_id, amount, nonce
-   • 重新計算 preimage
-   • 驗證並完成支付`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">協議細節</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT 11 中的 metadata：
-
-Tagged Field 'm'：
-• 格式：m + 數據長度 + 任意字節
-• 最大長度：取決於發票總長度限制
-
-發票範例（偽碼）：
-lnbc100n1p...
-  m=<encrypted_order_data>
-  h=<payment_hash>
-
-洋蔥 TLV 中的傳輸：
-最終跳的 TLV 載荷：
-{
-  type: 16 (payment_metadata)
-  length: <length>
-  value: <metadata_bytes>
-}
-
-發送者必須將發票中的 metadata 原封不動地傳給接收者`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">應用場景</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`常見用途：
-
-1. 訂單關聯：
-metadata = encrypt({
-  order_id: "ORD-12345",
-  items: ["item1", "item2"],
-  timestamp: 1700000000
-})
-
-2. 用戶識別：
-metadata = encrypt({
-  user_id: "user_abc",
-  subscription: "premium",
-  period: "monthly"
-})
-
-3. 回調資訊：
-metadata = encrypt({
-  callback_url: "https://...",
-  webhook_secret: "..."
-})`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">安全考量</h4>
-      <p class="text-sm text-[var(--text-secondary)]">元數據應該加密，防止路由節點讀取敏感資訊。</p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">大小限制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">元數據增加發票大小，建議保持簡潔。</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <ul>
     <li>
-      <a
-        href="/tech/lightning/custom-records"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Custom Records</a
-      >
+      BOLT 11：發票若有 <code>m</code> 欄位，付款人<strong>必須</strong>把它當成 <code
+        >payment_metadata</code
+      > 送出。
     </li>
     <li>
-      <a
-        href="/tech/lightning/tlv-streams"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">TLV 編碼</a
-      >
+      BOLT 4：若收款方需要 metadata 而 HTLC 沒帶，收款方回
+      <code>incorrect_or_unknown_payment_details</code>。
     </li>
-    <li>
-      <a
-        href="/tech/lightning/invoice-encoding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">發票編碼</a
-      >
-    </li>
+    <li>BOLT 11 提醒：這個欄位的大小受單跳 payload 上限約束，metadata 越長，能用的路由越短。</li>
+  </ul>
+
+  <h2>應用與注意事項</h2>
+  <pre><code>{`// 訂單關聯
+metadata = encrypt({ order_id: "ORD-12345", items: ["item1", "item2"] })
+
+// 訂閱與使用者識別
+metadata = encrypt({ user_id: "user_abc", plan: "premium", period: "monthly" })`}</code></pre>
+
+  <Callout type="warning" title="要防的是付款人，不是路由節點">
+    中間節點解不開最後一跳的洋蔥，看不到 metadata。真正看得到、也改得了它的是<strong>付款人</strong
+    >以及任何拿到發票的人。所以 metadata
+    應該加密（不讓人讀）並加上認證（不讓人竄改，例如把金額改小）；收款方收到後一定要驗證，而不是直接信任。
+  </Callout>
+
+  <Callout type="tip" title="保持精簡">
+    metadata 同時讓發票變長、QR code
+    變密，也壓縮路由長度。只放重建狀態所需的最小資料，例如訂單編號與 nonce。
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/custom-records">Custom Records</a>：付款人自訂的 TLV 紀錄</li>
+    <li><a href="/tech/lightning/tlv-streams">TLV 編碼</a>：洋蔥 payload 的格式</li>
+    <li><a href="/tech/lightning/invoice-encoding">發票編碼</a>：BOLT 11 tagged field</li>
+    <li><a href="/tech/lightning/payment-secret">Payment Secret</a>：另一個只給收款方的欄位</li>
   </ul>
 </ArticleLayout>

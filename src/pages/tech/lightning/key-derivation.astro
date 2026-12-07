@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB2Shachain from '@/components/doc/LnB2Shachain.astro';
 ---
 
 <ArticleLayout
@@ -11,149 +16,148 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Key Derivation' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BOLT 3', 'BIP 32']}
   prevPage={{ title: 'Channel Backup', href: '/tech/lightning/channel-backup' }}
   nextPage={{ title: 'Revocation', href: '/tech/lightning/revocation' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">密鑰層次結構</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路節點從單一種子派生出多種用途的密鑰，確保所有密鑰都可以從種子恢復。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 節點的所有金鑰都從<strong>單一種子</strong>派生，所以種子能重建金鑰——但不能重建通道狀態。
+    </p>
+    <p>
+      ② 每條通道有一組 <strong>basepoint</strong>；每次承諾更新再用 <strong
+        >per-commitment point</strong
+      > 調整出當次的金鑰。
+    </p>
+    <p>
+      ③ 每次更新都需要一個新的 per-commitment secret；BOLT 3 的派生法讓接收方<strong
+        >最多只存 49 個</strong
+      >就能還原全部。
+    </p>
+  </TLDR>
+
+  <h2>從種子到金鑰家族</h2>
+  <p>
+    各實作都用 BIP 32 階層式派生，但路徑與助記詞格式由實作自行決定，<strong>不是</strong
+    >跨實作的標準。以 LND 為例：
+  </p>
+  <pre><code>m / 1017' / coin_type' / key_family' / 0 / index
+
+1017'       LND 選用的 purpose 編號
+coin_type'  0' 主網、1' 測試網
+key_family' 依用途區分：
+  0  MultiSig         funding 輸出的多簽金鑰
+  1  RevocationBase   撤銷 basepoint
+  2  HtlcBase         HTLC basepoint
+  3  PaymentBase      支付 basepoint（to_remote）
+  4  DelayBase        延遲輸出 basepoint
+  5  RevocationRoot   per-commitment secret 的種子
+  6  NodeKey          節點身分金鑰
+  7  BaseEncryption   加密用途（如 SCB 檔案）
+  …  瞭望塔等其他用途</code></pre>
+  <Compare
+    options={[
+      {
+        title: 'LND',
+        tag: 'aezeed',
+        tone: 'neutral',
+        points: [
+          '24 個詞的 aezeed 助記詞，內含版本與錢包「生日」',
+          '與 BIP 39 不相容，不能直接匯入一般比特幣錢包',
+          '生日讓恢復時不必從創世區塊開始掃描',
+        ],
+      },
+      {
+        title: 'Core Lightning',
+        tag: 'hsm_secret',
+        tone: 'neutral',
+        points: [
+          '32 位元組的 <code>hsm_secret</code> 是所有金鑰的根',
+          '可由 BIP 39 助記詞產生，也可直接備份原始位元組',
+          '所有簽名集中在 hsmd 子程序處理',
+        ],
+      },
+    ]}
+  />
+
+  <h2>每次承諾的金鑰</h2>
+  <p>
+    開通道時，雙方交換各自的 basepoint（<code>revocation_basepoint</code>、<code
+      >payment_basepoint</code
+    >、<code>delayed_payment_basepoint</code>、<code>htlc_basepoint</code
+    >）。每次承諾更新，再以當次的 <code>per_commitment_point</code> 調整出實際使用的金鑰（BOLT 3）：
+  </p>
+  <pre><code># 一般金鑰（localpubkey、local_htlcpubkey、local_delayedpubkey…）
+pubkey = basepoint + SHA256(per_commitment_point || basepoint)·G
+
+# 撤銷公鑰：結合「對方的 revocation_basepoint」與「我的 per_commitment_point」
+revocationpubkey =
+    revocation_basepoint · SHA256(revocation_basepoint || per_commitment_point)
+  + per_commitment_point · SHA256(per_commitment_point || revocation_basepoint)</code></pre>
+  <Callout type="info" title="撤銷金鑰為什麼安全">
+    撤銷私鑰需要<strong>兩個</strong>秘密：對方的 revocation basepoint 私鑰，以及我的 per-commitment
+    secret。平常對方只有前者；當我撤銷一個舊狀態、把那次的 per-commitment secret
+    交給他，他才湊齊——此後若我廣播那個舊狀態，他就能拿走 <code>to_local</code>。有 <code
+      >option_static_remotekey</code
+    > 時，<code>to_remote</code> 直接使用 <code>payment_basepoint</code>，不再調整。
+  </Callout>
+
+  <h2>Per-commitment secret：怎麼不必存一百萬個</h2>
+  <p>
+    通道可能更新數百萬次，每次撤銷都會交出一個 secret。對方必須能驗證、並在需要時拿出任何一個舊
+    secret。BOLT 3 的作法：用 48 位元的索引 I 從 2⁴⁸−1 往下數，從同一個種子以「翻位元 +
+    雜湊」產生每個 secret。
+  </p>
+  <LnB2Shachain label="Fig. 1" />
+  <KeyFacts
+    facts={[
+      { label: '索引長度', value: '48 bits', note: '最多 2⁴⁸ 次承諾更新' },
+      { label: '接收方最多存', value: '49 個', note: '(secret, index) 組' },
+      { label: '單次派生最多', value: '48 次', note: 'SHA-256' },
+    ]}
+  />
+  <p>
+    關鍵性質：索引結尾有 k 個 0 的 secret，可以推出所有「前面位元相同、後 k 位任意」的
+    secret——也就是 2ᵏ−1 個更早的 secret。接收方把每個新 secret 依結尾 0
+    的個數放進對應的格子，並驗證它能推出格子裡較低的那些；能被推出的舊值就可以丟掉。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>確定性派生：</strong>
-      使用 BIP 32/39 標準，從 24 個助記詞可以恢復所有密鑰。
-    </p>
-  </div>
+  <h2>備份的意義</h2>
+  <Compare
+    options={[
+      {
+        title: '種子能恢復',
+        tone: 'good',
+        points: [
+          '節點身分金鑰與所有 basepoint',
+          '鏈上錢包資金',
+          '自己的 per-commitment secret（可重算）',
+          '有 static_remotekey 時，對方關閉後付給你的 <code>to_remote</code>',
+        ],
+      },
+      {
+        title: '種子不能恢復',
+        tone: 'bad',
+        points: [
+          '每條通道目前的狀態編號與餘額',
+          '對方交給你的撤銷 secret（懲罰作弊所需）',
+          '進行中的 HTLC',
+          '這些需要 <a href="/tech/lightning/channel-backup">SCB</a> 與對方合作，或即時複製的資料庫',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">LND 密鑰路徑</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND Key Family 結構：
-
-種子 → Master Key → 各種密鑰家族
-m/1017'/coin_type'/key_family/0/index
-
-1017' = Lightning 專用 BIP
-coin_type' = 0' (mainnet) / 1' (testnet)
-
-Key Families：
-├── 0: MultiSig（多簽，用於資金輸出）
-├── 1: RevocationBase（撤銷基礎密鑰）
-├── 2: HtlcBase（HTLC 基礎密鑰）
-├── 3: PaymentBase（支付基礎密鑰）
-├── 4: DelayBase（延遲基礎密鑰）
-├── 5: RevocationRoot（撤銷根密鑰）
-├── 6: NodeKey（節點身份密鑰）
-└── 7+: 自定義用途`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通道密鑰</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`每個通道使用的密鑰：
-
-Funding 多簽：
-funding_pubkey = derive(MultiSig, channel_index)
-2-of-2 多簽：local_funding + remote_funding
-
-Commitment 交易密鑰：
-per_commitment_point = 每次更新變化
-
-派生的密鑰：
-├── local_delayedpubkey（延遲輸出）
-├── remote_pubkey（對方輸出）
-├── local_htlcpubkey（本地 HTLC）
-├── remote_htlcpubkey（對方 HTLC）
-└── revocationpubkey（撤銷密鑰）
-
-公式：
-pubkey = basepoint + SHA256(per_commitment || basepoint) × G
-
-撤銷密鑰派生：
-revocation_pubkey = revocation_basepoint × SHA256(...) +
-                    per_commitment_point × SHA256(...)
-
-只有知道 per_commitment_secret 才能花費撤銷輸出`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Per-Commitment Secrets</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Shachain 高效存儲：
-
-問題：每個承諾交易需要一個 secret
-1000 萬次更新 = 需要存儲 1000 萬個 secrets？
-
-解決方案：Shachain
-使用二叉樹結構派生 secrets
-
-             root
-            /    \\
-          s0      s1
-         /  \\    /  \\
-       s00  s01 s10  s11
-
-特性：
-• 可以從父節點派生所有子節點
-• 只需存儲 O(log n) 個值
-• 48 個元素可覆蓋 2^48 次更新
-
-派生：secret_i = SHA256(secret_{parent} || direction)`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">備份重要性</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        種子詞語是恢復節點的唯一方式，必須安全備份。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">通道狀態</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        種子無法恢復通道狀態，需要額外的 SCB 備份。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>Aezeed vs BIP39：</strong>
-      LND 使用 Aezeed 格式（包含版本和生日），與標準 BIP39 不完全兼容。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
     <li>
-      <a
-        href="/tech/lightning/channel-backup"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道備份</a
-      >
+      <a href="/tech/lightning/revocation">撤銷機制</a>：per-commitment secret 如何讓舊狀態失效
     </li>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：這些金鑰用在哪些輸出</li>
+    <li><a href="/tech/lightning/channel-backup">通道備份</a>：種子之外還需要什麼</li>
     <li>
-      <a
-        href="/tech/lightning/revocation"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">撤銷機制</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/commitment-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">承諾交易</a
-      >
+      <a href="/tech/lightning/static-remote-key">Static Remote Key</a>：不再調整的 to_remote 金鑰
     </li>
   </ul>
 </ArticleLayout>

@@ -1,0 +1,143 @@
+---
+/**
+ * Balance probing as a binary search. A hidden balance sits somewhere in [0, capacity];
+ * each probe uses a fake payment_hash, so it always fails — but WHERE it fails leaks
+ * whether the balance covered the amount.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  capacitySat?: number;
+  label?: string;
+}
+const { capacitySat = 1_000_000, label = '互動圖' } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="二分搜尋探出通道餘額"
+  hint="按「送出探測」"
+  tone="bitcoin"
+  caption="探測用隨機的 payment_hash，收款方必定拒收，所以攻擊者不付任何手續費。示意中忽略 channel reserve 與在途 HTLC，實際能探到的是「目前可轉出的金額」。"
+>
+  <div data-lnb5-probe data-cap={capacitySat}>
+    <p class="text-sm text-[var(--text-secondary)]">
+      目標通道 Bob→Carol，容量 <span class="v-stat text-[var(--text-primary)]"
+        >{capacitySat.toLocaleString()}</span
+      > sat。Bob 這一側的餘額是秘密。
+    </p>
+    <div
+      class="relative mt-4 h-6 overflow-hidden rounded-full bg-[var(--border-default)]"
+      aria-hidden="true"
+    >
+      <span
+        class="absolute inset-y-0"
+        data-win
+        style="background:color-mix(in srgb, var(--accent) 40%, transparent)"></span>
+      <span class="absolute inset-y-0 hidden w-0.5" data-truth style="background:var(--danger)"
+      ></span>
+    </div>
+    <p class="mt-2 flex justify-between font-mono text-xs text-[var(--text-tertiary)]">
+      <span>0</span><span data-range>—</span><span>{capacitySat.toLocaleString()}</span>
+    </p>
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-probe>送出探測</button>
+        <button type="button" class="v-btn" data-auto>一路探到底</button>
+        <button type="button" class="v-btn" data-new>換一條通道</button>
+      </div>
+      <span class="v-stat text-xs text-[var(--text-tertiary)]">已探測 <span data-n>0</span> 次</span
+      >
+    </div>
+
+    <ol
+      class="mt-4 max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 font-mono text-xs text-[var(--text-secondary)]"
+      data-log
+      aria-live="polite"
+    >
+    </ol>
+  </div>
+</VizFrame>
+
+<script>
+  import { onTeardown, prefersReducedMotion } from '@/lib/ec';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const cap = Number(root.dataset.cap);
+    const win = root.querySelector<HTMLElement>('[data-win]')!;
+    const truth = root.querySelector<HTMLElement>('[data-truth]')!;
+    const log = root.querySelector<HTMLElement>('[data-log]')!;
+    const nEl = root.querySelector<HTMLElement>('[data-n]')!;
+    const rangeEl = root.querySelector<HTMLElement>('[data-range]')!;
+    let bal = 0;
+    let lo = 0;
+    let hi = cap;
+    let n = 0;
+    let timer = 0;
+    const fmt = (v: number) => v.toLocaleString();
+
+    const render = () => {
+      win.style.left = `${(lo / cap) * 100}%`;
+      win.style.width = `${Math.max(0.4, ((hi - lo) / cap) * 100)}%`;
+      nEl.textContent = String(n);
+      rangeEl.textContent = lo === hi ? `餘額 = ${fmt(lo)}` : `餘額 ∈ [${fmt(lo)}, ${fmt(hi)}]`;
+      const done = lo === hi;
+      truth.classList.toggle('hidden', !done);
+      truth.style.left = `${(bal / cap) * 100}%`;
+    };
+    const reset = () => {
+      stop();
+      bal = Math.floor(Math.random() * (cap + 1));
+      lo = 0;
+      hi = cap;
+      n = 0;
+      log.innerHTML = '<li>尚未探測。</li>';
+      render();
+    };
+    const probe = () => {
+      if (lo === hi) return false;
+      const a = Math.ceil((lo + hi) / 2);
+      n++;
+      const ok = a <= bal;
+      if (ok) lo = a;
+      else hi = a - 1;
+      if (n === 1) log.innerHTML = '';
+      const li = document.createElement('li');
+      li.innerHTML = ok
+        ? `#${n} 探 ${fmt(a)} sat → 抵達終點被拒（incorrect_or_unknown_payment_details）⇒ 餘額 ≥ ${fmt(a)}`
+        : `#${n} 探 ${fmt(a)} sat → Bob 回 <span style="color:var(--danger)">temporary_channel_failure</span> ⇒ 餘額 < ${fmt(a)}`;
+      log.prepend(li);
+      render();
+      return lo !== hi;
+    };
+    function stop() {
+      clearInterval(timer);
+      timer = 0;
+    }
+
+    root.querySelector('[data-probe]')!.addEventListener('click', () => {
+      stop();
+      probe();
+    });
+    root.querySelector('[data-new]')!.addEventListener('click', reset);
+    root.querySelector('[data-auto]')!.addEventListener('click', () => {
+      stop();
+      if (prefersReducedMotion()) {
+        while (probe());
+        return;
+      }
+      timer = window.setInterval(() => {
+        if (!probe()) stop();
+      }, 220);
+    });
+    onTeardown(stop);
+    reset();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb5-probe]').forEach(mount)
+  );
+</script>

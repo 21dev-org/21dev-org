@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -11,143 +15,163 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Data Loss Protection' },
   ]}
   difficulty="advanced"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['BOLT 2', 'BOLT 9']}
   prevPage={{ title: 'Channel Backup', href: '/tech/lightning/channel-backup' }}
   nextPage={{ title: 'Watchtowers', href: '/tech/lightning/watchtowers' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">數據丟失的風險</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電節點需要保存每個通道的最新狀態。如果丟失數據並使用舊狀態，可能會被視為作弊而損失資金。 Data
-    Loss Protection（DLP）協議幫助安全恢復。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 節點若從舊資料恢復，廣播的承諾交易就是<strong>已撤銷的舊狀態</strong
+      >，會被對方懲罰、全額沒收。
+    </p>
+    <p>
+      ② DLP 讓節點在重新連線的 <code>channel_reestablish</code> 中<strong>發現自己落後了</strong
+      >，並證實對方真的握有較新狀態。
+    </p>
+    <p>③ 落後的一方絕不廣播自己的承諾交易，改請對方關閉通道，再用種子取回自己的餘額。</p>
+  </TLDR>
+
+  <h2>為什麼遺失資料很危險</h2>
+  <p>
+    在 LN-penalty
+    機制下，每次更新狀態，你都把舊狀態的撤銷秘密交給對方。若你從舊備份恢復、又廣播了當時的承諾交易，對方會用撤銷秘密拿走通道裡<strong
+      >所有</strong
+    >的錢——比單純遺失資料還糟。
+  </p>
+  <Callout type="info" title="功能位元">
+    <code>option_data_loss_protect</code>（feature bit 0/1）是最早的 BOLT 功能之一；BOLT 9
+    現已將它標為 ASSUMED，也就是所有節點都視為必然支援。
+  </Callout>
+
+  <h2>channel_reestablish 怎麼偵測</h2>
+  <p>每次重新連線，雙方都會為每條通道交換一則 <code>channel_reestablish</code>：</p>
+  <pre><code>{`channel_reestablish {
+  channel_id
+  next_commitment_number          // 我下一個預期收到的承諾編號
+  next_revocation_number          // 我下一個預期收到的撤銷編號
+  your_last_per_commitment_secret // 你最後撤銷給我的 secret
+  my_current_per_commitment_point // 我目前的承諾點
+}`}</code></pre>
+  <p>
+    正常情況下兩邊的編號互相吻合。若 Alice 從舊資料恢復，她送出的編號會比 Bob 所知的小；反過來，Bob
+    送來的 <code>next_revocation_number</code> 會大於 Alice 自己記得的狀態——Alice 就知道自己落後了。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>功能位：</strong>
-      option_data_loss_protect（bit 0/1）現在幾乎是必需的功能。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="Alice 從舊備份恢復後重新連線"
+    actors={['Alice（舊資料）', 'Bob（最新）', '比特幣鏈']}
+    messages={[
+      {
+        from: 'Alice（舊資料）',
+        to: 'Bob（最新）',
+        label: 'channel_reestablish',
+        note: 'Alice 以為通道停在第 50 號狀態，送出 <code>next_commitment_number = 51</code>。',
+      },
+      {
+        from: 'Bob（最新）',
+        to: 'Alice（舊資料）',
+        label: 'channel_reestablish',
+        note: 'Bob 其實已經在第 100 號狀態。他的 <code>next_revocation_number</code> 遠大於 Alice 預期，並附上 Alice 最後撤銷給他的 <code>your_last_per_commitment_secret</code>。',
+      },
+      {
+        from: 'Alice（舊資料）',
+        to: 'Alice（舊資料）',
+        label: '驗證並發現落後',
+        note: '那個 secret 是 Alice 自己從種子派生出來的，她可以重算驗證。對得上，就證明 Bob 不是在嚇唬人：他確實握有更新的狀態。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice（舊資料）',
+        to: 'Alice（舊資料）',
+        label: '絕不廣播自己的承諾',
+        note: 'Alice 手上的承諾交易已被撤銷，一廣播就會被懲罰。',
+        kind: 'fail',
+      },
+      {
+        from: 'Alice（舊資料）',
+        to: 'Bob（最新）',
+        label: 'error',
+        note: '請 Bob 讓通道失效（fail the channel）。',
+        kind: 'fail',
+      },
+      {
+        from: 'Bob（最新）',
+        to: '比特幣鏈',
+        label: '廣播最新承諾交易',
+        note: 'Bob 以第 100 號狀態強制關閉。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Alice（舊資料）',
+        to: '比特幣鏈',
+        label: '花費 to_remote',
+        note: '在 Bob 的承諾交易裡，Alice 的餘額在 <code>to_remote</code> 輸出。有 <code>option_static_remotekey</code> 時，它的金鑰固定，只靠種子就能花費。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="落後的一方只能等對方關閉。若對方不肯廣播，資金就卡住——DLP 防止的是「被懲罰」，不保證對方合作。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">DLP 協議原理</h2>
+  <h2>static_remotekey：只靠種子取回餘額</h2>
+  <Compare
+    options={[
+      {
+        title: '沒有 static_remotekey',
+        tone: 'bad',
+        points: [
+          '<code>to_remote</code> 的金鑰每次承諾都用新的 per-commitment point 調整',
+          '遺失資料後，不知道該用哪一個點',
+          '必須依賴對方在 <code>my_current_per_commitment_point</code> 中告訴你',
+        ],
+      },
+      {
+        title: '有 static_remotekey',
+        tone: 'good',
+        points: [
+          '<code>to_remote</code> 永遠付到固定的 <code>payment_basepoint</code>',
+          '不管對方廣播哪個狀態，地址都一樣，只需種子',
+          'Feature bit 12/13；新通道普遍預設啟用',
+        ],
+      },
+    ]}
+  />
+  <p>注意 DLP 能救回的只是主餘額。恢復當下尚未結算的 HTLC 可能無法取回。</p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`channel_reestablish 訊息：
+  <h2>三種結局</h2>
+  <table>
+    <thead>
+      <tr><th>情境</th><th>結果</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>落後方察覺並請對方關閉，對方廣播最新狀態</td>
+        <td>主餘額取回；進行中的 HTLC 可能損失</td>
+      </tr>
+      <tr>
+        <td>對方不合作、遲遲不廣播</td>
+        <td>資金卡在通道裡，但不會被沒收</td>
+      </tr>
+      <tr>
+        <td>落後方直接廣播自己的舊承諾交易</td>
+        <td>對方用撤銷秘密執行懲罰交易，<strong>落後方損失整條通道的資金</strong></td>
+      </tr>
+    </tbody>
+  </table>
 
-重連時交換：
-channel_reestablish {
-  channel_id,
-  next_commitment_number,        // 我期望的下一個承諾編號
-  next_revocation_number,        // 我期望的下一個撤銷編號
-  your_last_per_commitment_secret, // 你最後給我的 secret
-  my_current_per_commitment_point  // 我當前的承諾點
-}
+  <Callout type="danger" title="關鍵提醒">
+    從備份恢復後，<strong>永遠不要</strong
+    >直接用舊資料庫繼續營運通道。正確做法是使用靜態通道備份（SCB）之類只含連線資訊的備份，讓對方關閉通道。
+  </Callout>
 
-正常情況：
-A 發送：next_commitment=100, next_revocation=99
-B 發送：next_commitment=100, next_revocation=99
-→ 雙方同步，繼續正常操作
-
-數據丟失檢測：
-A（丟失數據）：next_commitment=50, next_revocation=49
-B（正常）：    next_commitment=100, next_revocation=99
-
-B 檢測到：A 的狀態比我知道的舊
-→ 觸發 DLP 恢復流程`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">恢復流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`DLP 恢復選項：
-
-選項 1：對方協助關閉
-1. 對方發送：your_last_per_commitment_secret
-2. 丟失方可以驗證這是自己的 secret
-3. 對方發起協商關閉（mutual close）
-4. 雙方按最新餘額分配資金
-
-這是最好的結果：沒有懲罰，費用最低
-
-選項 2：對方強制關閉
-1. 對方廣播自己的承諾交易
-2. 丟失方等待 to_remote 輸出（無時間鎖）
-3. 使用 static_remotekey 可以直接花費
-
-結果：丟失進行中的 HTLC，但主餘額安全
-
-最壞情況：丟失方廣播舊狀態
-如果丟失方錯誤地廣播舊承諾交易：
-• 對方持有撤銷密鑰
-• 可以執行懲罰交易
-• 丟失方損失全部資金！
-
-DLP 的目的就是防止這種情況`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Static Remote Key</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`static_remotekey 增強：
-
-傳統問題：
-• to_remote 輸出的密鑰每次承諾都變化
-• 丟失數據 → 不知道當前密鑰 → 無法花費
-
-static_remotekey 解決方案：
-• to_remote 輸出始終使用固定的 payment_basepoint
-• 只需要種子就能恢復密鑰
-• 即使數據丟失也能取回資金`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">SCB 備份</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Static Channel Backup 配合 DLP 使用，提供通道恢復資訊。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">瞭望塔</h4>
-      <p class="text-sm text-[var(--text-secondary)]">即使你離線，瞭望塔也能檢測作弊並執行懲罰。</p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>關鍵提醒：</strong>
-      永遠不要從備份恢復後直接嘗試使用通道！應該讓對方關閉通道。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/channel-backup">通道備份</a>：SCB 與各實作的備份方式</li>
     <li>
-      <a
-        href="/tech/lightning/channel-backup"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道備份</a
-      >
+      <a href="/tech/lightning/static-remote-key">Static Remote Key</a>：固定的 to_remote 金鑰
     </li>
-    <li>
-      <a
-        href="/tech/lightning/static-remote-key"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Static Remote Key</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/watchtowers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">瞭望塔</a
-      >
-    </li>
+    <li><a href="/tech/lightning/revocation">撤銷機制</a>：為什麼舊狀態有毒</li>
+    <li><a href="/tech/lightning/watchtowers">瞭望塔</a>：離線時誰替你監看</li>
   </ul>
 </ArticleLayout>

@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -12,150 +17,140 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="10 分鐘"
+  tags={['BOLT 12', '提案']}
   prevPage={{ title: 'BOLT12 Offers', href: '/tech/lightning/bolt12-offers' }}
   nextPage={{ title: 'Offers Refunds', href: '/tech/lightning/offers-refunds' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是週期性支付？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BOLT12 的週期性支付功能允許創建訂閱式的 Offer。 付款人可以定期（如每月）向同一個 Offer
-    支付，無需每次獲取新發票。
+  <TLDR tone="bitcoin">
+    <p>
+      ① Recurrence 讓一個 offer 描述「每隔多久付一次」，付款方每期送一次
+      invoice_request、拿一張新發票。
+    </p>
+    <p>② 扣款永遠由付款方主動發起：停止送請求就等於取消訂閱，商家無法自行扣款。</p>
+    <p>
+      ③ 這項功能<strong>不在</strong>目前併入 lightning/bolts 的 BOLT 12
+      中，仍是另外推進的提案，欄位設計可能改變。
+    </p>
+  </TLDR>
+
+  <Callout type="warning" title="狀態：提案，尚未進入規格">
+    BOLT 12 併入主規格時，recurrence 被拆出去另行討論（規格文末「Possible future
+    extensions」清單中列有「Re-add recurrence」）。本頁說明草案中的<strong>概念</strong
+    >；具體的欄位名稱、TLV 編號與編碼請以最新的提案與實作文件為準。部分實作（例如 Core
+    Lightning）曾以實驗功能提供。
+  </Callout>
+
+  <h2>概念：把 offer 變成訂閱</h2>
+  <p>
+    一般的 offer 可以被付很多次，但每次都是獨立的。週期性 offer
+    多描述了一個時間表，讓商家知道「這是同一位訂閱者的第幾期付款」，付款方的錢包也能據此提醒或自動續付。草案中的主要概念：
+  </p>
+  <Steps
+    steps={[
+      { title: '週期單位與長度', body: '例如「每 1 個月」或「每 7 天」。' },
+      { title: '起算時間（可選）', body: '所有訂閱者共用的週期起點；沒有時從第一次付款起算。' },
+      { title: '次數上限（可選）', body: '最多付幾期，例如 12 期的分期付款。' },
+      { title: '付款窗口（可選）', body: '每期開始前後多久之內可以付款，提供提前付或寬限期。' },
+      {
+        title: '期數計數器',
+        body: '付款方在每次 invoice_request 中標明這是第幾期，商家據此開對應期別的發票。',
+      },
+    ]}
+  />
+
+  <h2>每一期怎麼付</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="月費訂閱：第 1 期到第 N 期"
+    actors={['訂閱者錢包', '商家']}
+    messages={[
+      {
+        from: '商家',
+        to: '訂閱者錢包',
+        label: '週期性 offer',
+        note: '例如「Premium 會員，每月 10,000 sats」。offer 帶有週期資訊。',
+      },
+      {
+        from: '訂閱者錢包',
+        to: '商家',
+        label: 'invoice_request #0',
+        note: '第一期。草案中，同一份訂閱的每次請求都沿用同一把付款方金鑰，讓商家能辨認是同一位訂閱者。',
+      },
+      { from: '商家', to: '訂閱者錢包', label: 'invoice #0', note: '這一期的專屬發票。' },
+      { from: '訂閱者錢包', to: '商家', label: '付款 #0', kind: 'secret' },
+      {
+        from: '訂閱者錢包',
+        to: '訂閱者錢包',
+        label: '等下一期窗口',
+        note: '錢包記住訂閱，到期時提醒使用者，或在使用者事先授權下自動付款。',
+      },
+      {
+        from: '訂閱者錢包',
+        to: '商家',
+        label: 'invoice_request #1',
+        note: '計數器加一。商家檢查是否在付款窗口內、前一期是否已付。',
+      },
+      { from: '商家', to: '訂閱者錢包', label: 'invoice #1' },
+      { from: '訂閱者錢包', to: '商家', label: '付款 #1', kind: 'secret' },
+      {
+        from: '訂閱者錢包',
+        to: '訂閱者錢包',
+        label: '停止續訂',
+        note: '不再送出請求即可取消，不需要通知商家，商家也無法強制扣款。',
+        kind: 'fail',
+      },
+    ]}
+    caption="每一期都是完整的 offer → invoice_request → invoice → 付款流程，只是多了週期與計數資訊。onion message 的中間節點在圖中省略。"
+  />
+
+  <h2>付款窗口</h2>
+  <p>
+    實務上很難要求每個人準時在某一秒付款，所以草案允許每期有一個付款窗口：在週期開始前的一段時間就能提前付，開始後也有寬限期。
+  </p>
+  <Steps
+    steps={[
+      { title: '最早可付', body: '第 N 期開始前的一段時間，錢包就可以提前送出這一期的請求。' },
+      { title: '第 N 期開始', body: '依週期單位與起算時間算出的這一期起點。' },
+      {
+        title: '最晚可付',
+        body: '開始後的寬限期結束前仍可付款；超過窗口就不在這一期的付款時間內。',
+      },
+    ]}
+  />
+  <p>
+    草案也曾討論在週期中途才開始訂閱時，是否按剩餘時間比例收費。這類細節在不同版本的提案中有過變動，請以最新草案為準。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>用戶控制：</strong>
-      與傳統自動扣款不同，閃電訂閱需要付款人主動發起每次支付。
-    </p>
-  </div>
+  <h2>和傳統訂閱的差別</h2>
+  <Compare
+    options={[
+      {
+        title: '信用卡自動扣款',
+        tag: 'pull',
+        tone: 'bad',
+        points: [
+          '商家握有付款憑證，可以自行扣款',
+          '取消要聯絡商家或發卡行',
+          '扣款金額錯誤要事後爭議',
+        ],
+      },
+      {
+        title: 'BOLT 12 recurrence',
+        tag: 'push',
+        tone: 'good',
+        points: [
+          '每期都由付款方錢包主動索取發票並付款',
+          '停止續付就是取消',
+          '錢包可在付款前顯示金額，由使用者或事先設定的規則決定',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Offer 結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`週期性 Offer 欄位：
-
-recurrence 欄位：
-recurrence: {
-  time_unit: <unit>,      // 時間單位
-  period: <number>,       // 週期數
-  basetime: <timestamp>,  // 可選：第一個週期開始時間
-  limit: <number>,        // 可選：最大支付次數
-  paywindow: {            // 可選：支付窗口
-    seconds_before: <n>,
-    seconds_after: <n>,
-    proportional_amount: <bool>
-  }
-}
-
-時間單位：
-• 0: 秒（seconds）
-• 1: 天（days）
-• 2: 週（weeks）
-• 3: 月（months）
-• 4: 年（years）`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用範例</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`月度訂閱範例：
-
-Offer 創建：
-{
-  description: "Premium Membership",
-  amount_msat: 10000000,  // 10,000 sats/月
-  recurrence: {
-    time_unit: 3,         // 月
-    period: 1,            // 每 1 個月
-    paywindow: {
-      seconds_before: 86400,   // 可提前 1 天支付
-      seconds_after: 604800    // 可延遲 7 天支付
-    }
-  }
-}
-
-Invoice Request（第 N 次）：
-{
-  offer_id: <offer_id>,
-  recurrence_counter: N,      // 第幾次支付
-  recurrence_start: <time>,   // 週期開始時間
-  payer_key: <pubkey>
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">支付窗口</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`paywindow 機制：
-
-時間線：
-|<-- seconds_before -->|<-- 週期開始 -->|<-- seconds_after -->|
-|      可提前支付       |    精確時間    |       寬限期        |
-
-時間軸：─────────[═══════════════]─────────────────>
-              ↑          ↑           ↑
-            最早      週期開始      最晚
-           支付時間                支付時間
-
-proportional_amount：
-如果 proportional_amount = true：
-• 提前支付：按比例減少金額
-• 延遲支付：按比例增加金額
-
-範例：月費 30,000 sats，提前 10 天支付
-實際支付 = 30,000 × (30-10)/30 = 20,000 sats`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">錢包自動化</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        錢包可以提醒用戶支付即將到期的訂閱，或自動支付（用戶授權下）。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">取消訂閱</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        用戶只需停止支付即可取消，無需通知服務提供者。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>實現狀態：</strong>
-      週期性支付是 BOLT12 的進階功能，目前實現支持程度各異。CLN 支持較完整。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT12 Offers</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/offers-refunds"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Offers 退款</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/invoice-request"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">發票請求</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/bolt12-offers">BOLT 12 Offers</a>：已進入規格的 offer 格式</li>
+    <li><a href="/tech/lightning/invoice-request">Invoice Request</a>：每期送出的請求</li>
+    <li><a href="/tech/lightning/offers-refunds">Offers 退款</a>：反方向的付款流程</li>
   </ul>
 </ArticleLayout>

@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB3HtlcScript from '@/components/doc/LnB3HtlcScript.astro';
 ---
 
 <ArticleLayout
@@ -12,266 +18,173 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="15 分鐘"
+  tags={['BOLT 3']}
   prevPage={{ title: 'HTLC', href: '/tech/lightning/htlc' }}
   nextPage={{ title: 'Commitment Transaction', href: '/tech/lightning/commitment-tx' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">HTLC 腳本概述</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    HTLC（哈希時間鎖定合約）是閃電網路的核心構建塊。其安全性依賴於精心設計的 Bitcoin
-    Script，確保資金只能在正確條件下被花費。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 同一個 HTLC 在提供方的承諾交易裡是 <strong>offered</strong>，在接收方的承諾交易裡是
+      <strong>received</strong>，腳本略有不同。
+    </p>
+    <p>
+      ② 每個 HTLC 輸出都有三條花費路徑：<strong>撤銷</strong>、<strong>preimage</strong>、<strong
+        >逾時</strong
+      >。
+    </p>
+    <p>
+      ③ 承諾交易持有者自己的那條路徑必須經過 <strong>HTLC-success / HTLC-timeout</strong> 二級交易，被
+      <code>to_self_delay</code> 延遲，對方才有時間懲罰作弊。
+    </p>
+  </TLDR>
+
+  <h2>三條路徑，一張腳本</h2>
+  <p>
+    HTLC 輸出是 P2WSH，見證腳本定義在 BOLT 3。腳本先檢查第一個堆疊元素是不是撤銷公鑰；不是的話，用
+    <code>OP_SIZE 32 OP_EQUAL</code> 判斷對方給的是不是 32 位元組的 preimage，以此分流到成功或逾時分支。切換視角與路徑，看哪幾行會被執行：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>兩種視角：</strong>
-      同一個 HTLC 在發送方承諾交易中是 "offered"（提供的）， 在接收方承諾交易中是 "received"（收到的）。腳本略有不同。
-    </p>
-  </div>
+  <LnB3HtlcScript label="Fig. 1" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Offered HTLC 腳本</h2>
+  <Compare
+    options={[
+      {
+        title: 'Offered HTLC',
+        tag: '我付出去的',
+        tone: 'neutral',
+        points: [
+          '對方出示 preimage：直接領取',
+          '我在逾時後取回：必須經 HTLC-timeout 交易（locktime = <code>cltv_expiry</code>）',
+          '我若廣播舊狀態：對方用撤銷金鑰全拿',
+        ],
+      },
+      {
+        title: 'Received HTLC',
+        tag: '別人付給我的',
+        tone: 'neutral',
+        points: [
+          '我出示 preimage：必須經 HTLC-success 交易',
+          '對方在逾時後取回：直接用 <code>OP_CHECKLOCKTIMEVERIFY</code>',
+          '我若廣播舊狀態：對方用撤銷金鑰全拿',
+        ],
+      },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Offered HTLC（在發送方承諾交易中）：
+  <h2>為什麼需要二級交易</h2>
+  <p>
+    如果承諾交易持有者能直接從 HTLC 輸出拿走資金，他就能先廣播一份<strong>已撤銷</strong
+    >的舊狀態，再立刻把 HTLC 提走，撤銷機制形同虛設。因此持有者自己的路徑都要求<strong
+      >雙方簽名</strong
+    >（<code>2 … 2 OP_CHECKMULTISIG</code>），而對方只會替二級交易簽名，二級交易的輸出又被
+    <code>to_self_delay</code> 鎖住：
+  </p>
 
-腳本結構：
+  <SeqFlow
+    label="Fig. 2"
+    title="本地逾時取回 offered HTLC 的鏈上流程"
+    actors={['本地', '鏈上', '對方']}
+    messages={[
+      {
+        from: '對方',
+        to: '本地',
+        label: 'HTLC 簽名',
+        note: '每次 <code>commitment_signed</code> 時，對方就為每個未修剪的 HTLC 附上二級交易的簽名（<code>htlc_signature</code>）。',
+      },
+      {
+        from: '本地',
+        to: '鏈上',
+        label: '廣播承諾交易',
+        note: '例如對方失聯、HTLC 到期仍未結算，本地只好強制關閉通道。',
+        kind: 'onchain',
+      },
+      {
+        from: '本地',
+        to: '鏈上',
+        label: 'HTLC-timeout 交易',
+        note: 'locktime = <code>cltv_expiry</code>，witness 是 <code>0 &lt;remotehtlcsig&gt; &lt;localhtlcsig&gt; &lt;&gt;</code>。高度未到就無法上鏈。',
+        kind: 'onchain',
+      },
+      {
+        from: '鏈上',
+        to: '鏈上',
+        label: '等 to_self_delay',
+        note: '二級交易的輸出腳本與 <code>to_local</code> 相同：<code>to_self_delay</code> 個區塊後才歸本地，期間若這份承諾已被撤銷，對方可用 <code>revocationpubkey</code> 搶先拿走。',
+      },
+      {
+        from: '鏈上',
+        to: '本地',
+        label: '資金回到錢包',
+        kind: 'onchain',
+      },
+    ]}
+    caption="HTLC-success 的流程相同，只是 locktime 為 0、witness 最後一個元素換成 <code>payment_preimage</code>。"
+  />
 
-# Revocation path
-OP_DUP OP_HASH160 <RIPEMD160(SHA256(revocationpubkey))>
-OP_EQUAL
+  <pre><code>{`# HTLC-success / HTLC-timeout 的輸出腳本（BOLT 3）
 OP_IF
-    OP_CHECKSIG
+    # 懲罰交易
+    <revocationpubkey>
 OP_ELSE
-    <remote_htlcpubkey> OP_SWAP OP_SIZE 32 OP_EQUAL
-    OP_NOTIF
-        # Timeout path - sender can reclaim after timeout
-        OP_DROP 2 OP_SWAP <local_htlcpubkey> 2
-        OP_CHECKMULTISIG
-    OP_ELSE
-        # Success path - provide preimage
-        OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY
-        OP_CHECKSIG
-    OP_ENDIF
+    \`to_self_delay\`
+    OP_CHECKSEQUENCEVERIFY
+    OP_DROP
+    <local_delayedpubkey>
 OP_ENDIF
+OP_CHECKSIG`}</code></pre>
 
-三種花費路徑：
+  <h2>每份承諾都換一組金鑰</h2>
+  <p>
+    腳本裡的 <code>local_htlcpubkey</code>、<code>remote_htlcpubkey</code> 與 <code
+      >revocationpubkey</code
+    >
+    每一份承諾交易都不同，由該承諾的 <code>per_commitment_point</code> 推導：
+  </p>
 
-1. 撤銷路徑：
-   witness: <revocation_sig> <revocationpubkey>
-   條件：對方發布舊狀態
-
-2. 成功路徑（preimage）：
-   witness: <remotehtlcsig> <payment_preimage>
-   條件：接收方知道 preimage
-
-3. 超時路徑：
-   witness: 0 <remotehtlcsig> <localhtlcsig>
-   條件：CLTV 時間鎖過期
-   需要通過 HTLC-timeout 交易`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Received HTLC 腳本</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Received HTLC（在接收方承諾交易中）：
-
-腳本結構：
-
-# Revocation path
-OP_DUP OP_HASH160 <RIPEMD160(SHA256(revocationpubkey))>
-OP_EQUAL
-OP_IF
-    OP_CHECKSIG
-OP_ELSE
-    <remote_htlcpubkey> OP_SWAP OP_SIZE 32 OP_EQUAL
-    OP_IF
-        # Success path - provide preimage
-        OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY
-        2 OP_SWAP <local_htlcpubkey> 2 OP_CHECKMULTISIG
-    OP_ELSE
-        # Timeout path
-        OP_DROP <cltv_expiry> OP_CHECKLOCKTIMEVERIFY OP_DROP
-        OP_CHECKSIG
-    OP_ENDIF
-OP_ENDIF
-
-花費路徑差異：
-
-Received HTLC vs Offered HTLC：
-
-成功路徑：
-• 需要通過 HTLC-success 交易
-• 輸出有 to_self_delay 延遲
-
-超時路徑：
-• 直接使用 remote_htlc 簽名
-• 需要 CLTV 時間鎖過期`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">HTLC 二級交易</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC-Success 和 HTLC-Timeout 交易：
-
-為什麼需要二級交易：
-
-問題：
-• HTLC 輸出需要被領取
-• 但直接花費可能繞過撤銷機制
-• 需要強制經過延遲
-
-解決方案：
-• HTLC 輸出先發送到 HTLC-success/timeout 交易
-• 這些交易的輸出有 to_self_delay
-• 給對方時間發現作弊並撤銷
-
-HTLC-Success 交易結構：
-
-輸入：
-  承諾交易的 received HTLC 輸出
-  witness: 0 <remotehtlcsig> <localhtlcsig> <payment_preimage>
-
-輸出：
-  延遲輸出（to_self_delay 後可花費）
-  腳本與 to_local 輸出相同
-
-HTLC-Timeout 交易結構：
-
-輸入：
-  承諾交易的 offered HTLC 輸出
-  witness: 0 <remotehtlcsig> <localhtlcsig> <>
-  locktime: cltv_expiry
-
-輸出：
-  延遲輸出（to_self_delay 後可花費）`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">金鑰推導</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC 相關金鑰推導：
-
-每個承諾使用不同金鑰：
-
-基於 per_commitment_point 推導：
-
-local_htlcpubkey = local_htlc_basepoint
-                 + SHA256(per_commitment_point ||
-                          local_htlc_basepoint) * G
-
-remote_htlcpubkey = remote_htlc_basepoint
-                  + SHA256(per_commitment_point ||
-                           remote_htlc_basepoint) * G
-
-撤銷金鑰：
+  <pre><code>{`pubkey = basepoint + SHA256(per_commitment_point || basepoint) * G
 
 revocationpubkey =
-    revocation_basepoint * SHA256(
-        revocation_basepoint || per_commitment_point
-    )
-  + per_commitment_point * SHA256(
-        per_commitment_point || revocation_basepoint
-    )
+    revocation_basepoint * SHA256(revocation_basepoint || per_commitment_point)
+  + per_commitment_point * SHA256(per_commitment_point || revocation_basepoint)`}</code></pre>
 
-只有在揭露 per_commitment_secret 後，
-對方才能計算出完整的撤銷私鑰`}</pre>
-  </div>
+  <p>
+    撤銷私鑰需要兩個秘密：對方的 <code>revocation_basepoint</code> 私鑰，加上本地在撤銷時才揭露的
+    <code>per_commitment_secret</code
+    >。所以只有在本地交出舊承諾的秘密之後，對方才算得出那份舊承諾的完整撤銷私鑰。
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Anchor HTLC</h2>
+  <h2>Anchor 通道帶來的改變</h2>
+  <Steps
+    steps={[
+      {
+        title: '非撤銷路徑加上 1 個區塊的 CSV',
+        body: '在 <code>option_anchors</code> 下，兩種 HTLC 腳本的最後（<code>OP_ENDIF</code> 之前）多了 <code>1 OP_CHECKSEQUENCEVERIFY OP_DROP</code>。preimage 與逾時路徑的輸入 nSequence 必須為 1：承諾交易確認之前，只有 anchor 輸出能被花費。',
+      },
+      {
+        title: '二級交易不再內含手續費',
+        body: 'BOLT 3 指出，在 <code>option_anchors</code> 下 HTLC 交易不包含手續費；費用改由廣播者在上鏈時另外補上。',
+      },
+      {
+        title: '對方用 SIGHASH_SINGLE|SIGHASH_ANYONECANPAY 簽名',
+        body: '對方的 <code>remotehtlcsig</code> 只綁定自己這個輸入與對應的輸出，本地可以再加入自己的輸入與找零來付手續費，不必在簽署當下猜測未來的費率。',
+      },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Anchor Outputs 對 HTLC 的影響：
+  <Callout type="info" title="腳本大小與 dust">
+    HTLC 腳本相對複雜，每個 HTLC 輸出都會增加承諾交易的 weight，這也是 HTLC
+    數量有上限的原因之一。金額扣掉二級交易費用後低於
+    <code>dust_limit_satoshis</code> 的 HTLC 會被「修剪」（trimmed），不產生輸出。Simple Taproot Channels
+    則改用 Tapscript：正常情況走 key path，只有爭議時才揭露腳本。
+  </Callout>
 
-原始 HTLC 問題：
-
-HTLC 交易費用在創建時固定
-如果鏈上費用上漲，交易可能長時間不確認
-可能導致資金被鎖定
-
-Anchor HTLC 改進：
-
-1. HTLC 交易輸入添加 1 CSV delay
-   防止 HTLC 交易在承諾交易確認前廣播
-
-2. 可以使用 CPFP 加速
-   花費 HTLC 交易輸出來提高有效費率
-
-3. Zero-fee HTLC（option_anchors_zero_fee_htlc_tx）
-   HTLC 交易本身零費用
-   完全依賴 CPFP
-
-Zero-fee HTLC 腳本變化：
-# HTLC-success/timeout 輸入添加：
-OP_1 OP_CHECKSEQUENCEVERIFY OP_DROP
-# 在腳本開頭，強制 1 個區塊延遲`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">腳本大小</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        HTLC 腳本相對複雜，增加了交易權重。 這就是為什麼有最大 HTLC 數量限制。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">灰塵限制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        HTLC 金額必須高於灰塵限制， 否則創建的輸出會被網路拒絕。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>Taproot 改進：</strong>
-      Simple Taproot Channels 使用 Tapscript，減少腳本大小並提高隱私。 正常路徑使用 key path，只有爭議時才暴露腳本。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/htlc">HTLC 詳解</a>：雜湊鎖與時間鎖的基本概念</li>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：HTLC 輸出放在哪裡</li>
+    <li><a href="/tech/lightning/anchor-outputs">Anchor Outputs</a>：CPFP 與 carve-out</li>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/03-transactions.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 3 Transactions</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/htlc" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >HTLC 概述</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/commitment-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">承諾交易</a
-      >
+      <a href="/tech/lightning/revocation">撤銷機制</a>：<code>per_commitment_secret</code> 如何讓舊狀態失效
     </li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/commitment-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">承諾交易</a
-      >
-      如何組織這些 HTLC 輸出。
-    </p>
-  </div>
 </ArticleLayout>

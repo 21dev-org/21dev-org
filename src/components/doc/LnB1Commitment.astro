@@ -1,0 +1,340 @@
+---
+/**
+ * Commitment transaction explorer (BOLT 3).
+ * Pick whose copy you are looking at (Alice's or Bob's) and the channel type;
+ * the outputs, their scripts and every spending path are rebuilt.
+ * Fee uses BOLT 3 expected weight: 724 (1124 with anchors) + 172 per HTLC.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+type CType = 'legacy' | 'static' | 'anchors';
+interface Props {
+  label?: string;
+  title?: string;
+  types?: CType[];
+  initialType?: CType;
+  htlc?: boolean;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '承諾交易拆解：誰持有、哪種通道',
+  types = ['legacy', 'static', 'anchors'],
+  initialType = 'anchors',
+  htlc = true,
+  caption = '範例：容量 1,000,000 sat，Alice 開通道（由她支付承諾交易手續費與錨點），<code>feerate_per_kw</code> = 2,500。手續費依 BOLT 3 的預期重量計算：724 weight（anchors 為 1,124）+ 每個 HTLC 172 weight。輸出依金額由小到大排序。',
+} = Astro.props;
+const typeName: Record<CType, string> = {
+  legacy: '原始（無 static_remotekey）',
+  static: 'static_remotekey',
+  anchors: 'option_anchors',
+};
+---
+
+<VizFrame label={label} title={title} hint="切換持有者與通道類型" caption={caption} tone="bitcoin">
+  <div data-lnb1-commit data-type={initialType} data-htlc={htlc ? '1' : ''}>
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="v-label">誰的版本</span>
+        <button type="button" class="v-btn" data-holder="Alice" aria-pressed="true"
+          >Alice 持有</button
+        >
+        <button type="button" class="v-btn" data-holder="Bob" aria-pressed="false">Bob 持有</button>
+      </div>
+      {
+        types.length > 1 && (
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="v-label">通道類型</span>
+            {types.map((t) => (
+              <button
+                type="button"
+                class="v-btn"
+                data-ctype={t}
+                aria-pressed={t === initialType ? 'true' : 'false'}
+              >
+                {typeName[t]}
+              </button>
+            ))}
+          </div>
+        )
+      }
+      <label class="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+        <input type="checkbox" data-htlc-toggle checked={htlc} />
+        含一筆 50,000 sat 的 HTLC（Alice → Bob）
+      </label>
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">輸入</p>
+        <p class="mt-1 text-sm text-[var(--text-primary)]">funding 輸出（2-of-2），1,000,000 sat</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">手續費（Alice 支付）</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-fee>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">誰能廣播</p>
+        <p class="mt-1 text-sm text-[var(--text-primary)]" data-who>—</p>
+      </div>
+    </div>
+
+    <ol class="mt-5 list-none space-y-3 !pl-0" data-outs aria-live="polite"></ol>
+  </div>
+</VizFrame>
+
+<script>
+  type CType = 'legacy' | 'static' | 'anchors';
+  interface Path {
+    who: string;
+    when: string;
+    tone: 'ok' | 'wait' | 'bad';
+  }
+  interface Out {
+    name: string;
+    owner: string;
+    amount: number;
+    kind: string;
+    script: string;
+    paths: Path[];
+  }
+
+  const fmt = (n: number) => n.toLocaleString('en-US');
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const TO_LOCAL = `OP_IF
+    <revocationpubkey>
+OP_ELSE
+    <to_self_delay> OP_CHECKSEQUENCEVERIFY OP_DROP
+    <local_delayedpubkey>
+OP_ENDIF
+OP_CHECKSIG`;
+  const ANCHOR = `<funding_pubkey> OP_CHECKSIG OP_IFDUP
+OP_NOTIF
+    OP_16 OP_CHECKSEQUENCEVERIFY
+OP_ENDIF`;
+  const OFFERED = (a: boolean) => `OP_DUP OP_HASH160 <RIPEMD160(SHA256(revocationpubkey))> OP_EQUAL
+OP_IF
+    OP_CHECKSIG
+OP_ELSE
+    <remote_htlcpubkey> OP_SWAP OP_SIZE 32 OP_EQUAL
+    OP_NOTIF
+        OP_DROP 2 OP_SWAP <local_htlcpubkey> 2 OP_CHECKMULTISIG
+    OP_ELSE
+        OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY
+        OP_CHECKSIG
+    OP_ENDIF${a ? '\n    1 OP_CHECKSEQUENCEVERIFY OP_DROP' : ''}
+OP_ENDIF`;
+  const RECEIVED = (a: boolean) => `OP_DUP OP_HASH160 <RIPEMD160(SHA256(revocationpubkey))> OP_EQUAL
+OP_IF
+    OP_CHECKSIG
+OP_ELSE
+    <remote_htlcpubkey> OP_SWAP OP_SIZE 32 OP_EQUAL
+    OP_IF
+        OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY
+        2 OP_SWAP <local_htlcpubkey> 2 OP_CHECKMULTISIG
+    OP_ELSE
+        OP_DROP <cltv_expiry> OP_CHECKLOCKTIMEVERIFY OP_DROP
+        OP_CHECKSIG
+    OP_ENDIF${a ? '\n    1 OP_CHECKSEQUENCEVERIFY OP_DROP' : ''}
+OP_ENDIF`;
+
+  function build(holder: 'Alice' | 'Bob', type: CType, withHtlc: boolean) {
+    const other = holder === 'Alice' ? 'Bob' : 'Alice';
+    const anchors = type === 'anchors';
+    const H = 50_000;
+    const weight = (anchors ? 1124 : 724) + (withHtlc ? 172 : 0);
+    const fee = Math.floor((2500 * weight) / 1000);
+    const alice = (withHtlc ? 550_000 : 600_000) - fee - (anchors ? 660 : 0);
+    const bob = 400_000;
+    const bal = { Alice: alice, Bob: bob };
+    const outs: Out[] = [];
+
+    outs.push({
+      name: 'to_local',
+      owner: holder,
+      amount: bal[holder],
+      kind: 'P2WSH',
+      script: TO_LOCAL,
+      paths: [
+        {
+          who: holder,
+          when: `等 to_self_delay 個區塊後，用 local_delayedpubkey 取回`,
+          tone: 'wait',
+        },
+        { who: other, when: '若這份承諾已被撤銷：用撤銷金鑰立即取走（懲罰）', tone: 'bad' },
+      ],
+    });
+
+    const remoteOut: Out =
+      type === 'legacy'
+        ? {
+            name: 'to_remote',
+            owner: other,
+            amount: bal[other],
+            kind: 'P2WPKH',
+            script: `OP_0 <HASH160(remotepubkey)>\n# remotepubkey = payment_basepoint + SHA256(per_commitment_point || payment_basepoint)·G`,
+            paths: [
+              {
+                who: other,
+                when: '立即可花，但必須知道這一份的 per_commitment_point 才算得出私鑰——資料遺失時就找不回來',
+                tone: 'ok',
+              },
+            ],
+          }
+        : type === 'static'
+          ? {
+              name: 'to_remote',
+              owner: other,
+              amount: bal[other],
+              kind: 'P2WPKH',
+              script: `OP_0 <HASH160(remotepubkey)>\n# remotepubkey = ${other} 的 payment_basepoint（固定不變）`,
+              paths: [{ who: other, when: '立即可花；只靠種子派生的固定金鑰就能取回', tone: 'ok' }],
+            }
+          : {
+              name: 'to_remote',
+              owner: other,
+              amount: bal[other],
+              kind: 'P2WSH',
+              script: `<remotepubkey> OP_CHECKSIGVERIFY 1 OP_CHECKSEQUENCEVERIFY`,
+              paths: [
+                {
+                  who: other,
+                  when: '等 1 個區塊確認後可花（防止用它來「釘住」交易）；金鑰仍是固定的 payment_basepoint',
+                  tone: 'wait',
+                },
+              ],
+            };
+    outs.push(remoteOut);
+
+    if (withHtlc) {
+      if (holder === 'Alice') {
+        outs.push({
+          name: 'offered HTLC',
+          owner: 'Alice → Bob',
+          amount: H,
+          kind: 'P2WSH',
+          script: OFFERED(anchors),
+          paths: [
+            {
+              who: 'Bob',
+              when: `拿 preimage 直接領取${anchors ? '（需 1 區塊 CSV）' : ''}`,
+              tone: 'ok',
+            },
+            {
+              who: 'Alice',
+              when: '過了 cltv_expiry 後，用預先簽好的 HTLC-timeout 交易取回，再等 to_self_delay',
+              tone: 'wait',
+            },
+            { who: 'Bob', when: '若已撤銷：用撤銷金鑰立即取走', tone: 'bad' },
+          ],
+        });
+      } else {
+        outs.push({
+          name: 'received HTLC',
+          owner: 'Alice → Bob',
+          amount: H,
+          kind: 'P2WSH',
+          script: RECEIVED(anchors),
+          paths: [
+            {
+              who: 'Bob',
+              when: '拿 preimage，用預先簽好的 HTLC-success 交易領取，再等 to_self_delay',
+              tone: 'wait',
+            },
+            {
+              who: 'Alice',
+              when: `過了 cltv_expiry 後直接取回${anchors ? '（需 1 區塊 CSV）' : ''}`,
+              tone: 'ok',
+            },
+            { who: 'Alice', when: '若已撤銷：用撤銷金鑰立即取走', tone: 'bad' },
+          ],
+        });
+      }
+    }
+
+    if (anchors) {
+      for (const p of ['Alice', 'Bob']) {
+        outs.push({
+          name: p === holder ? 'to_local_anchor' : 'to_remote_anchor',
+          owner: p,
+          amount: 330,
+          kind: 'P2WSH',
+          script: ANCHOR.replace('<funding_pubkey>', `<${p}_funding_pubkey>`),
+          paths: [
+            { who: p, when: '立即可花：用來做 CPFP，替承諾交易加手續費', tone: 'ok' },
+            { who: '任何人', when: '確認 16 個區塊後可清掉（避免 UTXO 汙染）', tone: 'wait' },
+          ],
+        });
+      }
+    }
+
+    outs.sort((a, b) => a.amount - b.amount);
+    return { outs, fee, weight, other };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    let holder: 'Alice' | 'Bob' = 'Alice';
+    let type = root.dataset.type as CType;
+    let withHtlc = !!root.dataset.htlc;
+    const list = root.querySelector<HTMLElement>('[data-outs]')!;
+    const toneColor = { ok: 'var(--ok)', wait: 'var(--accent)', bad: 'var(--danger)' };
+
+    function render() {
+      const { outs, fee, weight, other } = build(holder, type, withHtlc);
+      root.querySelector('[data-fee]')!.textContent = `${fmt(fee)} sat（${fmt(weight)} weight）`;
+      root.querySelector('[data-who]')!.textContent =
+        `只有 ${holder}：這份交易已帶有 ${other} 的簽名，${holder} 補上自己的簽名即可廣播。`;
+      list.innerHTML = outs
+        .map(
+          (
+            o,
+            i
+          ) => `<li class="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
+    <p class="font-semibold text-[var(--text-primary)]"><span class="mr-2 font-mono text-xs text-[var(--text-tertiary)]">#${i}</span>${esc(o.name)} <span class="chip ml-1 !py-0 !text-[11px]">${esc(o.kind)}</span></p>
+    <p class="v-stat text-sm text-[var(--text-secondary)]">${fmt(o.amount)} sat · ${esc(o.owner)}</p>
+  </div>
+  <details class="mt-2"><summary class="cursor-pointer text-xs text-[var(--text-tertiary)]">看腳本</summary><pre class="!mt-2 !mb-0 overflow-x-auto !rounded-lg !text-[12px]"><code>${esc(o.script)}</code></pre></details>
+  <ul class="mt-3 list-none space-y-1.5 !pl-0">${o.paths
+    .map(
+      (p) =>
+        `<li class="flex gap-2 text-sm leading-relaxed text-[var(--text-secondary)]"><span class="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full" style="background:${toneColor[p.tone]}"></span><span><strong class="text-[var(--text-primary)]">${esc(p.who)}</strong>：${esc(p.when)}</span></li>`
+    )
+    .join('')}</ul>
+</li>`
+        )
+        .join('');
+      root
+        .querySelectorAll<HTMLButtonElement>('[data-holder]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.holder === holder)));
+      root
+        .querySelectorAll<HTMLButtonElement>('[data-ctype]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ctype === type)));
+    }
+
+    root.querySelectorAll<HTMLButtonElement>('[data-holder]').forEach((b) =>
+      b.addEventListener('click', () => {
+        holder = b.dataset.holder as 'Alice' | 'Bob';
+        render();
+      })
+    );
+    root.querySelectorAll<HTMLButtonElement>('[data-ctype]').forEach((b) =>
+      b.addEventListener('click', () => {
+        type = b.dataset.ctype as CType;
+        render();
+      })
+    );
+    root.querySelector<HTMLInputElement>('[data-htlc-toggle]')!.addEventListener('change', (e) => {
+      withHtlc = (e.target as HTMLInputElement).checked;
+      render();
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb1-commit]').forEach(mount)
+  );
+</script>

@@ -1,0 +1,325 @@
+---
+/**
+ * TLV stream parser + BigSize encoder, following the BOLT 1 reader rules:
+ * minimal BigSize, strictly increasing types, length must fit,
+ * unknown even type → fail, unknown odd type → skip.
+ * Most presets are taken from the BOLT 1 Appendix B / C test vectors.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+}
+const { label = '互動圖', title = 'TLV 串流解析器' } = Astro.props;
+
+const presets = [
+  {
+    name: '洋蔥 payload（示意）',
+    hex: '02 02 03e8 04 03 028f5c 06 08 0000000000000226',
+    known: '2, 4, 6',
+  },
+  { name: '未知奇數型別', hex: '21 00', known: '' },
+  { name: 'init 擴充（兩個奇數）', hex: 'c9 01 2a cb 01 04', known: '' },
+  { name: '未知偶數型別', hex: '12 00', known: '' },
+  { name: '順序錯誤', hex: '02 08 0000000000000226 01 01 2a', known: '1, 2' },
+  { name: '重複型別', hex: '1f 00 1f 01 2a', known: '' },
+  { name: 'BigSize 非最小編碼', hex: 'fd0001 00', known: '' },
+];
+const start = presets[0];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="改 hex 或已知型別"
+  tone="bitcoin"
+  caption="解析規則依 BOLT 1：BigSize 必須最小編碼、型別嚴格遞增、長度不可超出剩餘資料；不認識的偶數型別讓整個串流失敗，不認識的奇數型別直接略過。除了第一個示意範例，其餘預設皆取自 BOLT 1 附錄的測試向量。本工具不檢查已知型別的值格式。"
+>
+  <div data-lnb6-tlv>
+    <div class="flex flex-wrap gap-2">
+      {
+        presets.map((p) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-hex={p.hex}
+            data-known={p.known}
+            aria-pressed={p === start ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="mt-4 grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <label class="block">
+        <span class="v-label">TLV 串流（hex，空白會被忽略）</span>
+        <input
+          type="text"
+          spellcheck="false"
+          value={start.hex}
+          data-in
+          aria-label="TLV 串流十六進位"
+          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label">本節點「認識」的型別</span>
+        <input
+          type="text"
+          spellcheck="false"
+          value={start.known}
+          data-known-in
+          placeholder="例如 2, 4, 6"
+          aria-label="已知型別清單"
+          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+        />
+      </label>
+    </div>
+
+    <div class="mt-4 space-y-2" data-out aria-live="polite"></div>
+    <p class="mt-3 text-sm font-medium" data-verdict></p>
+
+    <div class="mt-6 border-t border-[var(--border-default)] pt-5">
+      <p class="text-sm font-semibold text-[var(--text-primary)]">BigSize 編碼</p>
+      <div class="mt-3 grid items-end gap-4 sm:grid-cols-2">
+        <label class="block">
+          <span class="v-label">數值（0 到 2⁶⁴−1）</span>
+          <input
+            type="text"
+            inputmode="numeric"
+            value="65536"
+            data-bs
+            aria-label="BigSize 數值"
+            class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          />
+        </label>
+        <p class="v-stat pb-2 text-sm text-[var(--text-primary)]" data-bs-out></p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-lnb6-tlv] :global(.lnb6-rec) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.25rem 0.75rem;
+    align-items: baseline;
+    border-radius: 12px;
+    border: 1px solid var(--border-default);
+    border-left: 3px solid var(--c);
+    background: var(--bg-secondary);
+    padding: 0.6rem 0.8rem;
+    font-size: 12.5px;
+  }
+  [data-lnb6-tlv] :global(.lnb6-hex) {
+    font-family: var(--font-mono);
+    word-break: break-all;
+  }
+  [data-lnb6-tlv] :global(.lnb6-t) {
+    color: var(--accent-ink);
+  }
+  [data-lnb6-tlv] :global(.lnb6-l) {
+    color: var(--quantum-ink);
+  }
+  [data-lnb6-tlv] :global(.lnb6-v) {
+    color: var(--text-secondary);
+  }
+</style>
+
+<script>
+  type Rec = { hexT: string; hexL: string; hexV: string; type?: bigint; status: string; c: string };
+
+  const clean = (s: string) => s.replace(/^0x/i, '').replace(/[\s_]/g, '').toLowerCase();
+
+  function readBigSize(b: number[], i: number) {
+    if (i >= b.length) throw new Error('資料截斷');
+    const first = b[i];
+    const n = first < 0xfd ? 0 : first === 0xfd ? 2 : first === 0xfe ? 4 : 8;
+    if (i + 1 + n > b.length) throw new Error('BigSize 截斷');
+    if (n === 0) return { v: BigInt(first), len: 1 };
+    let v = 0n;
+    for (let k = 0; k < n; k++) v = (v << 8n) | BigInt(b[i + 1 + k]);
+    const min = n === 2 ? 0xfdn : n === 4 ? 0x10000n : 0x100000000n;
+    if (v < min) throw new Error('BigSize 不是最小編碼');
+    return { v, len: 1 + n };
+  }
+
+  function encodeBigSize(v: bigint) {
+    const h = (x: bigint, bytes: number) => x.toString(16).padStart(bytes * 2, '0');
+    if (v < 0xfdn) return h(v, 1);
+    if (v <= 0xffffn) return 'fd ' + h(v, 2);
+    if (v <= 0xffffffffn) return 'fe ' + h(v, 4);
+    return 'ff ' + h(v, 8);
+  }
+
+  function parse(hexStr: string, known: Set<bigint>) {
+    const h = clean(hexStr);
+    if (!/^[0-9a-f]*$/.test(h)) return { recs: [], ok: false, msg: '包含非十六進位字元' };
+    if (h.length % 2) return { recs: [], ok: false, msg: 'hex 長度必須是偶數' };
+    const b = (h.match(/../g) ?? []).map((x) => parseInt(x, 16));
+    const recs: Rec[] = [];
+    const hx = (s: number, e: number) =>
+      b
+        .slice(s, e)
+        .map((x) => x.toString(16).padStart(2, '0'))
+        .join('');
+    let i = 0;
+    let prev: bigint | null = null;
+    while (i < b.length) {
+      const start = i;
+      try {
+        const t = readBigSize(b, i);
+        i += t.len;
+        const tEnd = i;
+        const l = readBigSize(b, i);
+        i += l.len;
+        const lEnd = i;
+        if (BigInt(i) + l.v > BigInt(b.length)) {
+          recs.push({
+            hexT: hx(start, tEnd),
+            hexL: hx(tEnd, lEnd),
+            hexV: hx(i, b.length),
+            type: t.v,
+            status: `長度 ${l.v} 超出剩餘的 ${b.length - i} bytes`,
+            c: 'var(--danger)',
+          });
+          return { recs, ok: false, msg: '解析失敗：value 截斷' };
+        }
+        const vEnd = i + Number(l.v);
+        const rec: Rec = {
+          hexT: hx(start, tEnd),
+          hexL: hx(tEnd, lEnd),
+          hexV: hx(i, vEnd),
+          type: t.v,
+          status: '',
+          c: 'var(--ok)',
+        };
+        i = vEnd;
+        if (prev !== null && t.v <= prev) {
+          rec.status = t.v === prev ? `型別 ${t.v} 重複` : `型別 ${t.v} 沒有大於前一個 ${prev}`;
+          rec.c = 'var(--danger)';
+          recs.push(rec);
+          return { recs, ok: false, msg: '解析失敗：型別必須嚴格遞增' };
+        }
+        prev = t.v;
+        if (known.has(t.v)) {
+          rec.status = `已知型別 ${t.v}，長度 ${l.v}：依該型別的格式解碼`;
+        } else if (t.v % 2n === 0n) {
+          rec.status = `不認識的偶數型別 ${t.v}（必須理解）`;
+          rec.c = 'var(--danger)';
+          recs.push(rec);
+          return { recs, ok: false, msg: '解析失敗：遇到不認識的偶數型別' };
+        } else {
+          rec.status = `不認識的奇數型別 ${t.v}：略過 ${l.v} bytes`;
+          rec.c = 'var(--text-tertiary)';
+        }
+        recs.push(rec);
+      } catch (e) {
+        recs.push({
+          hexT: hx(start, b.length),
+          hexL: '',
+          hexV: '',
+          status: (e as Error).message,
+          c: 'var(--danger)',
+        });
+        return { recs, ok: false, msg: `解析失敗：${(e as Error).message}` };
+      }
+    }
+    return {
+      recs,
+      ok: true,
+      msg: recs.length ? `解析成功：${recs.length} 筆記錄` : '空串流：合法',
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const inp = root.querySelector<HTMLInputElement>('[data-in]')!;
+    const kin = root.querySelector<HTMLInputElement>('[data-known-in]')!;
+    const out = root.querySelector<HTMLElement>('[data-out]')!;
+    const verdict = root.querySelector<HTMLElement>('[data-verdict]')!;
+    const bs = root.querySelector<HTMLInputElement>('[data-bs]')!;
+    const bsOut = root.querySelector<HTMLElement>('[data-bs-out]')!;
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-hex]')];
+
+    const render = () => {
+      btns.forEach((b) =>
+        b.setAttribute(
+          'aria-pressed',
+          String(clean(b.dataset.hex!) === clean(inp.value) && b.dataset.known === kin.value)
+        )
+      );
+      const known = new Set<bigint>();
+      kin.value
+        .split(/[\s,]+/)
+        .filter(Boolean)
+        .forEach((x) => {
+          if (/^\d+$/.test(x)) known.add(BigInt(x));
+        });
+      const r = parse(inp.value, known);
+      out.innerHTML = '';
+      r.recs.forEach((rec, k) => {
+        const d = document.createElement('div');
+        d.className = 'lnb6-rec';
+        d.style.setProperty('--c', rec.c);
+        const idx = document.createElement('span');
+        idx.className = 'v-stat text-[11px] text-[var(--text-tertiary)]';
+        idx.textContent = String(k + 1).padStart(2, '0');
+        const body = document.createElement('div');
+        const hexLine = document.createElement('p');
+        hexLine.className = 'lnb6-hex';
+        for (const [cls, txt, lab] of [
+          ['lnb6-t', rec.hexT, 'type'],
+          ['lnb6-l', rec.hexL, 'length'],
+          ['lnb6-v', rec.hexV, 'value'],
+        ] as const) {
+          if (!txt) continue;
+          const s = document.createElement('span');
+          s.className = cls;
+          s.title = lab;
+          s.textContent = txt + ' ';
+          hexLine.append(s);
+        }
+        const st = document.createElement('p');
+        st.className = 'mt-1 text-[12px] text-[var(--text-secondary)]';
+        st.textContent = rec.status;
+        body.append(hexLine, st);
+        d.append(idx, body);
+        out.append(d);
+      });
+      verdict.textContent = r.msg;
+      verdict.style.color = r.ok ? 'var(--ok)' : 'var(--danger)';
+    };
+
+    const renderBs = () => {
+      const t = bs.value.trim();
+      if (!/^\d+$/.test(t)) return (bsOut.textContent = '請輸入非負整數');
+      const v = BigInt(t);
+      if (v > 0xffffffffffffffffn) return (bsOut.textContent = '超過 64 bits');
+      const enc = encodeBigSize(v);
+      bsOut.textContent = `${enc}（${enc.replace(/\s/g, '').length / 2} bytes）`;
+    };
+
+    btns.forEach((b) =>
+      b.addEventListener('click', () => {
+        inp.value = b.dataset.hex!;
+        kin.value = b.dataset.known!;
+        render();
+      })
+    );
+    inp.addEventListener('input', render);
+    kin.addEventListener('input', render);
+    bs.addEventListener('input', renderBs);
+    render();
+    renderBs();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb6-tlv]').forEach(mount)
+  );
+</script>

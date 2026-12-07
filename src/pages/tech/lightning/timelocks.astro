@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import RouteMath from '@/components/doc/RouteMath.astro';
+import LnB4CltvLadder from '@/components/doc/LnB4CltvLadder.astro';
 ---
 
 <ArticleLayout
@@ -12,268 +18,221 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 2', 'BOLT 3']}
   prevPage={{ title: 'Payment Hash', href: '/tech/lightning/payment-hash' }}
   nextPage={{ title: 'Revocation', href: '/tech/lightning/revocation' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是時間鎖？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    時間鎖（Timelocks）是比特幣腳本中的一種機制，可以限制資金在特定時間之前不能被花費。
-    閃電網路廣泛使用時間鎖來保護支付路由、防止欺詐、以及實現通道的安全關閉。
+  <TLDR tone="bitcoin">
+    <p>
+      ① <strong>CLTV</strong> 是絕對時間鎖（「區塊高度 N 之前不能花」），用在 HTLC 的退款路徑。
+    </p>
+    <p>
+      ② <strong>CSV</strong> 是相對時間鎖（「上一筆交易確認後再等 N 個區塊」），用在
+      <code>to_self_delay</code> 懲罰窗口。
+    </p>
+    <p>③ 每一跳都扣掉一段 <code>cltv_expiry_delta</code>，讓轉發節點有時間上鏈取回資金。</p>
+  </TLDR>
+
+  <h2>兩種時間鎖</h2>
+  <p>
+    時間鎖讓一筆輸出在某個時間點之前無法被花費。閃電網路同時使用兩種：一種保護<strong
+      >支付路由</strong
+    >，一種保護<strong>通道關閉</strong>。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>兩種時間鎖：</strong>
-      CLTV（CheckLockTimeVerify）使用絕對時間/區塊高度； CSV（CheckSequenceVerify）使用相對時間/區塊數。
-    </p>
-  </div>
+  <Compare
+    options={[
+      {
+        title: 'CLTV',
+        tag: 'OP_CHECKLOCKTIMEVERIFY',
+        tone: 'neutral',
+        points: [
+          '<strong>絕對</strong>時間鎖：區塊高度 N 之前不能花',
+          '用途：HTLC 逾時退款、多跳路由的到期時間',
+          '例：<code>cltv_expiry = 700000</code>，在高度 700000 之前不能走退款路徑',
+          '腳本：<code>&lt;expiry&gt; OP_CHECKLOCKTIMEVERIFY OP_DROP</code>',
+        ],
+      },
+      {
+        title: 'CSV',
+        tag: 'OP_CHECKSEQUENCEVERIFY',
+        tone: 'neutral',
+        points: [
+          '<strong>相對</strong>時間鎖：父交易確認後再等 N 個區塊',
+          '用途：<code>to_local</code> 延遲、懲罰機制',
+          '例：<code>to_self_delay = 144</code>，關通道後自己的錢要再等約一天',
+          '腳本：<code>&lt;delay&gt; OP_CHECKSEQUENCEVERIFY OP_DROP</code>',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">CLTV vs CSV</h2>
+  <h2>HTLC 的 CLTV 為什麼要逐跳遞減</h2>
+  <p>
+    Alice 經過 Bob、Carol 付給 Dave。越靠近收款方，HTLC
+    的到期高度越早。中間節點的「上游到期」與「下游到期」之差，就是它的 <code>cltv_expiry_delta</code
+    >——拿到 preimage 之後向上游領錢的緩衝時間。拖動滑桿，看時間流逝時誰先陷入危險：
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Timelock Type Comparison
+  <LnB4CltvLadder
+    label="Fig. 1"
+    hops={[
+      { from: 'Alice', to: 'Bob', expiry: 200 },
+      { from: 'Bob', to: 'Carol', expiry: 120 },
+      { from: 'Carol', to: 'Dave', expiry: 40 },
+    ]}
+    margin={10}
+    caption="到期高度以「付款開始後經過的區塊」表示：最後一跳 40（收款方的 final CLTV），Carol 與 Bob 各加 80 的 <code>cltv_expiry_delta</code>。紅色區段是安全餘裕：HTLC 進入這段仍未解決，上游節點就會強制關閉通道到鏈上處理。"
+  />
 
-CLTV (OP_CHECKLOCKTIMEVERIFY)
------------------------------
-Type: Absolute timelock
-Meaning: Cannot spend before block N
-Usage: HTLC timeout, payment routing
+  <p>
+    假設 Dave 拖到最後一刻才在鏈上揭露 preimage：Carol 從鏈上學到 preimage 後，還有她與 Bob 之間
+    HTLC 到期前的那段 delta 可以向 Bob 領錢。若沒有遞減，Carol 可能在下游被領走錢之後，上游 HTLC
+    卻已經被 Bob 以逾時取回。
+  </p>
 
-Example:
-• cltv_expiry = 700000
-• HTLC cannot timeout before block height 700000
+  <h2>總時間鎖怎麼算</h2>
+  <p>
+    發送方從收款方往回算：<code
+      >總 CLTV = min_final_cltv_expiry + Σ 各轉發節點的 cltv_expiry_delta</code
+    >。delta 由每個節點在 <code>channel_update</code> 中公告。試著把 delta 調大調小：
+  </p>
 
-Script:
-<expiry> OP_CHECKLOCKTIMEVERIFY OP_DROP
+  <RouteMath
+    label="Fig. 2"
+    hops={[
+      { name: 'Bob', base: 1000, ppm: 100, delta: 80 },
+      { name: 'Carol', base: 1000, ppm: 100, delta: 80 },
+      { name: 'Erin', base: 1000, ppm: 100, delta: 80 },
+    ]}
+    finalCltv={18}
+  />
 
-CSV (OP_CHECKSEQUENCEVERIFY)
-----------------------------
-Type: Relative timelock
-Meaning: Can only spend N blocks after parent tx confirms
-Usage: to_local delay, penalty mechanism
+  <Compare
+    options={[
+      {
+        title: 'delta 太小',
+        tone: 'bad',
+        points: [
+          '在路由競爭上看起來較有吸引力',
+          '節點離線或區塊擁塞時，可能來不及上鏈',
+          '風險：下游已被領走、上游卻已逾時，損失資金',
+        ],
+      },
+      {
+        title: 'delta 太大',
+        tone: 'neutral',
+        points: [
+          '有充分時間應對，較安全',
+          '整條路徑的總時間鎖變長，失敗時資金卡得更久',
+          '發送方可能因此選擇其他路徑',
+        ],
+      },
+    ]}
+  />
 
-Example:
-• to_self_delay = 144 (~1 day)
-• After channel close, local funds must wait 144 blocks
+  <KeyFacts
+    facts={[
+      { label: 'BOLT 11 預設 min_final_cltv_expiry', value: '18', note: '發票未指定 c 欄位時' },
+      { label: 'LND 預設 cltv_expiry_delta', value: '80', note: 'bitcoin.timelockdelta' },
+      { label: 'CLN 預設 cltv_expiry_delta', value: '34', note: 'cltv-delta' },
+      { label: '1 天約等於', value: '144', note: '區塊（平均 10 分鐘一塊）' },
+    ]}
+  />
 
-Script:
-<delay> OP_CHECKSEQUENCEVERIFY OP_DROP`}</pre>
-  </div>
+  <h2>通道中的 CSV：to_self_delay</h2>
+  <p>
+    承諾交易中屬於「自己」的 <code>to_local</code> 輸出被 CSV 鎖住（BOLT 3）：
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">HTLC 中的時間鎖</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC Uses CLTV to Protect Payments
-
-Multi-hop payment CLTV decrement:
-
-Alice --(CLTV: 700100)--> Carol --(CLTV: 700050)--> Bob
-
-Alice -> Carol:
-  cltv_expiry = 700100
-  "If Carol doesn't claim before block 700100, Alice can reclaim"
-
-Carol -> Bob:
-  cltv_expiry = 700050
-  "If Bob doesn't claim before block 700050, Carol can reclaim"
-
-Difference = 50 blocks (cltv_expiry_delta)
-  Carol has 50 blocks to process
-
-Why Decrement is Needed:
-
-Assume Bob reveals preimage at block 700049:
-1. Bob claims Carol's HTLC (before 700050) [checkmark]
-2. Carol obtains preimage
-3. Carol needs time to claim Alice's HTLC
-4. Carol has 50 blocks (700100 - 700050) buffer time
-
-Without decrement:
-Carol might lose funds due to block confirmation delays`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通道中的時間鎖</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`CSV Timelocks in Commitment Transactions
-
-to_local Output (local balance):
-OP_IF
-    <revocation_pubkey>
+  <pre><code>OP_IF
+    &lt;revocationpubkey&gt;
 OP_ELSE
-    <to_self_delay>
-    OP_CSV
+    `to_self_delay`
+    OP_CHECKSEQUENCEVERIFY
     OP_DROP
-    <local_delayed_pubkey>
+    &lt;local_delayedpubkey&gt;
 OP_ENDIF
-OP_CHECKSIG
+OP_CHECKSIG</code></pre>
 
-Meaning:
-• Counterparty can spend immediately with revocation_key (if I cheat)
-• I must wait to_self_delay blocks before spending
-
-to_self_delay Purpose:
-1. Gives counterparty time to detect and punish cheating
-2. Prevents quick fund transfer after publishing old commitment tx
-3. Watchtower has sufficient time to respond
-
-Typical values:
-• 144 blocks (~1 day): Balance of security and convenience
-• 1008 blocks (~1 week): High security needs
-• 2016 blocks (~2 weeks): Maximum delay`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">cltv_expiry_delta</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`cltv_expiry_delta Parameter
-
-Definition: CLTV decrement per hop
-Source: Announced in channel_update message
-
-Impact Factors:
-
-Too small delta:
-• Routing fees may be lower (more competitive)
-• But may not have enough time to respond
-• Risk: Funds may be lost
-
-Too large delta:
-• Safer, sufficient time to respond
-• But payment needs longer total timeout
-• Sender may choose other paths
-
-Typical values:
-• 40 blocks (~7 hours): Aggressive setting
-• 80 blocks (~13 hours): Common setting
-• 144 blocks (~1 day): Conservative setting
-• Minimum: 18 blocks (BOLT spec recommendation)
-
-Total Timeout Calculation:
-total_cltv = min_final_cltv_expiry + sum(each hop's cltv_expiry_delta)
-
-Example (3-hop payment):
-• min_final_cltv_expiry: 18 blocks
-• hop1 delta: 80 blocks
-• hop2 delta: 80 blocks
-• hop3 delta: 80 blocks
-• Total timeout: 18 + 80 + 80 + 80 = 258 blocks (~43 hours)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">時間鎖攻擊與防護</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">時間膨脹攻擊</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        攻擊者延遲區塊傳播，使受害者錯過時間鎖。 防護：連接多個比特幣節點，使用瞭望塔。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">預計費用不足</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        時間鎖到期時鏈上費用飆升，無法及時確認交易。 防護：使用 Anchor Outputs 允許 CPFP 加速。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">HTLC 堵塞</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        攻擊者發送支付但不結算，鎖定 HTLC 直到超時。 防護：設置合理的 HTLC 數量限制。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">CLTV 過期競爭</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        接近超時時發送原像，製造時間壓力。 防護：保持足夠的 delta 緩衝。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">配置時間鎖</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`配置時間鎖參數：
-
-LND（lnd.conf）：
-[Bitcoin]
-# CLTV delta for forwarding
-bitcoin.timelockdelta=80
-
-# 通道開設時的 to_self_delay
-[Application Options]
-# 發送的 to_self_delay（對方的延遲）
-default-remote-max-htlcs=483
-
-CLN（config）：
-# CLTV delta
-cltv-delta=80
-
-# 最小 final CLTV
-cltv-final=18
-
-查看通道的時間鎖設置：
-# LND
-lncli getchaninfo <channel_id>
-# 輸出包含 time_lock_delta
-
-# CLN
-lightning-cli listchannels <short_channel_id>
-# 輸出包含 delay`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>最佳實踐：</strong>
-      不要將 cltv_expiry_delta 設置得太低。如果節點離線或網路擁堵， 可能沒有足夠時間響應。建議至少 40-80
-      區塊。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <ul>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/02-peer-protocol.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 2 - Channel Protocol</a
-      >
+      <strong>撤銷路徑</strong>：如果我廣播了舊狀態，對方可用 <code>revocationpubkey</code>
+      立即拿走這筆錢。
     </li>
     <li>
-      <a href="/tech/lightning/htlc" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >HTLC 詳解</a
-      >
+      <strong>延遲路徑</strong>：我自己必須等 <code>to_self_delay</code> 個區塊。這段時間就是對方（或瞭望塔）偵測並懲罰作弊的窗口。
     </li>
     <li>
-      <a
-        href="/tech/lightning/force-close"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">強制關閉</a
-      >
+      HTLC 的第二階段交易（HTLC-success / HTLC-timeout）輸出同樣帶有 <code>to_self_delay</code
+      >，作弊者無法繞過。
     </li>
   </ul>
+  <p>
+    <code>to_self_delay</code> 由對方在開通道時指定，常見值從 144（約一天）到 2016（約兩週）。LND 預設會依通道容量在這個範圍內調整；值越大越安全，但單方關閉後資金也卡得越久。
+  </p>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/revocation"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">撤銷機制</a
-      >
-      如何防止通道欺詐。
-    </p>
-  </div>
+  <h2>時間鎖相關的攻擊與防護</h2>
+  <Compare
+    options={[
+      {
+        title: '時間膨脹（Time Dilation）',
+        tone: 'bad',
+        points: [
+          '攻擊者讓受害節點看到的區塊延遲（例如日蝕攻擊）',
+          '受害者以為還有時間，實際上時間鎖已過',
+          '防護：連接多個獨立的比特幣節點、使用瞭望塔',
+        ],
+      },
+      {
+        title: '鏈上手續費飆升',
+        tone: 'bad',
+        points: [
+          '時間鎖將到期時無法及時確認交易',
+          '防護：<a href="/tech/lightning/anchor-outputs">Anchor Outputs</a> 允許用 CPFP 加速',
+        ],
+      },
+      {
+        title: 'HTLC 堵塞',
+        tone: 'bad',
+        points: [
+          '攻擊者發出付款卻不結算，讓 HTLC 一路掛到逾時',
+          '防護：限制同時存在的 HTLC 數量（BOLT 2 上限 483）與金額',
+        ],
+      },
+    ]}
+  />
+
+  <Callout type="warning" title="CLTV 到期競賽">
+    下游刻意拖到接近到期才揭露 preimage，製造時間壓力。不要把 <code>cltv_expiry_delta</code>
+    設得太低：節點離線或網路擁塞時，你需要足夠的區塊緩衝才能上鏈處理。
+  </Callout>
+
+  <h3>設定與查詢</h3>
+  <pre><code># LND（lnd.conf）
+bitcoin.timelockdelta=80        # 轉發時的 cltv_expiry_delta
+
+# CLN（config）
+cltv-delta=34                   # 轉發時的 cltv_expiry_delta
+cltv-final=18                   # 發票的 min_final_cltv_expiry
+
+# 查詢通道公告的時間鎖
+lncli getchaninfo &lt;channel_id&gt;                 # 欄位 time_lock_delta
+lightning-cli listchannels &lt;short_channel_id&gt;  # 欄位 delay</code></pre>
+
+  <p>
+    規格細節見 <a href="https://github.com/lightning/bolts/blob/master/02-peer-protocol.md"
+      >BOLT 2</a
+    > 與 <a href="https://github.com/lightning/bolts/blob/master/03-transactions.md">BOLT 3</a>。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/htlc">HTLC 詳解</a>：雜湊鎖與時間鎖如何組合</li>
+    <li><a href="/tech/lightning/cltv-expiry">CLTV Expiry</a>：到期高度的計算細節</li>
+    <li>
+      <a href="/tech/lightning/revocation">撤銷機制</a>：<code>to_self_delay</code> 保護的對象
+    </li>
+    <li><a href="/tech/lightning/force-close">強制關閉</a>：時間鎖在鏈上如何生效</li>
+  </ul>
 </ArticleLayout>

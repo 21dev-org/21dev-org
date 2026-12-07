@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -12,309 +16,205 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 4', 'TLV']}
   prevPage={{ title: 'Multi-Path Payments', href: '/tech/lightning/mpp' }}
   nextPage={{ title: 'Gossip Protocol', href: '/tech/lightning/gossip' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Keysend？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Keysend（也稱為 Spontaneous Payments 或 Sphinx Send）允許發送方向任何節點
-    發送支付，而無需接收方提供發票。發送方自己生成 preimage 並通過加密的
-    洋蔥包傳遞給接收方，接收方解密後即可結算支付。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>使用場景：</strong>
-      Keysend 非常適合打賞、捐贈、串流支付（streaming payments）等場景， 讓發送方可以主動付款而不需要接收方預先生成發票。
+  <TLDR tone="bitcoin">
+    <p>① Keysend 讓發送方<strong>不需要發票</strong>，只要知道收款節點的公鑰就能付款。</p>
+    <p>
+      ② preimage 由發送方產生，藏在洋蔥最內層（TLV type <code>5482373484</code
+      >），只有收款方解得開。
     </p>
-  </div>
+    <p>③ 代價：preimage 是發送方自己選的，所以拿到它<strong>不能當付款證明</strong>。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">傳統發票 vs Keysend</h2>
+  <h2>發票流程 vs Keysend</h2>
+  <Compare
+    options={[
+      {
+        title: '傳統發票',
+        tag: 'BOLT 11',
+        tone: 'neutral',
+        points: [
+          '收款方產生 preimage，算出 payment_hash 放進發票',
+          '發票先傳給發送方，再付款',
+          '需要雙向溝通；收款方要在線產生發票',
+          '每筆付款都要新發票',
+          'preimage 就是付款證明',
+        ],
+      },
+      {
+        title: 'Keysend',
+        tag: '自發支付',
+        tone: 'neutral',
+        points: [
+          '發送方產生 preimage 並算出 payment_hash',
+          'preimage 加密放進洋蔥，隨 HTLC 一起送出',
+          '單向即可；不需要事先互動',
+          '知道節點公鑰就能付款',
+          '沒有付款證明',
+        ],
+      },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Traditional Invoice Flow:
+  <h2>一筆 Keysend 付款</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="Keysend：preimage 藏在洋蔥裡"
+    actors={['Alice', 'Bob', 'Carol', 'Dave']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '自己產生 preimage',
+        note: '隨機 32 bytes 的 preimage，算出 <code>payment_hash = SHA256(preimage)</code>。這一步原本是收款方做的。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '包洋蔥',
+        note: '最後一跳的 payload 除了金額與 CLTV，還多一筆 <code>keysend_preimage</code>（type 5482373484）。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'update_add_htlc',
+        note: 'Bob 只看得到 payment_hash，看不到 preimage。',
+      },
+      { from: 'Bob', to: 'Carol', label: 'update_add_htlc' },
+      { from: 'Carol', to: 'Dave', label: 'update_add_htlc' },
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '解開洋蔥',
+        note: '找到 keysend_preimage，驗證 <code>SHA256(preimage) == payment_hash</code>。',
+        kind: 'secret',
+      },
+      { from: 'Dave', to: 'Carol', label: 'update_fulfill_htlc', kind: 'secret' },
+      { from: 'Carol', to: 'Bob', label: 'update_fulfill_htlc', kind: 'secret' },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'update_fulfill_htlc',
+        note: 'Alice 拿回的 preimage 本來就是她自己產生的——它證明不了什麼。',
+        kind: 'secret',
+      },
+    ]}
+    caption="結算過程和一般 HTLC 完全相同，差別只在 preimage 從哪裡來。"
+  />
 
-1. Bob generates preimage (32 bytes random)
-2. Bob calculates payment_hash = SHA256(preimage)
-3. Bob creates invoice containing payment_hash
-4. Bob sends invoice to Alice
-5. Alice pays invoice (HTLC locked to payment_hash)
-6. Bob reveals preimage to settle
-
-Problems:
-• Requires bidirectional communication
-• Bob must be online to generate invoice
-• New invoice needed for each payment
-
---------------------------------------------
-
-Keysend Flow:
-
-1. Alice generates preimage (32 bytes random)
-2. Alice calculates payment_hash = SHA256(preimage)
-3. Alice encrypts preimage in onion packet
-4. Alice sends HTLC (locked to payment_hash)
-5. Bob decrypts onion packet, gets preimage
-6. Bob uses preimage to settle
-
-Advantages:
-• Unidirectional communication
-• No prior interaction needed
-• Can proactively pay`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">技術實現</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Keysend Onion Payload:
-
-Uses TLV (Type-Length-Value) extension:
-
-Final hop payload:
-  amt_to_forward (type 2): payment amount
-  outgoing_cltv_value (type 4): CLTV timelock
-  keysend_preimage (type 5482373484): preimage
-    32 bytes: sender-generated preimage
-
-TLV Type 5482373484 origin:
-• Non-standard experimental type
-• Odd type = optional (receiver can ignore if unknown)
-• Has become de facto standard
-
-Receiver processing:
-1. Decrypt onion payload
-2. Find keysend_preimage TLV
-3. Verify SHA256(preimage) == payment_hash
-4. If matches, use preimage to settle HTLC`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">自定義數據</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Keysend 還可以攜帶自定義數據，實現更豐富的功能：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Custom TLV Records:
-
-Commonly used custom types:
-  Type 34349334: text message
-  Type 34349337: sender pubkey (for replies)
-  Type 34349339: timestamp
-  Type 34349343: content type
-  Type 7629169: podcast info
-
-Application example - Podcasting 2.0 value transfer:
-{
-  "keysend_preimage": "...",
-  "7629169": {
-    "podcast": "Bitcoin Audible",
-    "episode": "Read 123",
-    "ts": 1234,           // playback position (seconds)
-    "action": "boost",
-    "value_msat": 5000000,
-    "sender_name": "Alice"
-  }
-}
-
-This lets listeners tip creators directly while listening!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Podcasting 2.0</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        聽眾可以在收聽播客時進行即時打賞（streaming sats）或 boost， 資金直接流向創作者。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">社交媒體打賞</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        用戶可以直接向內容創作者的節點發送打賞，無需創作者在線生成發票。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">遊戲內支付</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        遊戲中的即時交易，玩家之間可以快速轉帳而無需複雜的發票交換。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">節點間結算</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        服務提供商可以主動向合作夥伴節點發送結算款項。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">付款證明問題</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        傳統發票由接收方生成 preimage，所以發送方獲得 preimage 就是付款證明。 但 Keysend 的 preimage
-        是發送方自己生成的，無法證明接收方確實收到了款項。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">垃圾支付</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        任何人都可以向節點發送 Keysend 支付，可能被用於垃圾訊息。 節點可以選擇設定最低金額或完全禁用
-        Keysend。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">緩解措施</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>設定最低接受金額</li>
-        <li>使用 BOLT 12 Offers 代替純 Keysend</li>
-        <li>結合發送方公鑰進行白名單</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Keysend + AMP</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`AMP Keysend (LND):
-
-Combines advantages of AMP and Keysend:
-
-Traditional Keysend:
-• Single path
-• Limited by single channel liquidity
-
-AMP Keysend:
-• Multi-path
-• Can send large Keysend payments
-• Better privacy (each shard has different hash)
-
-Usage (lncli):
-lncli sendpayment \\
-  --dest <pubkey> \\
-  --amt 100000 \\
-  --amp \\
-  --data 34349334=$(echo -n "Hello!" | xxd -p)
-
-This will:
-1. Generate AMP root key
-2. Split into multiple shards
-3. Each shard carries keysend TLV
-4. Receiver settles after collecting all`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LND</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">完整支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        支持發送和接收 Keysend，包括 AMP Keysend。使用 --keysend 或 --amp 標誌。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Core Lightning</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">完整支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        通過 keysend 插件支持。需要配置 experimental-accept-extra-tlv-types。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Eclair</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">完整支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Phoenix 錢包使用 Eclair，支持接收 Keysend 打賞。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">BOLT 12 作為替代</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BOLT 12 Offers 提供了更優雅的解決方案：
-  </p>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Keysend</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>簡單直接</li>
-        <li>無付款證明</li>
-        <li>可能收到垃圾</li>
-        <li>已廣泛部署</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">BOLT 12 Offers</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>有付款證明</li>
-        <li>接收方控制</li>
-        <li>支持 Route Blinding</li>
-        <li>逐步部署中</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>洋蔥 payload</h2>
+  <pre><code>最後一跳 payload（TLV）
+  amt_to_forward       (type 2)            付款金額
+  outgoing_cltv_value  (type 4)            CLTV 時間鎖
+  keysend_preimage     (type 5482373484)   32 bytes，發送方產生的 preimage</code></pre>
+  <ul>
+    <li><code>5482373484</code> 不在 BOLT 規格內，但已成為各實作共用的事實標準。</li>
     <li>
-      <a
-        href="https://docs.lightning.engineering/lightning-network-tools/lnd/send-messages-with-keysend"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND Keysend 文檔</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/Podcastindex-org/podcast-namespace/blob/main/value/value.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Podcasting 2.0 Value Tag</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 12 Offers</a
-      >
+      它是<strong>偶數</strong> type：依「it's ok to be odd」規則，不認得它的收款方必須讓付款失敗——這正是我們要的，否則收款方會收下一筆自己無法結算的
+      HTLC。
     </li>
   </ul>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/gossip"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Gossip 協議</a
-      >
-      如何在閃電網路中傳播網路拓撲資訊。
-    </p>
-  </div>
+  <h2>附帶自訂資料</h2>
+  <p>
+    同一個洋蔥 payload 還能放其他 <a href="/tech/lightning/custom-records">custom records</a
+    >，讓付款同時傳遞訊息或應用資料：
+  </p>
+  <pre><code>常見的自訂 type
+  34349334   文字訊息（WhatSat 等聊天應用）
+  7629169    Podcasting 2.0 的 boost / 串流資訊（JSON）
+
+例：Podcasting 2.0 的 value transfer
+&#123;
+  "podcast": "...",
+  "episode": "...",
+  "ts": 1234,            // 播放位置（秒）
+  "action": "boost",
+  "value_msat": 5000000,
+  "sender_name": "Alice"
+&#125;</code></pre>
+  <p>聽眾邊聽邊直接把 sats 送給創作者，不必先拿發票。</p>
+
+  <h2>使用場景與風險</h2>
+  <Compare
+    options={[
+      {
+        title: '適合',
+        tone: 'good',
+        points: [
+          '<strong>Podcasting 2.0</strong>：收聽時即時串流 sats 或 boost',
+          '<strong>社群打賞</strong>：創作者不必在線產生發票',
+          '<strong>遊戲內付款</strong>：玩家之間快速轉帳',
+          '<strong>節點間結算</strong>：服務商主動付款給合作節點',
+        ],
+      },
+      {
+        title: '風險',
+        tone: 'bad',
+        points: [
+          '<strong>沒有付款證明</strong>：無法證明收款方確實收到',
+          '<strong>垃圾付款</strong>：任何人都能送，可能被拿來塞訊息',
+          '緩解：設定最低接受金額、必要時停用 keysend、以發送方公鑰做白名單',
+        ],
+      },
+    ]}
+  />
+
+  <h3>Keysend + AMP</h3>
+  <p>
+    傳統 keysend 只走單一路徑，受限於單一通道的流動性。LND 可把 keysend 與 <a
+      href="/tech/lightning/amp">AMP</a
+    > 結合：每個分片各帶一份秘密，可送出更大的金額，且每片雜湊不同、隱私更好。
+  </p>
+  <pre><code># LND：keysend
+lncli sendpayment --dest &lt;pubkey&gt; --amt 1000 --keysend
+
+# LND：AMP 多路徑自發支付，附帶文字訊息
+lncli sendpayment --dest &lt;pubkey&gt; --amt 100000 --amp \
+  --data 34349334=$(echo -n "Hello!" | xxd -p)
+
+# LND 收款方需在 lnd.conf 啟用
+accept-keysend=true
+
+# Core Lightning：內建 keysend 指令
+lightning-cli keysend &lt;node_id&gt; &lt;amount_msat&gt;</code></pre>
+
+  <Callout type="info" title="實作支援">
+    LND 支援收發 keysend 與 AMP（以 <code>--keysend</code> / <code>--amp</code> 指定）。Core Lightning
+    內建 keysend；要把任意自訂 TLV 交給應用處理，需要額外設定允許的 TLV 類型。其他實作的支援程度不一，請查閱各自文件。
+  </Callout>
+
+  <h3>BOLT 12：更完整的替代</h3>
+  <Compare
+    options={[
+      {
+        title: 'Keysend',
+        tone: 'neutral',
+        points: ['簡單直接', '無付款證明', '可能收到垃圾付款', '已廣泛部署'],
+      },
+      {
+        title: 'BOLT 12 Offers',
+        tone: 'good',
+        points: [
+          '有付款證明',
+          '由收款方掌控發票內容',
+          '支援 Route Blinding 保護收款方隱私',
+          '逐步部署中',
+        ],
+      },
+    ]}
+  />
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/custom-records">Custom Records</a>：TLV 自訂記錄的類型與限制</li>
+    <li><a href="/tech/lightning/amp">AMP</a>：多路徑版本的自發支付</li>
+    <li>
+      <a href="/tech/lightning/bolt12-offers">BOLT 12 Offers</a>：可重複使用、有付款證明的收款方式
+    </li>
+  </ul>
 </ArticleLayout>

@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB6Bolt12Layers from '@/components/doc/LnB6Bolt12Layers.astro';
 ---
 
 <ArticleLayout
@@ -12,297 +18,191 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="10 分鐘"
+  tags={['BOLT 12']}
   prevPage={{ title: 'BOLT12 Offers', href: '/tech/lightning/bolt12-offers' }}
   nextPage={{ title: 'Invoice Request', href: '/tech/lightning/invoice-request' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 BOLT12 退款？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BOLT12 引入了原生的退款機制，允許商家向買家發起支付。
-    這解決了傳統閃電支付「發送後無法退回」的限制。
+  <TLDR tone="bitcoin">
+    <p>
+      ① BOLT 12 的退款是「商家付給使用者」流程：要付錢的一方發布一個<strong
+        >沒有 offer 的 invoice_request</strong
+      >（<code>lnr…</code>）。
+    </p>
+    <p>
+      ② 使用者回一張 invoice（可用臨時的 <code>invoice_node_id</code>），商家確認對象正確後付款。
+    </p>
+    <p>③ 同一套流程也適用於 ATM 提款、獎勵發放；不需要 HTTP 服務。</p>
+  </TLDR>
+
+  <h2>反方向的付款</h2>
+  <p>
+    一般閃電付款都是「收款方開發票、付款方付」。退款時角色對調：商家要付錢，但商家不知道使用者的節點，也沒有使用者的發票。BOLT
+    12 的做法是讓商家先公布一個「我要付你這麼多」的 invoice_request，使用者再回一張發票。
+  </p>
+  <Compare
+    options={[
+      {
+        title: '使用者付給商家',
+        tag: 'offer',
+        tone: 'neutral',
+        points: [
+          '商家發布 offer（<code>lno…</code>）',
+          '使用者送 invoice_request',
+          '商家回 invoice，使用者付款',
+        ],
+      },
+      {
+        title: '商家付給使用者',
+        tag: 'invoice_request',
+        tone: 'good',
+        points: [
+          '商家發布含金額的 invoice_request（<code>lnr…</code>）',
+          '使用者送 invoice（可用臨時 <code>invoice_node_id</code>）',
+          '商家確認 <code>invoice_node_id</code> 後付款',
+        ],
+      },
+    ]}
+  />
+
+  <h2>退款流程</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="購買 → 退款"
+    actors={['使用者', '商家']}
+    messages={[
+      {
+        from: '使用者',
+        to: '商家',
+        label: 'invoice_request',
+        note: '原本的購買：使用者回應商家的 offer，帶臨時金鑰 <code>invreq_payer_id</code>。',
+      },
+      { from: '商家', to: '使用者', label: 'invoice' },
+      {
+        from: '使用者',
+        to: '商家',
+        label: '付款',
+        note: '使用者保存這張 invoice 與 preimage——規格指出，付款方只要記住 invoice，就足以用於退款或證明。',
+        kind: 'secret',
+      },
+      {
+        from: '商家',
+        to: '商家',
+        label: '決定退款',
+        note: '例如退貨。商家建立一個沒有 offer 的 invoice_request：寫入退款金額 <code>invreq_amount</code>、說明 <code>offer_description</code>、自己的 <code>invreq_payer_id</code>，必要時加 <code>invreq_paths</code>。',
+      },
+      {
+        from: '商家',
+        to: '使用者',
+        label: 'lnr1…',
+        note: '透過網頁、QR code、客服對話等管道交給使用者，不經過閃電網路。',
+      },
+      {
+        from: '使用者',
+        to: '商家',
+        label: 'invoice（onion msg）',
+        note: '使用者的錢包產生 invoice，經 <code>invreq_paths</code>（或直接送到 <code>invreq_payer_id</code>）回傳。',
+      },
+      {
+        from: '商家',
+        to: '商家',
+        label: '確認 invoice_node_id',
+        note: '確保要付的對象正確，再付款。',
+      },
+      {
+        from: '商家',
+        to: '使用者',
+        label: '退款付款',
+        note: '經 invoice 中的盲化路徑付款。',
+        kind: 'secret',
+      },
+    ]}
+    caption="onion message 的中間節點省略。退款用的 invoice_request 本身沒有簽章，也不帶 offer_issuer_id 或 offer_paths。"
+  />
+
+  <h2>「沒有 offer 的 invoice_request」長什麼樣</h2>
+  <p>切換到「無 offer 的 invoice_request」，看看哪些欄位必須有、哪些禁止出現：</p>
+  <LnB6Bolt12Layers label="Fig. 2" initial="refund" title="退款請求的欄位" />
+  <Steps
+    steps={[
+      {
+        title: '必填',
+        body: '<code>offer_description</code>（完整說明付款目的）、<code>invreq_amount</code>、<code>invreq_payer_id</code>、<code>invreq_metadata</code>。',
+      },
+      {
+        title: '可選',
+        body: '<code>offer_absolute_expiry</code>、<code>offer_issuer</code>、<code>invreq_paths</code>；非比特幣時加 <code>invreq_chain</code>。',
+      },
+      {
+        title: '禁止',
+        body: '<code>signature</code>、<code>offer_metadata</code>、<code>offer_chains</code>、<code>offer_amount</code>、<code>offer_currency</code>、<code>offer_features</code>、<code>offer_quantity_max</code>、<code>offer_paths</code>、<code>offer_issuer_id</code>。',
+      },
+      {
+        title: '接收方的檢查',
+        body: '帶了 <code>offer_chains</code>、<code>offer_features</code> 或 <code>offer_quantity_max</code>，或缺少 <code>invreq_amount</code>，都必須拒絕。<code>offer_amount</code> 只能當作顯示用的參考。',
+      },
+    ]}
+  />
+
+  <h2>安全考量</h2>
+  <ul>
+    <li>
+      <strong>lnr 字串就像一張待領的支票</strong>：誰先回一張有效
+      invoice，誰就可能拿到錢。退款請求應只透過私密管道交給正確的使用者，並設定 <code
+        >offer_absolute_expiry</code
+      >。
+    </li>
+    <li>
+      <strong>確認收款對象</strong>：規格要求商家在付款前確認 <code>invoice_node_id</code
+      >，確保付給對的人。
+    </li>
+    <li>
+      <strong>證明原本的購買</strong>：一般的 preimage
+      只能證明「發票被付了」，不能證明「誰付的」。BOLT 12 的 invoice 記錄了付款方的 <code
+        >invreq_payer_id</code
+      >，搭配 payer proof（<code>lnp…</code
+      >），使用者可以證明自己就是原本的付款人，並只揭露必要的欄位。
+    </li>
+    <li><strong>由商家決定</strong>：是否退款、退多少，都由付款的一方（商家）決定。</li>
+  </ul>
+  <Callout type="info" title="舊草案的欄位">
+    早期 BOLT 12 草案曾有 <code>send_invoice</code>、<code>refund_for</code> 等欄位，這些<strong
+      >不在</strong
+    >目前的規格中。現行做法就是上面「沒有 offer 的 invoice_request」。
+  </Callout>
+
+  <h2>與 LNURL-withdraw 比較</h2>
+  <Compare
+    options={[
+      {
+        title: 'BOLT 12 退款',
+        tag: 'lnr…',
+        tone: 'good',
+        points: [
+          '閃電協議原生，透過 onion message 傳遞',
+          '不需要網頁伺服器或 HTTPS',
+          '可用盲化路徑保護雙方',
+        ],
+      },
+      {
+        title: 'LNURL-withdraw',
+        tag: 'LUD-03',
+        tone: 'neutral',
+        points: [
+          '錢包向服務的 HTTPS 端點提交 BOLT 11 發票',
+          '服務需要網站與網域',
+          '服務端能看到錢包連線的 IP（除非經代理）',
+        ],
+      },
+    ]}
+  />
+  <p>
+    兩種方式都要求<strong>收款的使用者在線</strong>，才能產生並送出發票。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>雙向互動：</strong>
-      退款利用 BOLT12 的互動式協議，商家可以向買家請求發票， 然後支付該發票完成退款。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">退款流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT12 Refund Flow:
-
-Complete Flow (Purchase -> Refund):
-
-  Buyer                                   Merchant
-    |                                        |
-    |  ======= Normal Purchase Flow =======  |
-    |                                        |
-    |---- invoice_request ------------------>|
-    |     (contains payer_key)               |
-    |                                        |
-    |<--- invoice ---------------------------|
-    |     (records payer_key)                |
-    |                                        |
-    |==== HTLC Payment =====================>|
-    |                                        | [Store order info]
-    |                                        |
-    |  ======= Refund Flow =======           |
-    |                                        |
-    |<--- invoice_request -------------------|
-    |     (merchant requests buyer invoice)  | [Initiate refund]
-    |                                        |
-    |---- invoice -------------------------->|
-    |     (buyer provides payment invoice)   |
-    |                                        |
-    |<=== HTLC Payment (refund) =============|
-    |                                        |`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">退款 Offer 結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`send_invoice Offer (for refunds):
-
-Offer Type Comparison:
-
-Normal Offer (receiving payment):
-  • Merchant publishes, buyer scans
-  • Buyer requests invoice -> Merchant provides invoice -> Buyer pays
-  • send_invoice = false (default)
-
-Refund Offer (sending payment):
-  • Merchant sends to specific buyer
-  • Buyer provides invoice -> Merchant pays
-  • send_invoice = true
-
-Refund Offer TLV Fields:
-
-send_invoice (54):
-  Present indicates this is a refund Offer
-
-amount (8):
-  Refund amount (fixed)
-
-description (10):
-  "Refund for order #12345"
-
-paths (16):
-  Merchant's blinded paths
-  Merchant needs to receive buyer's invoice
-
-refund_for (38): 32 bytes
-  Original payment's payment_hash
-  Links refund to original order
-
-Example encoding:
-lno1... (Offer containing send_invoice flag)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">payer_key 的重要性</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`payer_key Enables Refundable Payments:
-
-During Original Purchase:
-
-Buyer sends invoice_request:
-{
-  offer_id: <Merchant's Offer ID>,
-  payer_key: 0x02abc...def,  <- Buyer's public key
-  payer_signature: <signature>
-}
-
-Merchant stores:
-order_12345 = {
-  payment_hash: 0x123...abc,
-  payer_key: 0x02abc...def,  <- Remember buyer's public key
-  amount: 100000 msat,
-  timestamp: 1699999999
-}
-
-Using payer_key for Refund:
-
-Merchant creates refund Offer:
-{
-  send_invoice: true,
-  amount: 100000 msat,
-  refund_for: 0x123...abc,
-  payer_key: 0x02abc...def  <- Specify recipient
-}
-
-Only buyer with corresponding private key can:
-  • Decrypt messages sent to that payer_key
-  • Prove they are the original buyer
-  • Provide valid payment invoice`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現細節</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Merchant-side Refund Implementation:
-
-Initiating Refund:
-
-1. Query original order
-   order = database.get_order(order_id)
-
-2. Create refund Offer
-   refund_offer = {
-     send_invoice: true,
-     amount: order.amount,
-     description: f"Refund for {order_id}",
-     refund_for: order.payment_hash,
-     paths: generate_blinded_paths()
-   }
-
-3. Send to buyer
-   send_onion_message(
-     destination: order.payer_key,
-     content: refund_offer
-   )
-
-4. Wait for buyer's invoice
-   invoice = await receive_invoice()
-
-5. Verify invoice
-   verify(invoice.payer_key == order.payer_key)
-   verify(invoice.amount == refund_offer.amount)
-
-6. Pay invoice
-   pay(invoice)
-
-Buyer-side Processing:
-
-1. Receive refund Offer
-   offer = receive_onion_message()
-   verify(offer.send_invoice == true)
-
-2. Verify refund validity
-   original_payment = database.get_payment(offer.refund_for)
-   verify(original_payment exists)
-
-3. Create payment invoice
-   invoice = create_invoice(
-     amount: offer.amount,
-     payment_paths: generate_paths()
-   )
-
-4. Send invoice
-   send_onion_message(
-     destination: offer.paths[0],
-     content: invoice
-   )
-
-5. Wait for payment
-   await receive_payment()`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Refund Security Mechanisms:
-
-Preventing Fraudulent Refunds:
-
-1. payer_key Binding
-   • Refund can only go to original buyer
-   • Cannot impersonate buyer to request refund
-   • Requires possession of corresponding private key
-
-2. refund_for Association
-   • Explicitly linked to original payment
-   • Auditable refund records
-   • Prevents duplicate refunds
-
-3. Merchant Control
-   • Merchant decides whether to refund
-   • Merchant sets refund amount
-   • Merchant verifies buyer identity
-
-Buyer Protection:
-
-Verify Refund Offer:
-  • Confirm send_invoice = true
-  • Confirm refund_for corresponds to real payment
-  • Confirm amount is reasonable
-  • Confirm source is trusted (via paths)
-
-Precautions:
-  • Don't provide invoices to unknown Offers
-  • Verify merchant identity
-  • Keep payment records`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">應用場景</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        電商退貨、服務取消、超額支付退回、 獎勵發放等商業場景。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">vs LNURL-withdraw</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        BOLT12 退款是原生協議，不需要 HTTP 服務。 更好的隱私和可靠性。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>在線需求：</strong>
-      買家需要在線才能接收退款 Offer 並提供發票。 離線買家可能錯過退款窗口。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/12-offer-encoding.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 12 規範</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT12 Offers</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/invoice-request"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Invoice Request</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/bolt12-offers">BOLT 12 Offers</a>：一般的 offer 付款流程</li>
+    <li><a href="/tech/lightning/invoice-request">Invoice Request</a>：請求的欄位與驗證</li>
+    <li><a href="/tech/lightning/lnurl">LNURL</a>：以 HTTP 為基礎的 withdraw 流程</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/invoice-request"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Invoice Request</a
-      >
-      的詳細協議流程。
-    </p>
-  </div>
 </ArticleLayout>

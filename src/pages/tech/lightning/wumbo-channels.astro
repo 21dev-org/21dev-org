@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB2Capacity from '@/components/doc/LnB2Capacity.astro';
 ---
 
 <ArticleLayout
@@ -11,298 +17,141 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Wumbo Channels' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="7 分鐘"
+  tags={['BOLT 2', 'BOLT 9']}
   prevPage={{ title: 'Inbound Liquidity', href: '/tech/lightning/inbound-liquidity' }}
   nextPage={{ title: 'Channel Management', href: '/tech/lightning/channel-management' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Wumbo 通道？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Wumbo 通道是指超過傳統限制的大額閃電網路通道。 最初閃電網路規範設定了約 0.1677 BTC（16,777,215
-    satoshis）的通道容量上限， 以限制早期實驗階段的風險。Wumbo 功能允許節點突破這個限制，
-    開設任意大小的通道。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 早期規格把通道容量限制在 <strong>2²⁴ sat 以下</strong>（約 0.168
+      BTC），用來控制實驗階段的風險。
+    </p>
+    <p>
+      ② 雙方都宣告 <code>option_support_large_channel</code> 時，這個上限就取消——這就是 <strong
+        >Wumbo</strong
+      >。
+    </p>
+    <p>③ 大通道省管理與手續費，但把<strong>對手方風險集中</strong>在一條通道上。</p>
+  </TLDR>
+
+  <h2>上限從哪來</h2>
+  <KeyFacts
+    facts={[
+      { label: '非 Wumbo 通道容量上限', value: '2²⁴ sat', note: 'funding_satoshis 必須小於此值' },
+      { label: '換算', value: '16,777,215', note: 'sat，約 0.16777215 BTC' },
+      { label: 'Feature bit', value: '18 / 19', note: 'option_support_large_channel' },
+    ]}
+  />
+  <p>
+    這個上限不是編碼限制——<code>funding_satoshis</code> 欄位本身是 8 位元組——而是 BOLT 2 刻意加上的規則：早期軟體還不成熟，限制單條通道的金額能限制出錯時的損失。「Wumbo」一詞來自《海綿寶寶》，是
+    mini 的反義詞。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>名稱來源：</strong>
-      "Wumbo" 來自《海綿寶寶》卡通，是 "mini" 的相反詞。 在閃電網路中表示 "大" 或 "大額"。
-    </p>
-  </div>
+  <LnB2Capacity label="Fig. 1" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通道容量限制</h2>
+  <h2>功能協商</h2>
+  <p>Wumbo 不需要新的訊息，只需要雙方在連線時都宣告支援：</p>
+  <SeqFlow
+    label="Fig. 2"
+    title="開一條 5 BTC 的通道"
+    actors={['Alice', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'init（bit 19）',
+        note: 'Alice 在 <code>init</code> 的 features 中設定 <code>option_support_large_channel</code>。一般使用奇數位元 19（optional）：對方不懂也不會斷線。',
+      },
+      { from: 'Bob', to: 'Alice', label: 'init（bit 19）', note: 'Bob 也宣告支援。' },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '檢查雙方都支援',
+        note: '只有雙方都宣告支援，才可以讓 <code>funding_satoshis</code> 達到 2²⁴ sat 以上。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'open_channel',
+        note: '<code>funding_satoshis = 500000000</code>（5 BTC）。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '檢查自己的上限',
+        note: 'Bob 仍可依自己設定的最大通道大小拒絕。支援 Wumbo 不代表願意接受任意大小。',
+      },
+      { from: 'Bob', to: 'Alice', label: 'accept_channel', note: '接受後照一般流程完成開通道。' },
+    ]}
+    caption="偶數位元 18 表示「必須支援」，不懂的對方會斷線；大多數節點使用奇數位元 19。"
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Traditional Limits:
+  <h2>如何啟用</h2>
+  <p>各實作的設定名稱與預設值會隨版本改變，以下僅為範例，請以你所用版本的文件為準：</p>
+  <pre><code># LND（lnd.conf）
+protocol.wumbo-channels=true
+maxchansize=1000000000          # 願意接受的最大通道（sat）
 
-Maximum channel capacity: 2^24 - 1 satoshis
-                        = 16,777,215 sats
-                        = ~0.16777215 BTC
+lncli openchannel --node_key &lt;pubkey&gt; --local_amt 500000000
 
-Maximum HTLC size: A portion of channel capacity
+# 查詢對方節點是否宣告 bit 19
+lncli getnodeinfo &lt;pubkey&gt; | jq '.node.features["19"]'
 
-Reasons:
-• Limit risk during early stages
-• Using 3-byte encoding for amount field
-• Encourage risk distribution across multiple channels
+# Core Lightning（較舊版本需明確開啟）
+large-channels</code></pre>
 
-Wumbo Channels (option_support_large_channel):
+  <h2>優點與風險</h2>
+  <Compare
+    options={[
+      {
+        title: '優點',
+        tone: 'good',
+        points: [
+          '減少通道數量，管理更簡單',
+          '少開幾條通道，省下鏈上手續費',
+          '單一路徑就能承載大額付款，不必拆成很多份 <a href="/tech/lightning/mpp">MPP</a>',
+          '適合交易所、LSP、大型路由節點互連',
+        ],
+      },
+      {
+        title: '風險',
+        tone: 'bad',
+        points: [
+          '對手方風險集中在一條通道',
+          '強制關閉時，鎖住的金額更大、時間鎖期間無法使用',
+          '若對方廣播舊狀態而你沒有監看（也沒有瞭望塔），可能損失整條通道的資金',
+          '需要更穩定的節點與完整的備份策略',
+        ],
+      },
+    ]}
+  />
+  <Callout type="tip" title="混合策略">
+    即使支援
+    Wumbo，也建議把資金分散在多條通道：一兩條大通道承載大額付款，多條小通道提供備援與隱私，必要時再以
+    MPP 合併容量。大通道只開給可靠、長期在線、你熟悉的節點，並搭配 <a
+      href="/tech/lightning/watchtowers">瞭望塔</a
+    >。
+  </Callout>
 
-Maximum channel capacity: 2^64 - 1 satoshis (theoretical)
-                        = Actually limited by Bitcoin total supply
+  <h2>適合誰</h2>
+  <table>
+    <thead>
+      <tr><th>適合</th><th>不適合</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>交易所、大型商家</td><td>小額個人使用者</td></tr>
+      <tr><td>路由節點與 LSP 之間的骨幹通道</td><td>剛入門的節點營運者</td></tr>
+      <tr><td>已有信任關係的企業結算</td><td>沒有 24/7 監控能力的節點</td></tr>
+      <tr><td>具備專業流動性管理的團隊</td><td>與陌生節點開通道</td></tr>
+    </tbody>
+  </table>
 
-Practical limits:
-• Node's available funds
-• Risk counterparty is willing to accept
-• Software implementation limits
-
-Common large channels: 1-10 BTC`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">功能位與協商</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`option_support_large_channel (Feature Bits 18/19)
-
-Feature Negotiation:
-
-Alice                                 Bob
-  |                                    |
-  |---- init ----------------------->  |
-  |     features: ...18/19...          |
-  |                                    |
-  |<--- init -------------------------  |
-  |     features: ...18/19...          |
-  |                                    |
-  | [Both support Wumbo]               |
-  |                                    |
-  |---- open_channel ----------------> |
-  |     funding_satoshis: 500000000    |  (5 BTC)
-  |                                    |
-
-Requirements:
-• Both nodes must support option_support_large_channel
-• Feature bits exchanged in init message
-• Can only open large channel when both support it
-
-Compatibility:
-• Bit 18 (even): Compulsory
-• Bit 19 (odd): Optional support
-• Most modern nodes use optional mode`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">啟用 Wumbo 通道</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`各實現的配置：
-
-LND（lnd.conf）：
-[Application Options]
-# Wumbo 預設已啟用（v0.11.0+）
-# 可以設置最大通道大小
-maxchansize=1000000000  # 10 BTC（以 satoshis 計）
-
-# 開設 Wumbo 通道
-lncli openchannel --node_key <pubkey> \\
-  --local_amt 500000000  # 5 BTC
-
-CLN（config）：
-# 啟用大額通道支援
-large-channels
-
-# 設置最大通道大小
-max-channel-size-sat=1000000000
-
-# 開設通道
-lightning-cli fundchannel <node_id> 5btc
-
-Eclair（eclair.conf）：
-eclair.max-funding-satoshis=1000000000
-
-檢查是否支援：
-# LND
-lncli getinfo | grep -i wumbo
-
-# 查看對方節點是否支援
-lncli getnodeinfo <pubkey> | jq '.node.features["19"]'`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">優缺點分析</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">優點</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>減少通道數量，簡化管理</li>
-        <li>降低開關通道的鏈上費用</li>
-        <li>增加單筆支付的最大金額</li>
-        <li>提高路由效率</li>
-        <li>適合高頻交易場景</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">缺點</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>單點風險集中</li>
-        <li>對手方風險增加</li>
-        <li>強制關閉損失更大</li>
-        <li>需要更多鏈上資金鎖定</li>
-        <li>隱私性可能降低</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">風險管理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Risk Management for Large Channels
-
-Counterparty Selection:
-• Choose reliable, well-known nodes
-• Confirm good uptime history
-• Avoid large channels with unfamiliar nodes
-• Consider distributing across multiple counterparties
-
-Operational Requirements:
-• Continuous channel state monitoring
-• Use watchtower protection
-• Regular channel state backups
-• Ensure high node availability
-• Prepare sufficient emergency funds for force closes
-
-Risk Quantification:
-
-Assume 5 BTC channel, counterparty acts maliciously or goes offline:
-
-Worst case: Force close
-
-Losses:
-• Force close fees: ~0.001-0.01 BTC
-• Funds lock time: Up to 2 weeks
-• Potential HTLC losses: Depends on unsettled amounts
-• Opportunity cost: Cannot use during lock period
-
-If counterparty publishes old state and you have no watchtower:
-• May lose all channel funds`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Suitable Scenarios for Wumbo Channels
-
-1. Exchanges/Large Merchants
-   • High transaction volume needs
-   • Professional operations capability
-   • Can tolerate higher risk
-   • Reduce channel management overhead
-
-2. Routing Node Operators
-   • Provide large payment routing
-   • Become network backbone
-   • Earn more routing fees
-   • Interconnect with other large nodes
-
-3. LSP (Lightning Service Provider)
-   • Provide liquidity for users
-   • Reduce channel opening costs
-   • Batch process user needs
-   • Professional liquidity management
-
-4. Enterprise Settlement
-   • B2B large payments
-   • Regular settlement needs
-   • Trust relationship established
-   • Reduce frequent channel opens/closes
-
-Not Suitable For:
-• Individual small users
-• Beginner node operators
-• No 24/7 monitoring capability
-• With unfamiliar nodes`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>最佳實踐：</strong>
-      即使支援 Wumbo 通道，也建議將資金分散到多個通道。 不要把所有資金放在一個通道中。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 MPP 的配合</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Wumbo + MPP Strategy
-
-Without Wumbo (Traditional Method):
-Sending 1 BTC payment
-
-Channel 1 (0.15 BTC) --+
-Channel 2 (0.15 BTC) --+--> Use MPP to split into 7+ parts
-Channel 3 (0.15 BTC) --+    High complexity
-Channel 4 (0.15 BTC) --+    Parts may fail
-...                  --+
-
-Using Wumbo:
-Sending 1 BTC payment
-
-Wumbo channel (5 BTC) --> Single path completion
-                          Simple, fast
-
-Hybrid Strategy (Recommended):
-• 1-2 Wumbo channels for large payments
-• Multiple small channels for redundancy and privacy
-• MPP provides extra capacity when needed
-• Balance risk and convenience`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/09-features.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 9 - Feature Bits</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/mpp" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Multi-Path Payments</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/channel-management"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道管理</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/feature-bits">Feature Bits</a>：奇偶位元與功能協商</li>
+    <li><a href="/tech/lightning/channel-capacity">通道容量</a>：容量、餘額與可用流動性</li>
+    <li><a href="/tech/lightning/mpp">Multi-Path Payments</a>：把大額付款拆成多條路徑</li>
+    <li><a href="/tech/lightning/channel-management">通道管理</a>：開多大、開給誰</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解完整的 <a
-        href="/tech/lightning/channel-management"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道管理</a
-      >
-      策略和最佳實踐。
-    </p>
-  </div>
 </ArticleLayout>

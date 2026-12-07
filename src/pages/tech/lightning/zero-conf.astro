@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -11,314 +16,189 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Zero-Conf Channels' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
+  tags={['BOLT 2', 'BOLT 9']}
   prevPage={{ title: 'Dual-Funded Channels', href: '/tech/lightning/dual-funded' }}
   nextPage={{ title: 'Channel Jamming', href: '/tech/lightning/channel-jamming' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是零確認通道？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    零確認通道（Zero-Conf Channels，也稱為 Turbo Channels）允許在 funding 交易
-    尚未被區塊鏈確認時就開始使用通道。這意味著用戶可以在開通道後立即發送和接收支付，
-    而不需要等待典型的 3-6 個區塊確認。
+  <TLDR tone="bitcoin">
+    <p>① 零確認通道（turbo channel）在 funding 交易<strong>還沒進區塊</strong>時就開始收付。</p>
+    <p>② 代價是信任：出資方在確認前仍可<strong>雙花</strong> funding 交易，讓通道憑空消失。</p>
+    <p>③ 因為還沒有真實的 SCID，必須搭配 <strong>SCID 別名</strong>才能路由。</p>
+  </TLDR>
+
+  <h2>省下的是哪一段等待？</h2>
+  <p>
+    一般通道要等 funding 交易得到對方要求的確認數（<code>minimum_depth</code>）才會送出 <code
+      >channel_ready</code
+    >，通常要等數個區塊。零確認通道把這段等待拿掉：
+  </p>
+  <Compare
+    options={[
+      {
+        title: '一般通道',
+        tag: 'minimum_depth ≥ 1',
+        tone: 'neutral',
+        points: [
+          '協商 → 廣播 funding 交易',
+          '等待數個區塊確認（每個區塊平均約 10 分鐘）',
+          '確認後交換 <code>channel_ready</code>，通道可用',
+        ],
+      },
+      {
+        title: '零確認通道',
+        tag: 'option_zeroconf',
+        tone: 'good',
+        points: [
+          '協商 → 廣播 funding 交易',
+          '立刻交換 <code>channel_ready</code>',
+          '幾秒內就能收付，確認在背景慢慢完成',
+        ],
+      },
+    ]}
+  />
+
+  <h2>LSP 即時開通道</h2>
+  <p>
+    最常見的用法：新錢包第一次收款時還沒有任何通道。LSP
+    攔下這筆付款，當場開一條零確認通道給使用者，再把錢轉過去。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>安全警告：</strong>
-      零確認通道存在雙花風險。只有當你信任通道對手不會雙花 funding 交易時才應使用。 通常只適用於與 LSP
-      或已知可信節點開設的通道。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="LSP 以零確認通道完成第一筆收款"
+    actors={['付款方', 'LSP', '使用者', '比特幣鏈']}
+    messages={[
+      {
+        from: '付款方',
+        to: 'LSP',
+        label: 'update_add_htlc',
+        note: '付款方照發票付款，路由提示指向 LSP。但 LSP 與使用者之間還沒有通道。',
+      },
+      {
+        from: 'LSP',
+        to: 'LSP',
+        label: '暫扣 HTLC',
+        note: 'LSP 先不轉發，準備開通道。',
+      },
+      {
+        from: 'LSP',
+        to: '使用者',
+        label: 'open_channel',
+        note: '<code>channel_type</code> 包含 <code>option_zeroconf</code> 與 <code>option_scid_alias</code>。資金全部由 LSP 提供。',
+      },
+      {
+        from: '使用者',
+        to: 'LSP',
+        label: 'accept_channel',
+        note: '使用者願意信任 LSP，接受零確認（<code>minimum_depth</code> 為 0）。',
+      },
+      { from: 'LSP', to: '使用者', label: 'funding_created' },
+      { from: '使用者', to: 'LSP', label: 'funding_signed' },
+      {
+        from: 'LSP',
+        to: '比特幣鏈',
+        label: '廣播 funding 交易',
+        kind: 'onchain',
+      },
+      {
+        from: 'LSP',
+        to: '使用者',
+        label: 'channel_ready',
+        note: '不等確認就送出，並附上一個 SCID 別名——真正的 SCID 要等交易進區塊才算得出來。',
+      },
+      { from: '使用者', to: 'LSP', label: 'channel_ready' },
+      {
+        from: 'LSP',
+        to: '使用者',
+        label: 'update_add_htlc',
+        note: '透過剛開的通道把付款轉給使用者。',
+      },
+      {
+        from: '使用者',
+        to: 'LSP',
+        label: 'update_fulfill_htlc',
+        note: '使用者揭露 preimage 收款，LSP 再向付款方結算。整個過程只需要幾秒。',
+        kind: 'secret',
+      },
+    ]}
+    caption="這也是 JIT（just-in-time）通道的典型流程。開通道的鏈上費用與服務費通常由 LSP 從這筆入帳金額中扣除，費率依服務而定。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`標準通道開設流程：
-
-時間線：
-T0      T1             T2              T3
-│       │              │               │
-▼       ▼              ▼               ▼
-開始    Funding TX     等待確認        通道可用
-協商    廣播           (3-6 區塊)
-        │              │               │
-        └──────────────┴───────────────┘
-              約 30-60 分鐘
-
-────────────────────────────────────────────
-
-零確認通道流程：
-
-時間線：
-T0      T1
-│       │
-▼       ▼
-開始    Funding TX 廣播 + 通道立即可用!
-協商
-        │
-        └─────> 立即可以發送/接收支付
-
-優勢：從開始到可用只需幾秒鐘`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">信任模型</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">接受方風險低</h4>
-      <p class="text-sm text-[var(--text-secondary)]">如果 Alice 開通道給 Bob，Bob 接受零確認：</p>
-      <ul class="text-sm text-[var(--text-secondary)] mt-2 space-y-1">
-        <li>Bob 不提供任何資金</li>
-        <li>如果 Alice 雙花，Bob 只損失通道</li>
-        <li>Bob 收到的支付可能失效</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">開啟方風險高</h4>
-      <p class="text-sm text-[var(--text-secondary)]">如果通道開啟者嘗試雙花自己的 funding tx：</p>
-      <ul class="text-sm text-[var(--text-secondary)] mt-2 space-y-1">
-        <li>可以「撤銷」已開的通道</li>
-        <li>可以取回 funding 中的資金</li>
-        <li>任何透過通道路由的支付都會失效</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">SCID Alias</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    零確認通道需要 SCID Alias 功能，因為真正的 Short Channel ID 要等到 funding tx 確認後才能確定：
+  <h2>誰承擔風險？</h2>
+  <p>
+    在確認之前，funding 交易只是 mempool 裡的一筆交易。<strong>出資方</strong>可以廣播另一筆花同一批
+    UTXO 的交易把它雙花掉——通道就不存在了。
   </p>
+  <Compare
+    options={[
+      {
+        title: '出資方（如 LSP）',
+        tag: '幾乎無風險',
+        tone: 'good',
+        points: ['輸入都是自己的 UTXO，不會被別人雙花', '通道裡的錢本來就是自己的'],
+      },
+      {
+        title: '接受方（如使用者）',
+        tag: '承擔信任',
+        tone: 'bad',
+        points: [
+          '若出資方雙花 funding，確認前收到的款項全部作廢',
+          '若接受方又把收到的錢轉出去、或已交付商品，損失就是真的',
+          '雙向出資時，雙方都要信任彼此',
+        ],
+      },
+    ]}
+  />
+  <Callout type="danger" title="只與信任的對象使用">
+    零確認只適合你願意信任的對手方，例如自己使用的
+    LSP。對節點營運者而言：維護允許零確認的白名單、限制單條零確認通道的金額，並且在確認前不要經由它轉發大額付款。
+  </Callout>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Short Channel ID (SCID) Structure:
+  <h2>協商：option_zeroconf 與 SCID 別名</h2>
+  <Steps
+    steps={[
+      {
+        title: '在 init 宣告功能',
+        body: '<code>option_zeroconf</code>（feature bit 50/51）與 <code>option_scid_alias</code>（46/47）。',
+      },
+      {
+        title: '以 channel_type 協商',
+        body: '在 <code>open_channel</code>（或 <code>open_channel2</code>）的 <code>channel_type</code> 中帶上 <code>option_zeroconf</code>；接受方同意時可把 <code>minimum_depth</code> 設為 0。',
+      },
+      {
+        title: '立刻送出 channel_ready',
+        body: '因為 funding 交易沒有區塊位置，<code>channel_ready</code> 必須帶一個 SCID 別名，之後的路由提示都用別名。',
+      },
+      {
+        title: '確認後',
+        body: '交易進區塊後就有了真實 SCID，但別名仍可繼續使用；未公告通道通常一直只用別名，避免洩漏鏈上位置。',
+      },
+    ]}
+  />
 
-Standard SCID (after confirmation):
-┌──────────────┬──────────────┬──────────────┐
-│ Block Height │ TX Index     │ Output Index │
-│ (3 bytes)    │ (3 bytes)    │ (2 bytes)    │
-└──────────────┴──────────────┴──────────────┘
-Example: 700000x1234x0
-
-Zero-conf issue:
-• Unconfirmed tx has no block height
-• Cannot calculate real SCID
-
-SCID Alias solution:
-• Use temporary alias SCID
-• Format: randomly generated 8-byte identifier
-• Feature bit: option_scid_alias (bit 46/47)
-
-After channel confirmation:
-• Can still use alias to reference channel
-• Can also use real SCID
-• For private channels, alias hides block info`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Option Zero Conf</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`option_zeroconf negotiation:
-
-Feature bit: option_zeroconf (bit 50/51)
-
-Flow:
-1. Both parties announce option_zeroconf in init message
-2. Opener requests zero-conf in open_channel/open_channel2
-3. Acceptor agrees in accept_channel/accept_channel2
-
-Message structure changes:
-open_channel2:
-  ...
-  channel_type:
-    - option_zeroconf
-    - option_scid_alias
-    - option_anchors_zero_fee_htlc_tx
-  ...
-
-Conditions for accepting zero-conf:
-• Acceptor trusts opener not to double-spend
-• Usually only with known LSP or partners
-• Can set node whitelist`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">LSP 使用場景</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    零確認通道最常見的應用是 LSP（Lightning Service Provider）為用戶即時開通道：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LSP Instant Channel Opening:
-
-1. User's first incoming payment
-   ┌──────────┐         ┌──────────┐         ┌──────────┐
-   │  Sender  │ ──────> │   LSP    │ ──────> │   User   │
-   └──────────┘         └────┬─────┘         └──────────┘
-                             │
-                             │ User has no channel!
-                             │ LSP opens zero-conf channel
-                             ▼
-   Process:
-   1. LSP creates funding tx (LSP funds)
-   2. LSP broadcasts funding tx
-   3. Channel created immediately (zero-conf)
-   4. Payment routed to user via new channel
-   5. User receives payment instantly!
-
-Security:
-• LSP provides funding, won't double-spend itself
-• User can trust the LSP
-• Even if LSP double-spends, user only loses recent payment
-
-2. JIT (Just-In-Time) Channels
-   • Only open channel when needed
-   • Saves block space
-   • Improves user experience`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Phoenix 錢包實例</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    ACINQ 的 Phoenix 錢包是零確認通道最成功的實現之一：
-  </p>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">工作流程</h4>
-      <ol class="text-sm text-[var(--text-secondary)] space-y-1 list-decimal list-inside">
-        <li>用戶安裝 Phoenix，生成節點</li>
-        <li>用戶創建收款發票（此時沒有通道）</li>
-        <li>發送方支付發票</li>
-        <li>ACINQ 節點攔截支付</li>
-        <li>即時開啟零確認通道</li>
-        <li>通過新通道轉發支付</li>
-        <li>用戶收到款項（總耗時 &lt; 10 秒）</li>
-      </ol>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">費用模型</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Phoenix 從收款金額中扣除開通道費用（約 1%），包括鏈上交易手續費和服務費。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全最佳實踐</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">對於節點運營者</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>只與可信節點使用零確認</li>
-        <li>維護白名單</li>
-        <li>設定最大零確認金額</li>
-        <li>監控雙花嘗試</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">對於用戶</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>只與知名 LSP 使用零確認</li>
-        <li>理解資金在確認前有風險</li>
-        <li>大額交易等待確認</li>
-        <li>不要轉發零確認通道的大額支付</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LND</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">已支援</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LND v0.15+ 支援 option_zeroconf 和 option_scid_alias。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Eclair</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">已支援</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Eclair 全面支援，Phoenix 錢包廣泛使用此功能。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Core Lightning</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">已支援</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">CLN 支援零確認通道，可通過配置啟用。</p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LDK</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">已支援</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Lightning Dev Kit 支援零確認，被多個錢包採用。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/pull/910"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >BOLT: Zero-conf channels 提案</a
+  <h2>實作狀態</h2>
+  <table>
+    <thead>
+      <tr><th>實作</th><th>狀態</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>LND</td><td
+          >v0.15 起支援 <code>option_zeroconf</code> 與 <code>option_scid_alias</code></td
+        ></tr
       >
-    </li>
-    <li>
-      <a
-        href="https://phoenix.acinq.co/"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Phoenix 錢包</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/liquidity"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">流動性管理</a
-      >
-    </li>
+      <tr><td>Eclair</td><td>支援，Phoenix 錢包大量使用</td></tr>
+      <tr><td>Core Lightning</td><td>支援，可依對手方設定是否接受零確認</td></tr>
+      <tr><td>LDK</td><td>支援，被多個行動錢包採用</td></tr>
+    </tbody>
+  </table>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/scid-alias">SCID Alias</a>：零確認通道為什麼需要別名</li>
+    <li><a href="/tech/lightning/jit-channels">JIT Channels</a>：收款當下才開通道</li>
+    <li><a href="/tech/lightning/lsp">LSP</a>：閃電服務供應商的角色</li>
+    <li><a href="/tech/lightning/channel-opening">通道開啟</a>：一般通道的確認流程</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/channel-jamming"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道堵塞</a
-      >
-      問題以及可能的解決方案。
-    </p>
-  </div>
 </ArticleLayout>

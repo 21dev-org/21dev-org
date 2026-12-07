@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -11,79 +15,112 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Shadow Routes' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="6 分鐘"
+  tags={['BOLT 7']}
   prevPage={{ title: 'Payment Probes', href: '/tech/lightning/payment-probes' }}
   nextPage={{ title: 'Route Blinding', href: '/tech/lightning/route-blinding' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是影子路由？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    影子路由通過在 CLTV 和費用中添加額外的「虛擬跳數」， 使路由分析者更難判斷支付的真實目的地。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 倒數第二跳看到剩餘 CLTV 剛好等於收款方的 <code>min_final_cltv_expiry</code
+      >，就能猜出下一跳是終點。
+    </p>
+    <p>② 影子路由在最後一跳的 CLTV 上加一段<strong>假裝還有更多跳</strong>的餘量，實際跳數不變。</p>
+    <p>③ 只要發送方單方面就能做；代價是 HTLC 鎖得更久。</p>
+  </TLDR>
+
+  <h2>CLTV 洩漏了什麼</h2>
+  <p>
+    每一跳的 HTLC 到期高度都比下一跳多一個 <code>cltv_expiry_delta</code
+    >。收款方要求的最終餘量（<code>min_final_cltv_expiry</code>）常用固定預設值，於是倒數第二跳的
+    Carol 看到「轉出 HTLC 的剩餘區塊數 ≈ 常見預設值」，就幾乎能確定 Dave 是收款方。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>被動隱私：</strong>
-      影子路由不需要接收者配合，發送者可以單方面實施。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="沒有 vs 有影子路由：Carol 的推論"
+    actors={['Alice', 'Bob', 'Carol', 'Dave']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'HTLC（無影子）',
+        note: 'Alice 依真實路徑往回累加 CLTV：Dave 的最終值 + Carol 的 delta + Bob 的 delta。',
+      },
+      { from: 'Bob', to: 'Carol', label: 'HTLC' },
+      {
+        from: 'Carol',
+        to: 'Carol',
+        label: '剩餘 ≈ 最終預設值',
+        kind: 'fail',
+        note: '要轉給 Dave 的 HTLC 只剩下大約 <code>min_final_cltv_expiry</code> 的餘量——Dave 之後不可能還有人需要 delta。Carol 推斷：Dave 是收款方。',
+      },
+      { from: 'Carol', to: 'Dave', label: 'HTLC' },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '加入影子餘量',
+        kind: 'secret',
+        note: 'Alice 在 Dave 之後隨機「延伸」幾跳虛擬路徑，把它們的 CLTV delta 加進最終值（給 Dave 的 <code>outgoing_cltv_value</code> 也同步加大）。',
+      },
+      { from: 'Alice', to: 'Bob', label: 'HTLC（有影子）' },
+      { from: 'Bob', to: 'Carol', label: 'HTLC' },
+      {
+        from: 'Carol',
+        to: 'Carol',
+        label: '剩餘看起來還很多',
+        note: '餘量遠超過常見預設值，Dave 後面可能還有好幾跳。Carol 無法確定 Dave 就是終點。',
+      },
+      {
+        from: 'Carol',
+        to: 'Dave',
+        label: 'HTLC',
+        note: 'Dave 只檢查到期高度不低於自己要求的最小值，多出來的餘量不影響收款。',
+      },
+    ]}
+    caption="虛擬跳不存在於洋蔥裡，沒有人真的轉發；它只改變發送方寫進每跳 payload 的 CLTV 數字。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
+  <h2>優缺點</h2>
+  <Compare
+    options={[
+      {
+        title: '優點',
+        tone: 'good',
+        points: [
+          '提高從 CLTV 推測位置的難度',
+          '不需要收款方或中繼節點配合',
+          '不增加實際跳數與手續費',
+        ],
+      },
+      {
+        title: '缺點',
+        tone: 'bad',
+        points: [
+          '每一跳的 HTLC 鎖得更久，失敗或被卡住時資金凍結時間更長',
+          '總 CLTV 變大，可能超過節點或發送方設定的上限而被拒',
+          '只隱藏 CLTV 線索；金額、時序與 <code>payment_hash</code> 仍可被關聯',
+        ],
+      },
+    ]}
+  />
+  <Callout type="info" title="實作與規格">
+    BOLT 7 的路由建議提到，發送方可對 CLTV
+    加上隨機偏移來掩飾位置。是否預設啟用、加多少，各實作不同（例如 Core Lightning 的
+    <code>pay</code> 提供 shadow route 相關選項），部分作法也會對金額加入少量雜訊。
+  </Callout>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Shadow Routes Solve This Problem
+  <h2>和其他隱私技術的關係</h2>
+  <p>
+    影子路由是「被動」的掩護：只讓推測變難。若要真正隱藏收款方，需要 <a
+      href="/tech/lightning/route-blinding">route blinding</a
+    >——連 Dave 的身分都不會出現在發送方的洋蔥裡。
+  </p>
 
-Without Shadow Routes:
-Alice --> Bob --> Carol --> Dave (receiver)
-
-Carol 看到 outgoing_cltv 接近 min_final
-可以推斷 Dave 就是最終接收者
-
-With Shadow Routes:
-添加虛擬跳的 CLTV（如 +80 blocks）
-
-Carol 看到 outgoing_cltv 還有很大餘量
-無法確定 Dave 是否是最終節點`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">優點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        增加路由分析難度、保護接收者隱私、不增加實際跳數。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">缺點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        增加 CLTV 鎖定時間、可能觸發 max_cltv 限制。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>預設行為：</strong>
-      大多數現代錢包默認啟用影子路由。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/route-blinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Route Blinding</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/cltv-expiry"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">CLTV Delta</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/cltv-expiry">CLTV Expiry</a>：CLTV delta 如何累加</li>
+    <li><a href="/tech/lightning/route-blinding">Route Blinding</a>：主動隱藏收款方</li>
+    <li><a href="/tech/lightning/probing-privacy">探測與隱私</a>：還有哪些洩漏管道</li>
   </ul>
 </ArticleLayout>

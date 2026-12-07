@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB7ChannelUpdate from '@/components/doc/LnB7ChannelUpdate.astro';
 ---
 
 <ArticleLayout
@@ -12,298 +16,138 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 7']}
   prevPage={{ title: 'Gossip', href: '/tech/lightning/gossip' }}
   nextPage={{ title: 'Channel Announcements', href: '/tech/lightning/channel-announcements' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Channel Update？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Channel Update 是閃電網路節點用來廣播通道策略變更的訊息。 它包含費用設定、HTLC
-    限制和通道狀態，是路由決策的關鍵資訊。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 一條通道有兩個方向，兩端各自簽一則 <code>channel_update</code> 描述「從我轉出去」的政策。
+    </p>
+    <p>
+      ② 裡面是找路需要的一切：手續費、<code>cltv_expiry_delta</code>、HTLC 上下限，以及停用旗標。
+    </p>
+    <p>
+      ③ 新的更新靠較大的 <code>timestamp</code> 取代舊的；傳播有延遲，所以改費率後最好暫時接受舊費率。
+    </p>
+  </TLDR>
+
+  <h2>一則 channel_update 裡有什麼</h2>
+  <pre><code>{`channel_update (type 258)
+  signature                    64 bytes  發布者節點金鑰的 ECDSA 簽名
+  chain_hash                   32 bytes  哪條鏈
+  short_channel_id              8 bytes  哪條通道
+  timestamp                     4 bytes  通常是 UNIX 時間，只能遞增
+  message_flags                 1 byte   bit 0 must_be_one, bit 1 dont_forward
+  channel_flags                 1 byte   bit 0 direction,   bit 1 disable
+  cltv_expiry_delta             2 bytes  轉發時要扣掉的區塊數
+  htlc_minimum_msat             8 bytes  接受的最小 HTLC
+  fee_base_msat                 4 bytes  每筆 HTLC 的固定費
+  fee_proportional_millionths   4 bytes  每轉 1 sat 收多少百萬分之一 sat
+  htlc_maximum_msat             8 bytes  單筆 HTLC 上限（現在必填）
+
+簽名對象：signature 之後整段訊息的 double-SHA256`}</code></pre>
+  <p>
+    <code>must_be_one</code> 過去用來表示「有附 <code>htlc_maximum_msat</code
+    >」；這個欄位現在一律存在，所以該位元固定為 1、接收方會忽略它。<code>htlc_maximum_msat</code> 不能超過通道容量，也不能超過對方給的
+    <code>max_htlc_value_in_flight_msat</code>。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>BOLT 7 定義：</strong>
-      channel_update 訊息在 BOLT 7 中規範。每個通道方向 可以獨立設定策略，因此一個通道可能有兩個不同的
-      update。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">訊息結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`channel_update Message Format:
-
-Field Definitions:
-
-signature: 64 bytes
-  Schnorr/ECDSA signature of entire message
-
-chain_hash: 32 bytes
-  Blockchain identifier (Bitcoin mainnet/testnet)
-
-short_channel_id: 8 bytes
-  Channel identifier (block_height:tx_index:output_index)
-
-timestamp: 4 bytes
-  Unix timestamp for ordering updates
-
-message_flags: 1 byte
-  • bit 0: must_be_one (compatibility)
-  • Other bits reserved
-
-channel_flags: 1 byte
-  • bit 0: direction (0=node1->node2, 1=node2->node1)
-  • bit 1: disable (1=channel temporarily disabled)
-
-cltv_expiry_delta: 2 bytes
-  CLTV delta required for forwarding HTLCs
-
-htlc_minimum_msat: 8 bytes
-  Minimum accepted HTLC amount
-
-fee_base_msat: 4 bytes
-  Base fee (millisatoshis)
-
-fee_proportional_millionths: 4 bytes
-  Proportional fee (per million)
-
-htlc_maximum_msat: 8 bytes (optional, if message_flags bit 0)
-  Maximum accepted HTLC amount`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用計算</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Routing Fee Formula:
-
-fee = fee_base_msat + (amount_msat * fee_proportional_millionths / 1,000,000)
-
-Example:
-
-Channel Policy:
-  • fee_base_msat: 1000 (1 sat)
-  • fee_proportional_millionths: 100 (0.01%)
-
-Forwarding 1,000,000 msat (1000 sats):
-  fee = 1000 + (1,000,000 * 100 / 1,000,000)
-      = 1000 + 100
-      = 1100 msat (1.1 sats)
-
-Forwarding 10,000,000 msat (10,000 sats):
-  fee = 1000 + (10,000,000 * 100 / 1,000,000)
-      = 1000 + 1000
-      = 2000 msat (2 sats)
-
-Common Fee Settings:
-
-1. Zero-fee Channel:
-   • base: 0, ppm: 0
-   • Used for connections between own nodes
-
-2. Low-fee Node:
-   • base: 0-10, ppm: 1-10
-   • Prioritizes routing volume
-
-3. Standard Node:
-   • base: 1000, ppm: 100-500
-   • Balances revenue and routing volume
-
-4. High-fee Node:
-   • base: 1000+, ppm: 1000+
-   • Popular routes or scarce liquidity`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">方向性</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Update Directions:
-
-One channel, two directions, two updates:
-
-  Node A (pubkey: 02aa...)       Node B (pubkey: 03bb...)
-        |                                |
-        |     short_channel_id: 700000x1x0
-        |                                |
-        |---- channel_update (dir=0) ----|
-        |     A's policy for A->B        |
-        |     fee_base: 1000             |
-        |     fee_ppm: 100               |
-        |                                |
-        |---- channel_update (dir=1) ----|
-        |     B's policy for B->A        |
-        |     fee_base: 500              |
-        |     fee_ppm: 50                |
-
-Direction Determination (channel_flags bit 0):
-
-direction = 0:
-  Publisher is node1 (smaller pubkey)
-  Defines policy from node1 to node2
-
-direction = 1:
-  Publisher is node2 (larger pubkey)
-  Defines policy from node2 to node1
-
-Determining node1/node2:
-  if pubkey_a < pubkey_b:
-      node1 = A, node2 = B
-  else:
-      node1 = B, node2 = A`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Gossip 傳播</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Update Propagation:
-
-Broadcast Flow:
-
-1. Node updates channel policy
-   lncli updatechanpolicy --base_fee_msat 1000 ...
-
-2. Node creates and signs channel_update
-   timestamp = current_time
-
-3. Sends to all connected peers
-   peer.send(channel_update)
-
-4. Peers validate
-   • Signature correct?
-   • Timestamp newer than known?
-   • Channel exists?
-
-5. After validation, forward to other peers
-   -> Gradually propagates across network
-
-Rate Limiting:
-
-Preventing gossip flood attacks:
-  • timestamp must be increasing
-  • Too frequent updates may be ignored
-  • Nodes can set minimum update interval
-  • Recommended interval: at least 1 hour
-
-LND Implementation:
-  • By default rejects too frequent updates
-  • gossip.channel-update-interval config
-
-Gossip Queries (Sync):
-
-When new node joins network:
-
-  query_channel_range:
-    Request all channels in specified block range
-
-  reply_channel_range:
-    Reply with channel list
-
-  query_short_channel_ids:
-    Request details for specific channels
-
-  reply_short_channel_ids_end:
-    Reply with channel_announcement and channel_update`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">禁用通道</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Disable Flag:
-
-channel_flags bit 1 (disable):
-
-  disable = 0: Channel normally available
-  disable = 1: Channel temporarily disabled
-
-Disable Reasons:
-  • Peer offline
-  • Channel liquidity exhausted
-  • Under maintenance
-  • Manual disable
-
-Auto-disable Behavior (LND):
-
-When peer disconnects:
-  1. Wait for period (gossip.inactive-channel-ticker)
-  2. Send channel_update with disable=1
-  3. Other nodes stop routing to this channel
-
-When peer reconnects:
-  1. Send channel_update with disable=0
-  2. Channel available for routing again
-
-Config:
-  [gossip]
-  inactive-channel-ticker = 20m (default)`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">私有通道</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        私有通道不廣播 channel_update。 只有直接參與者知道通道存在。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Gossip 壓縮</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        可以使用 gossip_timestamp_filter 只接收特定時間後的更新。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>陳舊資訊：</strong>
-      Gossip 有傳播延遲。路由時可能使用過時的費用資訊， 導致路由失敗。現代節點使用探測來獲取即時資訊。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>方向與旗標</h2>
+  <p>
+    驗證簽名用哪把公鑰，由 <code>direction</code> 位元決定：0 代表發布者是 <code>node_id_1</code
+    >（兩把公鑰中字典序較小者），1 代表 <code>node_id_2</code>。切換發布者與旗標，看位元組怎麼變：
+  </p>
+
+  <LnB7ChannelUpdate label="Fig. 1" />
+
+  <ul>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/07-routing-gossip.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 7 Gossip</a
-      >
+      <strong>disable</strong
+      >：宣告這個方向暫時（例如對端離線）或永久（例如即將關閉）不可用，之後可再送 0 重新啟用。
     </li>
     <li>
-      <a href="/tech/lightning/gossip" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Gossip 協議</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/channel-announcements"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Channel Announcements</a
-      >
+      <strong>dont_forward</strong>：用在尚未公告或不公告的通道——節點可以先把轉發參數告訴對端，SCID
+      用對方給的 alias 或真實 SCID，但這則更新不得轉傳給其他人。
     </li>
   </ul>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/channel-announcements"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Channel Announcements</a
+  <h2>手續費怎麼算</h2>
+  <p>轉發節點應接受手續費至少為下式的 HTLC，其中金額是它要轉出去的數量：</p>
+  <pre><code>fee = fee_base_msat + amount_to_forward × fee_proportional_millionths / 1,000,000</code></pre>
+  <table>
+    <thead>
+      <tr><th>政策</th><th>轉出 1,000 sat</th><th>轉出 10,000 sat</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>base 1000 msat、100 ppm</td><td>1,000 + 100 = 1,100 msat</td><td
+          >1,000 + 1,000 = 2,000 msat</td
+        ></tr
       >
-      如何公告新通道。
-    </p>
-  </div>
+      <tr><td>base 0、500 ppm</td><td>500 msat</td><td>5,000 msat</td></tr>
+      <tr><td>base 0、0 ppm</td><td>0</td><td>0</td></tr>
+    </tbody>
+  </table>
+  <p>
+    零費率常見於自己節點之間的通道；低費率追求流量；稀缺方向或熱門路線則可能收較高費率。費率也是調節通道平衡的工具，見
+    <a href="/tech/lightning/rebalancing">通道再平衡</a>。多跳路由的總費用與 CLTV
+    如何從收款方往回累加，見 <a href="/tech/lightning/fees">手續費</a>。
+  </p>
+
+  <h2>傳播、速率限制與停用</h2>
+  <Steps
+    steps={[
+      {
+        title: '節點修改政策',
+        body: '例如在 LND 用 <code>lncli updatechanpolicy</code>。節點簽一則 timestamp 更大的新 <code>channel_update</code>。',
+      },
+      {
+        title: '對等節點驗證',
+        body: '簽名正確？SCID 對得上已知的 <code>channel_announcement</code>？timestamp 比已知的新？funding 輸出若已被花費，只接受 disable = 1 的更新。',
+      },
+      {
+        title: '排入佇列、批次轉送',
+        body: '新更新取代佇列中同一方向的舊更新，每 60 秒 flush 一次，逐步擴散到全網。',
+      },
+      {
+        title: '暫時接受舊參數',
+        body: '傳播需要時間，付款方可能還在用舊費率。BOLT 7 建議改參數後至少 10 分鐘內仍接受舊參數。',
+      },
+    ]}
+  />
+  <p>防止洗版的規則：</p>
+  <ul>
+    <li>不應產生冗餘的 <code>channel_update</code>；timestamp 不大於已知值的更新會被忽略。</li>
+    <li>
+      同一個 timestamp 卻帶不同參數，可被視為 DoS 嘗試而封鎖該節點；只差在簽名（ECDSA
+      簽名可被第三方改寫成等價形式）則不算。
+    </li>
+    <li>各實作另外會對太頻繁的更新做速率限制，細節依實作與設定而異。</li>
+  </ul>
+  <p>
+    對端斷線時，實作通常會等待一段寬限時間，再送出 disable = 1
+    的更新讓別人別再經過這個方向；對端回來後再送 disable = 0。寬限時間的長短依實作設定。
+  </p>
+
+  <Callout type="warning" title="過時資訊">
+    你本地看到的費率可能已經過期。手續費不足時，轉發節點回傳 <code>fee_insufficient</code>
+    錯誤，付款方由此得知是哪一跳出問題、換路或重試；轉發節點在改費率後暫時接受舊參數，也是為了減少這種失敗。錯誤訊息裡的
+    <code>channel_update</code> 欄位過去是必填，但因為會造成指紋辨識風險，現行 BOLT 4 已改為選填，收到時也不得把它套用到本地圖或當作
+    gossip 轉傳。
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/lightning/channel-announcements">通道公告</a>：更新所依附的 <code
+        >channel_announcement</code
+      >
+    </li>
+    <li><a href="/tech/lightning/gossip">Gossip 協議</a>：staggered broadcast 與驗證規則</li>
+    <li><a href="/tech/lightning/fees">手續費</a>：路由費與 CLTV 怎麼逐跳累加</li>
+    <li>
+      <a href="/tech/lightning/failure-codes">錯誤代碼</a>：<code>fee_insufficient</code> 等 UPDATE 類錯誤
+    </li>
+  </ul>
 </ArticleLayout>

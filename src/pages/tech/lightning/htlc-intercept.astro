@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -15,318 +20,202 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   prevPage={{ title: 'JIT Channels', href: '/tech/lightning/jit-channels' }}
   nextPage={{ title: 'Hold Invoices', href: '/tech/lightning/hold-invoices' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 HTLC Intercept？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    HTLC Intercept 是一個強大的節點功能，允許外部程式在 HTLC 被自動處理前 介入決策過程。這實現了 JIT
-    通道、自定義路由邏輯等進階功能。
+  <TLDR tone="bitcoin">
+    <p>
+      ① HTLC 攔截讓<strong>外部程式</strong>在節點自動轉發之前，決定這個 HTLC
+      要繼續、拒絕，還是直接結算。
+    </p>
+    <p>
+      ② 它是實作提供的 API（LND 的 <code>HtlcInterceptor</code>、CLN 的 <code>htlc_accepted</code> hook），不是
+      BOLT 規範的一部分。
+    </p>
+    <p>
+      ③ LSP 用它做 JIT 通道與虛擬 SCID；但攔截器握著 HTLC 時，<strong>到期時間</strong>一直在倒數。
+    </p>
+  </TLDR>
+
+  <h2>攔截在哪裡發生</h2>
+  <p>
+    一般轉發時，節點收到 HTLC、檢查手續費與 CLTV，就自動往下一跳送。啟用攔截後，節點先把 HTLC
+    交給攔截器，等它回覆決定：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>LSP 核心功能：</strong>
-      HTLC Intercept 是 Lightning Service Providers 實現即時通道開設 和流動性管理的關鍵技術。
-    </p>
-  </div>
+  <Steps
+    steps={[
+      { title: '收到上游的 HTLC', body: '節點剝開一層洋蔥，得知下一跳、轉出金額與到期高度。' },
+      {
+        title: '交給攔截器',
+        body: '把 HTLC 的識別碼、進出金額、到期高度、<code>payment_hash</code>、洋蔥資料與自訂 TLV 送給外部程式。',
+      },
+      {
+        title: '攔截器決定',
+        body: '<strong>繼續</strong>（照常轉發）、<strong>失敗</strong>（回傳錯誤）、或<strong>結算</strong>（直接提供 preimage）。',
+      },
+      {
+        title: '節點執行',
+        body: '依回覆繼續轉發、送出 <code>update_fail_htlc</code>，或送出 <code>update_fulfill_htlc</code>。',
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
+  <h2>典型用途：JIT 通道</h2>
+  <p>
+    新使用者還沒有通道、沒有入站流動性，卻想收款。LSP
+    在發票裡放一條指向「虛擬」通道的路由提示，付款抵達時由攔截器臨時開通道：
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC Intercept Flow:
+  <SeqFlow
+    label="Fig. 1"
+    title="LSP 用 HTLC 攔截開 JIT 通道"
+    actors={['付款人', 'LSP 節點', '攔截器', '使用者']}
+    messages={[
+      {
+        from: '付款人',
+        to: 'LSP 節點',
+        label: 'update_add_htlc',
+        note: '洋蔥指示 LSP 轉發到一個目前不存在的 <code>short_channel_id</code>（發票路由提示裡的虛擬 SCID）。',
+      },
+      {
+        from: 'LSP 節點',
+        to: '攔截器',
+        label: '攔截請求',
+        note: '節點不自動處理，而是把 HTLC 資訊交給攔截器。',
+      },
+      {
+        from: '攔截器',
+        to: '攔截器',
+        label: '查出對應使用者',
+        note: '依 SCID 找到要收款的使用者，計算開通道費用。',
+      },
+      {
+        from: 'LSP 節點',
+        to: '使用者',
+        label: '開通道',
+        note: '<code>open_channel</code> 等流程；常搭配 zero-conf，不必等鏈上確認。',
+        kind: 'onchain',
+      },
+      {
+        from: '攔截器',
+        to: 'LSP 節點',
+        label: '繼續（可調整金額）',
+        note: '通道就緒後回覆繼續，把 HTLC 轉到新通道，轉出金額扣掉開通道費用。',
+      },
+      { from: 'LSP 節點', to: '使用者', label: 'update_add_htlc' },
+      {
+        from: '使用者',
+        to: 'LSP 節點',
+        label: 'update_fulfill_htlc',
+        note: '使用者揭露 preimage，LSP 再向付款人結算。',
+        kind: 'secret',
+      },
+      { from: 'LSP 節點', to: '付款人', label: 'update_fulfill_htlc', kind: 'secret' },
+    ]}
+    caption="使用者因此同時得到一條新通道與這筆付款，不必事先開好通道。"
+  />
 
-Normal HTLC Forwarding (no intercept):
-
-  Incoming HTLC
-       |
-       v
-  +----------+
-  |   Node   |-------> Outgoing HTLC (auto forward)
-  +----------+
-
-With HTLC Intercept:
-
-  Incoming HTLC
-       |
-       v
-  +----------+      +------------------+
-  |   Node   |----->|   Interceptor    |
-  +----------+      | (external app)   |
-       ^            +------------------+
-       |                    |
-       |                    v
-       |            +------------------+
-       |            | Decision Logic   |
-       |            |  - Forward?      |
-       |            |  - Reject?       |
-       |            |  - Settle?       |
-       |            |  - Modify?       |
-       |            +------------------+
-       |                    |
-       +--------------------+
-          InterceptResponse`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">LND 實現</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND HTLC Interceptor API:
-
-Enabling Intercept:
-
-# gRPC streaming API
-rpc HtlcInterceptor(stream ForwardHtlcInterceptResponse)
-    returns (stream ForwardHtlcInterceptRequest);
-
-Once connected, all forwarding HTLCs will be intercepted
-
-InterceptRequest Structure:
-
-message ForwardHtlcInterceptRequest {
-    bytes incoming_circuit_key = 1;   // Unique identifier
-    uint64 incoming_chan_id = 2;      // Inbound channel ID
-    uint64 incoming_htlc_id = 3;      // HTLC ID
-    uint64 outgoing_requested_chan_id = 4;  // Outbound channel (if known)
-    uint64 incoming_amount_msat = 5;  // Payment amount
-    uint64 outgoing_amount_msat = 6;
-    uint32 incoming_expiry = 7;       // Timelock
-    uint32 outgoing_expiry = 8;
-    bytes payment_hash = 9;           // Payment hash
-    bytes onion_blob = 10;            // Onion data (TLV format)
-    map<uint64, bytes> custom_records = 11;  // Custom records
-}
-
-InterceptResponse Options:
-
-message ForwardHtlcInterceptResponse {
-    bytes incoming_circuit_key = 1;
-
-    ResolveHoldForwardAction action = 2;
-    // RESUME: Continue normal forwarding
-    // FAIL: Reject and return error
-    // SETTLE: Settle directly (provide preimage)
-
-    bytes preimage = 3;  // For SETTLE
-
-    // Failure reason
-    FailureCode failure_code = 4;
-    bytes failure_message = 5;
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC Intercept Use Cases:
-
-1. JIT (Just-In-Time) Channels:
-
-Scenario: User lacks sufficient inbound capacity to receive payment
-
-Flow:
-  1. Payer -> LSP (HTLC intercepted)
-  2. Interceptor detects: Target user has no channel
-  3. LSP opens new channel to user (deducting fee)
-  4. After channel confirms, RESUME to forward HTLC
-  5. User receives payment
-
-Result: User gets new channel + payment (no pre-opened channel needed)
-
-2. Dynamic Fee Adjustment:
-
-Scenario: Dynamically adjust routing fees based on network conditions
-
-Implementation:
-  incoming_fee = incoming_amount - outgoing_amount
-
-  if network_congestion > threshold:
-      if incoming_fee < dynamic_fee:
-          FAIL(FEE_INSUFFICIENT)
-      else:
-          RESUME
-
-3. Payment Validation/Filtering:
-
-Scenario: Only accept payments meeting specific criteria
-
-Checks:
-  • payment_hash in whitelist?
-  • Amount within allowed range?
-  • Source channel trusted?
-  • custom_records contain required info?
-
-  if not validate(htlc):
-      FAIL(INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS)
-
-4. Virtual Channel Routing:
-
-Scenario: Route to target without direct channel
-
-Implementation:
-  1. Intercept HTLC
-  2. Identify real target (from custom_records)
-  3. Forward via other path
-  4. SETTLE after receiving preimage
-
-This enables "virtual SCID" and flexible routing strategies`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Core Lightning 實現</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`CLN HTLC Hook:
-
-htlc_accepted hook:
-
-{
-  "onion": {
-    "payload": "<hex>",
-    "type": "tlv",
-    "forward_amount": "1000msat",
-    "outgoing_cltv_value": 800100,
-    "next_channel": "123x456x0",
-    "custom_records": { ... }
-  },
-  "htlc": {
-    "amount": "1010msat",
-    "cltv_expiry": 800140,
-    "cltv_expiry_relative": 40,
-    "payment_hash": "<hex>"
-  },
-  "forward_to": "<node_id>"
-}
-
-Hook Response Options:
-
-Continue processing:
-  { "result": "continue" }
-
-Reject:
-  {
-    "result": "fail",
-    "failure_message": "<onion_failure_message>"
-  }
-
-Settle:
-  {
-    "result": "resolve",
-    "payment_key": "<preimage_hex>"
-  }`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC Intercept Security Considerations:
-
-Timeout Risk:
-
-WARNING: HTLCs have expiration times!
-
-If Interceptor:
-  • Processes too slowly
-  • Crashes without responding
-  • Takes too long to decide
-
-Consequences:
-  • HTLC expires, upstream node force-closes channel
-  • Funds may be lost
-  • Node reputation damaged
-
-Countermeasures:
-  • Set Interceptor timeout
-  • Auto RESUME or FAIL on timeout
-  • Monitor HTLC remaining time
-
-Disconnection Handling:
-
-If Interceptor connection drops:
-
-LND behavior (configurable):
-  • Auto FAIL all pending HTLCs
-  • Or auto RESUME all pending HTLCs
-
-Recommendations:
-  • Use high-availability architecture
-  • Fast reconnection mechanism
-  • Monitor Interceptor health
-
-Malicious Interceptor Protection:
-
-Interceptor has full control, could:
-  • Delay payments (griefing)
-  • Selectively reject
-  • Analyze payment patterns (privacy risk)
-
-Only run Interceptor programs you trust`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">vs Invoice Hooks</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Invoice hooks 在發票創建時觸發。 HTLC intercept 在支付路由時觸發。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">vs Hold Invoices</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Hold invoices 延遲結算最終節點的 HTLC。 Intercept 可以處理轉發的 HTLC。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>效能影響：</strong>
-      每個轉發 HTLC 都會經過 Interceptor，確保處理邏輯高效。 避免阻塞操作和外部 API 調用。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h3>其他用途</h3>
+  <ul>
     <li>
-      <a
-        href="https://docs.lightning.engineering/lightning-network-tools/lnd/htlc-interceptor"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND HTLC Interceptor 文檔</a
-      >
+      <strong>動態手續費</strong>：用 <code>incoming_amount − outgoing_amount</code> 算出實收手續費，不夠時直接拒絕。
     </li>
+    <li><strong>付款過濾</strong>：檢查金額範圍、來源通道或自訂 TLV，不符合就拒絕。</li>
     <li>
-      <a
-        href="/tech/lightning/jit-channels"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">JIT Channels</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/hold-invoices"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Hold Invoices</a
-      >
+      <strong>虛擬通道路由</strong>：攔截後改走其他路徑送達真正目的地，拿到 preimage 再直接結算。
     </li>
   </ul>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/hold-invoices"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Hold Invoices</a
-      >
-      如何延遲支付結算。
-    </p>
-  </div>
+  <h2>兩大實作的介面</h2>
+  <p>
+    LND 透過 gRPC 雙向串流：連線之後，所有轉發中的 HTLC
+    都會送進串流，攔截器逐一回覆。以下是簡化的欄位，完整定義請看 LND 的
+    <code>routerrpc/router.proto</code>：
+  </p>
+
+  <pre><code>{`rpc HtlcInterceptor (stream ForwardHtlcInterceptResponse)
+    returns (stream ForwardHtlcInterceptRequest);
+
+// 請求（節點 → 攔截器），簡化
+ForwardHtlcInterceptRequest {
+    incoming_circuit_key        // 上游通道 + HTLC id，唯一識別
+    incoming_amount_msat, incoming_expiry
+    outgoing_requested_chan_id  // 洋蔥指定的下一條通道
+    outgoing_amount_msat, outgoing_expiry
+    payment_hash
+    custom_records, onion_blob
+    auto_fail_height            // 到這個高度前未處理，LND 會自動讓它失敗
+}
+
+// 回覆（攔截器 → 節點），簡化
+ForwardHtlcInterceptResponse {
+    incoming_circuit_key
+    action      // RESUME 繼續 / RESUME_MODIFIED 修改後繼續 / FAIL 失敗 / SETTLE 結算
+    preimage    // SETTLE 時
+    failure_code, failure_message  // FAIL 時（未指定時預設 temporary_channel_failure）
+    in_amount_msat, out_amount_msat  // RESUME_MODIFIED 時可調整金額
+}`}</code></pre>
+
+  <p>
+    Core Lightning 則用 plugin 的 <code>htlc_accepted</code> hook：節點把洋蔥 payload 與 HTLC 資訊交給
+    plugin，plugin 回傳 JSON：
+  </p>
+
+  <pre><code>{`{ "result": "continue" }                                  // 照常處理
+{ "result": "fail", "failure_message": "<hex>" }           // 拒絕
+{ "result": "resolve", "payment_key": "<preimage hex>" }   // 直接結算`}</code></pre>
+
+  <h2>安全考量</h2>
+  <Callout type="danger" title="HTLC 有到期時間">
+    攔截器處理太慢、當機或忘了回覆，HTLC 仍在倒數。若上游 HTLC
+    逼近到期還沒結算，上游節點會強制關閉通道把它送上鏈。攔截器應該設定自己的逾時，並監控每個 HTLC
+    的剩餘區塊數；LND 會在請求中附上 <code>auto_fail_height</code
+    >：到了這個高度仍未處理，節點會自動讓 HTLC 失敗，以免上游強制關閉通道。
+  </Callout>
+
+  <Compare
+    options={[
+      {
+        title: '斷線怎麼辦',
+        tone: 'neutral',
+        points: [
+          '攔截器斷線時，節點如何處理已握住與新進的 HTLC，依實作與設定而定',
+          '例如 LND 的 <code>requireinterceptor</code> 選項：所有 HTLC 都先握住，直到攔截器處理為止',
+          '建議高可用部署、快速重連並監控健康狀態',
+        ],
+      },
+      {
+        title: '攔截器擁有完整控制權',
+        tone: 'bad',
+        points: [
+          '可以拖延付款（griefing）或選擇性拒絕',
+          '看得到經過的付款資訊，有隱私風險',
+          '只執行你信任的攔截器程式，邏輯要快、避免阻塞呼叫',
+        ],
+      },
+    ]}
+  />
+
+  <Compare
+    options={[
+      {
+        title: 'vs Invoice hooks',
+        tone: 'neutral',
+        points: ['Invoice hook 在建立或收款時觸發；HTLC 攔截在<strong>轉發</strong>時觸發。'],
+      },
+      {
+        title: 'vs Hold invoices',
+        tone: 'neutral',
+        points: [
+          'Hold invoice 延後結算<strong>自己是收款方</strong>的 HTLC；攔截處理的是轉發中的 HTLC。',
+        ],
+      },
+    ]}
+  />
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/jit-channels">JIT 通道</a>：LSP 即時開通道的完整流程</li>
+    <li><a href="/tech/lightning/hold-invoices">Hold Invoices</a>：延後結算的發票</li>
+    <li><a href="/tech/lightning/lsp">LSP</a>：閃電網路服務供應商</li>
+    <li><a href="/tech/lightning/scid-alias">SCID Alias</a>：虛擬通道識別碼</li>
+  </ul>
 </ArticleLayout>

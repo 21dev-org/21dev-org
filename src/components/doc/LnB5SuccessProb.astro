@@ -1,0 +1,165 @@
+---
+/**
+ * Path success probability under the uniform-balance model.
+ * For each hop the sender keeps a belief [min, max] about the outbound liquidity:
+ *   P(a) = 1                         if a <= min
+ *        = 0                         if a >  max
+ *        = (max + 1 - a) / (max + 1 - min)  otherwise
+ * Clicking 成功 / 失敗 on a hop updates the bounds like a learning scorer would.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Hop {
+  name: string;
+  capacity: number; // sat
+}
+interface Props {
+  hops?: Hop[];
+  amountSat?: number;
+  label?: string;
+  title?: string;
+}
+const {
+  hops = [
+    { name: 'Alice→Bob', capacity: 2_000_000 },
+    { name: 'Bob→Carol', capacity: 500_000 },
+    { name: 'Carol→Dave', capacity: 1_000_000 },
+  ],
+  amountSat = 200_000,
+  label = '互動圖',
+  title = '路徑成功機率：均勻餘額模型',
+} = Astro.props;
+const maxCap = Math.max(...hops.map((h) => h.capacity));
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="拖金額、點成功／失敗"
+  tone="bitcoin"
+  caption="假設每條通道的可用餘額在已知範圍 [min, max] 內均勻分布。一開始只知道容量（min = 0、max = 容量）；每次成功轉發會抬高 min，每次在該跳失敗會壓低 max。整條路徑的成功機率是各跳機率相乘。"
+>
+  <div data-lnb5-prob data-hops={JSON.stringify(hops)}>
+    <label class="block">
+      <span class="v-label"
+        >付款金額：<span class="v-stat text-[var(--text-primary)]" data-amt-out></span> sat</span
+      >
+      <input
+        type="range"
+        min="1000"
+        max={maxCap}
+        step="1000"
+        value={amountSat}
+        data-amt
+        aria-label="付款金額（聰）"
+        class="mt-2"
+      />
+    </label>
+
+    <div class="mt-5 space-y-4" data-rows></div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-2">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">整條路徑成功機率</p>
+        <p class="v-stat mt-1 text-2xl text-[var(--accent-ink)]" data-total>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">同一路徑只送一半金額時（MPP 的另一半走別條路）</p>
+        <p class="v-stat mt-1 text-2xl text-[var(--text-primary)]" data-half>—</p>
+      </div>
+    </div>
+    <div class="mt-3 flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-reset>重置所有知識</button>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  interface Hop {
+    name: string;
+    capacity: number;
+  }
+  const pct = (p: number) => `${(p * 100).toFixed(1)}%`;
+  const prob = (a: number, lo: number, hi: number) =>
+    a <= lo ? 1 : a > hi ? 0 : (hi + 1 - a) / (hi + 1 - lo);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const hops: Hop[] = JSON.parse(root.dataset.hops || '[]');
+    const lo = hops.map(() => 0);
+    const hi = hops.map((h) => h.capacity);
+    const amt = root.querySelector<HTMLInputElement>('[data-amt]')!;
+    const rows = root.querySelector<HTMLElement>('[data-rows]')!;
+    const fmt = (v: number) => v.toLocaleString();
+
+    rows.innerHTML = hops
+      .map(
+        (h, i) => `<div class="rounded-xl border border-[var(--border-default)] p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm font-semibold text-[var(--text-primary)]">${h.name}
+              <span class="ml-1 font-mono text-xs font-normal text-[var(--text-tertiary)]">容量 ${fmt(h.capacity)} sat</span></p>
+            <div class="flex gap-2">
+              <button type="button" class="v-btn" data-ok="${i}">在此成功轉發</button>
+              <button type="button" class="v-btn" data-fail="${i}">在此失敗</button>
+            </div>
+          </div>
+          <div class="relative mt-3 h-3 overflow-hidden rounded-full bg-[var(--border-default)]" aria-hidden="true">
+            <span class="absolute inset-y-0" data-range="${i}" style="background:color-mix(in srgb, var(--accent) 35%, transparent)"></span>
+            <span class="absolute inset-y-0 w-0.5" data-mark="${i}" style="background:var(--text-primary)"></span>
+          </div>
+          <p class="mt-2 flex flex-wrap justify-between gap-2 font-mono text-xs text-[var(--text-secondary)]">
+            <span data-bounds="${i}"></span>
+            <span>P = <strong class="text-[var(--text-primary)]" data-p="${i}"></strong></span>
+          </p>
+        </div>`
+      )
+      .join('');
+
+    function calc() {
+      const a = Number(amt.value);
+      root.querySelector('[data-amt-out]')!.textContent = fmt(a);
+      let total = 1;
+      let half = 1;
+      hops.forEach((h, i) => {
+        const p = prob(a, lo[i], hi[i]);
+        total *= p;
+        half *= prob(Math.ceil(a / 2), lo[i], hi[i]);
+        const r = root.querySelector<HTMLElement>(`[data-range="${i}"]`)!;
+        r.style.left = `${(lo[i] / h.capacity) * 100}%`;
+        r.style.width = `${((hi[i] - lo[i]) / h.capacity) * 100}%`;
+        root.querySelector<HTMLElement>(`[data-mark="${i}"]`)!.style.left =
+          `${Math.min(100, (a / h.capacity) * 100)}%`;
+        root.querySelector(`[data-bounds="${i}"]`)!.textContent =
+          `已知可用餘額 ∈ [${fmt(lo[i])}, ${fmt(hi[i])}]`;
+        root.querySelector(`[data-p="${i}"]`)!.textContent = pct(p);
+      });
+      root.querySelector('[data-total]')!.textContent = pct(total);
+      root.querySelector('[data-half]')!.textContent = pct(half);
+    }
+
+    root.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      const a = Number(amt.value);
+      if (t.dataset.ok) {
+        const i = Number(t.dataset.ok);
+        lo[i] = Math.min(hi[i], Math.max(lo[i], a));
+      } else if (t.dataset.fail) {
+        const i = Number(t.dataset.fail);
+        hi[i] = Math.max(lo[i], Math.min(hi[i], a - 1));
+      } else if (t.hasAttribute('data-reset')) {
+        hops.forEach((h, i) => {
+          lo[i] = 0;
+          hi[i] = h.capacity;
+        });
+      } else return;
+      calc();
+    });
+    amt.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb5-prob]').forEach(mount)
+  );
+</script>

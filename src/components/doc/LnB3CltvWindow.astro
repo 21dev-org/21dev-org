@@ -1,0 +1,146 @@
+---
+/**
+ * BOLT 2 "cltv_expiry_delta Selection": worst case 3R + 2G + 2S for a
+ * forwarding node, 2R + G + S for the final node. Sliders for R / G / S,
+ * compared with the delta a node actually advertises.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const sliders = [
+  { k: 'R', name: 'R：最壞重組深度', min: 1, max: 6, v: 2, color: 'var(--quantum)' },
+  { k: 'G', name: 'G：等待對方回應的寬限', min: 1, max: 6, v: 2, color: 'var(--quantum-2)' },
+  { k: 'S', name: 'S：廣播到上鏈的區塊數', min: 6, max: 72, v: 12, color: 'var(--accent)' },
+];
+---
+
+<VizFrame
+  label={label}
+  title="cltv_expiry_delta 要留多少才安全"
+  hint="拖動 R / G / S"
+  caption="公式來自 BOLT 2 的「cltv_expiry_delta Selection」。規範以 R=2、G=2、S=12 得出轉發 delta 至少 34、終點至少 18，並提醒 S 在受攻擊時最容易變大，金額不小時宜放寬。"
+  tone="bitcoin"
+>
+  <div data-lnb3-cltv>
+    <div class="grid gap-5 sm:grid-cols-3">
+      {
+        sliders.map((s) => (
+          <label class="block">
+            <span class="v-label flex items-center gap-2">
+              <span class="inline-block h-2 w-2 rounded-full" style={`background:${s.color}`} />
+              {s.name}：
+              <span class="v-stat text-[var(--text-primary)]" data-show={s.k}>
+                {s.v}
+              </span>
+            </span>
+            <input type="range" min={s.min} max={s.max} value={s.v} data-k={s.k} class="mt-3" />
+          </label>
+        ))
+      }
+    </div>
+
+    <label class="mt-5 block max-w-xs">
+      <span class="v-label">你的節點公告的 cltv_expiry_delta（區塊）</span>
+      <input
+        type="number"
+        min="1"
+        value="40"
+        data-k="mine"
+        class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+      />
+    </label>
+
+    <div class="mt-5 space-y-2" aria-hidden="true">
+      <div class="flex h-7 overflow-hidden rounded-lg" data-bar></div>
+      <div class="relative h-7 overflow-hidden rounded-lg bg-[var(--border-default)]">
+        <span class="absolute inset-y-0 left-0 bg-[var(--text-tertiary)] opacity-40" data-minebar
+        ></span>
+        <span
+          class="absolute inset-y-0 flex items-center pl-2 font-mono text-[11px] text-[var(--text-primary)]"
+          >你的 delta</span
+        >
+      </div>
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3" aria-live="polite">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">轉發節點最壞情況 3R+2G+2S</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="fwd">—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">終點最壞情況 2R+G+S</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="fin">—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">你的設定</p>
+        <p class="mt-1 text-lg font-semibold" data-o="verdict">—</p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const val = (k: string) =>
+      Math.max(
+        1,
+        Math.round(Number(root.querySelector<HTMLInputElement>(`[data-k="${k}"]`)!.value) || 1)
+      );
+    const bar = root.querySelector<HTMLElement>('[data-bar]')!;
+    const mineBar = root.querySelector<HTMLElement>('[data-minebar]')!;
+    const out = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const colors: Record<string, string> = {
+      R: 'var(--quantum)',
+      G: 'var(--quantum-2)',
+      S: 'var(--accent)',
+    };
+
+    function calc() {
+      const R = val('R');
+      const G = val('G');
+      const S = val('S');
+      const mine = val('mine');
+      ['R', 'G', 'S'].forEach(
+        (k) => (root.querySelector(`[data-show="${k}"]`)!.textContent = String(val(k)))
+      );
+      const fwd = 3 * R + 2 * G + 2 * S;
+      const fin = 2 * R + G + S;
+      const scale = Math.max(fwd, mine);
+      // BOLT 2 worst case, in timeline order: G, S, R, G, R, S, R
+      const parts: [string, number][] = [
+        ['G', G],
+        ['S', S],
+        ['R', R],
+        ['G', G],
+        ['R', R],
+        ['S', S],
+        ['R', R],
+      ];
+      bar.innerHTML = parts
+        .map(
+          ([k, v]) =>
+            `<span title="${k}" style="flex:0 0 ${(v / scale) * 100}%;background:${colors[k]};border-right:1px solid var(--surface-elevated)" class="flex items-center justify-center font-mono text-[10px] text-[var(--bg-primary)]">${(v / scale) * 100 > 4 ? k : ''}</span>`
+        )
+        .join('');
+      mineBar.style.width = `${(mine / scale) * 100}%`;
+      out('fwd').textContent = `${fwd} 區塊 ≈ ${(fwd / 6).toFixed(1)} 小時`;
+      out('fin').textContent = `${fin} 區塊`;
+      const v = out('verdict');
+      const ok = mine >= fwd;
+      v.textContent = ok ? `${mine} ≥ ${fwd}，有餘裕` : `${mine} < ${fwd}，最壞情況可能來不及`;
+      v.style.color = ok ? 'var(--ok)' : 'var(--danger)';
+    }
+
+    root.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb3-cltv]').forEach(mount)
+  );
+</script>

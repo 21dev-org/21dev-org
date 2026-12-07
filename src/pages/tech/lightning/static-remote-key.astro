@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB1Commitment from '@/components/doc/LnB1Commitment.astro';
 ---
 
 <ArticleLayout
@@ -11,138 +16,143 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Static Remote Key' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="7 分鐘"
+  tags={['BOLT 2', 'BOLT 3', 'BOLT 9']}
   prevPage={{ title: 'Channel Types', href: '/tech/lightning/channel-types' }}
   nextPage={{ title: 'Anchor Outputs', href: '/tech/lightning/anchor-outputs' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">
-    什麼是 Static Remote Key？
-  </h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    static_remotekey 是一個通道功能，確保對方的 to_remote 輸出始終支付到固定地址。
-    這大大簡化了數據丟失後的資金恢復。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 對方強制關閉時，屬於你的 <code>to_remote</code> 輸出要付到哪把金鑰？這把金鑰曾經<strong
+        >每次狀態都不同</strong
+      >。
+    </p>
+    <p>
+      ② <code>option_static_remotekey</code> 把它固定成你的 <code>payment_basepoint</code
+      >，只靠種子就能算出私鑰。
+    </p>
+    <p>③ 資料全丟了也能救回這筆錢；這個功能（bits 12/13）如今已被所有節點視為預設。</p>
+  </TLDR>
+
+  <h2>問題：to_remote 的金鑰一直在變</h2>
+  <p>
+    在原始格式裡，<code>to_remote</code> 的公鑰和其他金鑰一樣，用該份承諾交易的 <code
+      >per_commitment_point</code
+    > 調整過。對方廣播的是哪一份，你就需要那一份的 point 才算得出私鑰：
+  </p>
+  <Compare
+    options={[
+      {
+        title: '原始格式',
+        tone: 'bad',
+        points: [
+          '<code>remotepubkey = payment_basepoint + SHA256(per_commitment_point || payment_basepoint)·G</code>',
+          '每份承諾交易都不同',
+          '資料遺失 → 不知道 point → 領不出來',
+        ],
+      },
+      {
+        title: 'static_remotekey',
+        tone: 'good',
+        points: [
+          '<code>remotepubkey = payment_basepoint</code>',
+          '整條通道固定不變',
+          '只要種子能派生出 <code>payment_basepoint</code> 的私鑰，就領得出來',
+        ],
+      },
+    ]}
+  />
+  <p>
+    輸出本身是付給 <code>remotepubkey</code> 的 P2WPKH（anchors 通道則改成帶 1 區塊 CSV 的 P2WSH）。其他金鑰——<code
+      >to_local</code
+    >、HTLC、撤銷金鑰——仍然每份都不同，因為它們需要防止外包監看時洩漏資訊；只有「付給對方、不需要懲罰」的這個輸出被固定下來。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>功能位：</strong>
-      option_static_remotekey（bit 12/13）現在是大多數實現的預設功能。
+  <h2>動手看：只有 to_remote 變了</h2>
+  <LnB1Commitment
+    label="Fig. 1"
+    title="原始格式 vs static_remotekey"
+    types={['legacy', 'static']}
+    initialType="legacy"
+    htlc={false}
+  />
+
+  <h2>資料遺失後怎麼救回</h2>
+  <p>
+    Bob 的節點壞了，只剩種子與一份<a href="/tech/lightning/channel-backup">靜態通道備份</a
+    >（記錄對手節點與通道位置，不含狀態）：
+  </p>
+  <SeqFlow
+    label="Fig. 2"
+    title="只靠種子救回通道資金"
+    actors={['Bob', 'Alice', 'Bitcoin 鏈']}
+    messages={[
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '用種子恢復',
+        note: '重新派生出 <code>payment_basepoint</code> 等金鑰；從備份得知要找誰、哪條通道。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'channel_reestablish',
+        note: 'Bob 重新連上 Alice。對帳時雙方發現 Bob 落後了。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'error',
+        note: '落後的一方<strong>不能</strong>廣播自己的承諾交易（它可能早已被撤銷），而是送出 <code>error</code> 請 Alice 讓通道失敗。',
+        kind: 'fail',
+      },
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: '最新承諾交易',
+        note: 'Alice 廣播她手上的最新版本，也就是強制關閉。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Bitcoin 鏈',
+        to: 'Bob',
+        label: 'to_remote',
+        note: '這個輸出付到 Bob 固定的 <code>payment_basepoint</code>。Bob 不需要任何通道狀態，直接用種子派生的私鑰領走（anchors 通道需等 1 個確認）。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="在原始格式下，最後一步需要 Alice 那一份的 <code>per_commitment_point</code>；這正是舊版 <code>channel_reestablish</code> 要附上 <code>my_current_per_commitment_point</code> 的原因。現在規格要求接收方忽略這個欄位。"
+  />
+  <Callout type="warning" title="救得回的只有 to_remote">
+    <p>
+      掛在通道上的 HTLC 若要在鏈上領取，仍需要 preimage
+      與通道狀態；遺失資料的一方也無法懲罰對方作弊。所以種子 +
+      靜態備份是最後防線，不能取代完整的通道備份與<a href="/tech/lightning/watchtowers">瞭望塔</a>。
     </p>
-  </div>
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">傳統 vs 靜態密鑰</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`傳統方式（無 static_remotekey）：
-
-to_remote 輸出腳本：
-每個承諾交易使用不同的密鑰：
-remote_pubkey = payment_basepoint +
-                SHA256(per_commitment_point || basepoint) × G
-
-問題：
-• 需要知道 per_commitment_point 才能花費
-• 數據丟失 → 不知道哪個承諾被廣播 → 無法花費
-
-使用 static_remotekey：
-to_remote 輸出始終使用：
-remote_pubkey = payment_basepoint（固定不變）
-
-優點：
-• 只需要種子就能派生 payment_basepoint
-• 不管哪個承諾被廣播都能花費
-• 支持標準 HD 錢包掃描`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">承諾交易結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`使用 static_remotekey 的承諾交易：
-
-Alice 持有的承諾交易：
-輸入：funding_outpoint
-
-輸出：
-├── to_local（Alice）：
-│   OP_IF
-│     <revocationpubkey>
-│   OP_ELSE
-│     <to_self_delay> OP_CSV OP_DROP
-│     <local_delayedpubkey>
-│   OP_ENDIF
-│   OP_CHECKSIG
-│
-└── to_remote（Bob）：
-    <bob_payment_basepoint> OP_CHECKSIG
-    ^^^^^^^^^^^^^^^^^^^^^^^^^
-    固定密鑰！Bob 只需種子就能花費`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">恢復場景</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`數據丟失恢復流程：
-
-場景：Bob 丟失所有通道數據
-1. Bob 用種子恢復錢包
-2. 派生 payment_basepoint
-3. 聯繫 Alice（通過 SCB 中的資訊）
-4. Alice 廣播她的承諾交易
-5. to_remote 輸出直接支付到 Bob 的固定密鑰
-6. Bob 可以立即花費（無時間鎖）
-
-鏈上掃描恢復：
-使用 static_remotekey：
-• 錢包可以掃描派生地址
-• 找到任何支付到這些地址的輸出
-• 不需要知道具體的通道狀態
-• 類似標準比特幣錢包恢復`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">與 Anchor 結合</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        現代通道同時使用 static_remotekey 和 anchor_outputs。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Taproot 演進</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Simple Taproot Channels 繼續使用靜態密鑰概念。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>和其他通道功能的關係</h2>
+  <ul>
     <li>
-      <a
-        href="/tech/lightning/data-loss-protection"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">數據丟失保護</a
-      >
+      <strong>BOLT 9 現況</strong>：bits 12/13 已標為 ASSUMED，BOLT 3 也直接把 <code
+        >remotepubkey</code
+      > 定義為對方的 <code>payment_basepoint</code>。
     </li>
     <li>
-      <a
-        href="/tech/lightning/channel-types"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道類型</a
-      >
+      <strong>channel_type</strong>：所有基本通道類型都包含它，例如 anchors 類型就是 bits 22 與 12。
     </li>
     <li>
-      <a
-        href="/tech/lightning/key-derivation"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">密鑰派生</a
-      >
+      <strong>Anchor Outputs</strong>：在固定金鑰之外再加上 1 區塊的 CSV，防止對方用 <code
+        >to_remote</code
+      > 的子交易干擾 CPFP。
     </li>
+  </ul>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/data-loss-protection">資料遺失保護</a>：落後的一方怎麼安全退場</li>
+    <li><a href="/tech/lightning/channel-types">通道類型</a>：格式的演進</li>
+    <li><a href="/tech/lightning/key-derivation">密鑰派生</a>：basepoint 從哪裡來</li>
+    <li><a href="/tech/lightning/anchor-outputs">Anchor Outputs</a>：下一步的改進</li>
   </ul>
 </ArticleLayout>

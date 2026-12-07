@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import RouteMath from '@/components/doc/RouteMath.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB3CltvWindow from '@/components/doc/LnB3CltvWindow.astro';
 ---
 
 <ArticleLayout
@@ -12,255 +18,162 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 2', 'BOLT 4', 'BOLT 11']}
   prevPage={{ title: 'Timelocks', href: '/tech/lightning/timelocks' }}
   nextPage={{ title: 'HTLC Scripts', href: '/tech/lightning/htlc-scripts' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">
-    什麼是 CLTV Expiry Delta？
-  </h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    CLTV Expiry Delta 是每個閃電節點設定的時間鎖差值。它決定了節點在轉發 HTLC 時
-    需要的時間緩衝，以確保有足夠時間在鏈上解決爭議。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 每個轉發節點都公告一個 <code>cltv_expiry_delta</code>：收進來的 HTLC 必須比轉出去的<strong
+        >晚這麼多個區塊</strong
+      >到期。
+    </p>
+    <p>② 這段差距是節點的安全緩衝：下游在最後一刻揭露 preimage 時，它還來得及向上游領錢。</p>
+    <p>③ 太小可能賠錢，太大則讓路徑變貴、資金鎖得更久，甚至被別人的上限拒絕。</p>
+  </TLDR>
+
+  <h2>delta 怎麼累加</h2>
+  <p>
+    發送方從收款方往回算：最後一跳的到期高度至少是「目前高度 + 收款方的
+    <code>min_final_cltv_expiry_delta</code>」，往前每一跳再加上<strong>該轉發節點</strong>的
+    delta。例如目前高度 800,000、Dave 要求 18、Carol 與 Bob 的 delta 都是 40：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>安全參數：</strong>
-      CLTV delta 是閃電網路安全的關鍵參數。設定太小可能導致資金損失， 設定太大可能使路由被拒絕。
-    </p>
-  </div>
+  <table>
+    <thead>
+      <tr><th>HTLC</th><th>到期高度</th><th>怎麼來的</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Carol → Dave</td><td><code>800,018</code></td><td>800,000 + Dave 的 18</td></tr>
+      <tr><td>Bob → Carol</td><td><code>800,058</code></td><td>+ Carol 的 delta 40</td></tr>
+      <tr><td>Alice → Bob</td><td><code>800,098</code></td><td>+ Bob 的 delta 40</td></tr>
+    </tbody>
+  </table>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">CLTV Delta 工作原理</h2>
+  <p>在計算器裡改改各跳的 <code>cltv_delta</code>，看第一跳的總時間鎖如何變化：</p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`CLTV Delta in Routing:
+  <RouteMath
+    label="Fig. 1"
+    hops={[
+      { name: 'Bob', base: 1000, ppm: 100, delta: 40 },
+      { name: 'Carol', base: 1000, ppm: 100, delta: 40 },
+    ]}
+    amountSat={50000}
+    finalCltv={18}
+  />
 
-Multi-hop Payment Example (Alice -> Bob -> Carol -> Dave):
+  <Callout type="tip" title="發送方常會多加一點">
+    許多錢包會在最後一跳的到期高度再加上隨機的額外區塊（shadow
+    route），讓中間節點無法從剩餘時間推測自己離終點多遠。
+  </Callout>
 
-Current block height: 800,000
-Final expiry (Dave): 800,100 (+100 blocks)
+  <h2>為什麼需要這段緩衝</h2>
+  <p>
+    以 Carol 為例：Dave 可以拖到 Carol→Dave 的 HTLC 即將到期才揭露
+    preimage，甚至直接在鏈上領取。Carol 得知 preimage 後，必須在 Bob→Carol 的 HTLC 到期<strong
+      >之前</strong
+    >向 Bob 領錢；如果 Bob 不配合，還得把交易送上鏈並等它確認。BOLT 2
+    把最壞情況拆成三個參數：重組深度 <strong>R</strong>、等待對方的寬限 <strong>G</strong
+    >、廣播到上鏈的區塊數 <strong>S</strong>：
+  </p>
 
-Bob's delta: 40    Carol's delta: 40    Dave's delta: 18
+  <LnB3CltvWindow label="Fig. 2" />
 
-Alice ------> Bob ------> Carol ------> Dave
-  |            |            |             |
-  | HTLC       | HTLC       | HTLC        |
-  | expiry:    | expiry:    | expiry:     |
-  | 800,180    | 800,140    | 800,100     |
+  <KeyFacts
+    facts={[
+      { label: 'BOLT 2 建議的最小 delta', value: '34', note: 'R=2、G=2、S=12' },
+      { label: '終點最壞情況 2R+G+S', value: '18', note: '也是 BOLT 11 的預設值' },
+      {
+        label: 'cltv_expiry 必須小於',
+        value: '500,000,000',
+        note: '更大的值代表時間戳，協議只接受區塊高度',
+      },
+    ]}
+  />
 
-Calculation:
-  Dave: 800,100 (min_final_cltv_expiry from invoice)
-  Carol -> Dave: 800,100 (no delta needed, final node)
-  Bob -> Carol: 800,100 + 40 = 800,140
-  Alice -> Bob: 800,140 + 40 = 800,180`}</pre>
-  </div>
+  <h2>選大還是選小</h2>
+  <Compare
+    options={[
+      {
+        title: '較大的 delta',
+        tone: 'neutral',
+        points: [
+          '更安全，鏈上壅塞或節點短暫離線時有餘裕',
+          '資金在失敗或卡住時被鎖得更久',
+          '路徑總時間鎖變長，可能被付款方的演算法或其他節點的上限排除',
+        ],
+      },
+      {
+        title: '較小的 delta',
+        tone: 'neutral',
+        points: [
+          '對付款方更有吸引力，資金鎖定時間短',
+          '鏈上壅塞時可能來不及上鏈，有賠錢風險',
+          '節點必須高可用並嚴密監控即將到期的 HTLC',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼需要 Delta？</h2>
+  <p>
+    各實作的預設值不同，也隨版本調整過，通常落在數十到一百多個區塊之間，請以你使用版本的文件為準。調整方式例如
+    LND 的
+    <code>updatechanpolicy</code>、Core Lightning 的 <code>setchannel</code>。
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Safety Time Window Provided by Delta:
+  <h2>收款方的 min_final_cltv_expiry_delta</h2>
+  <p>
+    收款方在 BOLT 11 發票的 <code>c</code> 欄位（type 24）指定最後一跳至少要留多少區塊；沒有指定時，付款方<strong
+      >必須</strong
+    >至少用 18。收款方收到 HTLC 時：
+  </p>
+  <pre><code>{`# 收款方的檢查（BOLT 4）
+if htlc.cltv_expiry 離目前高度太近:
+    fail(incorrect_or_unknown_payment_details)   # 附上自己看到的區塊高度
+if htlc.cltv_expiry < 洋蔥裡的 outgoing_cltv_value:
+    fail(final_incorrect_cltv_expiry)            # 倒數第二跳少給了`}</code></pre>
 
-Scenario: Carol receives preimage but needs to settle with Bob
+  <h2>CLTV 相關錯誤</h2>
+  <table>
+    <thead>
+      <tr><th>錯誤</th><th>原因</th><th>怎麼辦</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>incorrect_cltv_expiry</code></td>
+        <td
+          >收進來與轉出去的到期高度差，小於該通道的 <code>cltv_expiry_delta</code
+          >；多半是發送方的通道圖過時</td
+        >
+        <td>用最新的 delta 重算</td>
+      </tr>
+      <tr>
+        <td><code>expiry_too_soon</code></td>
+        <td>HTLC 的到期高度離目前區塊太近，節點無法安全處理；常見於發送方區塊高度落後</td>
+        <td>同步區塊高度後重試</td>
+      </tr>
+      <tr>
+        <td><code>expiry_too_far</code></td>
+        <td>到期高度超過節點能接受的上限（<code>max_htlc_cltv</code>）</td>
+        <td>選總 delta 較小的路徑</td>
+      </tr>
+    </tbody>
+  </table>
 
-Timeline (block height):
+  <Callout type="warning" title="長路徑會撞到上限">
+    20 跳、每跳 delta 40，總時間鎖就是 800 個區塊（約 5.5
+    天），再加上終點的要求。實作會限制轉發時資金可能被鎖住的最長時間，例如 LND 的
+    <code>max-cltv-expiry</code> 預設為 2016 個區塊（約兩週），總時間鎖過長的路徑會被拒絕。路由節點也務必監控即將到期的
+    HTLC：錯過期限可能直接損失資金。
+  </Callout>
 
-800,100     800,140
-   |           |
-   v           v
----+===========+------------------------------------>
-   |           |
-   |           +-- Bob->Carol HTLC expires
-   |
-   +-- Carol->Dave HTLC expires
-
-Carol's 40-block window:
-  • Block 800,100: Dave HTLC expires, Carol's last chance to get preimage
-  • Blocks 800,100-800,140: Carol has time to submit preimage to Bob
-  • Block 800,140: Bob HTLC expires, Carol's last chance to settle
-
-If delta is too small (e.g., 3 blocks):
-  • May not broadcast in time during chain congestion
-  • Miners may delay packaging
-  • Carol could lose funds!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Delta 設定建議</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Recommended CLTV Delta Settings:
-
-Defaults (different implementations):
-
-LND:
-  • time_lock_delta: 40 (default)
-  • Config: lnd.conf or updatechanpolicy
-
-Core Lightning:
-  • cltv_delta: 34 (default)
-  • Config: setchannel or config
-
-Eclair:
-  • cltv-expiry-delta: 48 (default)
-  • Config: eclair.conf
-
-Delta Selection Considerations:
-
-Larger Delta (e.g., 144 = ~1 day):
-  [+] Safer, ample time to handle
-  [+] Suitable for nodes not always online
-  [-] Longer fund lock time
-  [-] May be skipped by routing algorithms
-
-Smaller Delta (e.g., 18):
-  [+] Shorter fund lock time
-  [+] More attractive to payers
-  [-] May be unsafe during chain congestion
-  [-] Requires highly available node
-
-Balanced Recommendations:
-  • Routing nodes: 40-80 (requires reliable monitoring)
-  • Personal nodes: 80-144 (more conservative)
-  • High-value channels: 144+ (maximum safety)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">min_final_cltv_expiry</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Final Expiry Settings in Invoices:
-
-BOLT 11 Invoice Field:
-
-min_final_cltv_expiry_delta (c):
-  • Type: varint
-  • Default: 18 (if not specified)
-  • Meaning: Minimum expiry delta required by final node
-
-Example:
-  lnbc1u1p...c18... (number after 'c')
-
-If current block height is 800,000:
-  Payer must set final HTLC expiry >= 800,018
-
-Receiving Node Validation:
-
-When HTLC received:
-
-if htlc.cltv_expiry < current_height + min_final_cltv:
-    reject(INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS)
-
-This ensures receiver has enough time to:
-  • Validate payment
-  • Decide whether to accept
-  • Settle on-chain if necessary`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見問題</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`CLTV-Related Errors and Issues:
-
-Error Types:
-
-INCORRECT_CLTV_EXPIRY:
-  • Cause: Expiry value doesn't match expected
-  • Sender set expiry too small
-  • Solution: Retry with larger delta
-
-EXPIRY_TOO_SOON:
-  • Cause: HTLC about to expire
-  • Route too long causing excessive delta accumulation
-  • Solution: Choose shorter route
-
-EXPIRY_TOO_FAR:
-  • Cause: Expiry time too far (exceeds max_htlc_cltv)
-  • Node has maximum expiry limit set
-  • Solution: Choose route with smaller delta
-
-max_htlc_cltv Limit:
-
-Many nodes limit maximum CLTV:
-
-LND default: max_cltv = 2016 (~2 weeks)
-
-Reasons:
-  • Avoid funds being locked for too long
-  • Reduce wumbo attack vectors
-  • Limit channel occupation time
-
-Long Route Problem:
-  If route has 20 hops, each with delta=40:
-  Total CLTV = 20 x 40 = 800 blocks ~ 5.5 days
-  Plus min_final = 18, may approach limit`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Shadow Route</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        添加額外的 CLTV 來隱藏真實目的地。 使路由長度更難推測。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Anchor Outputs</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Anchor 輸出允許費用追加， 減少對大 delta 的依賴。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>監控重要：</strong>
-      如果你運行路由節點，確保有系統監控即將過期的 HTLC。 錯過過期時間可能導致資金損失。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/timelocks">時間鎖概述</a>：CLTV 與 CSV</li>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/02-peer-protocol.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 2 Peer Protocol</a
-      >
+      <a href="/tech/lightning/htlc-scripts">HTLC 腳本</a>：<code>OP_CHECKLOCKTIMEVERIFY</code> 出現在哪裡
     </li>
-    <li>
-      <a
-        href="/tech/lightning/timelocks"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">時間鎖概述</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/htlc-scripts"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">HTLC 腳本</a
-      >
-    </li>
+    <li><a href="/tech/lightning/shadow-routes">Shadow Routes</a>：多加的 CLTV 如何保護隱私</li>
+    <li><a href="/tech/lightning/failure-codes">錯誤代碼</a>：CLTV 相關錯誤的完整定義</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/htlc-scripts"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">HTLC 腳本</a
-      >
-      中 CLTV 的具體實現。
-    </p>
-  </div>
 </ArticleLayout>

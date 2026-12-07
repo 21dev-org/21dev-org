@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB7FeeCalc from '@/components/doc/LnB7FeeCalc.astro';
 ---
 
 <ArticleLayout
@@ -12,257 +17,162 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 提案', 'Dual Funding']}
   prevPage={{ title: 'Lightning Pool', href: '/tech/lightning/lightning-pool' }}
   nextPage={{ title: 'Funding Transaction', href: '/tech/lightning/funding-tx' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是流動性廣告？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    流動性廣告（Liquidity Ads）是 BOLT 規範的一部分，允許節點在 gossip 網路中
-    公告其願意提供的流動性服務。與 Lightning Pool 不同，這是完全去中心化的機制，
-    不需要中央協調者。Core Lightning 原生支援此功能。
+  <TLDR tone="bitcoin">
+    <p>① 賣方在自己的 <code>node_announcement</code> 裡公告「我願意注資，價格如下」。</p>
+    <p>② 買方用雙方注資（v2）開通道時提出請求，賣方在同一個開通道流程裡加入資金並簽下租約條款。</p>
+    <p>③ 不需要拍賣平台或中間人；代價是沒有價格發現，賣方好壞得自己判斷。</p>
+  </TLDR>
+
+  <h2>什麼是流動性廣告</h2>
+  <p>
+    流動性廣告（Liquidity Ads）讓節點把「可出租的入站流動性」直接寫進
+    gossip。任何看得到公開圖的節點都能找到賣方並直接購買，買賣雙方之間沒有第三方市場。它建立在 <a
+      href="/tech/lightning/dual-funded">雙方注資通道</a
+    > 之上：賣方的資金就是在開通道時一起放進 funding 交易的。
+  </p>
+  <Callout type="info" title="規格狀態">
+    原始提案 <a href="https://github.com/lightning/bolts/pull/878">bolts#878</a>（<code
+      >option_will_fund</code
+    >）並未合併；後續的
+    <a href="https://github.com/lightning/bolts/pull/1153">bolts#1153</a>「Extensible Liquidity
+    Ads」仍在討論中。Core Lightning 實作了原始版本（需開啟 <code>--experimental-dual-fund</code
+    >），不同實作與版本之間的欄位可能不同。
+  </Callout>
+
+  <h2>買一份流動性的流程</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="透過雙方注資購買流動性"
+    actors={['買方', '賣方']}
+    messages={[
+      {
+        from: '賣方',
+        to: '買方',
+        label: 'node_announcement',
+        note: '經 gossip 傳播，附帶租約價格：固定費、比例費（萬分之幾）、<code>funding_weight</code>，以及租約期間承諾的路由費上限。',
+      },
+      {
+        from: '買方',
+        to: '買方',
+        label: '挑選賣方',
+        note: '比較價格，也看賣方的在線率與連接性。',
+      },
+      {
+        from: '買方',
+        to: '賣方',
+        label: 'open_channel2',
+        note: '雙方注資的開通道請求，附上「請你注資多少」的請求，以及買方預期的租約條款。',
+      },
+      {
+        from: '賣方',
+        to: '買方',
+        label: 'accept_channel2',
+        note: '賣方同意並在 <code>will_fund</code> 中回覆租約價格，附上以節點金鑰對「funding 公鑰、租約到期高度、路由費上限」的簽名，日後可作為賣方承諾過的證據。',
+        kind: 'secret',
+      },
+      {
+        from: '買方',
+        to: '賣方',
+        label: 'tx_add_input / output',
+        note: '互動式組交易：雙方輪流加入自己的輸入與輸出，直到兩邊都送出 <code>tx_complete</code>。',
+      },
+      {
+        from: '賣方',
+        to: '買方',
+        label: 'commitment_signed',
+        note: '雙方先簽好第一份承諾交易，確保資金放進去之後拿得回來。',
+      },
+      {
+        from: '買方',
+        to: '賣方',
+        label: 'tx_signatures',
+        note: '交換 funding 交易輸入的簽名，廣播後通道開始運作、租約開始計時。租約費會以通道餘額的形式付給賣方。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="Core Lightning 實作中租約長度固定為 4032 個區塊（約四週）。賣方在承諾交易中的輸出另加上相對時間鎖（CSV），直到租約結束才能動用，避免賣方提早關閉通道把錢拿回。"
+  />
+
+  <h2>費用怎麼算</h2>
+  <p>
+    買方要付三部分：固定費、依請求金額計算的比例費，以及賣方加進 funding
+    交易那些輸入的鏈上費用。改改看：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>去中心化設計：</strong>
-      流動性廣告通過 node_announcement 傳播，任何節點都可以看到並直接購買， 無需第三方市場。
-    </p>
-  </div>
+  <LnB7FeeCalc label="Fig. 2" mode="lease" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
+  <p>
+    除了租金，賣方還會承諾租約期間這條通道的<strong>路由費上限</strong
+    >（固定費上限與比例費上限），避免開通道後把費率調到極高。注意 Core Lightning 的比例費上限參數
+    <code>channel_fee_max_proportional_thousandths</code> 以「千分之一」計：設成 1 等於 1000 ppm。
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Liquidity Ads Mechanism
+  <h2>在 Core Lightning 上設定</h2>
+  <pre><code>{`# 賣方：設定願意注資的政策與租約價格（需 --experimental-dual-fund）
+lightning-cli -k funderupdate \\
+  policy=match policy_mod=100 \\
+  leases_only=true \\
+  lease_fee_base_msat=1000000 \\
+  lease_fee_basis=50 \\
+  funding_weight=666 \\
+  channel_fee_max_base_msat=1000 \\
+  channel_fee_max_proportional_thousandths=1
 
-Seller Announces Liquidity:
+lightning-cli funderupdate          # 查看目前設定與 compact_lease
 
-node_announcement extended fields:
+# 買方：開通道並請求對方注資，必須附上預期的租約條款
+lightning-cli -k fundchannel \\
+  id=<node_id> amount=1000000sat \\
+  request_amt=500000sat \\
+  compact_lease=<賣方公告的 compact_lease>`}</code></pre>
+  <p>
+    <code>policy</code> 決定注資多少（例如 <code>match</code> 按對方請求的百分比注資），<code
+      >leases_only</code
+    >
+    表示只回應付費租約。參數完整說明請以所用版本的 <code>lightning-cli help funderupdate</code> 為準。
+  </p>
 
-will_fund (TLV):
-• lease_fee_base_sat: base fee (satoshis)
-• lease_fee_basis: proportional fee (per 10,000)
-• funding_weight: expected tx weight contribution
-• channel_fee_max_base_msat: max base routing fee
-• channel_fee_max_proportional_millionths: max proportional fee
-• compact_lease: compact encoding of lease terms
+  <h2>和 Lightning Pool 比一比</h2>
+  <Compare
+    options={[
+      {
+        title: 'Lightning Pool',
+        tag: 'LND',
+        tone: 'neutral',
+        points: [
+          '拍賣機制，有價格發現',
+          '批次執行，攤平鏈上費用',
+          '支援 sidecar 通道（替第三方買通道）',
+          '缺點：需要中心化協調者、拍賣週期有延遲',
+        ],
+      },
+      {
+        title: 'Liquidity Ads',
+        tag: 'Core Lightning',
+        tone: 'good',
+        points: [
+          '去中心化：廣告走 gossip，直接跟賣方交易',
+          '開通道當下即可成交',
+          '不必信任第三方平台',
+          '缺點：沒有價格發現、賣方要自己評估、仍是提案階段、採用有限',
+        ],
+      },
+    ]}
+  />
+  <p>
+    尋找賣方：讀取本地 gossip
+    中帶有租約資訊的節點公告，或參考網路探索網站與社群。評估時看在線率歷史、連接性、現有通道數，不要只看價格。
+  </p>
 
-Buyer Purchase Flow:
-1. Buyer discovers seller's liquidity ad (via gossip)
-2. Buyer initiates dual-funded channel open
-3. Buyer requests seller to contribute funds
-4. Seller calculates fee and requests payment
-5. Buyer accepts terms
-6. Execute interactive tx construction
-7. Channel open complete`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Liquidity Ads Fee Calculation
-
-Lease Fee Formula:
-lease_fee = lease_fee_base_sat + (amount * lease_fee_basis / 10000)
-
-Example:
-• lease_fee_base_sat: 1000 sats
-• lease_fee_basis: 50 (0.5%)
-• amount: 1,000,000 sats
-• Fee = 1000 + (1,000,000 * 50 / 10000)
-      = 1000 + 5000 = 6000 sats
-
-Routing Fee Commitment:
-Seller commits during lease period:
-• Base fee <= channel_fee_max_base_msat
-• Proportional fee <= channel_fee_max_proportional_millionths
-
-This ensures buyer gets reasonable routing fees
-Prevents seller from setting extremely high fees after opening
-
-Lease Duration:
-• Standard lease: 4032 blocks (~4 weeks)
-• Other durations negotiable
-• Duration encoded via compact_lease`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">配置流動性廣告</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Core Lightning 配置：
-
-啟用流動性廣告（賣方）：
-# lightningd 配置或命令
-lightning-cli funderupdate \\
-  -k policy=match \\           # 匹配對方金額
-  policy_mod=100 \\             # 匹配 100%
-  min_their_funding=100000 \\  # 最小對方資金
-  max_their_funding=10000000 \\ # 最大對方資金
-  per_channel_min=100000 \\    # 每通道最小
-  per_channel_max=5000000 \\   # 每通道最大
-  reserve_tank=50000 \\        # 保留資金
-  fuzz_percent=0 \\            # 模糊百分比
-  fund_probability=100 \\      # 資助概率
-  lease_fee_base_msat=1000000 \\ # 基礎費用（msat）
-  lease_fee_basis=50 \\        # 比例費用（0.5%）
-  channel_fee_max_base_msat=1000 \\ # 最大路由基礎費
-  channel_fee_max_proportional_millionths=100 # 最大路由比例費
-
-查看當前設置：
-lightning-cli funderupdate
-
-購買流動性（買方）：
-# 開通道時請求對方貢獻
-lightning-cli fundchannel \\
-  <node_id> \\
-  1000000sat \\                # 我的貢獻
-  request_amt=500000sat        # 請求對方貢獻`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 Dual-Funded 整合</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Liquidity Ads + Dual-Funded Channels
-
-Message Flow:
-
-Buyer                                 Seller
-  |                                    |
-  | [Sees seller's will_fund ad]       |
-  |                                    |
-  |---- open_channel2 ---------------->|
-  |     (request_funds)                |
-  |                                    |
-  |<--- accept_channel2 ---------------|
-  |     (will_fund: terms)             |
-  |                                    |
-  | [Interactive tx construction]      |
-  |<--- tx_add_input ----------------->|
-  |<--- tx_add_output ---------------->|
-  |                                    |
-  | [Signature exchange]               |
-  |<--- tx_signatures ---------------->|
-  |                                    |
-  | [Channel opens, lease begins]      |
-
-Lease Proof:
-• Seller provides lease signature in channel_ready
-• Proves commitment to maintain service during lease
-• Buyer can save as evidence of breach`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Pool vs Liquidity Ads</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Comparing Two Liquidity Markets
-
-Lightning Pool:
-Pros:
-• Price discovery mechanism (auction)
-• Node rating system
-• Batch execution saves on-chain fees
-• Sidecar channel support
-
-Cons:
-• Requires central coordinator
-• Only LND native support
-• Auction cycle delays
-
-Liquidity Ads:
-Pros:
-• Fully decentralized
-• Standard protocol (BOLT spec)
-• Instant execution
-• No third-party trust required
-• Cross-implementation compatible
-
-Cons:
-• No price discovery mechanism
-• Must evaluate sellers yourself
-• Adoption still growing`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">尋找流動性賣家</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Gossip 查詢</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        通過 gossip 協議自動發現公告流動性的節點。 Core Lightning 的 listpeers 可以顯示此資訊。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">網路瀏覽器</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如 1ML、Amboss 等網站可能會列出提供流動性廣告的節點。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">社群資源</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Lightning 社群論壇和 Discord 通常有節點運營者分享其流動性服務。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">LSP 目錄</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        一些 LSP 通過流動性廣告提供服務，可以從 LSP 列表中找到。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>選擇建議：</strong>
-      評估賣方時考慮：節點 uptime 歷史、連接性、現有通道數量、 社群評價。不要只看價格。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/pull/878"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT Liquidity Ads 提案</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/dual-funded"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Dual-Funded Channels</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/lightning-pool"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Lightning Pool</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/dual-funded">雙方注資通道</a>：流動性廣告的基礎</li>
+    <li><a href="/tech/lightning/lightning-pool">Lightning Pool</a>：拍賣式的流動性市場</li>
+    <li><a href="/tech/lightning/inbound-liquidity">入站容量</a>：其他取得入站的方法</li>
+    <li><a href="/tech/lightning/node-announcements">節點公告</a>：廣告附著的 gossip 訊息</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/funding-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">注資交易</a
-      >
-      的技術細節。
-    </p>
-  </div>
 </ArticleLayout>

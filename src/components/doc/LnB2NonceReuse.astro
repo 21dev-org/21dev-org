@@ -1,0 +1,151 @@
+---
+/**
+ * Toy Schnorr scalar arithmetic showing why nonce reuse leaks the key.
+ * Works modulo a small prime instead of the secp256k1 group order.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const inputCls =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="重用 nonce 會怎樣？（玩具版 Schnorr）"
+  hint="改數字、切換重用"
+  tone="bitcoin"
+  caption="為了好算，這裡在模 q = 7919 的整數上演示 <code>s = r + e·x</code>；真實的 Schnorr 是在 secp256k1 的群階 n 上運算，e 是雜湊值。MuSig2 的部分簽名多了 nonce 係數 b 與金鑰係數 a，但同一組 secnonce 用在兩個工作階段同樣會洩漏私鑰（BIP 327）。"
+>
+  <div data-lnb2-nonce>
+    <div class="grid gap-4 sm:grid-cols-4">
+      <label class="block"
+        ><span class="v-label">私鑰 x</span><input
+          type="number"
+          value="4242"
+          data-k="x"
+          class={inputCls}
+        /></label
+      >
+      <label class="block"
+        ><span class="v-label">nonce r</span><input
+          type="number"
+          value="1337"
+          data-k="r"
+          class={inputCls}
+        /></label
+      >
+      <label class="block"
+        ><span class="v-label">訊息 1 的挑戰 e₁</span><input
+          type="number"
+          value="815"
+          data-k="e1"
+          class={inputCls}
+        /></label
+      >
+      <label class="block"
+        ><span class="v-label">訊息 2 的挑戰 e₂</span><input
+          type="number"
+          value="2024"
+          data-k="e2"
+          class={inputCls}
+        /></label
+      >
+    </div>
+
+    <div class="mt-4 flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-reuse aria-pressed="true"
+        >兩次簽名用同一個 nonce</button
+      >
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-2">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">公開的簽名</p>
+        <p class="v-stat mt-1 text-sm leading-relaxed text-[var(--text-primary)]" data-sigs></p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">攻擊者計算 (s₁ − s₂) / (e₁ − e₂)</p>
+        <p class="v-stat mt-1 text-xl" data-guess></p>
+      </div>
+    </div>
+    <p
+      class="mt-4 rounded-xl border border-[var(--border-default)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-msg
+      aria-live="polite"
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<script>
+  const q = 7919n;
+  const mod = (a: bigint) => ((a % q) + q) % q;
+  const inv = (a: bigint) => {
+    let [t, nt, r, nr] = [0n, 1n, q, mod(a)];
+    while (nr !== 0n) {
+      const k = r / nr;
+      [t, nt] = [nt, t - k * nt];
+      [r, nr] = [nr, r - k * nr];
+    }
+    return r === 1n ? mod(t) : null;
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const btn = root.querySelector<HTMLButtonElement>('[data-reuse]')!;
+    const get = (k: string) =>
+      mod(
+        BigInt(
+          Math.floor(Number(root.querySelector<HTMLInputElement>(`[data-k="${k}"]`)!.value) || 0)
+        )
+      );
+    let reuse = true;
+
+    const calc = () => {
+      const x = get('x');
+      const r1 = get('r');
+      const r2 = reuse ? r1 : mod(r1 * 31n + 977n); // a different, "fresh" nonce
+      const e1 = get('e1');
+      const e2 = get('e2');
+      const s1 = mod(r1 + e1 * x);
+      const s2 = mod(r2 + e2 * x);
+      root.querySelector('[data-sigs]')!.innerHTML =
+        `s₁ = r${reuse ? '' : '₁'} + e₁·x = <strong>${s1}</strong><br/>s₂ = r${reuse ? '' : '₂'} + e₂·x = <strong>${s2}</strong>`;
+      const d = inv(e1 - e2);
+      const guess = root.querySelector<HTMLElement>('[data-guess]')!;
+      const msg = root.querySelector<HTMLElement>('[data-msg]')!;
+      if (d === null) {
+        guess.textContent = '—';
+        guess.style.color = 'var(--text-tertiary)';
+        msg.textContent =
+          'e₁ 與 e₂ 相同（同一則訊息），兩個方程式其實是同一個，解不出 x。換一個 e₂ 試試。';
+        return;
+      }
+      const g = mod((s1 - s2) * d);
+      const hit = g === x;
+      guess.textContent = `${g}${hit ? '  = x' : '  ≠ x'}`;
+      guess.style.color = hit ? 'var(--danger)' : 'var(--ok)';
+      msg.innerHTML = hit
+        ? '<strong class="text-[var(--text-primary)]">私鑰洩漏。</strong>兩個方程式共用同一個未知數 r，相減後 r 消失，只剩 x。這就是為什麼 MuSig2 的 secnonce 必須每次新產生、用完即丟，也不能用「決定性 nonce」偷懶。'
+        : '<strong class="text-[var(--text-primary)]">安全。</strong>兩次簽名用了不同的 nonce，相減後仍有兩個未知數，攻擊者算出的只是個沒意義的數字。';
+    };
+
+    btn.addEventListener('click', () => {
+      reuse = !reuse;
+      btn.setAttribute('aria-pressed', String(reuse));
+      btn.textContent = reuse ? '兩次簽名用同一個 nonce' : '兩次簽名用不同的 nonce';
+      calc();
+    });
+    root.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb2-nonce]').forEach(mount)
+  );
+</script>

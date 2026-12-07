@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -12,266 +16,194 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="beginner"
   readingTime="8 分鐘"
+  tags={['BOLT 2', 'BOLT 3']}
   prevPage={{ title: 'Force Close', href: '/tech/lightning/force-close' }}
   nextPage={{ title: 'Channel Management', href: '/tech/lightning/channel-management' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是協商關閉？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    協商關閉（Cooperative Close），也稱為相互關閉（Mutual Close），是通道雙方
-    合作創建一筆最終結算交易來關閉通道的過程。這是關閉通道的首選方式，因為它比強制關閉
-    更便宜、更快速，且雙方可以立即使用結算後的資金。
+  <TLDR tone="bitcoin">
+    <p>① 雙方先交換 <code>shutdown</code>，停止新增 HTLC，等現有的全部結清。</p>
+    <p>② 再一起簽一筆<strong>關閉交易</strong>：直接把最終餘額付到雙方地址，沒有時間鎖。</p>
+    <p>③ 比強制關閉更小、更便宜、資金立即可用——能協商就協商。</p>
+  </TLDR>
+
+  <h2>為什麼優先協商關閉</h2>
+  <Compare
+    options={[
+      {
+        title: '協商關閉',
+        tag: 'mutual close',
+        tone: 'good',
+        points: [
+          '一筆交易：一個輸入、最多兩個輸出',
+          '沒有時間鎖，雙方資金立即可用',
+          'HTLC 在鏈下就結清，不需要二階段交易',
+          '需要對方在線並配合',
+        ],
+      },
+      {
+        title: '強制關閉',
+        tag: 'unilateral close',
+        tone: 'bad',
+        points: [
+          '承諾交易較大，可能帶著 HTLC 與錨點輸出',
+          '廣播者的資金要等 <code>to_self_delay</code>',
+          '每個 HTLC 可能還要一筆鏈上交易',
+          '對方離線也能做',
+        ],
+      },
+    ]}
+  />
+  <p>
+    強制關閉的細節見 <a href="/tech/lightning/force-close">強制關閉</a
+    >。兩者的交易大小差多少，取決於通道類型與當時掛著幾個 HTLC。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-    <p class="text-sm text-green-700 dark:text-green-400">
-      <strong>推薦方式：</strong>
-      協商關閉沒有時間鎖限制，交易更小費用更低，結算後雙方立即獲得資金。 始終應該優先嘗試協商關閉。
+  <h2>經典流程：closing_signed 議價</h2>
+  <p>
+    沒有協商 <code>option_simple_close</code> 時，手續費由<strong
+      >開通者（funder，下圖的 Alice）</strong
+    >支付，雙方用 <code>closing_signed</code> 來回議價：
+  </p>
+
+  <SeqFlow
+    label="Fig. 1"
+    title="shutdown → 結清 HTLC → 議定手續費 → 廣播"
+    actors={['Alice', 'Bitcoin 鏈', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'shutdown',
+        note: '附上 Alice 想收款的 <code>scriptpubkey</code>。送出後 Alice 不再新增 HTLC。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'shutdown',
+        note: 'Bob 回覆自己的收款腳本。雙方都不再接受新的 HTLC。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: '…結清 HTLC',
+        note: '現有 HTLC 照常 fulfill 或 fail，直到兩份承諾交易都沒有 HTLC、也沒有待送的撤銷。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'closing_signed',
+        note: '開通者先出價：<code>fee_satoshis</code>、對關閉交易的簽名，以及可接受的 <code>fee_range</code>（最低～最高）。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'closing_signed',
+        note: 'Bob 在兩邊範圍的交集裡挑一個值回覆。若與 Alice 的出價相同，協商就結束。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'closing_signed',
+        note: '若 Bob 選了別的值，Alice 照同一個值回覆一次——最多三個訊息就談完。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: 'closing tx',
+        note: '關閉交易花費注資輸出，兩個輸出直接付到雙方的 <code>shutdown</code> 腳本，沒有任何時間鎖。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="沒有 <code>fee_range</code> 的舊做法：每次回覆都必須提出「嚴格介於」雙方上一次出價之間的值，保證會收斂。"
+  />
+
+  <h2>新版：option_simple_close</h2>
+  <p>
+    雙方都支援 <code>option_simple_close</code>（功能位 60/61）時，不再議價：<strong
+      >每一方各自組一筆由自己付手續費的關閉交易</strong
+    >，請對方簽名。
+  </p>
+  <SeqFlow
+    label="Fig. 2"
+    title="closing_complete / closing_sig：各付各的"
+    actors={['Alice', 'Bitcoin 鏈', 'Bob']}
+    messages={[
+      { from: 'Alice', to: 'Bob', label: 'shutdown' },
+      { from: 'Bob', to: 'Alice', label: 'shutdown' },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'closing_complete',
+        note: 'Alice 提出她要付的 <code>fee_satoshis</code>（從她自己的餘額扣）、雙方的輸出腳本與 <code>locktime</code>，並附上簽名。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'closing_sig',
+        note: 'Alice 付費，對 Bob 沒有壞處，所以 Bob 直接簽名回傳。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: 'closing tx',
+        note: '可以 RBF：之後若要加價，Alice 再送一次 <code>closing_complete</code> 即可。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="Bob 也可以同時提出自己付費的版本，結果是兩筆互相衝突的關閉交易，誰先確認都可以。餘額較少的一方可以選擇省略自己的輸出。"
+  />
+
+  <h2>錢會付到哪裡</h2>
+  <table>
+    <thead>
+      <tr><th><code>shutdown</code> 的腳本</th><th>條件</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>P2WPKH：<code>OP_0 &lt;20 bytes&gt;</code></td><td>一律允許</td></tr>
+      <tr><td>P2WSH：<code>OP_0 &lt;32 bytes&gt;</code></td><td>一律允許</td></tr>
+      <tr
+        ><td>SegWit v1–v16（含 P2TR）</td><td>需協商 <code>option_shutdown_anysegwit</code></td></tr
+      >
+      <tr
+        ><td><code>OP_RETURN</code></td><td
+          >需協商 <code>option_simple_close</code>，金額必須為 0（餘額太小、不值得領時使用）</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    規格只列 SegWit 形式；舊節點可能仍送出 P2PKH / P2SH，對方可以為了相容而接受。若開通時用 <code
+      >upfront_shutdown_script</code
+    > 預先承諾了收款地址，<code>shutdown</code> 就必須用同一個——即使節點日後被入侵，攻擊者也不能把關閉資金導向別處。
+  </p>
+
+  <h2>常見問題</h2>
+  <Callout type="info" title="對方不回應怎麼辦？">
+    <p>
+      對方可能只是暫時離線，可以先等等。長時間沒有回應，或有 HTLC 快要到期，就只能<a
+        href="/tech/lightning/force-close">強制關閉</a
+      >。
     </p>
-  </div>
+  </Callout>
+  <Callout type="info" title="還有卡住的 HTLC？">
+    <p>
+      關閉交易必須等所有 HTLC 結清。HTLC 卡住時只能等它被
+      fulfill、失敗或逾時；逾時逼近時，節點會改走強制關閉以保護資金。
+    </p>
+  </Callout>
+  <pre><code>{`# LND：可指定確認目標或收款地址
+lncli closechannel --chan_point <funding_txid>:<output_index>
+lncli closechannel --chan_point <txid>:<index> --conf_target 6
+lncli closechannel --chan_point <txid>:<index> --delivery_address bc1q...
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">協商 vs 強制關閉</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Comparison Table:
-
-Feature                 Cooperative     Force Close
--------------------------------------------------------
-Requires cooperation    Yes             No
-Transaction size        ~350 vB         ~700+ vB
-Fee                     Low             High
-Timelock                None            1 day - 2 weeks
-HTLC handling           Off-chain       On-chain TX
-Fund availability       Immediate       Delayed
-Secondary TX            None            May need
-
-Fee Example (50 sat/vB):
-  - Cooperative close: ~17,500 sats
-  - Force close (no HTLC): ~45,000 sats
-  - Force close (with HTLC): ~80,000+ sats`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">協商關閉流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Message Flow:
-
-Alice                              Bob
-  |                                 |
-  |───── shutdown ─────────────────>|  Alice initiates
-  |      (scriptpubkey_a)           |
-  |                                 |
-  |<──── shutdown ──────────────────|  Bob agrees
-  |      (scriptpubkey_b)           |
-  |                                 |
-  | (Both stop accepting new HTLCs) |
-  | (Wait for existing HTLCs)       |
-  |                                 |
-  |<──── closing_signed ────────────|  Bob proposes fee
-  |      (fee_satoshis, signature)  |
-  |                                 |
-  |───── closing_signed ───────────>|  Alice accepts/counters
-  |      (fee_satoshis, signature)  |
-  |                                 |
-  | (Repeat until fee agreed)       |
-  |                                 |
-  | [Broadcast closing transaction] |
-  |                                 |
-
-Closing Transaction Structure:
-+-------------------------------------------------------+
-| Closing Transaction                                   |
-+-------------------------------------------------------+
-| Input:                                                |
-|   - Funding TX output (2-of-2 multisig)               |
-|   - Signatures: Alice + Bob                           |
-+-------------------------------------------------------+
-| Outputs:                                              |
-|   - Alice's output: scriptpubkey_a (no timelock)      |
-|   - Bob's output: scriptpubkey_b (no timelock)        |
-+-------------------------------------------------------+
-
-Note: No to_local timelock restriction!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用協商</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Fee Negotiation:
-
-Rules:
-  - Fee paid by initiator (deducted from their balance)
-  - Both parties must agree on fee rate
-  - Uses binary search convergence
-
-Example:
-  Bob proposes: fee = 10,000 sats
-  Alice counters: fee = 5,000 sats
-  Bob counters: fee = 7,500 sats
-  Alice accepts: fee = 7,500 sats
-  -> Agreement reached, broadcast TX
-
-BOLT Recommendation:
-  If fee difference < 10% of counterparty's proposal,
-  the receiver should accept.
-
-  Example:
-    Bob proposes: 10,000 sats
-    Alice proposes: 9,500 sats
-    Difference: 5% < 10%
-    -> Alice should accept Bob's 10,000
-
-Fee Range Limits:
-  - Minimum: dust_limit (avoid dust outputs)
-  - Maximum: cannot make either balance dust
-  - Must be within reasonable range`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">HTLC 處理</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">關閉前結算</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        shutdown 訊息發送後，雙方停止接受新 HTLC，但現有 HTLC 仍正常處理。 必須等所有 HTLC
-        結算後才能完成關閉。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">不需要鏈上處理</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        與強制關閉不同，協商關閉時 HTLC 在鏈下結算。不需要 HTLC-Success 或 HTLC-Timeout
-        交易，節省大量費用。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">輸出地址</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Scriptpubkey in shutdown message:
-
-Allowed script types:
-  - P2PKH: OP_DUP OP_HASH160 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG
-  - P2SH: OP_HASH160 <20 bytes> OP_EQUAL
-  - P2WPKH: OP_0 <20 bytes>
-  - P2WSH: OP_0 <32 bytes>
-  - P2TR: OP_1 <32 bytes> (if option_shutdown_anysegwit)
-
-upfront_shutdown_script:
-
-  Can pre-set close address when opening channel.
-
-  In open_channel/accept_channel:
-    upfront_shutdown_script: <preset_address>
-
-  Benefits:
-    - Prevents funds sent to wrong address
-    - Protects funds even if node compromised
-    - Forces funds to preset address only
-
-  If upfront_shutdown_script is set:
-    shutdown scriptpubkey must match`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見問題</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">對方不回應怎麼辦？</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果發送 shutdown 後對方長時間不回應，可能需要強制關閉。
-        但建議先多等待一段時間，對方可能只是暫時離線。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">費用談不攏怎麼辦？</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果雙方對費用分歧太大無法達成一致，任一方可以選擇強制關閉。 但這通常意味著更高的總成本。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">還有未結算的 HTLC？</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        必須等待所有 HTLC 結算。如果有卡住的 HTLC，可能需要等待超時或獲得 preimage。
-        極端情況可能需要強制關閉。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現命令</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`發起協商關閉：
-
-LND:
-lncli closechannel --chan_point <funding_txid:output_index>
-
-# 指定目標確認區塊數（影響費用）
-lncli closechannel --chan_point <txid:index> --conf_target 6
-
-# 指定關閉地址
-lncli closechannel --chan_point <txid:index> \\
-  --delivery_address bc1q...
-
-CLN:
+# Core Lightning：第二個參數是逾時秒數，逾時後改為單方關閉
 lightning-cli close <channel_id>
+lightning-cli close <channel_id> 300`}</code></pre>
 
-# 指定超時（秒），超時後強制關閉
-lightning-cli close <channel_id> 300
-
-# 指定目標費率
-lightning-cli close <channel_id> null 10000perkb
-
-Eclair:
-eclair-cli close --channelId <channel_id>`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/02-peer-protocol.md#closing-initiation-shutdown"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 2 - Shutdown</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/force-close"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">強制關閉</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/channel-management"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道管理</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/force-close">強制關閉</a>：對方不配合時的逃生口</li>
+    <li><a href="/tech/lightning/channel-states">通道狀態機</a>：關閉在生命週期中的位置</li>
+    <li><a href="/tech/lightning/channel-management">通道管理</a>：何時該關、何時該開</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/channel-management"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道管理</a
-      >
-      的完整生命週期。
-    </p>
-  </div>
 </ArticleLayout>

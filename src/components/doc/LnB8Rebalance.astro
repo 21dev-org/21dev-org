@@ -1,0 +1,145 @@
+---
+/**
+ * Circular rebalancing simulator.
+ * Two channels of the same node: A is outbound-heavy, B is inbound-heavy.
+ * The node pays itself out through A and back in through B.
+ *   route fee   = amount × route_ppm / 1e6 (+ base)
+ *   A local    -= amount + fee
+ *   B local    += amount
+ * Break-even: forwarded volume out through B such that B's own fee covers the cost.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  capacity?: number; // sats per channel
+  aLocal?: number;
+  bLocal?: number;
+}
+const { label = '互動圖', capacity = 1_000_000, aLocal = 900_000, bLocal = 100_000 } = Astro.props;
+const field =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="循環再平衡：把 A 的出站流動性搬到 B"
+  hint="拖動金額、改費率"
+  tone="bitcoin"
+  caption="示意數字：兩條容量相同的通道。路由費以 <code>base + 金額 × ppm / 10⁶</code> 估算；實際費用取決於找到的路徑。回本量只計 B 的比例費率，未計 base fee 與流動性再次失衡。"
+>
+  <div data-lnb8-rebal data-cap={capacity} data-a={aLocal} data-b={bLocal} class="space-y-5">
+    <label class="block">
+      <span class="v-label">再平衡金額（sats）：<span class="v-stat" data-amt-out>—</span></span>
+      <input
+        type="range"
+        min="0"
+        max={aLocal}
+        step="10000"
+        value="400000"
+        data-amt
+        aria-label="再平衡金額"
+        class="mt-3"
+      />
+    </label>
+
+    <div class="grid gap-4 sm:grid-cols-3">
+      <label class="block">
+        <span class="v-label">路徑總費率（ppm）</span>
+        <input type="number" min="0" step="10" value="500" data-rppm class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">路徑總 base fee（msat）</span>
+        <input type="number" min="0" step="100" value="2000" data-rbase class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">你在通道 B 的轉出費率（ppm）</span>
+        <input type="number" min="0" step="10" value="1000" data-myppm class={field} />
+      </label>
+    </div>
+
+    <div class="space-y-4" aria-live="polite">
+      {
+        ['A', 'B'].map((ch) => (
+          <div>
+            <div class="flex items-baseline justify-between text-xs text-[var(--text-tertiary)]">
+              <span class="font-semibold text-[var(--text-primary)]">通道 {ch}</span>
+              <span class="v-stat" data-txt={ch}>
+                —
+              </span>
+            </div>
+            <div class="mt-1.5 flex h-5 overflow-hidden rounded-full bg-[var(--border-default)]">
+              <span
+                data-bar={ch}
+                class="block h-full bg-[var(--accent)] transition-[width] duration-300 motion-reduce:transition-none"
+                style="width:50%"
+              />
+            </div>
+            <div class="mt-1 flex justify-between text-[11px] text-[var(--text-tertiary)]">
+              <span>本地（可送出）</span>
+              <span>遠端（可接收）</span>
+            </div>
+          </div>
+        ))
+      }
+    </div>
+
+    <div class="grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">再平衡成本</p>
+        <p class="v-stat mt-1 text-xl text-[var(--accent-ink)]" data-cost>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">總餘額變化</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-delta>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">B 需轉出多少才回本</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-be>—</p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  const n = (v: number) => Math.round(v).toLocaleString();
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const cap = Number(root.dataset.cap);
+    const a0 = Number(root.dataset.a);
+    const b0 = Number(root.dataset.b);
+    const q = <T extends Element>(s: string) => root.querySelector<T>(s)!;
+    const amt = q<HTMLInputElement>('[data-amt]');
+    const rppm = q<HTMLInputElement>('[data-rppm]');
+    const rbase = q<HTMLInputElement>('[data-rbase]');
+    const myppm = q<HTMLInputElement>('[data-myppm]');
+
+    function calc() {
+      const x = Number(amt.value) || 0;
+      const fee =
+        x > 0 ? (Number(rbase.value) || 0) / 1000 + (x * (Number(rppm.value) || 0)) / 1e6 : 0;
+      const a = Math.max(0, a0 - x - fee);
+      const b = Math.min(cap, b0 + x);
+      q('[data-amt-out]').textContent = n(x);
+      q<HTMLElement>('[data-bar="A"]').style.width = `${(a / cap) * 100}%`;
+      q<HTMLElement>('[data-bar="B"]').style.width = `${(b / cap) * 100}%`;
+      q('[data-txt="A"]').textContent = `${n(a)} / ${n(cap - a)}`;
+      q('[data-txt="B"]').textContent = `${n(b)} / ${n(cap - b)}`;
+      q('[data-cost]').textContent =
+        `${fee.toLocaleString(undefined, { maximumFractionDigits: 1 })} sat`;
+      q('[data-delta]').textContent =
+        `−${fee.toLocaleString(undefined, { maximumFractionDigits: 1 })} sat`;
+      const p = Number(myppm.value) || 0;
+      q('[data-be]').textContent = p > 0 && fee > 0 ? `${n((fee * 1e6) / p)} sat` : '—';
+    }
+
+    root.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb8-rebal]').forEach(mount)
+  );
+</script>

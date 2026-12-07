@@ -1,0 +1,175 @@
+---
+/**
+ * Macaroon HMAC-chain demo (real HMAC-SHA256 via WebCrypto).
+ *   sig0 = HMAC(root_key, identifier)
+ *   sigN = HMAC(sig(N-1), caveat_N)
+ * Anyone holding a macaroon can append a caveat (extend the chain);
+ * removing one would require recomputing from the root key, which only lnd has.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const caveats = ['time-before 2027-01-01T00:00:00Z', 'ipaddr 192.168.1.100'];
+const sel =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="Macaroon 的 HMAC 鏈：加限制容易，拿掉不可能"
+  hint="勾選 caveat、模擬請求"
+  tone="bitcoin"
+  caption="真實的 HMAC-SHA256（瀏覽器 WebCrypto 計算），root key 為示範值。簽名只顯示前 16 個十六進位字元。"
+>
+  <div data-lnb8-macaroon data-caveats={JSON.stringify(caveats)} class="space-y-5">
+    <div class="grid gap-5 lg:grid-cols-2">
+      <div>
+        <p class="v-label">macaroon 內容（由上往下逐層 HMAC）</p>
+        <ol class="mt-2 space-y-2 font-mono text-xs" data-chain></ol>
+        <div class="mt-3 space-y-1.5 text-sm text-[var(--text-secondary)]">
+          {
+            caveats.map((c, i) => (
+              <label class="flex items-center gap-2">
+                <input type="checkbox" data-cav={i} checked={i === 0} />
+                加上 caveat：<code>{c}</code>
+              </label>
+            ))
+          }
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="block">
+            <span class="v-label">請求來源 IP</span>
+            <select data-ip class={sel}>
+              <option value="192.168.1.100">192.168.1.100</option>
+              <option value="203.0.113.7">203.0.113.7</option>
+            </select>
+          </label>
+          <label class="block">
+            <span class="v-label">請求時間</span>
+            <select data-time class={sel}>
+              <option value="2026-12-07T00:00:00Z">2026-12-07</option>
+              <option value="2027-02-01T00:00:00Z">2027-02-01</option>
+            </select>
+          </label>
+        </div>
+        <label class="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+          <input type="checkbox" data-tamper />
+          持有者偷偷刪掉最後一個 caveat 再送出
+        </label>
+        <div
+          class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+          aria-live="polite"
+        >
+          <p class="v-label">lnd 驗證</p>
+          <ul class="mt-2 space-y-1 text-sm text-[var(--text-secondary)]" data-checks></ul>
+          <p class="mt-3 text-lg font-semibold" data-verdict>—</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  const ROOT = 'demo-root-key-kept-in-macaroons.db';
+  const ID = 'lnd v2 · ops=[offchain:read, invoices:write]';
+  const enc = new TextEncoder();
+  const hex = (b: ArrayBuffer) =>
+    [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+  async function hmac(key: Uint8Array, msg: string) {
+    const k = await crypto.subtle.importKey(
+      'raw',
+      key as BufferSource,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    return new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(msg)));
+  }
+  async function chain(caveats: string[]) {
+    const sigs: Uint8Array[] = [await hmac(enc.encode(ROOT), ID)];
+    for (const c of caveats) sigs.push(await hmac(sigs[sigs.length - 1], c));
+    return sigs;
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const all: string[] = JSON.parse(root.dataset.caveats || '[]');
+    const q = <E extends Element>(s: string) => root.querySelector<E>(s)!;
+    const chainEl = q<HTMLElement>('[data-chain]');
+    const checks = q<HTMLElement>('[data-checks]');
+    const verdict = q<HTMLElement>('[data-verdict]');
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('[data-cav]')];
+    let run = 0;
+
+    const row = (label: string, body: string, sig: string, struck = false) =>
+      `<li class="rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2 ${struck ? 'line-through opacity-50' : ''}">
+        <span class="text-[var(--text-tertiary)]">${label}</span> <span class="text-[var(--text-primary)]">${body}</span><br/>
+        <span class="text-[var(--accent-ink)]">sig = ${sig}</span></li>`;
+
+    async function render() {
+      const id = ++run;
+      if (!window.crypto?.subtle) {
+        verdict.textContent = '此瀏覽器不支援 WebCrypto';
+        return;
+      }
+      const cavs = all.filter((_, i) => boxes[i].checked);
+      const tamper = q<HTMLInputElement>('[data-tamper]').checked && cavs.length > 0;
+      const sigs = await chain(cavs);
+      if (id !== run) return;
+      const short = (s: Uint8Array) => hex(s.buffer as ArrayBuffer).slice(0, 16) + '…';
+
+      chainEl.innerHTML =
+        row('identifier', ID, short(sigs[0])) +
+        cavs
+          .map((c, i) =>
+            row(`caveat ${i + 1}`, c, short(sigs[i + 1]), tamper && i === cavs.length - 1)
+          )
+          .join('');
+
+      // What the server receives
+      const presented = tamper ? cavs.slice(0, -1) : cavs;
+      const presentedSig = sigs[sigs.length - 1]; // holder cannot recompute without root key
+      const expected = (await chain(presented)).at(-1)!;
+      if (id !== run) return;
+      const sigOk = hex(expected.buffer as ArrayBuffer) === hex(presentedSig.buffer as ArrayBuffer);
+
+      const ip = q<HTMLSelectElement>('[data-ip]').value;
+      const t = q<HTMLSelectElement>('[data-time]').value;
+      const results: [string, boolean][] = [
+        [`從 root key 重算 HMAC 鏈，與 macaroon 的簽名比對`, sigOk],
+      ];
+      for (const c of presented) {
+        if (c.startsWith('time-before')) {
+          results.push([`${c}（現在 ${t.slice(0, 10)}）`, t < c.split(' ')[1]]);
+        } else if (c.startsWith('ipaddr')) {
+          results.push([`${c}（來源 ${ip}）`, ip === c.split(' ')[1]]);
+        }
+      }
+      results.push(['identifier 中的權限包含所呼叫的 RPC', true]);
+      checks.innerHTML = results
+        .map(
+          ([s, ok]) =>
+            `<li class="flex gap-2"><span style="color:${ok ? 'var(--ok)' : 'var(--danger)'}">${ok ? '✓' : '✗'}</span><span>${s}</span></li>`
+        )
+        .join('');
+      const pass = results.every((r) => r[1]);
+      verdict.textContent = pass ? '接受請求' : '拒絕請求';
+      verdict.style.color = pass ? 'var(--ok)' : 'var(--danger)';
+    }
+
+    root.addEventListener('change', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb8-macaroon]').forEach(mount)
+  );
+</script>

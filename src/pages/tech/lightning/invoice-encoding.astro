@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB6InvoiceDecoder from '@/components/doc/LnB6InvoiceDecoder.astro';
 ---
 
 <ArticleLayout
@@ -12,309 +17,165 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="12 分鐘"
+  tags={['BOLT 11', 'BIP 173']}
   prevPage={{ title: 'BOLT Invoice', href: '/tech/lightning/bolt-invoice' }}
   nextPage={{ title: 'LNURL', href: '/tech/lightning/lnurl' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">BOLT 11 發票結構</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BOLT 11 定義了閃電網路發票的標準編碼格式。發票使用 Bech32 編碼，
-    包含支付所需的所有資訊：金額、目的地、支付哈希、過期時間等。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 發票 = <code>hrp</code> + 分隔符號 <code>1</code> + 5-bit 資料字元 + 6 字元 bech32 checksum。
+    </p>
+    <p>
+      ② 資料依序是 35-bit 時間戳、一串「5-bit 類型 + 10-bit 長度 + 資料」的 tagged field，最後是
+      520-bit 簽章。
+    </p>
+    <p>
+      ③ 簽章簽的是 hrp 與資料（不含簽章）的 SHA-256；沒有 <code>n</code> 欄位時，付款方用 recovery id
+      還原收款公鑰。
+    </p>
+  </TLDR>
+
+  <h2>逐字元看發票</h2>
+  <p>
+    BOLT 11 發票使用 Bech32（BIP 173）編碼，以 <code>ln</code> 開頭，後接網路代碼（<code>bc</code> 主網、<code
+      >tb</code
+    > testnet、<code>tbs</code> signet、<code>bcrt</code> regtest），一眼就能認出是閃電發票。下面這張是規格中帶
+    <code>h</code>（description_hash）欄位的測試向量：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>人類可讀：</strong>
-      BOLT 11 發票以 "ln" 開頭，後接網路標識符（bc=主網、tb=測試網）， 使其易於識別為閃電發票。
-    </p>
-  </div>
+  <LnB6InvoiceDecoder label="Fig. 1" initial={2} title="BOLT 11 逐段解碼" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">發票格式解析</h2>
+  <KeyFacts
+    facts={[
+      { label: 'timestamp', value: '35 bits', note: '7 個 bech32 字元' },
+      { label: 'tagged field 標頭', value: '15 bits', note: '5-bit 類型 + 10-bit 長度' },
+      { label: '單一欄位資料上限', value: '639 B', note: '1023 × 5 bits' },
+      { label: 'signature', value: '520 bits', note: '64 B 簽章 + 1 B recovery id' },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT 11 Invoice Structure
+  <h2>金額單位</h2>
+  <p>金額寫在 hrp 裡，單位是 bitcoin，再用乘數縮小。沒有金額代表由付款方決定。</p>
+  <table>
+    <thead>
+      <tr
+        ><th scope="col">字母</th><th scope="col">乘數</th><th scope="col">1 單位等於</th><th
+          scope="col">例子</th
+        ></tr
+      >
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>m</code></td><td>0.001</td><td>100,000 sats</td><td
+          ><code>lnbc1m</code> = 0.001 BTC</td
+        ></tr
+      >
+      <tr
+        ><td><code>u</code></td><td>0.000001</td><td>100 sats</td><td
+          ><code>lnbc100u</code> = 10,000 sats</td
+        ></tr
+      >
+      <tr
+        ><td><code>n</code></td><td>0.000000001</td><td>0.1 sat</td><td
+          ><code>lnbc1000n</code> = 100 sats</td
+        ></tr
+      >
+      <tr
+        ><td><code>p</code></td><td>10⁻¹²</td><td>0.0001 sat</td><td
+          ><code>lnbc10p</code> = 1 msat</td
+        ></tr
+      >
+    </tbody>
+  </table>
 
-Example Invoice:
-lnbc10u1pj9...omitted...cqzzsxqyz5vq
+  <h2>Bech32：從 8-bit 到 5-bit</h2>
+  <p>
+    Bech32 的字元集只有 32 個字元：<code>qpzry9x8gf2tvdw0s3jn54khce6mua7l</code
+    >，刻意排除了容易混淆的 <code>1</code>、<code>b</code>、<code>i</code>、<code>o</code
+    >。每個字元代表 5 bits，所以原始位元組要先重新切成 5-bit 一組。
+  </p>
+  <Steps
+    steps={[
+      { title: '原始資料', body: '時間戳、欄位值等以位元組或整數表示。' },
+      {
+        title: '切成 5-bit 組',
+        body: '例如時間戳 <code>1496314658</code>（<code>0x592ff322</code>）以 35 bits 大端序表示，切成 7 組，對應字元 <code>pvjluez</code>。',
+      },
+      { title: '查表成字元', body: '每個 0–31 的值對應字元集中的一個字元。' },
+      {
+        title: '加上 checksum',
+        body: '對 hrp 與資料計算 BCH 碼，附上 6 個字元，用來抓打錯字。BOLT 11 也提到，這個 checksum 是為人工輸入而最佳化的，而閃電發票很少手打。',
+      },
+    ]}
+  />
+  <Callout type="info" title="長度與大小寫">
+    BOLT 11 讀取方解析時要遵循 BIP 173，但<strong>不受 90 字元的長度限制</strong
+    >——發票通常遠超過這個長度。字串可以全小寫或全大寫（QR code
+    用大寫較省空間），但大小寫混用無效。實務上的長度限制來自 QR code 的可讀性。
+  </Callout>
 
-Breakdown:
-• ln        : prefix (Lightning Network)
-• bc        : network (bc=mainnet, tb=testnet, bcrt=regtest)
-• 10u       : amount (10 micro-bitcoin = 1000 sats)
-• 1         : separator
-• pj9...    : timestamp + data fields (Bech32 encoded)
-• cqzzsxqyz5vq : signature + recovery flag
+  <h2>簽章與驗證</h2>
+  <p>
+    收款節點用 secp256k1 compact ECDSA 簽章。被簽的是：hrp 的 UTF-8
+    位元組，接上資料部分（不含簽章）的位元，末尾補 0 到整數位元組，再取 <strong>一次</strong> SHA-256。
+  </p>
+  <pre><code>{`signature = ECDSA_sign(node_key,
+  SHA256( hrp_utf8 || data_bits_without_signature || 0-padding ))
 
-Amount Units:
-┌────────┬─────────────┬─────────────────────────────┐
-│ Letter │ Multiplier  │ Conversion                  │
-├────────┼─────────────┼─────────────────────────────┤
-│ m      │ 0.001       │ milli-bitcoin (100,000 sats)│
-│ u      │ 0.000001    │ micro-bitcoin (100 sats)    │
-│ n      │ 0.000000001 │ nano-bitcoin (0.1 sats)     │
-│ p      │ 1e-12       │ pico-bitcoin (0.0001 sats)  │
-└────────┴─────────────┴─────────────────────────────┘
+編碼成 65 bytes：
+r         32 bytes
+s         32 bytes
+recovery   1 byte   (0–3)`}</code></pre>
+  <p>
+    如果發票沒有 <code>n</code>（payee pubkey）欄位，付款方必須用 recovery id
+    從簽章還原公鑰——這就是收款節點的 ID。省略 <code>n</code>（33-byte 公鑰，含標頭共 56
+    個字元）可以讓發票更短。
+  </p>
+  <Steps
+    steps={[
+      { title: 'Bech32 解碼', body: '拆出 hrp 與 5-bit 資料。' },
+      { title: '驗證 checksum', body: 'checksum 錯誤時必須拒絕付款。' },
+      {
+        title: '解析欄位',
+        body: '檢查 <code>p</code>、<code>s</code> 恰好各一個；<code>d</code> 與 <code>h</code> 二擇一；固定長度欄位長度正確。',
+      },
+      { title: '驗證簽章或還原公鑰', body: '有 <code>n</code> 就用它驗證；沒有就從簽章還原。' },
+      { title: '檢查到期時間', body: '現在時間超過 <code>timestamp + expiry</code> 就不應付款。' },
+      { title: '確認金額', body: '有金額就照付；沒有金額則由使用者輸入。' },
+    ]}
+  />
 
-Examples:
-• lnbc1m    = 0.001 BTC = 100,000 sats
-• lnbc100u  = 0.0001 BTC = 10,000 sats
-• lnbc1000n = 0.000001 BTC = 100 sats
-• lnbc (no amount) = amount decided by payer`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">資料欄位（Tagged Fields）</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT 11 Tagged Fields
-
-Field Structure:
-┌──────────────────────────────────────────────────────────────┐
-│ [type: 5 bits] [data_length: 10 bits] [data: variable]      │
-└──────────────────────────────────────────────────────────────┘
-
-Required Field:
-• p (1) : payment_hash - 256-bit SHA256 hash, used for HTLC
-
-Common Fields:
-• d (13) : description - short text (UTF-8)
-• h (23) : description_hash - SHA256 of long description
-           (mutually exclusive with d)
-• x (6)  : expiry - expiration time in seconds (default 3600)
-• n (19) : payee_pubkey - receiver public key (33 bytes)
-           can be recovered from signature
-• c (24) : min_final_cltv_expiry_delta - minimum CLTV delta
-           (default 18)
-
-Routing Hints:
-• r (3) : routing_info - hints for private channels
-  Per hop (51 bytes):
-  - pubkey: 33 bytes
-  - short_channel_id: 8 bytes
-  - fee_base_msat: 4 bytes
-  - fee_proportional_millionths: 4 bytes
-  - cltv_expiry_delta: 2 bytes
-
-Feature Bits:
-• 9 (5) : feature_bits - supported features
-  e.g., payment_secret, basic_mpp
-
-Payment Secret:
-• s (16) : payment_secret - 256-bit random value
-  Prevents probing and forward-hijacking
-  Required for MPP`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Bech32 編碼</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Bech32 Encoding Details
-
-Character Set (32 characters):
-qpzry9x8gf2tvdw0s3jn54khce6mua7l
-
-• Excludes confusing chars: 1, b, i, o
-• All lowercase to reduce errors
-
-Encoding Process:
-1. Raw data (8-bit bytes)
-   ↓
-2. Convert to 5-bit groups
-   ↓
-3. Map to Bech32 characters
-   ↓
-4. Add checksum (6 characters)
-
-Checksum Properties:
-• Uses BCH code (Bose-Chaudhuri-Hocquenghem)
-• Detects up to 4 character errors
-• Guarantees detection of 2 substitution errors within 89 chars
-• Provides error position hints
-
-Example Conversion:
-Timestamp 1496314658
-= 0x5932DC22 (32-bit)
-= Split into 7 x 5-bit groups
-= [0b01011, 0b00100, ...]
-= Bech32 characters`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">簽名與驗證</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Invoice Signature
-
-Signed Message:
-SHA256(SHA256(
-  hrp (as UTF-8 bytes) ||
-  data (as 5-bit values, excluding signature)
-))
-hrp = "lnbc" or "lntb" etc.
-
-Signature Format (65 bytes):
-┌──────────────────────────────────────────────────────────────┐
-│ r: 32 bytes        - ECDSA signature r value                 │
-│ s: 32 bytes        - ECDSA signature s value                 │
-│ recovery: 1 byte   - public key recovery flag (0-3)          │
-└──────────────────────────────────────────────────────────────┘
-
-Public Key Recovery:
-If invoice has no n (payee_pubkey) field:
-1. Compute hash of signed message
-2. Use recovery ID to recover pubkey from signature
-3. Recovered pubkey is the receiver's node ID
-• Benefit: saves 33 bytes
-
-Verification Flow:
-1. Decode Bech32
-2. Verify checksum
-3. Parse fields
-4. Verify signature (or recover pubkey)
-5. Check expiration time
-6. Validate amount format`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">解碼範例</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Invoice Decoding Example
-
-Raw Invoice:
-lnbc20m1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rq
-wzqfqypqhp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahr
-sqsrzjqwryaup9lh50kkranzgcdnn2fgvx390wgj5jd07rwr3vxeje0glclldc
-wwnqqqqqqqqqqqqqqqsqfq2zs8t3c
-
-Decoded Result:
-• Network: mainnet (bc)
-• Amount: 20 mBTC = 2,000,000 sats
-• Timestamp: 1496314658 (2017-06-01 12:57:38 UTC)
-• payment_hash:
-  0001020304050607080900010203040506070809000102030405060708
-• description_hash:
-  3925b6f67e2c340036ed12093dd44e0368df1b6ea26c53dbe4811f58fd5db8c1
-• Expiry: 3600 seconds (default)
-• Signature: valid
-• Payee pubkey: (recovered from signature)
-
-CLI Decoding:
-
-# LND
+  <h2>工具與程式碼</h2>
+  <pre><code>{`# LND
 lncli decodepayreq <invoice>
 
 # Core Lightning
-lightning-cli decode <invoice>
+lightning-cli decode <invoice>`}</code></pre>
+  <p>JavaScript 可用社群的 <code>bolt11</code> 套件（API 以套件文件為準）：</p>
+  <pre><code>{`import * as bolt11 from 'bolt11';
 
-# Online Tool
-https://lightningdecoder.com/`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">程式碼範例</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`JavaScript 解碼範例：
-
-// 使用 bolt11 庫
-import * as bolt11 from 'bolt11';
-
-const invoice = 'lnbc10u1p...';
-
-// 解碼
-const decoded = bolt11.decode(invoice);
-
+const decoded = bolt11.decode('lnbc2500u1pvjluez...');
 console.log({
-  network: decoded.network,           // 'bc' | 'tb'
-  satoshis: decoded.satoshis,         // 金額
-  timestamp: decoded.timestamp,       // Unix 時間戳
+  network: decoded.network,
+  satoshis: decoded.satoshis,
+  timestamp: decoded.timestamp,
   timeExpireDate: decoded.timeExpireDate,
-  paymentHash: decoded.tags.find(t => t.tagName === 'payment_hash')?.data,
-  description: decoded.tags.find(t => t.tagName === 'description')?.data,
-  payeeNodeKey: decoded.payeeNodeKey, // 收款人公鑰
-});
+  paymentHash: decoded.tags.find((t) => t.tagName === 'payment_hash')?.data,
+  description: decoded.tags.find((t) => t.tagName === 'description')?.data,
+  payeeNodeKey: decoded.payeeNodeKey, // 由簽章還原
+});`}</code></pre>
+  <Callout type="tip" title="BOLT 12 的不同">
+    BOLT 12 的 offer 仍用 bech32 字元集，但內容改成 TLV，並且<strong>沒有 checksum</strong
+    >；長字串可用 <code>+</code> 分段。詳見 <a href="/tech/lightning/bolt12-offers"
+      >BOLT 12 Offers</a
+    >。
+  </Callout>
 
-// 創建發票（需要私鑰）
-const encoded = bolt11.encode({
-  satoshis: 1000,
-  description: 'Test payment',
-  timestamp: Math.floor(Date.now() / 1000),
-  tags: [
-    { tagName: 'payment_hash', data: paymentHash },
-    { tagName: 'expire_time', data: 3600 },
-  ],
-});
-
-const signedInvoice = bolt11.sign(encoded, privateKey);`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">發票大小限制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        沒有硬性限制，但 QR 碼有實際限制。 建議保持在約 1023 字元以下以確保 QR 可讀。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">大小寫</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Bech32 使用小寫，但解碼器應接受大寫或小寫。 混合大小寫是無效的。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>BOLT 12 演進：</strong>
-      BOLT 12 Offers 使用 TLV 編碼取代 Bech32， 支援可重複使用的支付請求和更好的隱私。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/11-payment-encoding.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 11 規範</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/bolt-invoice"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">發票格式概覽</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT12 Offers</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/bolt-invoice">發票格式</a>：各欄位的用途與 BOLT 11 的限制</li>
+    <li><a href="/tech/lightning/invoice-expiry">發票過期</a>：timestamp 與 expiry 如何計算</li>
+    <li><a href="/tech/lightning/tlv-streams">TLV 串流</a>：BOLT 12 改用的編碼</li>
+    <li><a href="/tech/lightning/payment-secret">Payment Secret</a>：<code>s</code> 欄位防什麼</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/lnurl"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LNURL</a
-      >
-      如何簡化支付流程。
-    </p>
-  </div>
 </ArticleLayout>

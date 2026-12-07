@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB5Jam from '@/components/doc/LnB5Jam.astro';
 ---
 
 <ArticleLayout
@@ -11,331 +17,171 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Channel Jamming' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="13 分鐘"
+  tags={['BOLT 2']}
   prevPage={{ title: 'Zero-Conf Channels', href: '/tech/lightning/zero-conf' }}
   nextPage={{ title: 'Async Payments', href: '/tech/lightning/async-payments' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是通道堵塞？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    通道堵塞（Channel Jamming）是閃電網路面臨的一個嚴重可用性問題。 攻擊者可以通過佔用通道的流動性或
-    HTLC 槽位，使節點無法正常處理支付， 而且這種攻擊的成本極低——只需要發送一些最終會失敗的支付。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 攻擊者送出最終會失敗的付款，卻故意拖著不結算，佔住路上每條通道的<strong>流動性</strong>或 <strong
+        >HTLC 槽位</strong
+      >。
+    </p>
+    <p>② 失敗的付款不收手續費，所以攻擊幾乎零成本，受害者卻無法轉發正常付款。</p>
+    <p>
+      ③ 目前沒有完整解法；研究方向集中在<strong>無條件費用</strong>與<strong>本地信譽</strong>。
+    </p>
+  </TLDR>
+
+  <h2>攻擊怎麼進行</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="流動性堵塞：兩端都是攻擊者"
+    actors={['攻擊者 A', 'Bob', 'Carol', 'Dave', '攻擊者 Z']}
+    messages={[
+      {
+        from: '攻擊者 A',
+        to: 'Bob',
+        label: 'update_add_htlc',
+        note: 'A 付款給自己控制的 Z，刻意選經過受害者的路徑。',
+      },
+      { from: 'Bob', to: 'Carol', label: 'update_add_htlc' },
+      { from: 'Carol', to: 'Dave', label: 'update_add_htlc' },
+      { from: 'Dave', to: '攻擊者 Z', label: 'update_add_htlc' },
+      {
+        from: '攻擊者 Z',
+        to: '攻擊者 Z',
+        label: '扣住不放',
+        kind: 'fail',
+        note: 'Z 既不揭露 preimage 也不回傳失敗。路上每條通道的這筆金額都被鎖住。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '通道被鎖',
+        kind: 'fail',
+        note: 'Bob、Carol、Dave 都無法動用這部分流動性。已轉出的 HTLC 在下游回應或到期之前，Bob 無法自行取消，只能等。',
+      },
+      {
+        from: '攻擊者 Z',
+        to: 'Dave',
+        label: 'update_fail_htlc',
+        kind: 'fail',
+        note: '在接近到期時才放手，讓付款失敗。攻擊者沒有付任何手續費。',
+      },
+      { from: 'Dave', to: 'Carol', label: 'update_fail_htlc', kind: 'fail' },
+      { from: 'Carol', to: 'Bob', label: 'update_fail_htlc', kind: 'fail' },
+      { from: 'Bob', to: '攻擊者 A', label: 'update_fail_htlc', kind: 'fail' },
+    ]}
+    caption="可鎖住的時間取決於整條路徑的 CLTV；常見實作把總 CLTV 上限設在約兩週（2016 個區塊）的量級。"
+  />
+
+  <Compare
+    options={[
+      {
+        title: '流動性堵塞',
+        tag: 'Liquidity',
+        tone: 'bad',
+        points: ['少數大額 HTLC', '鎖住通道餘額直到 HTLC 到期', '攻擊者的資金也被鎖，但拿得回來'],
+      },
+      {
+        title: '槽位堵塞',
+        tag: 'Slots',
+        tone: 'bad',
+        points: [
+          '大量極小額 HTLC',
+          '每個方向最多 483 個待處理 HTLC（BOLT 2 的 <code>max_accepted_htlcs</code> 上限）',
+          '上限源自承諾交易不能超過比特幣的交易大小限制',
+        ],
+      },
+    ]}
+  />
+
+  <h2>代價有多不對稱</h2>
+  <p>拖動滑桿，比較兩種堵塞方式，以及「若有無條件費用」時攻擊者要付多少：</p>
+
+  <LnB5Jam label="Fig. 2" />
+
+  <h2>為什麼難解</h2>
+  <Steps
+    steps={[
+      {
+        title: '分不出攻擊與正常失敗',
+        body: '付款失敗在閃電網路是家常便飯：餘額不足、節點離線、路由錯誤都會造成失敗或延遲。',
+      },
+      { title: '洋蔥路由的隱私', body: '中間節點不知道付款從誰來、往哪去，無法追究源頭。' },
+      { title: '去中心化', body: '沒有中央機構能封鎖攻擊者，任何人都能匿名開通道加入。' },
+      { title: '經濟不對稱', body: '攻擊者幾乎零成本，卻能鎖住遠大於自身投入的他人流動性。' },
+    ]}
+  />
+
+  <h2>提議中的方案</h2>
+  <Compare
+    options={[
+      {
+        title: '無條件（預付）費用',
+        tag: 'upfront fees',
+        points: [
+          '送出 HTLC 時就付一小筆、不論成敗都不退',
+          '讓攻擊有成本，也補償節點的資源佔用',
+          '缺點：正常使用者成本增加，節點可能故意拖延或讓付款失敗來賺費',
+        ],
+      },
+      {
+        title: '本地信譽 / HTLC 背書',
+        tag: 'reputation',
+        points: [
+          '每個節點依對等方過去的表現決定給它多少槽位與流動性',
+          '上游可標記 HTLC 是否「背書」，信譽好的流量才能用保留資源',
+          '缺點：攻擊者可先養信譽；新節點較難取得資源',
+        ],
+      },
+      {
+        title: '信譽憑證',
+        tag: 'credentials',
+        points: [
+          '先付費取得憑證，付款時附上；失敗則憑證作廢',
+          '可用匿名憑證保護隱私',
+          '缺點：協定複雜，需廣泛採用',
+        ],
+      },
+    ]}
+  />
+  <p>
+    Clara Shikhelman 與 Sergei Tikhomirov 在 2022 年的研究提出「無條件費用 +
+    本地信譽」的組合，後續發展出 HTLC 背書的實驗性實作；Antoine Riard 等人則提出以質押憑證（staking
+    credentials）為基礎的方案。各方案仍在評估中，最終可能是組合策略。
   </p>
+  <Callout type="info" title="縮短 HTLC 期限？">
+    降低最大 CLTV
+    能縮短每次攻擊的鎖定時間、讓流動性更快恢復；代價是長路徑更容易超時、對離線節點的容忍度下降，也要求更即時的區塊監控。
+  </Callout>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>當前狀態：</strong>
-      通道堵塞是閃電網路最重要的未解決問題之一。目前沒有完美的解決方案， 社群正在積極研究和討論各種緩解措施。
-    </p>
-  </div>
+  <h2>現在能做的緩解</h2>
+  <Compare
+    options={[
+      {
+        title: '節點層面',
+        points: [
+          '設定 <code>max_htlc_value_in_flight_msat</code> 與 <code>max_accepted_htlcs</code>',
+          '限制每個對等方的待處理 HTLC 數量與金額',
+          '使用 LND 的 circuitbreaker 等工具做速率限制',
+          '監控長時間未結算的 HTLC',
+        ],
+      },
+      {
+        title: '網路層面',
+        points: ['降低預設的最大 HTLC 期限', '提高最小 HTLC 金額', '持續研究上述的費用與信譽方案'],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">攻擊類型</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">
-        流動性堵塞 (Liquidity Jamming)
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        攻擊者發送大額支付並故意不完成（不揭示 preimage），佔用通道的流動性直到 HTLC 超時。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">
-        槽位堵塞 (Slot Jamming)
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        攻擊者發送大量小額支付，耗盡通道的 HTLC 槽位（通常限制為 483 個），阻止正常支付。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">攻擊機制詳解</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Liquidity Jamming Attack:
-
-Attacker controls two nodes A and Z:
-
-A ──> B ──> C ──> D ──> Z
-│                       │
-└── Attacker controls ──┘
-
-Attack flow:
-1. A sends payment to Z (via B-C-D route)
-2. HTLC propagates all the way to Z
-3. Z intentionally doesn't reveal preimage
-4. All intermediate channel liquidity locked
-5. Wait for HTLC timeout (hours to days)
-6. Attacker loses no funds (payment fails)
-
-Cost analysis:
-• Attacker cost: only routing fees (few sats)
-• Victim loss: liquidity locked, can't process payments
-• Duration: up to HTLC timeout (~2 weeks max)
-
-────────────────────────────────────────────
-
-Slot Jamming Attack:
-
-HTLC slot limit:
-• Max 483 pending HTLCs per channel direction
-• Required to keep commitment tx under
-  Bitcoin's max transaction size limit
-
-Attack flow:
-1. Attacker creates 483+ small payments
-2. Each payment only 1 sat
-3. All HTLC slots filled
-4. Normal payments can't go through
-
-Cost: 483 sats x routing fee = few hundred sats`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼很難解決？</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">1. 無法區分攻擊和正常失敗</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        支付失敗是閃電網路的正常現象（路由問題、離線節點等）。節點無法區分惡意攻擊和正常失敗。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">2. 洋蔥路由隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        中間節點不知道支付的發送者和接收者，無法建立信譽系統或追究責任。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">3. 去中心化網路</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        沒有中央權威可以封鎖攻擊者。任何人都可以匿名加入網路並發起攻擊。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">4. 經濟不對稱</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        攻擊者成本極低（只需路由費），但可以造成大量資金被鎖定。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">提議的解決方案</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    1. 預付費用 (Upfront Fees)
-  </h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Upfront Fee Mechanism:
-
-Current model (pay only on success):
-  Payment success: routing node collects fee
-  Payment failure: routing node gets nothing
-
-Upfront fee model:
-  When sending: immediately pay small "hold fee"
-  Success: normal routing fee
-  Failure: routing node keeps hold fee
-
-Advantages:
-• Increases attack cost
-• Compensates routing nodes for resource use
-
-Disadvantages:
-• Increases cost for normal users
-• Routing nodes might intentionally delay
-• Complex implementation`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">2. 本地信譽系統</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Local Reputation System:
-
-Each node maintains its own reputation database:
-
-Peer     | Success Rate | Reputation
----------|--------------|------------
-Node A   | 95%          | Good
-Node B   | 30%          | Suspicious
-Node C   | 5%           | Bad
-
-Behavior:
-• HTLCs from low-rep nodes: limit slots/amount
-• HTLCs from high-rep nodes: process normally
-• New nodes: gradually build reputation
-
-Challenges:
-• Attackers can build reputation first
-• Reputation can't be shared (privacy issues)
-• May cause network fragmentation`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">3. Circuit Breaker</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Circuit Breaker Plugin (CLN):
-
-Per-peer limit settings:
-  max_pending_htlcs_per_peer: 30
-  max_htlc_value_per_peer: 100000 sat
-  max_pending_duration: 1 hour
-
-When limits reached:
-• Reject new HTLCs
-• Prioritize small fast payments
-• Log suspicious behavior
-
-Limitations:
-• Only mitigation, not complete prevention
-• May affect normal large payments`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    4. 信譽憑證 (Reputation Credentials)
-  </h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Reputation Credentials (research):
-
-Concept:
-1. Nodes buy "reputation tokens" (pay via LN)
-2. Attach tokens when sending payment
-3. Payment failure: tokens destroyed
-4. Payment success: tokens can be recovered
-
-Features:
-• Purchase cost = attack cost
-• Anonymous credentials (privacy protection)
-• Transferable
-
-Challenges:
-• Increases normal payment complexity
-• Token economics design
-• Requires widespread adoption`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">5. 時間鎖降級</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Shorten HTLC Timeout:
-
-Current default:
-  Max HTLC timeout = 2016 blocks = ~2 weeks
-
-Reduced timeout:
-  Max HTLC timeout = 144 blocks = ~1 day
-
-Benefits:
-• Attack duration shortened
-• Liquidity recovers faster
-
-Problems:
-• Long-path payments more likely to timeout
-• Reduces tolerance for offline nodes
-• Requires faster block monitoring`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">當前緩解措施</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">節點層面</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>設定 max_htlc_value_in_flight</li>
-        <li>限制每個對等的 pending HTLCs</li>
-        <li>使用 Circuit Breaker 插件</li>
-        <li>監控異常模式</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">網路層面</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>減少默認 HTLC 超時</li>
-        <li>增加最小 HTLC 金額</li>
-        <li>社群信息共享</li>
-        <li>持續研究新方案</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">研究進展</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-blue-500/30 bg-blue-500/10">
-      <h4 class="font-semibold text-blue-700 dark:text-blue-400 mb-2">
-        2022: 堵塞問題被系統性研究
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        多篇學術論文分析了堵塞攻擊的經濟成本和可行性，引起社群廣泛關注。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">2023: 信譽憑證提案</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Clara Shikhelman 和 Sergei Tikhomirov 提出基於 Chaumian eCash 的信譽系統。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-purple-500/30 bg-purple-500/10">
-      <h4 class="font-semibold text-purple-700 dark:text-purple-400 mb-2">
-        持續進行: 多種方案並行研究
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        社群正在評估多種方案的權衡，可能最終採用組合策略。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/issues/1066"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Channel Jamming 討論</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://lists.linuxfoundation.org/pipermail/lightning-dev/"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Lightning-dev 郵件列表</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/lightningd/plugins/tree/master/circuitbreaker"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Circuit Breaker 插件</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/htlc-limits">HTLC 限制</a>：483 槽位與 in-flight 上限</li>
+    <li><a href="/tech/lightning/probing-privacy">探測與隱私</a>：同樣利用「失敗不收費」</li>
+    <li><a href="/tech/lightning/cltv-expiry">CLTV Expiry</a>：鎖定時間從何而來</li>
+    <li><a href="/tech/lightning/hold-invoices">Hold Invoices</a>：合法的「扣住 HTLC」用法</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/async-payments"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">非同步支付</a
-      >
-      如何實現離線接收功能。
-    </p>
-  </div>
 </ArticleLayout>

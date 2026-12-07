@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB8Macaroon from '@/components/doc/LnB8Macaroon.astro';
 ---
 
 <ArticleLayout
@@ -11,316 +16,156 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Macaroons' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="9 分鐘"
+  tags={['LND', '安全']}
   prevPage={{ title: 'Node Operation', href: '/tech/lightning/node-operation' }}
   nextPage={{ title: 'Channel Backup', href: '/tech/lightning/channel-backup' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Macaroons？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Macaroons 是 LND 使用的認證令牌系統。它們類似於 cookies，但提供更細粒度的
-    權限控制和委託能力。每個 macaroon 定義了持有者可以執行的操作。
+  <TLDR tone="bitcoin">
+    <p>
+      ① Macaroon 是 LND 的 API 認證令牌：持有它就能呼叫它允許的 RPC，像是可以<strong
+        >自行縮小權限</strong
+      >的 cookie。
+    </p>
+    <p>
+      ② 它的簽名是一條 <strong>HMAC 鏈</strong>：任何人都能往後加 caveat（限制），但沒有 root key
+      就無法拿掉任何一條。
+    </p>
+    <p>③ 為每個服務烘焙最小權限的 macaroon；<code>admin.macaroon</code> 等於節點的完整控制權。</p>
+  </TLDR>
+
+  <h2>Macaroon 的結構</h2>
+  <Steps
+    steps={[
+      {
+        title: 'Identifier',
+        body: '唯一識別碼。LND 在這裡記錄 root key ID 與這個 macaroon 允許的權限（<code>entity:action</code> 清單）。',
+      },
+      { title: 'Location（可選）', body: '簽發者的位置，例如 <code>lnd</code>。' },
+      {
+        title: 'Caveats',
+        body: '附加條件，每一條都必須成立請求才會被接受。LND 常見的 first-party caveat：<code>time-before …</code>（到期時間）、<code>ipaddr …</code>（來源 IP）。第三方 caveat 可要求其他服務驗證，LND 主要使用 first-party。',
+      },
+      {
+        title: 'Signature',
+        body: '<code>sig₀ = HMAC(root_key, identifier)</code>，每加一條 caveat：<code>sigₙ = HMAC(sigₙ₋₁, caveatₙ)</code>。最後的簽名附在 macaroon 上。',
+      },
+    ]}
+  />
+
+  <p>
+    下圖用真實的 HMAC-SHA256 示範：勾選 caveat 會延長簽名鏈；模擬不同的請求，或讓持有者偷偷刪掉一條
+    caveat，看 lnd 怎麼判斷：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>安全核心：</strong>
-      Macaroons 是保護 LND 節點的第一道防線。正確管理 macaroons 對節點安全至關重要。
-    </p>
-  </div>
+  <LnB8Macaroon label="Fig. 1" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">內建 Macaroons</h2>
+  <p>
+    關鍵在於 HMAC 是單向的：持有者手上只有最後的簽名，可以拿它當金鑰繼續
+    HMAC（加限制），卻無法倒推出前一層的簽名（拿掉限制）。只有握有 root key 的 lnd
+    能從頭重算整條鏈。
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND Default Macaroons:
+  <h2>內建的 Macaroons</h2>
+  <p>預設位於 <code>~/.lnd/data/chain/bitcoin/mainnet/</code>：</p>
+  <table>
+    <thead>
+      <tr><th>檔案</th><th>權限</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>admin.macaroon</code></td><td>全部權限，最敏感</td></tr>
+      <tr
+        ><td><code>readonly.macaroon</code></td><td
+          >唯讀：餘額、發票、通道狀態，不能付款或修改設定</td
+        ></tr
+      >
+      <tr><td><code>invoice.macaroon</code></td><td>建立與查詢發票，不能付款</td></tr>
+      <tr
+        ><td><code>invoices.macaroon</code></td><td
+          >invoices 子伺服器（例如 hold invoice、發票訂閱）</td
+        ></tr
+      >
+      <tr><td><code>chainnotifier.macaroon</code></td><td>訂閱區塊與交易確認通知</td></tr>
+      <tr><td><code>signer.macaroon</code></td><td>簽名子伺服器，用於遠端簽署等</td></tr>
+      <tr><td><code>walletkit.macaroon</code></td><td>錢包操作：地址產生、PSBT 等</td></tr>
+      <tr><td><code>router.macaroon</code></td><td>付款與路由查詢</td></tr>
+    </tbody>
+  </table>
 
-Location: ~/.lnd/data/chain/bitcoin/mainnet/
+  <h2>烘焙與縮限</h2>
+  <p>
+    權限格式為 <code>entity:action</code>。entity 包括 <code>info</code>、<code>offchain</code
+    >、<code>onchain</code>、<code>address</code>、<code>message</code>、<code>peers</code>、<code
+      >invoices</code
+    >、<code>macaroon</code>、<code>signer</code> 等；action 為 <code>read</code>、<code>write</code
+    >、<code>generate</code>。
+  </p>
+  <pre><code>{`# 唯讀監控
+lncli bakemacaroon info:read offchain:read onchain:read peers:read --save_to=./monitor.macaroon
 
-admin.macaroon
-  • Full permissions
-  • Can execute all operations
-  • Most sensitive, must be kept secure
+# 只能開發票（例如給 BTCPay Server）
+lncli bakemacaroon invoices:read invoices:write --save_to=./invoice-only.macaroon
 
-readonly.macaroon
-  • Read-only permissions
-  • Can query balances, invoices, channel status
-  • Cannot send payments or modify settings
+# 能付款，但不能動鏈上資金
+lncli bakemacaroon offchain:read offchain:write --save_to=./payment.macaroon
 
-invoice.macaroon
-  • Invoice-related permissions
-  • Create and query invoices
-  • Cannot send payments
-
-invoices.macaroon (plural)
-  • Enhanced invoice permissions
-  • Includes invoice subscriptions
-
-chainnotifier.macaroon
-  • On-chain notification permissions
-  • Subscribe to blocks and transaction confirmations
-
-signer.macaroon
-  • Signing permissions
-  • Used for remote signers
-
-walletkit.macaroon
-  • Wallet operation permissions
-  • Address generation, PSBT, etc.
-
-router.macaroon
-  • Routing permissions
-  • Send payments
-  • Route queries`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Macaroon 結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Macaroon Internal Structure:
-
-Components:
-
-1. Identifier
-   Unique identifier for tracking
-
-2. Location (optional)
-   Issuer location (e.g., "lnd")
-
-3. Caveats (conditions/restrictions)
-   • caveat 1: "entity=info"
-   • caveat 2: "entity=invoices"
-   • caveat 3: "action=read"
-   • ...
-
-4. Signature
-   HMAC signature for integrity verification
-
-Caveat Types:
-
-First-party caveats:
-  • Embedded directly in macaroon
-  • Checked by verifier
-  • Examples: time limits, IP restrictions
-
-Third-party caveats:
-  • Requires third-party verification
-  • Enables multi-party authorization
-  • LND primarily uses first-party`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">創建自定義 Macaroon</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Creating Custom Macaroons with lncli:
-
-Basic Syntax:
-
-lncli bakemacaroon <permissions...> [flags]
-
-Permission Format: entity:action
-  entities: info, offchain, onchain, address, message,
-            peers, invoices, macaroon, signer
-  actions:  read, write, generate
-
-Examples:
-
-# Read-only macaroon
-lncli bakemacaroon info:read offchain:read onchain:read
-
-# Invoice creation only
-lncli bakemacaroon invoices:read invoices:write
-
-# Can send payments, but cannot modify channels
-lncli bakemacaroon offchain:read offchain:write \\
-  --save_to=./payment.macaroon
-
-# With time limit
-lncli bakemacaroon info:read \\
-  --timeout 3600 \\
-  --save_to=./temp.macaroon
-
-# With IP restriction
-lncli bakemacaroon info:read \\
-  --allow_external_permissions \\
-  --custom_caveat "ipaddr 192.168.1.0/24"
-
-Common Permission Combinations:
-
-Monitoring (e.g., RTL, Thunderhub):
-  info:read offchain:read onchain:read peers:read
-
-Payments (e.g., BTCPay Server):
-  invoices:read invoices:write offchain:read offchain:write
-
-Full access (equivalent to admin):
-  Not recommended, use admin.macaroon`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">衍生 Macaroon</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Deriving Restricted Macaroons:
-
-Key Characteristics:
-
-Macaroon's Unique Ability:
-  • Can add caveats (restrictions)
-  • Cannot remove existing caveats
-  • No need to contact original issuer
-
-This means:
-  You can turn admin macaroon into restricted version
-  But cannot turn readonly into admin
-
-Adding Restrictions:
-
-# Add time limit
-lncli constrainmacaroon \\
-  --macaroon_file=./admin.macaroon \\
-  --timeout=3600 \\
-  --output=./temp_admin.macaroon
-
-# Add IP restriction
-lncli constrainmacaroon \\
-  --macaroon_file=./admin.macaroon \\
-  --ip_address=192.168.1.100 \\
-  --output=./restricted.macaroon
-
-Now restricted.macaroon:
-  • Retains all original permissions
-  • But can only be used from 192.168.1.100
-  • Other IPs will be rejected
-
-Delegation Scenario:
-
-Scenario: Give third-party service limited access
-
-1. Create restricted version from admin.macaroon
-2. Add time limit (1 day)
-3. Add IP restriction (service's IP)
-4. Grant only necessary permissions
-
+# 附上到期時間（秒）與 IP 限制
 lncli bakemacaroon invoices:read invoices:write \\
-  --timeout 86400 \\
-  --ip_address <service_ip> \\
-  --save_to ./service.macaroon`}</pre>
-  </div>
+  --timeout 86400 --ip_address <service_ip> --save_to=./service.macaroon
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全最佳實踐</h2>
+# 對既有的 macaroon 再加限制（不需要 lnd 參與）
+lncli constrainmacaroon --timeout 3600 --ip_address 192.168.1.100 \\
+  ./admin.macaroon ./restricted.macaroon`}</code></pre>
+  <p>
+    縮限後的 macaroon 保留原有權限，但只能在期限內、從指定 IP 使用。旗標名稱以 <code
+      >lncli bakemacaroon --help</code
+    >／<code>constrainmacaroon --help</code> 為準。
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Macaroon Security Guide:
+  <h2>安全實務</h2>
+  <Compare
+    options={[
+      {
+        title: '應該',
+        tone: 'good',
+        points: [
+          '<code>admin.macaroon</code> 限制檔案權限（<code>chmod 600</code>），不傳輸、不分享',
+          '每個用途烘焙專屬 macaroon：BTCPay 只要 invoices；監控只要 read',
+          '開發測試用短期限 + IP 限制',
+          '把 root key 資料庫（<code>macaroons.db</code>）和錢包一起備份',
+        ],
+      },
+      {
+        title: '不應該',
+        tone: 'bad',
+        points: [
+          '放在可公開存取的位置',
+          '透過不安全的通道傳送',
+          '把 admin.macaroon 交給第三方服務',
+          'commit 進版本控制',
+        ],
+      },
+    ]}
+  />
+  <Callout type="warning" title="如何撤銷">
+    Macaroon 本身沒有「撤銷清單」。LND 的做法是讓 macaroon 綁定 root key ID：用 <code
+      >lncli bakemacaroon --root_key_id &lt;id&gt;</code
+    > 為不同服務使用不同的 root key，需要撤銷時以 <code>lncli deletemacaroonid &lt;id&gt;</code> 刪除那把
+    root key，所有由它簽發的 macaroon 立即失效。不分 root key 的話，就只能整體更換、讓所有既有 macaroon
+    失效。
+  </Callout>
+  <p>
+    與傳統 API key 相比，macaroon 可以由持有者自行衍生出權限更小的版本；Core Lightning
+    則使用概念相似、但以 SHA-256 長度擴展實作的 <a href="/tech/lightning/commando-runes">Runes</a>。
+  </p>
 
-Protecting admin.macaroon:
-
-WARNING: admin.macaroon = Full node control
-
-Should:
-  • Store encrypted
-  • Limit file permissions (chmod 600)
-  • Never transmit or share
-  • Consider using Hardware Security Module (HSM)
-
-Should NOT:
-  • Place in publicly accessible location
-  • Transmit through insecure channels
-  • Give to third-party services
-  • Commit to version control
-
-Principle of Least Privilege:
-
-Create dedicated macaroon for each use case:
-
-BTCPay Server:
-  invoices:read invoices:write
-
-Monitoring Dashboard:
-  info:read peers:read offchain:read onchain:read
-
-Auto-payment Script:
-  offchain:write + amount limit
-
-Development Testing:
-  Short time limit + IP restriction
-
-Regular Rotation:
-
-1. Periodically generate new macaroons
-2. Update services using old macaroon
-3. Delete old macaroon (though cannot revoke)
-
-Note: Macaroons cannot be "revoked"
-The only way is to change LND's root key
-This invalidates all existing macaroons`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">vs API Keys</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        傳統 API keys 是固定的。 Macaroons 可以被衍生和限制。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">CLN: Runes</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Core Lightning 使用類似的 Runes 系統。 概念相似但實現不同。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>備份重要：</strong>
-      雖然 macaroons 可以重新生成，但確保 root key（macaroons.db） 和 wallet 一起備份。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
     <li>
-      <a
-        href="https://docs.lightning.engineering/lightning-network-tools/lnd/macaroons"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND Macaroons 文檔</a
-      >
+      <a href="/tech/lightning/commando-runes">Commando &amp; Runes</a>：Core Lightning 的對應機制
     </li>
-    <li>
-      <a
-        href="https://research.google/pubs/pub41892/"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Macaroons 論文</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/node-operation"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">節點運營</a
-      >
-    </li>
+    <li><a href="/tech/lightning/node-operation">節點運營</a>：整體安全清單</li>
+    <li><a href="/tech/lightning/channel-backup">通道備份</a>：和 macaroons.db 一起要備份的東西</li>
+    <li><a href="https://research.google/pubs/pub41892/">Macaroons 論文</a>（Google Research）</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/channel-backup"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道備份</a
-      >
-      確保資金安全。
-    </p>
-  </div>
 </ArticleLayout>

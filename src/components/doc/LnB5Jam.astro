@@ -1,0 +1,150 @@
+---
+/**
+ * Channel jamming: slot jamming fills the max_accepted_htlcs slots, liquidity jamming
+ * locks the channel's balance. Shows what the attacker pays today (nothing, since the
+ * HTLCs fail) versus under a hypothetical unconditional (upfront) fee.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  slots?: number;
+}
+const { label = '互動圖', slots = 483 } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="堵塞一條通道要花多少？"
+  hint="拖滑桿"
+  tone="bitcoin"
+  caption="483 是 BOLT 2 允許的 <code>max_accepted_htlcs</code> 上限（每個方向）。現行規則下失敗的 HTLC 不收任何手續費，所以攻擊者成本只有資金被鎖住的時間價值。下方的「無條件費用」是研究中的提案，數值純屬假設，可自行調整。"
+>
+  <div data-lnb5-jam data-slots={slots}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="攻擊類型">
+      <button type="button" class="v-btn v-btn-primary" data-mode="slot" aria-pressed="true"
+        >槽位堵塞</button
+      >
+      <button type="button" class="v-btn" data-mode="liq" aria-pressed="false">流動性堵塞</button>
+    </div>
+
+    <div class="mt-5 grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label">攻擊者掛住的 HTLC 數：<span class="v-stat" data-n-out></span></span>
+        <input type="range" min="0" max={slots} step="1" value="120" data-n class="mt-2" />
+      </label>
+      <label class="block">
+        <span class="v-label">每筆 HTLC 金額（sat）：<span class="v-stat" data-a-out></span></span>
+        <input type="range" min="1" max="20000" step="1" value="1" data-a class="mt-2" />
+      </label>
+      <label class="block">
+        <span class="v-label">通道容量（sat）：<span class="v-stat" data-c-out></span></span>
+        <input
+          type="range"
+          min="100000"
+          max="10000000"
+          step="100000"
+          value="2000000"
+          data-c
+          class="mt-2"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >假設的無條件費用（每筆、每跳，msat）：<span class="v-stat" data-f-out></span></span
+        >
+        <input type="range" min="0" max="10000" step="100" value="0" data-f class="mt-2" />
+      </label>
+    </div>
+
+    <div class="mt-5" data-slotview>
+      <p class="v-label mb-2">HTLC 槽位（{slots} 格）</p>
+      <div class="grid gap-[2px]" style="grid-template-columns:repeat(46,minmax(0,1fr))" data-grid>
+      </div>
+    </div>
+    <div class="mt-5 hidden" data-liqview>
+      <p class="v-label mb-2">通道出站流動性</p>
+      <div class="flex h-5 overflow-hidden rounded-full bg-[var(--border-default)]">
+        <span data-locked style="background:var(--danger)"></span>
+      </div>
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">通道可用程度</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-avail>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">攻擊者的手續費成本（現行）</p>
+        <p class="v-stat mt-1 text-xl text-[var(--accent-ink)]">0 sat</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">若有無條件費用（每跳）</p>
+        <p class="v-stat mt-1 text-xl text-[var(--quantum-ink)]" data-upfront>—</p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const slots = Number(root.dataset.slots);
+    const grid = root.querySelector<HTMLElement>('[data-grid]')!;
+    grid.innerHTML = Array.from(
+      { length: slots },
+      () => '<span class="block aspect-square rounded-[2px] bg-[var(--border-default)]"></span>'
+    ).join('');
+    const cells = [...grid.children] as HTMLElement[];
+    const get = (k: string) => Number(root.querySelector<HTMLInputElement>(`[data-${k}]`)!.value);
+    let mode: 'slot' | 'liq' = 'slot';
+
+    function calc() {
+      const n = get('n');
+      const a = get('a');
+      const c = get('c');
+      const f = get('f');
+      root.querySelector('[data-n-out]')!.textContent = String(n);
+      root.querySelector('[data-a-out]')!.textContent = a.toLocaleString();
+      root.querySelector('[data-c-out]')!.textContent = c.toLocaleString();
+      root.querySelector('[data-f-out]')!.textContent = f.toLocaleString();
+      cells.forEach((el, i) => {
+        el.style.background = i < n ? 'var(--danger)' : '';
+      });
+      const locked = Math.min(c, n * a);
+      root.querySelector<HTMLElement>('[data-locked]')!.style.width = `${(locked / c) * 100}%`;
+      const slotLeft = slots - n;
+      const liqLeft = c - locked;
+      root.querySelector('[data-avail]')!.textContent =
+        mode === 'slot'
+          ? `剩 ${slotLeft} / ${slots} 槽`
+          : `剩 ${((liqLeft / c) * 100).toFixed(1)}% 流動性`;
+      root.querySelector('[data-upfront]')!.textContent =
+        `${((n * f) / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 })} sat`;
+    }
+
+    root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) =>
+      b.addEventListener('click', () => {
+        mode = b.dataset.mode as 'slot' | 'liq';
+        root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((x) => {
+          const on = x === b;
+          x.classList.toggle('v-btn-primary', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
+        root.querySelector('[data-slotview]')!.classList.toggle('hidden', mode !== 'slot');
+        root.querySelector('[data-liqview]')!.classList.toggle('hidden', mode !== 'liq');
+        const amt = root.querySelector<HTMLInputElement>('[data-a]')!;
+        if (mode === 'liq' && Number(amt.value) < 5000) amt.value = '15000';
+        if (mode === 'slot') amt.value = '1';
+        calc();
+      })
+    );
+    root.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb5-jam]').forEach(mount)
+  );
+</script>

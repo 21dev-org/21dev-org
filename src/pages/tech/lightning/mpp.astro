@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB4Split from '@/components/doc/LnB4Split.astro';
 ---
 
 <ArticleLayout
@@ -12,333 +18,207 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="12 分鐘"
+  tags={['BOLT 4', 'BOLT 11']}
   prevPage={{ title: 'Eltoo', href: '/tech/lightning/eltoo' }}
   nextPage={{ title: 'Keysend', href: '/tech/lightning/keysend' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是多路徑支付？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    多路徑支付（Multi-Path Payments, MPP）允許將一筆支付拆分成多個較小的部分（shards），
-    通過不同的路徑同時發送。這解決了單一路徑可能沒有足夠流動性的問題， 大幅提高了大額支付的成功率。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 單一路徑的流動性有限；MPP 把付款拆成多個<strong>分片（shards）</strong>，同時走不同路徑。
+    </p>
+    <p>
+      ② 所有分片鎖在同一個 <code>payment_hash</code>，並帶著 <code>payment_secret</code> 與 <code
+        >total_msat</code
+      >。
+    </p>
+    <p>③ 收款方收齊總額才揭露 preimage，一次結算所有分片——要嘛全成功，要嘛全失敗。</p>
+  </TLDR>
+
+  <h2>單一路徑的瓶頸</h2>
+  <p>
+    Alice 要付 1 BTC 給 Dave。經 Bob、Carol 的路徑卡在 Alice–Bob 通道（0.3 BTC），經 Eve、Frank
+    的路徑卡在 Frank–Dave 通道（0.3 BTC）。沒有任何一條路徑撐得住 1 BTC，單路徑付款必然失敗。
+  </p>
+  <p>
+    MPP 的解法：每條路徑只送它承載得了的份量——兩條各送 0.3 BTC，剩下的 0.4 BTC
+    再找其他路徑。重點不是找到一條大水管，而是把多條小水管加起來。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>核心價值：</strong>
-      在閃電網路中，單一通道的流動性有限。MPP 讓你可以利用多個通道的流動性 來完成大額支付，而不需要找到一條擁有全部流動性的路徑。
-    </p>
-  </div>
+  <h2>Basic MPP 怎麼運作</h2>
+  <p>按「下一步」看兩個分片如何分頭抵達、由收款方一次結算：</p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">單路徑的限制</h2>
+  <SeqFlow
+    label="Fig. 1"
+    title="兩個分片，一次結算"
+    actors={['Alice', 'Bob', 'Eve', 'Dave']}
+    messages={[
+      {
+        from: 'Dave',
+        to: 'Alice',
+        label: 'BOLT 11 發票',
+        note: '發票帶 <code>payment_hash</code>、<code>payment_secret</code>，並在 feature bits 中宣告支援 <code>basic_mpp</code>。',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '拆成兩片',
+        note: '1,000,000 sats 拆成 600,000（經 Bob）與 400,000（經 Eve）。兩片的最後一跳 payload 都寫 <code>total_msat = 1,000,000,000</code>。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'add_htlc 600k',
+        note: '分片 1。鎖在同一個 payment_hash。',
+      },
+      { from: 'Bob', to: 'Dave', label: 'add_htlc 600k' },
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '600k / 1M：等待',
+        note: '收到的總額還不夠 <code>total_msat</code>，Dave <strong>先不揭露</strong> preimage，把這片掛著等其餘分片。',
+      },
+      { from: 'Alice', to: 'Eve', label: 'add_htlc 400k', note: '分片 2，走完全不同的路徑。' },
+      { from: 'Eve', to: 'Dave', label: 'add_htlc 400k' },
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '1M / 1M：收齊',
+        note: '同一 payment_hash、同一 payment_secret 的分片總額達標，開始結算。',
+      },
+      {
+        from: 'Dave',
+        to: 'Bob',
+        label: 'fulfill',
+        note: '同一個 preimage 結算分片 1。',
+        kind: 'secret',
+      },
+      { from: 'Dave', to: 'Eve', label: 'fulfill', note: '也結算分片 2。', kind: 'secret' },
+      { from: 'Bob', to: 'Alice', label: 'fulfill', kind: 'secret' },
+      {
+        from: 'Eve',
+        to: 'Alice',
+        label: 'fulfill',
+        note: 'Alice 拿到 preimage：整筆付款完成。',
+        kind: 'secret',
+      },
+    ]}
+    caption="橘色：鎖定資金；紫色：揭露 preimage。分片可平行送出，圖中為了清楚依序排列。"
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Single-Path Payment Problem:
+  <h3>最後一跳的 payload</h3>
+  <pre><code>payload（給收款方）
+  amt_to_forward      (type 2)   600000000 msat   # 這一片的金額
+  outgoing_cltv_value (type 4)   ...
+  payment_data        (type 8)
+    payment_secret    32 bytes                    # 來自發票
+    total_msat        1000000000                  # 整筆付款的總額</code></pre>
 
-Scenario: Alice wants to pay 1 BTC to Dave
+  <KeyFacts
+    facts={[
+      { label: 'var_onion_optin', value: '8 / 9', note: 'TLV 洋蔥 payload' },
+      { label: 'payment_secret', value: '14 / 15', note: '發票中的秘密' },
+      { label: 'basic_mpp', value: '16 / 17', note: '收款方接受多分片' },
+      { label: '收款方等待時限', value: '~60 秒', note: '規格建議值，逾時回 mpp_timeout' },
+    ]}
+  />
 
-Network state:
-Alice --[0.3]--> Bob --[0.8]--> Carol --[0.5]--> Dave
-      |                                           ^
-      +--[0.4]--> Eve --[0.6]--> Frank --[0.3]---+
-
-Path 1: Alice -> Bob -> Carol -> Dave
-        Bottleneck: 0.3 BTC (Alice-Bob channel)
-
-Path 2: Alice -> Eve -> Frank -> Dave
-        Bottleneck: 0.3 BTC (Frank-Dave channel)
-
-Problem:
-• No single path can support 1 BTC
-• Payment fails!
-
-Solution:
-• Split 1 BTC
-• Path 1 sends 0.3 BTC
-• Path 2 sends 0.3 BTC
-• Other paths send remaining 0.4 BTC`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">MPP 類型</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-blue-500/30 bg-blue-500/10">
-      <h4 class="font-semibold text-blue-700 dark:text-blue-400 mb-2">Basic MPP</h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-2">
-        接收方必須在發票中聲明支持，所有分片使用相同的 payment_hash。
-      </p>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>已廣泛部署</li>
-        <li>需要發票支持</li>
-        <li>使用 payment_secret 保護</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-purple-500/30 bg-purple-500/10">
-      <h4 class="font-semibold text-purple-700 dark:text-purple-400 mb-2">
-        AMP (Atomic Multi-Path)
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-2">
-        由 Lightning Labs 提出，每個分片使用不同的 payment_hash，提供更好的隱私。
-      </p>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>更強的隱私</li>
-        <li>可用於自發支付</li>
-        <li>無需發票聲明</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Basic MPP 機制</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Basic MPP Flow:
-
-1. Receiver generates invoice
-   Invoice:
-     payment_hash: H = SHA256(preimage)
-     payment_secret: S (32 bytes random)
-     amount: 1,000,000 sats
-     features: basic_mpp
-
-2. Sender splits payment
-   Total 1,000,000 sats -> 3 shards:
-   - Shard 1: 400,000 sats, path A
-   - Shard 2: 350,000 sats, path B
-   - Shard 3: 250,000 sats, path C
-
-3. Each shard's HTLC payload
-   Final hop payload:
-     amt_to_forward: 400000
-     outgoing_cltv_value: ...
-     payment_secret: S
-     total_msat: 1000000000
-
-4. Receiver processing
-   • Collect all HTLCs with same H and S
-   • Verify total_msat matches
-   • Wait for all shards to arrive
-   • Reveal preimage to settle all shards at once
-
-5. Atomicity guarantee
-   • All shards succeed -> payment complete
-   • Any shard fails -> all shards timeout and return`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Payment Secret</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Payment Secret Importance:
-
-Problem: MPP without payment_secret
-
-Attack scenario (Wormhole Attack):
-1. Alice sends shard 1 (500k sats) to Bob
-2. Malicious routing node Eve intercepts
-3. Eve sends her own 500k sats fake shard
-4. Receiver gets 1M sats, reveals preimage
-5. Eve uses preimage to settle Alice's shard
-6. Eve stole 500k sats!
-
-Solution: Payment Secret
-• Only invoice holder knows payment_secret
-• Receiver only accepts HTLCs with correct secret
-• Eve cannot forge shards (doesn't know secret)
-
-Feature bits:
-• var_onion_optin (bit 8/9): required
-• payment_secret (bit 14/15): required for MPP`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">AMP (Atomic Multi-Path)</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`AMP Mechanism:
-
-Differences from Basic MPP:
-
-Basic MPP:
-• All shards use same payment_hash H
-• May be correlated by routing nodes
-
-AMP:
-• Each shard has different payment_hash H_i
-• Final preimage derived from shared secret
-• Routing nodes cannot correlate shards
-
-AMP secret derivation:
-1. Sender chooses random root_share
-2. For n shards:
-   share_i = HMAC("share", root_share, i)
-   preimage_i = share_1 XOR share_2 XOR ... XOR share_i
-   hash_i = SHA256(preimage_i)
-
-3. Receiver needs all shares to calculate final preimage
-4. Ensures atomicity: can only settle after collecting all shards
-
-Advantages:
-• Each HTLC looks like independent payment
-• Stronger privacy protection
-• Supports spontaneous payments (Keysend + AMP)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">路徑選擇策略</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">均勻分割</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        將支付均勻分成 N 份，適合當所有路徑流動性相近時。
-      </p>
-      <code class="text-xs text-[var(--text-tertiary)] block mt-2">1M sats → 500k + 500k</code>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">最大流動性優先</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        優先使用流動性最大的路徑，盡量減少分片數量。
-      </p>
-      <code class="text-xs text-[var(--text-tertiary)] block mt-2"
-        >1M sats → 800k (路徑A) + 200k (路徑B)</code
-      >
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">費用優化</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        綜合考慮流動性和路由費用，找到總費用最低的分割方案。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">可靠性優先</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        選擇歷史成功率高的路徑，可能會多付一些費用。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">超時處理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`MPP Timeout Scenarios:
-
-Scenario 1: Partial shard failure
-  Shard 1: Successfully reaches receiver
-  Shard 2: Routing failure
-
-  Handling:
-  • Receiver waits reasonable time
-  • After timeout, let all HTLCs expire
-  • Sender can retry (different paths or split)
-
-Scenario 2: Receiver offline
-  All shards arrive, but receiver doesn't reveal preimage
-
-  Handling:
-  • All HTLCs timeout
-  • Funds return to sender
-
-Receiver MPP timeout setting:
-  mpp_timeout: 60 seconds (typical)
-  Timer starts after receiving first shard
-  If not complete before timeout -> abandon, wait for HTLC expiry
-
-Best practices:
-• Sender should send all shards in parallel
-• Avoid delays from sequential sending
-• Monitor partial failures and retry quickly`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Basic MPP</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">廣泛支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LND、CLN、Eclair、LDK 都支持發送和接收 Basic MPP。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-yellow-500/20 text-yellow-600 dark:text-yellow-400"
-          >AMP</span
-        >
-        <span class="text-sm font-semibold text-yellow-700 dark:text-yellow-400">部分支持</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">LND 完整支持 AMP，其他實現支持程度不一。</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">優勢與權衡</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">優勢</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>大幅提高大額支付成功率</li>
-        <li>更好地利用網路流動性</li>
-        <li>減少對單一大通道的依賴</li>
-        <li>可以並行發送加快速度</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">權衡</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>可能支付更多路由費</li>
-        <li>增加複雜性</li>
-        <li>部分失敗需要重試</li>
-        <li>佔用更多 HTLC 槽位</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h3>為什麼需要 payment_secret</h3>
+  <p>
+    <code>payment_secret</code> 只有發票持有者與收款方知道，收款方只接受帶著正確 secret 的分片。它擋掉兩件事：
+  </p>
+  <ul>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/pull/643"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Basic MPP BOLT 提案</a
-      >
+      <strong>探測</strong>：中間節點無法拿同一個 payment_hash 對下一跳發小額
+      HTLC，試探對方是不是最終收款方。
     </li>
     <li>
-      <a
-        href="https://lists.linuxfoundation.org/pipermail/lightning-dev/2018-February/000993.html"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">AMP 原始提案</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/routing" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >路由與尋路</a
-      >
+      <strong>假分片湊數</strong>：不知道 secret
+      的第三方無法往同一個付款集合裡塞分片，干擾收款方「是否已收齊」的判斷。
     </li>
   </ul>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/keysend"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Keysend</a
-      >
-      如何實現無需發票的自發支付。
-    </p>
-  </div>
+  <h2>怎麼拆：分割策略</h2>
+  <p>均勻切、依估計流動性比例切，或先試整筆、失敗再對半切。改改看各路徑的容量：</p>
+
+  <LnB4Split label="Fig. 2" amountSat={1000000} strategy="even" />
+
+  <p>
+    詳細的策略與手續費取捨見 <a href="/tech/lightning/mpp-splitting">MPP 分割策略</a>。
+  </p>
+
+  <h2>部分失敗與逾時</h2>
+  <Compare
+    options={[
+      {
+        title: '某一片路由失敗',
+        tone: 'neutral',
+        points: [
+          '已到達的分片先掛在收款方',
+          '發送方收到該片的錯誤，換路徑或拆小後重送',
+          '收款方等待時限內補齊即可結算',
+        ],
+      },
+      {
+        title: '等不到其餘分片',
+        tone: 'bad',
+        points: [
+          '收款方在時限後以 <code>mpp_timeout</code> 讓已收到的分片全部失敗',
+          '資金退回發送方，不必等到 CLTV 到期',
+          '收款方離線則不會有任何結算，HTLC 最終逾時退回',
+        ],
+      },
+    ]}
+  />
+
+  <Callout type="tip" title="發送方的最佳實踐">
+    所有分片盡量平行送出，避免依序等待；監控部分失敗並快速重試，才能在收款方的等待時限內湊齊。
+  </Callout>
+
+  <h2>Basic MPP 與 AMP</h2>
+  <Compare
+    options={[
+      {
+        title: 'Basic MPP',
+        tag: 'BOLT 標準',
+        tone: 'good',
+        points: [
+          '所有分片同一個 payment_hash',
+          '需要發票（payment_secret）',
+          '有付款證明',
+          'LND、CLN、Eclair、LDK 都支援收發',
+        ],
+      },
+      {
+        title: 'AMP',
+        tag: 'LND',
+        tone: 'neutral',
+        points: [
+          '每片不同的 payment_hash，路由節點無法關聯',
+          '可做無發票的自發支付',
+          '沒有傳統意義的付款證明',
+          '主要由 LND 實作',
+        ],
+      },
+    ]}
+  />
+
+  <h3>優勢與權衡</h3>
+  <ul>
+    <li>
+      <strong>優勢</strong
+      >：大幅提高大額付款成功率、更充分利用網路流動性、減少對單一大通道的依賴、可平行發送。
+    </li>
+    <li>
+      <strong>權衡</strong>：每片多付一次 base_fee、佔用更多 HTLC
+      槽位、部分失敗需要重試、實作較複雜。
+    </li>
+  </ul>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/mpp-splitting">MPP 分割策略</a>：怎麼拆最划算</li>
+    <li><a href="/tech/lightning/amp">AMP</a>：每片用不同雜湊的原子多路徑支付</li>
+    <li><a href="/tech/lightning/payment-secret">Payment Secret</a>：發票中的秘密</li>
+    <li><a href="/tech/lightning/payment-lifecycle">支付生命週期</a>：單一 HTLC 的完整旅程</li>
+  </ul>
 </ArticleLayout>

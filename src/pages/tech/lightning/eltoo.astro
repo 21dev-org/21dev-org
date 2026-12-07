@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -11,335 +16,183 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Eltoo' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="10 分鐘"
+  tags={['BIP 118', '研究提案']}
   prevPage={{ title: 'Route Blinding', href: '/tech/lightning/route-blinding' }}
   nextPage={{ title: 'Multi-Path Payments', href: '/tech/lightning/mpp' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Eltoo？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Eltoo（發音類似 "L2"）是一種新的閃電網路通道更新機制，由 Christian Decker 等人於 2018
-    年提出。它使用「對稱」的狀態更新取代了當前的「LN-Penalty」機制，
-    大幅簡化了通道設計，並消除了對懲罰交易的需求。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>前置條件：</strong>
-      Eltoo 需要 Bitcoin 添加 SIGHASH_ANYPREVOUT（APO）操作碼，這是一個尚未激活的軟分叉提案。 因此 Eltoo
-      目前只是理論設計，無法在主網使用。
+  <TLDR tone="bitcoin">
+    <p>
+      ① Eltoo（LN-Symmetry）用<strong>「新狀態覆蓋舊狀態」</strong
+      >取代「抓到作弊就沒收」的懲罰機制。
     </p>
-  </div>
+    <p>② 雙方持有<strong>同一份</strong>更新交易，只需保存最新狀態；舊備份不再有毒。</p>
+    <p>
+      ③ 它需要 <strong>SIGHASH_ANYPREVOUT</strong>（BIP 118）軟分叉，目前尚未啟用，主網無法使用。
+    </p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">當前機制的問題</h2>
+  <Callout type="warning" title="前置條件">
+    Eltoo 由 Christian Decker、Rusty Russell 與 Olaoluwa Osuntokun 於 2018 年提出（名稱讀作
+    "L2"）。它依賴尚未啟用的 <code>SIGHASH_ANYPREVOUT</code>，目前只有研究與測試網路上的原型實作。
+  </Callout>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LN-Penalty (Current Mechanism) Problems:
+  <h2>現行 LN-Penalty 的負擔</h2>
+  <Steps
+    steps={[
+      {
+        title: '不對稱的狀態',
+        body: 'Alice 和 Bob 手上的承諾交易不同，每次更新都產生兩份交易，增加實作複雜度。',
+      },
+      {
+        title: '儲存隨更新次數增長',
+        body: '要能懲罰作弊，就得保留對方每個舊狀態的撤銷資訊；瞭望塔也要為每次更新存一份資料。',
+      },
+      {
+        title: '有毒狀態',
+        body: '不小心廣播舊狀態（例如從舊備份恢復）會被全額沒收。見 <a href="/tech/lightning/channel-backup">通道備份</a>。',
+      },
+      {
+        title: '多方通道極難設計',
+        body: '懲罰誰、怎麼分配被沒收的資金，在三人以上時變得非常複雜。',
+      },
+    ]}
+  />
 
-1. Asymmetric State
-   Alice's commitment tx != Bob's commitment tx
-   Each update produces two different transactions
-   Increases complexity and potential errors
-
-2. State Storage Burden
-   Each channel update requires storing:
-   • New commitment tx
-   • Peer's revocation key
-   • All HTLC timeout/success transactions
-
-   10,000 updates ~ several GB of data!
-
-3. Penalty Mechanism Risks
-   • Must store all old states
-   • Lost old states = cannot penalize cheater
-   • Watchtower needs massive storage
-
-4. Toxic State
-   • Accidentally broadcasting old state may cause total loss
-   • Hardware failure can cause disaster
-   • Complex backup requirements`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Eltoo 設計</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Eltoo Core Concept:
-
-Symmetric State:
-Alice and Bob use the same update tx and settle tx
-
-         Funding TX
-         (2-of-2 multisig)
-              |
-              v
-         Update TX (state n)
-         Can be overwritten by state n+1
-              |
-              v
-         Settlement TX
-         Final balance distribution to Alice and Bob
-
-Key Features:
-• Anyone can "overwrite" old state with newer state
-• No penalty mechanism needed
-• Only need to store latest state`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">SIGHASH_ANYPREVOUT</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Eltoo 的關鍵是 SIGHASH_ANYPREVOUT（APO），一種新的簽名哈希標誌：
+  <h2>關鍵：SIGHASH_ANYPREVOUT</h2>
+  <Compare
+    options={[
+      {
+        title: 'SIGHASH_ALL（現行）',
+        tone: 'neutral',
+        points: [
+          '簽名承諾了要花費的 outpoint（txid:vout）',
+          '一個簽名只能花費一個特定的 UTXO',
+          '更新交易 n+1 只能接在一個預先決定的輸出後面',
+        ],
+      },
+      {
+        title: 'ANYPREVOUT（BIP 118）',
+        tone: 'good',
+        points: [
+          '簽名<strong>不承諾</strong> outpoint，只要腳本條件相符就能「重新綁定」到別的輸出',
+          '<code>ANYPREVOUTANYSCRIPT</code> 連 scriptPubKey 與金額也不承諾',
+          '更新交易 n+1 可以花費 funding 輸出，<strong>或任何一個更早的更新交易輸出</strong>',
+        ],
+      },
+    ]}
+  />
+  <p>
+    BIP 118 的前身是 <code>SIGHASH_NOINPUT</code>；現行版本定義在 Taproot 的 tapscript
+    中，使用新的公鑰類型來選用這些 sighash 模式。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`SIGHASH_ANYPREVOUT Explained:
-
-Traditional signature (SIGHASH_ALL):
-  Signature commits to = Hash(
-    all inputs (including txid and vout) +
-    all outputs
-  )
-  -> Signature bound to specific input UTXO
-
-ANYPREVOUT:
-  Signature commits to = Hash(
-    input's scriptPubKey (not txid/vout) +
-    all outputs
-  )
-  -> Signature not bound to specific UTXO, can attach to any compatible output
-
-This means:
-  Update TX n+1 signature can spend:
-  • Funding TX output
-  • Or Update TX n output
-  • Or any earlier Update TX output
-
-  As long as output script is compatible!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">狀態更新流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Eltoo State Transitions:
-
-Initial state:
-Funding TX --[state 0]--> Update TX 0 --> Settlement TX 0
-                          Alice: 5 BTC
-                          Bob:   5 BTC
-
-Alice pays 1 BTC to Bob:
-Funding TX --[state 1]--> Update TX 1 --> Settlement TX 1
-                          Alice: 4 BTC
-                          Bob:   6 BTC
-
-Bob pays 2 BTC to Alice:
-Funding TX --[state 2]--> Update TX 2 --> Settlement TX 2
-                          Alice: 6 BTC
-                          Bob:   4 BTC
-
-Close channel (normal):
-1. Both parties agree to use latest state
-2. Broadcast Update TX 2
-3. Wait for timelock
-4. Broadcast Settlement TX 2
-
-Close channel (someone cheats):
-1. Alice broadcasts old Update TX 0
-2. Bob notices, broadcasts Update TX 2
-3. Update TX 2 "overwrites" Update TX 0
-4. Settlement uses Settlement TX 2
-
-No penalty! Just restores to correct state.`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">交易結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Eltoo Transaction Structure:
-
-Funding TX:
-  Output:
-    2-of-2 MuSig (Alice + Bob)
-    or Taproot output
-
-Update TX (state n):
-  Input:
-    Signed with SIGHASH_ANYPREVOUT
-    Can spend Funding TX or any earlier Update TX
-
-  Output:
-    <state_n+1 pubkey> CHECKSIG
-    or after CSV timelock:
-    <settlement pubkey> CHECKSIG
-
-  nLockTime: state number (ensures ordering)
-
-Settlement TX:
-  Input:
-    Spends Update TX output (after CSV)
-
-  Outputs:
-    Alice: X BTC
-    Bob:   Y BTC
-    (distributed according to latest state)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Eltoo vs LN-Penalty</h2>
-
-  <div class="overflow-x-auto mb-8">
-    <table class="w-full text-sm border-collapse">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 text-[var(--text-primary)]">特性</th>
-          <th class="text-left py-3 px-4 text-[var(--text-primary)]">LN-Penalty（當前）</th>
-          <th class="text-left py-3 px-4 text-[var(--text-primary)]">Eltoo</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">狀態對稱性</td>
-          <td class="py-3 px-4 text-red-500">非對稱</td>
-          <td class="py-3 px-4 text-green-500">對稱</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">存儲需求</td>
-          <td class="py-3 px-4 text-red-500">O(n) - 所有舊狀態</td>
-          <td class="py-3 px-4 text-green-500">O(1) - 只需最新</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">作惡懲罰</td>
-          <td class="py-3 px-4">全額沒收</td>
-          <td class="py-3 px-4">只是更正狀態</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">有毒備份</td>
-          <td class="py-3 px-4 text-red-500">是（舊備份危險）</td>
-          <td class="py-3 px-4 text-green-500">否（任何備份安全）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Watchtower 存儲</td>
-          <td class="py-3 px-4 text-red-500">每次更新都要存</td>
-          <td class="py-3 px-4 text-green-500">只存最新</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">多方通道</td>
-          <td class="py-3 px-4 text-red-500">極其複雜</td>
-          <td class="py-3 px-4 text-green-500">自然支持</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Bitcoin 要求</td>
-          <td class="py-3 px-4 text-green-500">當前已支援</td>
-          <td class="py-3 px-4 text-yellow-500">需要 APO 軟分叉</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Channel Factories</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Eltoo 的一個重要應用是實現 Channel Factories（通道工廠）：
+  <h2>作弊只會被「蓋過去」</h2>
+  <p>
+    每個更新交易的 <code>nLockTime</code> 寫著狀態編號，輸出腳本則規定：只有狀態編號更大的更新交易能接著花費它；否則要等一段
+    CSV 延遲後才能用對應的結算交易。
   </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="Alice 廣播舊狀態，Bob 用最新狀態覆蓋"
+    actors={['Alice', 'Bob', '比特幣鏈']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: '狀態 0 → 1 → 2',
+        note: '每次付款，雙方簽一份新的<strong>更新交易</strong>與對應的<strong>結算交易</strong>，然後丟掉舊的。兩人持有的是同一份交易。',
+      },
+      {
+        from: 'Alice',
+        to: '比特幣鏈',
+        label: '廣播更新交易 #0',
+        note: 'Alice 想回到對她較有利的狀態 0。',
+        kind: 'fail',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '發現舊狀態',
+        note: 'Bob 在 CSV 延遲期間內看到鏈上出現 #0。',
+      },
+      {
+        from: 'Bob',
+        to: '比特幣鏈',
+        label: '廣播更新交易 #2',
+        note: '因為 ANYPREVOUT，#2 的簽名可以直接接在 #0 的輸出後面（不必知道 #0 的 txid）。狀態 2 &gt; 0，條件成立。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '等待 CSV 延遲',
+        note: '若沒有人再拿出更新的狀態，延遲過後就能結算。',
+      },
+      {
+        from: 'Bob',
+        to: '比特幣鏈',
+        label: '廣播結算交易 #2',
+        note: '依狀態 2 的餘額分配。Alice 沒有被沒收任何資金——她只是浪費了手續費。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="正常關閉時雙方直接合作簽一筆關閉交易；上圖是一方試圖使用舊狀態的情況。"
+  />
+  <pre><code>Funding 交易      2-of-2（MuSig 或 Taproot 輸出）
+   │
+更新交易 #n       簽名使用 ANYPREVOUT，可花 funding 或任何更早的更新輸出
+   │              nLockTime = 狀態編號（確保只能往前覆蓋）
+   │              輸出：更新的更新交易可直接花費；或 CSV 延遲後交給結算交易
+結算交易 #n       依狀態 n 分配餘額（含 HTLC 輸出）</code></pre>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Factory Concept:
+  <h2>Eltoo vs LN-Penalty</h2>
+  <table>
+    <thead>
+      <tr><th>特性</th><th>LN-Penalty（現行）</th><th>Eltoo</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>狀態對稱性</td><td>非對稱</td><td>對稱</td></tr>
+      <tr><td>需保存的狀態</td><td>隨更新次數增長</td><td>只需最新狀態</td></tr>
+      <tr><td>作弊的後果</td><td>全額沒收</td><td>被較新狀態覆蓋</td></tr>
+      <tr><td>舊備份</td><td>有毒，廣播會被懲罰</td><td>廣播只會被覆蓋，不被沒收</td></tr>
+      <tr><td>瞭望塔儲存</td><td>每次更新一份</td><td>只存最新一份</td></tr>
+      <tr><td>多方通道</td><td>極其複雜</td><td>較易擴展</td></tr>
+      <tr><td>需要軟分叉</td><td>否</td><td>需要 ANYPREVOUT</td></tr>
+    </tbody>
+  </table>
+  <Callout type="info" title="不再有毒，但仍需要最新狀態">
+    若你遺失資料，而對方廣播一個對他有利的舊狀態，你仍需要手上有更新的狀態才能覆蓋它。Eltoo
+    讓「誤用舊備份」不再致命，但不能取代備份與監看。
+  </Callout>
 
-Traditional mode: Each channel needs one on-chain tx
-  Alice--Bob: 1 tx
-  Alice--Carol: 1 tx
-  Bob--Carol: 1 tx
-  Total 3 on-chain transactions
+  <h2>Channel Factories 與軟分叉進展</h2>
+  <p>
+    Eltoo 最重要的應用之一是 <a href="/tech/lightning/channel-factories">通道工廠</a
+    >：多人共用一筆鏈上交易開出多條通道。對稱狀態讓多方協調大幅簡化，有人離線也不會引發懲罰問題。
+  </p>
+  <Steps
+    steps={[
+      {
+        title: 'BIP 118：SIGHASH_ANYPREVOUT',
+        body: '原名 SIGHASH_NOINPUT，後改寫為 Taproot 版本。提案存在多年，尚未進入啟用流程。',
+      },
+      {
+        title: '社群討論',
+        body: '部分開發者擔心簽名可被重新綁定帶來的使用風險，以及與其他 covenant 提案的取捨。',
+      },
+      {
+        title: '替代方案',
+        body: '<code>OP_CHECKTEMPLATEVERIFY</code>、<code>OP_CAT</code> 等其他提案也可能組合出類似的功能，但設計不同。',
+      },
+    ]}
+  />
 
-Channel Factory:
-
-      Factory Funding TX
-      (N-of-N multisig)
-      Alice + Bob + Carol + ...
-              |
-      +-------+-------+
-      |               |
-  Alice-Bob      Bob-Carol
-   Channel        Channel
-
-  Only 1 on-chain tx to open multiple channels!
-
-Eltoo advantages:
-• Multi-party coordination simpler (symmetric state)
-• Anyone going offline doesn't cause penalty risk
-• Can dynamically adjust channels within Factory`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">APO 軟分叉進展</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-blue-500/30 bg-blue-500/10">
-      <h4 class="font-semibold text-blue-700 dark:text-blue-400 mb-2">
-        BIP 118: SIGHASH_ANYPREVOUT
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        原名 SIGHASH_NOINPUT，由 Christian Decker 提出。定義了新的簽名哈希模式。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">社群討論中</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        APO 提案已存在多年，但尚未進入激活流程。一些開發者擔心潛在的安全風險。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-purple-500/30 bg-purple-500/10">
-      <h4 class="font-semibold text-purple-700 dark:text-purple-400 mb-2">替代方案</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        OP_CHECKTEMPLATEVERIFY (CTV) 和 OP_CAT 也可能實現類似功能，但設計不同。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://blockstream.com/eltoo.pdf"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Eltoo 論文</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://github.com/bitcoin/bips/blob/master/bip-0118.mediawiki"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BIP 118: SIGHASH_ANYPREVOUT</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/commitment-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">承諾交易（當前機制）</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/revocation">撤銷機制</a>：現行 LN-penalty 如何運作</li>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：現行的非對稱交易結構</li>
+    <li><a href="/tech/lightning/channel-factories">Channel Factories</a>：Eltoo 最重要的應用</li>
+    <li><a href="/tech/lightning/channel-backup">通道備份</a>：有毒備份問題</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/mpp"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">多路徑支付</a
-      >
-      如何提高大額支付的成功率。
-    </p>
-  </div>
 </ArticleLayout>

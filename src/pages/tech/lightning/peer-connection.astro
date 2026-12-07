@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
@@ -12,290 +16,161 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="10 分鐘"
+  tags={['BOLT 8', 'BOLT 1']}
   prevPage={{ title: 'BOLT Messages', href: '/tech/lightning/bolt-messages' }}
   nextPage={{ title: 'Gossip Protocol', href: '/tech/lightning/gossip' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">連接概述</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路節點之間的通訊使用 BOLT 8 定義的加密協議，基於 Noise Protocol Framework。
-    每個連接都經過身份驗證和加密，確保通訊安全和節點身份驗證。
+  <TLDR tone="bitcoin">
+    <p>① 節點的身分就是一把 secp256k1 公鑰；連線字串是 <code>pubkey@host:port</code>。</p>
+    <p>② 連線先跑三步的 Noise_XK 握手：發起方事先知道對方公鑰，對方到第三步才知道你是誰。</p>
+    <p>
+      ③ 握手後每則訊息都用 ChaCha20-Poly1305 加密，金鑰定期輪換，舊訊息不會因日後金鑰外洩而被解開。
+    </p>
+  </TLDR>
+
+  <h2>節點身分與地址</h2>
+  <p>
+    每個節點以一把 33 bytes 的壓縮 secp256k1 公鑰（66 個 hex 字元）識別。這把金鑰用來做握手時的
+    ECDH、簽署 gossip 訊息，也是別人驗證 <code>channel_announcement</code> 的依據。連線時需要公鑰加上網路地址：
+  </p>
+  <pre><code>{`02778f4a4a…@203.0.113.10:9735      # IPv4，預設 port 9735
+02778f4a4a…@xyz…abc.onion:9735     # Tor v3 onion`}</code></pre>
+  <p>
+    地址可以是 IPv4、IPv6、Tor v3 或 DNS 主機名，透過 <a href="/tech/lightning/node-announcements"
+      >node_announcement</a
+    > 公告。只公告 .onion 能隱藏 IP，但延遲較高。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>Noise_XK：</strong>
-      閃電網路使用 Noise_XK 握手模式，發起者知道回應者的公鑰， 但回應者在握手過程中才得知發起者身份。
-    </p>
-  </div>
+  <KeyFacts
+    facts={[
+      { label: 'Act One', value: '50 B', note: 'version + 臨時公鑰 + MAC' },
+      { label: 'Act Two', value: '50 B', note: 'version + 臨時公鑰 + MAC' },
+      { label: 'Act Three', value: '66 B', note: 'version + 加密靜態公鑰 + MAC' },
+      { label: '單則訊息上限', value: '65535 B', note: '長度欄位為 2 bytes' },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">節點身份</h2>
+  <h2>Noise_XK 握手</h2>
+  <p>
+    <a href="https://github.com/lightning/bolts/blob/master/08-transport.md">BOLT 8</a> 採用 Noise Protocol
+    Framework 的 XK 模式：發起方（I）已知回應方（R）的靜態公鑰 <code>rs</code
+    >，回應方則在握手最後一步才收到發起方的靜態公鑰。逐步看三個 Act：
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Node Identity:
+  <SeqFlow
+    label="Fig. 1"
+    title="BOLT 8 握手與 init"
+    actors={['發起方 I', '回應方 R']}
+    messages={[
+      {
+        from: '發起方 I',
+        to: '發起方 I',
+        label: '初始化狀態',
+        note: '雙方以協定名稱、prologue「lightning」與 R 的靜態公鑰初始化 <code>h</code> 與 <code>ck</code>（見下方）。',
+      },
+      {
+        from: '發起方 I',
+        to: '回應方 R',
+        label: 'Act One · 50 B',
+        note: 'I 產生臨時金鑰 <code>e</code>，算 <code>es = ECDH(e, rs)</code>，用 HKDF 導出 <code>temp_k1</code>，對空字串加密得到 16 bytes MAC。送出 <code>0x00 ‖ e.pub ‖ MAC</code>。',
+        kind: 'secret',
+      },
+      {
+        from: '回應方 R',
+        to: '發起方 I',
+        label: 'Act Two · 50 B',
+        note: 'R 驗證 MAC，產生自己的臨時金鑰，算 <code>ee = ECDH(e_R, e_I)</code>，導出 <code>temp_k2</code>，送出 <code>0x00 ‖ e_R.pub ‖ MAC</code>。',
+        kind: 'secret',
+      },
+      {
+        from: '發起方 I',
+        to: '回應方 R',
+        label: 'Act Three · 66 B',
+        note: 'I 用 <code>temp_k2</code> 加密自己的靜態公鑰（33 + 16 = 49 bytes），再算 <code>se = ECDH(s_I, e_R)</code> 導出 <code>temp_k3</code> 加上最後的 MAC。R 到這一步才知道 I 是誰。',
+        kind: 'secret',
+      },
+      {
+        from: '回應方 R',
+        to: '回應方 R',
+        label: '分出 sk / rk',
+        note: '<code>sk, rk = HKDF(ck, 空)</code>：兩個方向各一把傳輸金鑰，nonce 從 0 開始。',
+      },
+      {
+        from: '發起方 I',
+        to: '回應方 R',
+        label: 'init',
+        note: '加密通道上的第一則訊息：交換 feature bits 與關心的鏈（<code>networks</code>）。偶數位元不相容就斷線。',
+      },
+      {
+        from: '回應方 R',
+        to: '發起方 I',
+        label: 'init',
+        note: '雙方都收到 <code>init</code> 後，才開始其他訊息（gossip、開通道、<code>channel_reestablish</code>…）。',
+      },
+    ]}
+    caption="三個 Act 各做一次 ECDH：es、ee、se。任一步 MAC 驗證失敗就立刻斷線。"
+  />
 
-節點公鑰 (Node Public Key)：
-• 格式：secp256k1 壓縮公鑰（33 bytes）
-• 範例：02778f4a4a...（66 hex 字元）
+  <h2>金鑰衍生與訊息加密</h2>
+  <pre><code>{`握手前的初始化（雙方）
+  protocolName = "Noise_XK_secp256k1_ChaChaPoly_SHA256"
+  h  = SHA-256(protocolName)
+  ck = h
+  h  = SHA-256(h || "lightning")          # prologue
+  h  = SHA-256(h || rs.pub)               # 回應方的靜態公鑰
 
-用途：
-• 唯一識別節點
-• 加密通訊（ECDH）
-• 簽署訊息
-• 驗證通道公告
+每次 ECDH 之後
+  ck, temp_k = HKDF(ck, ecdh_result)      # HKDF-SHA256，輸出兩個 32 bytes
+  h 持續混入每一段送出的密文（握手雜湊）`}</code></pre>
 
-節點地址 (Node Address)：
-• 連接字串格式：<node_pubkey>@<host>:<port>
-• 範例：
-  - 02778f4a4a...@192.168.1.100:9735
-  - 02778f4a4a...@mynode.onion:9735
-• 預設端口：9735（主網）、19735（測試網）
+  <p>握手完成後，每則訊息被包成兩段 AEAD 密文：</p>
+  <pre><code>{`+-------------------+-----------------------+-----------+
+| 加密長度 (2 + 16) | 加密內容 (≤ 65535)    | MAC (16)  |
++-------------------+-----------------------+-----------+
 
-地址類型 (Address Types)：
-• IPv4：常規 IP 地址
-• IPv6：IPv6 地址
-• Torv3：Tor 洋蔥地址（隱私）
-• DNS：域名解析
-• WebSocket：瀏覽器連接（某些實現）`}</pre>
-  </div>
+ChaCha20-Poly1305，96-bit nonce = 4 bytes 0 + 64-bit little-endian 計數器
+長度與內容各加密一次，所以每則訊息讓 nonce 前進 2`}</code></pre>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Noise Protocol 握手</h2>
+  <Callout type="info" title="金鑰輪換">
+    <code>sk</code> 與 <code>rk</code> 各自獨立輪換：某把金鑰被用來加密或解密 1000 次（也就是每 500 則訊息）後，執行
+    <code>ck', k' = HKDF(ck, k)</code> 並把 nonce 歸零。忘掉舊金鑰，就算日後目前的金鑰外洩，也解不開過去的訊息。
+  </Callout>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT 8 Handshake (Noise_XK):
-
-Message Flow:
-
-  Initiator (I)                     Responder (R)
-       |                                 |
-       |---- Act One (50 bytes) -------->|
-       |                                 |
-       |<--- Act Two (50 bytes) ---------|
-       |                                 |
-       |---- Act Three (66 bytes) ------>|
-       |                                 |
-       |     [Handshake complete]        |
-       |<==== Encrypted Messages =======>|
-
-Act One (Initiator -> Responder):
-• 50 bytes 結構：
-  - version: 1 byte（0x00）
-  - ephemeral_key: 33 bytes（發起者臨時公鑰）
-  - tag: 16 bytes（ChaCha20-Poly1305 MAC）
-• 發起者步驟：
-  1. 生成臨時金鑰對 (e_i, E_i)
-  2. 計算 ECDH：es = E_i * rs（回應者靜態公鑰）
-  3. 衍生加密金鑰
-  4. 加密並發送
-
-Act Two (Responder -> Initiator):
-• 50 bytes 結構：
-  - version: 1 byte（0x00）
-  - ephemeral_key: 33 bytes（回應者臨時公鑰）
-  - tag: 16 bytes（ChaCha20-Poly1305 MAC）
-• 回應者步驟：
-  1. 解密 Act One，驗證
-  2. 生成臨時金鑰對 (e_r, E_r)
-  3. 計算 ECDH：ee = E_r * E_i
-  4. 加密並發送
-
-Act Three (Initiator -> Responder):
-• 66 bytes 結構：
-  - version: 1 byte（0x00）
-  - encrypted_pubkey: 49 bytes（發起者靜態公鑰，加密）
-  - tag: 16 bytes（ChaCha20-Poly1305 MAC）
-• 發起者步驟：
-  1. 計算 ECDH：se = s_i * E_r
-  2. 加密自己的靜態公鑰
-  3. 發送，握手完成`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">金鑰衍生</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HKDF Key Derivation:
-
-握手狀態 (Handshake State)：
-• h: 握手哈希（持續更新）
-• ck: 鏈接金鑰（用於 HKDF）
-• k: 當前加密金鑰
-• n: nonce（計數器）
-
-初始化 (Initialization)：
-• 協議名稱："Noise_XK_secp256k1_ChaChaPoly_SHA256"
-• h = SHA256(protocol_name || prologue)
-• ck = h
-• prologue = "lightning"
-
-HKDF 擴展：
-• (ck, k) = HKDF(ck, input_key_material)
-• 每次 ECDH 計算後：
-  - 混入 ECDH 結果
-  - 更新 ck 和 k
-  - 重置 nonce
-
-最終金鑰 (Final Keys)：
-• 發送金鑰：用於加密發送的訊息
-• 接收金鑰：用於解密接收的訊息
-• 兩個金鑰通過最終 HKDF 分割獲得`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">訊息加密</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Message Encryption (Post-Handshake):
-
-Encrypted Message Format:
-+----------------+------------------+------------+
-| Length Cipher  | Message Cipher   | MAC        |
-| (18 bytes)     | (variable)       | (16 bytes) |
-+----------------+------------------+------------+
-
-長度密文 (Length Ciphertext)：
-• 原始長度：2 bytes（big-endian）
-• 加密後：2 bytes
-• MAC：16 bytes
-
-訊息密文 (Message Ciphertext)：
-• 原始訊息：最大 65535 bytes
-• MAC：16 bytes
-
-加密算法 (ChaCha20-Poly1305 AEAD)：
-• 加密：
-  ciphertext = ChaCha20(key, nonce, plaintext)
-  tag = Poly1305(key, ciphertext)
-• nonce：64-bit 計數器，little-endian，前 4 bytes 為 0
-• 每條訊息後 nonce++
-
-金鑰輪換 (Key Rotation)：
-• 每 1000 條訊息輪換金鑰：
-  if (nonce >= 1000) {
-    (ck, k) = HKDF(ck, k)
-    nonce = 0
-  }
-• 前向安全：舊金鑰無法解密新訊息`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">連接管理</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Ping/Pong</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        定期發送 ping 訊息保持連接活躍。 對方必須以 pong 回應。可用於估計延遲。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Init 訊息</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        握手後第一個訊息。交換功能位， 確定雙方支援的協議功能。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Warning/Error</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        warning 訊息用於非致命問題。 error 訊息可能導致通道或連接關閉。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">重連機制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        斷線後節點會自動嘗試重連。 channel_reestablish 訊息同步通道狀態。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">連接命令</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Connection Commands:
-
-LND:
-# Connect to node
+  <h2>連線管理</h2>
+  <table>
+    <thead>
+      <tr><th>訊息</th><th>用途</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>init</code></td><td>握手後第一則，交換功能位元</td></tr>
+      <tr
+        ><td><code>ping</code> / <code>pong</code></td><td
+          >保持連線、偵測斷線，也可粗估延遲；收到 ping 依其要求的長度回 pong</td
+        ></tr
+      >
+      <tr><td><code>warning</code></td><td>非致命問題的通知</td></tr>
+      <tr><td><code>error</code></td><td>致命錯誤，可能導致通道關閉</td></tr>
+      <tr><td><code>channel_reestablish</code></td><td>重新連線後同步每條通道的狀態</td></tr>
+    </tbody>
+  </table>
+  <p>
+    連線依序經過：TCP 連線 → Noise 握手 → 交換 <code>init</code> → 正常通訊；斷線後節點會自動重連並重新握手。常用指令：
+  </p>
+  <pre><code>{`# LND
 lncli connect <pubkey>@<host>:<port>
-
-# List connected peers
 lncli listpeers
-
-# Disconnect
 lncli disconnect <pubkey>
 
-# Get node info
-lncli getnodeinfo <pubkey>
-
-Core Lightning:
-# Connect to node
+# Core Lightning
 lightning-cli connect <pubkey>@<host>:<port>
-
-# List peers
 lightning-cli listpeers
+lightning-cli disconnect <pubkey>`}</code></pre>
 
-# Disconnect
-lightning-cli disconnect <pubkey>
-
-# Node info
-lightning-cli listnodes <pubkey>
-
-連接狀態 (Connection States)：
-• Connecting：正在建立 TCP 連接
-• Noise handshake：正在進行加密握手
-• Init exchange：交換功能位
-• Connected：完全連接
-• Reconnecting：斷線重連中`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>Tor 連接：</strong>
-      使用 Tor 隱藏 IP 地址。節點可以只透過 .onion 地址公告， 增強隱私但可能增加延遲。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/08-transport.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 8 Transport</a
-      >
-    </li>
-    <li>
-      <a
-        href="https://noiseprotocol.org/"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Noise Protocol Framework</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/bolt-messages"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 訊息協議</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/bolt-messages">BOLT 訊息協議</a>：連線上傳的訊息格式</li>
+    <li><a href="/tech/lightning/node-announcements">節點公告</a>：從哪裡拿到對方的地址</li>
+    <li><a href="/tech/lightning/feature-bits">功能位元</a>：<code>init</code> 裡交換的內容</li>
+    <li><a href="/tech/lightning/gossip">Gossip 協議</a>：連線建立後最先開始流動的資料</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/gossip"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Gossip 協議</a
-      >
-      如何在節點間傳播網路資訊。
-    </p>
-  </div>
 </ArticleLayout>

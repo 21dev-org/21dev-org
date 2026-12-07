@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -12,340 +17,201 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="12 分鐘"
+  tags={['BOLT 12', 'Onion Messages', '草案']}
   prevPage={{ title: 'Channel Jamming', href: '/tech/lightning/channel-jamming' }}
   nextPage={{ title: 'LNURL', href: '/tech/lightning/lnurl' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">在線要求問題</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路的設計假設雙方在支付時都在線。接收方需要在線來生成發票、揭示 preimage、
-    更新通道狀態。這對服務器節點沒問題，但對移動設備用戶是個挑戰—— 你不能要求用戶的手機 24/7
-    在線才能收款。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 閃電付款要求收款方<strong>在線</strong>：產生發票、揭露
+      preimage、更新通道狀態——手機錢包很難做到。
+    </p>
+    <p>② 非同步支付的目標：收款方離線時也能「答應收款」，上線後再無需信任地完成結算。</p>
+    <p>
+      ③ 目前的提案讓 HTLC 停在<strong>發送方自己的 LSP</strong>，收款方上線後用 onion message
+      通知放行。
+    </p>
+  </TLDR>
+
+  <h2>為什麼需要在線</h2>
+  <p>
+    伺服器節點全天在線，沒有問題；但你不能要求使用者的手機 24
+    小時開著閃電錢包才能收款。更麻煩的是，發送方往往也是手機：雙方很少剛好同時在線。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>核心問題：</strong>
-      傳統閃電網路需要接收方在線來完成支付。非同步支付的目標是讓離線用戶也能「收款」， 然後在上線時完成結算。
-    </p>
-  </div>
+  <h2>現有做法與局限</h2>
+  <Compare
+    options={[
+      {
+        title: '託管錢包',
+        tone: 'bad',
+        points: ['隨時能收款，最簡單', '資金由第三方控制', '隱私與對手方風險'],
+      },
+      {
+        title: 'LSP 代收 + 推播喚醒',
+        tone: 'neutral',
+        points: [
+          'LSP 短暫持有 HTLC，推播通知喚醒 App 完成結算',
+          '使用者仍掌控資金，體驗較好',
+          'App 必須能在短時間內被喚醒；LSP 可以審查付款',
+        ],
+      },
+      {
+        title: 'Hold Invoice 等待',
+        tone: 'bad',
+        points: [
+          '付款可以「等」收款方',
+          '整條路徑的流動性被鎖住，形同堵塞',
+          '受最後一跳 CLTV 到期限制',
+        ],
+      },
+    ]}
+  />
+  <p>
+    Phoenix、Breez 等行動錢包目前主要採用第二種：LSP 收到付款後以推播通知喚醒 App，在 HTLC
+    到期前完成結算。理想的方案則是：收款方離線時能承諾收款、上線時無需信任地結算，而且<strong
+      >不佔用網路上其他人的流動性</strong
+    >。
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">當前解決方案的局限</h2>
+  <h2>提案中的流程</h2>
+  <p>
+    目前推進中的設計結合 <a href="/tech/lightning/bolt12-offers">BOLT 12</a> 與 <a
+      href="/tech/lightning/onion-messages">onion messages</a
+    >。關鍵在於 HTLC 被持有的位置：不是在收款方那頭，而是在<strong>發送方自己的 LSP</strong>。
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Existing Solutions and Their Problems:
+  <SeqFlow
+    label="Fig. 1"
+    title="非同步支付：HTLC 停在發送方的 LSP"
+    actors={['Alice', 'Alice LSP', 'Bob LSP', 'Bob']}
+    messages={[
+      {
+        from: 'Bob',
+        to: 'Bob LSP',
+        label: '預存靜態發票',
+        note: 'Bob 在線時，事先把<strong>靜態發票</strong>交給自己的 LSP，讓 LSP 在他離線時代為回應。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob LSP',
+        label: 'invoice_request',
+        note: 'Alice 依 Bob 的 offer 發出請求（onion message）。Bob 此時離線。',
+      },
+      {
+        from: 'Bob LSP',
+        to: 'Alice',
+        label: '靜態發票',
+        note: 'LSP 代回 Bob 預存的靜態發票。它不含收款方選定的 payment_hash，preimage 由發送方產生（類似 keysend）。',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice LSP',
+        label: 'update_add_htlc（持有）',
+        note: 'HTLC 標記為「請持有」：Alice 的 LSP 先不往下轉發。被鎖住的只有 Alice 與她自己 LSP 之間的流動性。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob LSP',
+        label: 'held_htlc_available',
+        note: 'onion message：「有一筆 HTLC 在等你」。Bob 離線，由他的 LSP 暫存這則訊息。之後 Alice 可以關掉 App。',
+      },
+      {
+        from: 'Bob LSP',
+        to: 'Bob',
+        label: '轉交訊息',
+        note: 'Bob 上線，LSP 把暫存的 onion message 交給他。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice LSP',
+        label: 'release_held_htlc',
+        note: 'Bob 透過回覆路徑直接通知 Alice 的 LSP：我在線了，請放行。',
+      },
+      { from: 'Alice LSP', to: 'Bob LSP', label: 'update_add_htlc' },
+      { from: 'Bob LSP', to: 'Bob', label: 'update_add_htlc' },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '結算',
+        note: 'Bob 從洋蔥取得 preimage 並結算，fulfill 沿原路傳回。',
+        kind: 'secret',
+      },
+    ]}
+    caption="訊息名稱依目前的規格草案，細節仍可能變動。invoice_request、held_htlc_available 等 onion message 不鎖任何資金；只有 update_add_htlc 會。"
+  />
 
-1. Custodial Wallets
-   + Simple, can receive anytime
-   - Funds controlled by third party
-   - Privacy risk
-   - Counterparty risk
+  <Steps
+    steps={[
+      {
+        title: '不佔用網路流動性',
+        body: '等待期間 HTLC 只停在發送方與其 LSP 之間——那是發送方自己的通道。',
+      },
+      {
+        title: '雙方都可以離線',
+        body: 'Alice 送出後即可離線；Bob 上線後由他觸發放行，不需要兩人同時在線。',
+      },
+      {
+        title: '不必信任 LSP 保管資金',
+        body: '兩邊的 LSP 都只是轉發訊息與 HTLC，從頭到尾沒有拿到可以挪用的錢。',
+      },
+    ]}
+  />
 
-2. LSP Proxy Receiving
-   + Funds eventually reach user
-   + Better user experience
-   - LSP needs to temporarily hold funds
-   - Still requires trust
-   - LSP may censor payments
+  <Callout type="warning" title="目前的代價：沒有付款證明">
+    靜態發票無法為每筆付款預先準備 preimage，所以 preimage 由發送方產生，像 keysend
+    一樣沒有付款證明。改用 <a href="/tech/lightning/ptlcs">PTLC</a> 後，收款方可預先公開一個點，就能恢復付款證明。
+  </Callout>
 
-3. HODL Invoices
-   + Payment can wait
-   - Occupies sender's liquidity
-   - Increases jamming risk
-   - Has time limit
+  <h2>其他研究方向</h2>
+  <Compare
+    options={[
+      {
+        title: 'Trampoline + 非同步',
+        tone: 'neutral',
+        points: [
+          '發送方把付款委託給 <a href="/tech/lightning/trampoline">Trampoline</a> 節點',
+          '收款方離線時由 Trampoline 節點等待，上線後再轉發',
+          '需要 Trampoline 支援，且要信任它會轉發',
+        ],
+      },
+      {
+        title: '以 PTLC 為基礎',
+        tone: 'neutral',
+        points: [
+          '收款方預先公開點 <code>P = p·G</code>，像靜態地址',
+          '發送方鎖在 P 上；收款方上線後用 p 解鎖',
+          '需要 PTLC 與 Taproot 通道普及',
+        ],
+      },
+    ]}
+  />
 
-Ideal Solution:
-• Receiver can "commit" to receive while offline
-• Settle trustlessly when online
-• Don't occupy others' liquidity`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Async Payments 概念</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Async Payment Design Goals:
-
-Flow:
-  Sender (Alice)
-       |
-       | Initiates payment
-       v
-  LSP / Intermediate Node
-       |
-       | Holds payment intent, waits for receiver
-       | (doesn't hold actual funds)
-       v
-  Receiver comes online
-       |
-       v
-  Receiver (Bob) - Completes settlement
-
-Key Features:
-• No liquidity occupied while receiver offline
-• Complete actual HTLC exchange when online
-• No need to trust intermediate node with funds`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">技術方案</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">1. Trampoline + Async</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Trampoline Routing + Async Payments:
-
-Concept:
-• Sender delegates payment to Trampoline node
-• Trampoline node finds the receiver
-• If receiver offline, Trampoline can wait
-
-Flow:
-1. Alice creates payment, specifies Bob's static ID
-2. Alice sends to Trampoline node T
-3. T discovers Bob is offline
-4. T saves "payment intent" (not actual funds)
-5. Bob comes online, connects to T
-6. T routes payment to Bob
-7. Bob reveals preimage
-8. Payment complete
-
-Advantages:
-• No on-chain transaction needed
-• Alice's funds not locked when Bob offline
-• Based on existing Trampoline proposal
-
-Limitations:
-• Requires Trampoline node support
-• Still some trust requirement (T might not forward)`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">2. PTLCs + Async</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`PTLC-based Async Payments:
-
-Advantages of adaptor signatures:
-
-Traditional HTLC:
-• Receiver must be online to generate preimage
-• Cannot create "reusable" payment method in advance
-
-PTLC:
-• Receiver can publish public point P = p*G in advance
-• Sender uses P to create payment
-• Receiver unlocks with p when online
-
-Flow:
-1. Bob publishes static payment point P (like static address)
-2. Alice creates PTLC locked to P
-3. Alice sends payment to Bob's LSP
-4. LSP holds payment (in PTLC form)
-5. Bob comes online, unlocks PTLC with p
-6. Payment complete
-
-Challenges:
-• Requires widespread PTLC deployment
-• Depends on Taproot channels`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    3. 靜態發票 (Static Invoices)
-  </h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT 12 Offers for Static Invoices:
-
-Traditional BOLT 11:
-• Need to generate new invoice each time
-• Invoice has expiry time
-• Receiver must be online
-
-BOLT 12 Offers:
-  Offer: lno1...
-  • Static payment "offer"
-  • Reusable
-  • No need to be online for each invoice
-
-Flow:
-1. Bob creates and publishes Offer
-2. Alice uses Offer to request invoice
-3. Invoice request via onion routing
-4. Bob's node/LSP returns invoice
-5. Alice pays
-
-Async scenario:
-• When Bob offline, LSP can proxy
-• Use Bob's pre-authorized keys
-• Or wait for Bob to come online`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">LSP 輔助非同步</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">目前最實用的方案依賴 LSP 的輔助：</p>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">Phoenix 的方案</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>ACINQ 節點代理接收</li>
-        <li>支付暫存在 LSP</li>
-        <li>用戶上線後自動完成</li>
-        <li>使用加密的支付數據</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-blue-500/30 bg-blue-500/10">
-      <h4 class="font-semibold text-blue-700 dark:text-blue-400 mb-2">Breez 的方案</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>LSP 持有 HODL invoices</li>
-        <li>推送通知喚醒 App</li>
-        <li>在線時即時結算</li>
-        <li>有超時限制</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">挑戰與權衡</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">信任最小化</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如何確保中間方不能偷取資金或審查支付？理想方案應該是「持有意圖」而非「持有資金」。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">超時處理</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果接收方長時間不上線怎麼辦？需要有明確的超時和退款機制。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">通道堵塞</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果使用 HODL invoices，長時間等待會佔用流動性。需要與堵塞防護措施配合。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">隱私保護</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LSP 會知道誰在接收支付。需要設計機制保護接收方隱私。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">未來展望</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Async Payments Roadmap:
-
-Near-term (implemented):
-• LSP proxy receiving
-• HODL invoices
-• Push notification wakeup
-
-Mid-term (in development):
-• BOLT 12 Offers
-• Trampoline routing
-• Better LSP standards
-
-Long-term (research):
-• PTLC-based async
-• Fully trustless solution
-• Cross-LSP interoperability
-
-Ideal Goals:
-• Receiver can be fully offline
-• Don't occupy network liquidity
-• Minimize trust requirements
-• Protect privacy`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Phoenix</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">部分實現</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        支援離線接收，使用 ACINQ 節點作為代理，支付會在 App 啟動時完成。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Breez</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">部分實現</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 HODL invoices 和推送通知實現離線接收。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-yellow-500/20 text-yellow-600 dark:text-yellow-400"
-          >BOLT 12</span
-        >
-        <span class="text-sm font-semibold text-yellow-700 dark:text-yellow-400">開發中</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        靜態 Offers 可以改善非同步支付體驗，CLN 已支援，其他實現正在跟進。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>挑戰與權衡</h2>
+  <ul>
+    <li><strong>信任最小化</strong>：中間方應該只持有「付款意圖」，而不是持有資金或能審查付款。</li>
     <li>
-      <a
-        href="https://lists.linuxfoundation.org/pipermail/lightning-dev/2021-October/003307.html"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Async Payments 郵件列表討論</a
-      >
+      <strong>逾時與退款</strong>：收款方遲遲不上線，被持有的 HTLC 仍受 CLTV
+      限制，必須有明確的放棄與退款機制。
     </li>
     <li>
-      <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT12 Offers</a
-      >
+      <strong>通道堵塞</strong>：任何「讓 HTLC 等」的做法都要和<a
+        href="/tech/lightning/channel-jamming">堵塞防護</a
+      >配合。
     </li>
-    <li>
-      <a href="/tech/lightning/ptlcs" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >PTLCs</a
-      >
-    </li>
+    <li><strong>隱私</strong>：LSP 知道它的用戶何時收到付款，需要盲化路徑等機制保護收款方。</li>
   </ul>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/lnurl"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LNURL</a
-      >
-      協議如何簡化閃電網路的用戶體驗。
-    </p>
-  </div>
+  <Callout type="info" title="實作進度">
+    LSP 代收加推播喚醒已在行動錢包中使用；BOLT 12 已有多個實作支援；以靜態發票與 onion message
+    為基礎的非同步支付仍在規格草案階段，LDK 等實作正在推進。
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/bolt12-offers">BOLT 12 Offers</a>：可重複使用的收款請求</li>
+    <li><a href="/tech/lightning/onion-messages">Onion Messages</a>：不需付款的節點間訊息</li>
+    <li><a href="/tech/lightning/hold-invoices">Hold Invoices</a>：為什麼讓 HTLC 等待有代價</li>
+    <li><a href="/tech/lightning/lsp">LSP</a>：閃電服務提供者的角色</li>
+  </ul>
 </ArticleLayout>

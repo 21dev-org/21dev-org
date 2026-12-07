@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB5PathView from '@/components/doc/LnB5PathView.astro';
 ---
 
 <ArticleLayout
@@ -11,297 +16,216 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: '洋蔥路由' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="13 分鐘"
+  tags={['BOLT 4']}
   prevPage={{ title: '訊息協議', href: '/tech/lightning/bolt-messages' }}
   nextPage={{ title: '發票格式', href: '/tech/lightning/bolt-invoice' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是洋蔥路由？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    洋蔥路由（Onion Routing）是閃電網路保護支付隱私的核心機制。
-    它確保每個中間節點只知道自己的「前一跳」和「後一跳」， 無法得知完整的支付路徑、發送方或接收方。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>核心概念：</strong>
-      就像剝洋蔥一樣，每個節點剝開一層加密，只能看到給自己的指令和下一層加密的封包。
+  <TLDR tone="bitcoin">
+    <p>① BOLT 4 規定支付指令以洋蔥封包傳遞：每個節點只知道<strong>上一跳與下一跳</strong>。</p>
+    <p>
+      ② 每一跳的 payload 是 TLV：轉多少、CLTV 多少、走哪條通道；最後一跳另帶 <code
+        >payment_secret</code
+      >。
     </p>
-  </div>
+    <p>③ 失敗時，錯誤沿原路加密送回，只有發送方解得開、也只有它知道是哪一跳出錯。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">洋蔥封包結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Onion Packet (1366 bytes):
-
-• version (1 byte): 0x00
-• public_key (33 bytes): session public key
-• hop_payloads (1300 bytes):
-  - hop 1 payload (encrypted)
-  - hop 2 payload (encrypted)
-  - ...
-  - padding to 1300 bytes
-• hmac (32 bytes): integrity verification`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">加密流程</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    發送方使用 Sphinx 混合格式加密，每一跳使用不同的共享密鑰：
+  <h2>每個節點看到什麼</h2>
+  <p>
+    洋蔥封包固定 1366 bytes（version 1 + 臨時公鑰 33 + hop_payloads 1300 + HMAC 32），密碼學細節見 <a
+      href="/tech/lightning/sphinx">Sphinx</a
+    >。切換視角，比較 Alice 規劃的路徑與 Carol 實際能看到的：
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Encryption Process:
+  <LnB5PathView
+    label="Fig. 1"
+    title="同一條路徑，兩種視角"
+    views={['Alice（發送方）', 'Carol（中繼節點）']}
+    nodes={[
+      { labels: ['Alice', '?'], hidden: [false, true] },
+      { labels: ['Bob', 'Bob'] },
+      { labels: ['Carol', 'Carol（我）'] },
+      { labels: ['Dave', 'Dave'] },
+      { labels: ['Erin', '?'], hidden: [false, true] },
+    ]}
+    edges={[
+      { labels: ['100,030 sat', '?'], hidden: [false, true] },
+      { labels: ['100,020 sat', '收到 100,020'] },
+      { labels: ['100,010 sat', '轉出 100,010'] },
+      { labels: ['100,000 sat', '?'], hidden: [false, true] },
+    ]}
+    notes={[
+      'Alice 知道整條路徑、每一跳的金額與 CLTV，以及收款方 Erin。',
+      'Carol 只知道 HTLC 從 Bob 來、要轉給 Dave，以及自己收多少、轉多少。她無法分辨 Bob 是發送方還是中繼，也不知道 Dave 之後還有幾跳。',
+    ]}
+    caption="示意金額。中繼節點仍可從金額與剩餘 CLTV 的大小去<strong>猜</strong>自己的位置，這是洋蔥路由已知的弱點。"
+  />
 
-1. Generate session_key
-2. Compute shared secret for each hop:
-   shared_secret[i] = SHA256(ECDH(session_key, node_pubkey[i]))
-
-3. Encrypt from last hop backwards:
-
-   Innermost layer (receiver Carol):
-     payload_carol = [amt, cltv, payment_secret]
-     encrypt(payload_carol, key_carol)
-
-   Middle layer (Bob):
-     payload_bob = [amt, cltv, next_channel]
-     + encrypted inner layer
-     encrypt(all, key_bob)
-
-   Outermost layer (Alice's next hop):
-     payload = [amt, cltv, next_channel]
-     + all encrypted inner layers
-     encrypt(all, key_hop1)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">每跳 Payload</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`TLV Payload Format (modern):
-
-hop_payload:
-├── amt_to_forward (type 2): forward amount (msat)
-├── outgoing_cltv_value (type 4): outgoing CLTV
-├── short_channel_id (type 6): next channel ID
-│   (optional for final hop)
-├── payment_data (type 8): payment data
-│   ├── payment_secret (32 bytes)
-│   └── total_msat (8 bytes)
-└── other optional TLVs...
-
-Non-final hop example:
-{
-  amt_to_forward: 100000,
-  outgoing_cltv_value: 700000,
-  short_channel_id: 123x456x0
-}
-
-Final hop example:
-{
-  amt_to_forward: 100000,
-  outgoing_cltv_value: 700000,
-  payment_data: {
-    payment_secret: 0x...,
-    total_msat: 100000
-  }
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">解密與轉發</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Node Processing Onion Packet:
-
-1. Extract public_key from packet
-2. Compute shared secret:
-   shared_secret = SHA256(ECDH(node_privkey, public_key))
-
-3. Verify HMAC
-4. Decrypt first layer of hop_payloads
-5. Read own payload
-6. Remove own payload, shift remaining content left
-7. Pad tail to maintain length
-8. Update public_key (elliptic curve blinding)
-9. Compute new HMAC
-10. Forward to next hop
-
-Elliptic Curve Blinding:
-new_pubkey = old_pubkey * SHA256(shared_secret)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私保護</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">發送方隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        中間節點不知道誰發起支付。可能是前一跳，也可能是更早的節點。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">接收方隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        中間節點不知道誰是最終接收方。可能是下一跳，也可能是更後的節點。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">路徑隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        中間節點不知道完整路徑長度（因為封包長度固定）。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">金額隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">只知道自己這一跳的轉發金額，不知道總金額。</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錯誤回報</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    當支付失敗時，錯誤需要安全地回報給發送方：
+  <h2>每跳的 payload</h2>
+  <p>現代實作一律使用 TLV payload：</p>
+  <table>
+    <thead><tr><th>type</th><th>欄位</th><th>說明</th></tr></thead>
+    <tbody>
+      <tr><td>2</td><td><code>amt_to_forward</code></td><td>要轉給下一跳的金額（msat）</td></tr>
+      <tr><td>4</td><td><code>outgoing_cltv_value</code></td><td>轉出 HTLC 的 CLTV</td></tr>
+      <tr><td>6</td><td><code>short_channel_id</code></td><td>下一跳通道，最後一跳不填</td></tr>
+      <tr>
+        <td>8</td><td><code>payment_data</code></td><td
+          >最後一跳：<code>payment_secret</code>（32 bytes）+ <code>total_msat</code></td
+        >
+      </tr>
+    </tbody>
+  </table>
+  <pre><code>{`中繼節點                         最後一跳
+{                                 {
+  amt_to_forward: 100000,           amt_to_forward: 100000,
+  outgoing_cltv_value: 700000,      outgoing_cltv_value: 700000,
+  short_channel_id: 123x456x0       payment_data: {
+}                                     payment_secret: 0x…,
+                                      total_msat: 100000
+                                    }
+                                  }`}</code></pre>
+  <p>
+    節點處理封包的流程：用自己的私鑰與封包中的臨時公鑰做 ECDH → 驗 HMAC → 解密並讀出自己的 payload →
+    丟掉這段、左移、尾端補 filler → 把臨時公鑰乘上 <code>SHA256(E ‖ ss)</code> 盲化 → 帶著新封包轉給下一跳。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Failure Packet Structure:
+  <h2>錯誤回報</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="錯誤如何回到發送方"
+    actors={['Alice', 'Bob', 'Carol', 'Dave']}
+    messages={[
+      { from: 'Alice', to: 'Bob', label: 'update_add_htlc' },
+      { from: 'Bob', to: 'Carol', label: 'update_add_htlc' },
+      {
+        from: 'Carol',
+        to: 'Carol',
+        label: '手續費不足',
+        kind: 'fail',
+        note: 'Carol 發現收到的金額扣掉轉出金額，不夠付她公告的手續費。',
+      },
+      {
+        from: 'Carol',
+        to: 'Carol',
+        label: '建錯誤封包',
+        kind: 'secret',
+        note: '<code>failure_code = fee_insufficient</code>，附上她最新的 <code>channel_update</code>；用 <code>um</code> 算 HMAC、用 <code>ammag</code> 加密。',
+      },
+      {
+        from: 'Carol',
+        to: 'Bob',
+        label: 'update_fail_htlc',
+        kind: 'fail',
+        note: 'Bob 看不懂內容，只用自己的 <code>ammag</code> 再加密一層。',
+      },
+      { from: 'Bob', to: 'Alice', label: 'update_fail_htlc', kind: 'fail' },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '逐層剝開',
+        kind: 'secret',
+        note: '先用 Bob 的金鑰剝一層，HMAC 不符；再用 Carol 的金鑰剝，HMAC 相符 → 錯誤來自 Carol。',
+      },
+    ]}
+    caption="錯誤封包會補 pad 到固定長度，中繼節點從長度也看不出錯誤類型。"
+  />
 
-failure_packet:
-├── hmac (32 bytes): integrity verification
-├── length (2 bytes)
-├── error_code (2 bytes): error type
-├── data_length (2 bytes)
-└── data: additional error info
-
-Each hop encrypts backwards:
-Carol finds error -> encrypt -> Bob
-Bob receives -> re-encrypt -> Alice
-
-Alice tries decrypting with each hop's key:
-1. Decrypt with hop1 key -> fail
-2. Decrypt with hop2 key -> fail
-3. Decrypt with hop3 key -> success! Error from hop3`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見錯誤碼</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Node Errors:
-0x400F: temporary_node_failure
-0x4010: permanent_node_failure
-0x4011: required_node_feature_missing
-
-Channel Errors:
-0x1007: temporary_channel_failure
-0x1008: permanent_channel_failure
-0x1009: required_channel_feature_missing
-0x100A: unknown_next_peer
-
-Update Suggested Errors:
-0x100B: amount_below_minimum
-0x100C: fee_insufficient
-0x100D: incorrect_cltv_expiry
-0x100E: expiry_too_soon
-
-Final Node Errors:
-0x400D: incorrect_or_unknown_payment_details
-0x400E: incorrect_payment_amount
-0x400F: final_incorrect_cltv_expiry`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Route Blinding</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Route Blinding 進一步增強接收方隱私，隱藏最後幾跳：
+  <h3>常見錯誤代碼</h3>
+  <p>
+    代碼的高位元是旗標：<code>BADONION</code> 0x8000、<code>PERM</code> 0x4000、<code>NODE</code> 0x2000、<code
+      >UPDATE</code
+    > 0x1000（附 <code>channel_update</code>）。
   </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Blinded Path Structure:
-
-Receiver Carol creates blinded path:
-1. Choose introduction node
-2. Blind subsequent node IDs
-3. Provide blinded_payloads
-
-Sender sees:
-Alice -> ... -> Intro -> [blinded] -> [blinded]
-                  ^
-             public         unknown
-
-In blinded path:
-• Each hop only knows next blinded point
-• Sender cannot identify real receiver
-• Introduction node knows first hop, not destination`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Trampoline 路由</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Trampoline 允許輕客戶端外包路由計算：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Trampoline Routing:
-
-Traditional routing:
-Alice -> B -> C -> D -> E -> Carol
-(Alice needs full network topology)
-
-Trampoline routing:
-Alice -> [Trampoline1] -> [Trampoline2] -> Carol
-         |                 |
-     T1 routes to T2   T2 routes to Carol
-
-Advantages:
-• Light clients don't need full network graph
-• Reduced resource consumption
-• Still preserves privacy (Trampoline doesn't know sender)
-
-Disadvantages:
-• Need to trust Trampoline node availability
-• Fees may be higher`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私限制</h2>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400 mb-2">
-      <strong>已知的隱私弱點：</strong>
-    </p>
-    <ul class="text-sm text-red-700 dark:text-red-400 space-y-1 list-disc list-inside">
-      <li>相同的 payment_hash 出現在所有跳（可被關聯）</li>
-      <li>金額和 CLTV 的遞減模式可推測位置</li>
-      <li>時間相關性（支付通過各節點的時間）</li>
-      <li>網路拓撲資訊公開</li>
-    </ul>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/bolt-invoice"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">發票格式</a
+  <table>
+    <thead><tr><th>代碼</th><th>名稱</th><th>類別</th></tr></thead>
+    <tbody>
+      <tr><td><code>0x2002</code></td><td><code>temporary_node_failure</code></td><td>節點</td></tr>
+      <tr><td><code>0x6002</code></td><td><code>permanent_node_failure</code></td><td>節點</td></tr>
+      <tr
+        ><td><code>0x6003</code></td><td><code>required_node_feature_missing</code></td><td>節點</td
+        ></tr
       >
-      如何編碼支付請求資訊。
-    </p>
-  </div>
+      <tr><td><code>0xC005</code></td><td><code>invalid_onion_hmac</code></td><td>洋蔥</td></tr>
+      <tr
+        ><td><code>0x1007</code></td><td><code>temporary_channel_failure</code></td><td>通道</td
+        ></tr
+      >
+      <tr
+        ><td><code>0x4008</code></td><td><code>permanent_channel_failure</code></td><td>通道</td
+        ></tr
+      >
+      <tr><td><code>0x400A</code></td><td><code>unknown_next_peer</code></td><td>通道</td></tr>
+      <tr
+        ><td><code>0x100B</code></td><td><code>amount_below_minimum</code></td><td>需更新參數</td
+        ></tr
+      >
+      <tr><td><code>0x100C</code></td><td><code>fee_insufficient</code></td><td>需更新參數</td></tr>
+      <tr
+        ><td><code>0x100D</code></td><td><code>incorrect_cltv_expiry</code></td><td>需更新參數</td
+        ></tr
+      >
+      <tr><td><code>0x100E</code></td><td><code>expiry_too_soon</code></td><td>需更新參數</td></tr>
+      <tr
+        ><td><code>0x400F</code></td><td><code>incorrect_or_unknown_payment_details</code></td><td
+          >最後一跳</td
+        ></tr
+      >
+      <tr
+        ><td><code>0x0012</code></td><td><code>final_incorrect_cltv_expiry</code></td><td
+          >最後一跳</td
+        ></tr
+      >
+      <tr
+        ><td><code>0x0013</code></td><td><code>final_incorrect_htlc_amount</code></td><td
+          >最後一跳</td
+        ></tr
+      >
+      <tr><td><code>0x0017</code></td><td><code>mpp_timeout</code></td><td>最後一跳</td></tr>
+    </tbody>
+  </table>
+  <p>完整說明見 <a href="/tech/lightning/failure-codes">錯誤代碼</a>。</p>
+
+  <h2>建立在洋蔥上的延伸</h2>
+  <Compare
+    options={[
+      {
+        title: 'Route Blinding',
+        tag: '保護收款方',
+        points: [
+          '收款方事先包好最後幾跳，只公開入口節點',
+          '發送方把盲化路徑接在自己的洋蔥後面',
+          '入口節點知道下一跳，但不知道終點',
+        ],
+      },
+      {
+        title: 'Trampoline',
+        tag: '保護輕量錢包',
+        points: [
+          '外層洋蔥只走到 trampoline 節點，內層洋蔥再指定下一個 trampoline 或終點',
+          '錢包不需要完整網路圖',
+          '代價是手續費預算較難估、對 trampoline 節點有依賴',
+        ],
+      },
+    ]}
+  />
+
+  <h2>隱私限制</h2>
+  <Callout type="warning" title="已知弱點">
+    <ul class="list-disc space-y-1 pl-5">
+      <li>同一個 <code>payment_hash</code> 出現在每一跳，控制多個節點的觀察者可以串連 HTLC。</li>
+      <li>金額與 CLTV 一路遞減，可用來推測自己離終點多遠。</li>
+      <li>HTLC 經過各節點的時間點可做時序關聯。</li>
+      <li>公開通道的拓撲本身是公開資訊。</li>
+    </ul>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/sphinx">Sphinx 洋蔥封包</a>：逐層加密與金鑰推導</li>
+    <li><a href="/tech/lightning/failure-codes">錯誤代碼</a>：每個 failure_code 的意義</li>
+    <li><a href="/tech/lightning/route-blinding">Route Blinding</a>：隱藏收款方</li>
+    <li><a href="/tech/lightning/trampoline">Trampoline 路由</a>：委託找路</li>
+  </ul>
 </ArticleLayout>

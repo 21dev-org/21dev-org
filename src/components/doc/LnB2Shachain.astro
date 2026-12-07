@@ -1,0 +1,151 @@
+---
+/**
+ * BOLT 3 per-commitment secret generation (generate_from_seed) and the
+ * receiver's compact storage bucket. Uses WebCrypto SHA-256 on a demo seed.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="Per-commitment secret：從種子一路翻位元、雜湊"
+  hint="拖動承諾編號"
+  tone="bitcoin"
+  caption="BOLT 3 的 <code>generate_from_seed</code>：索引 I 從 2⁴⁸−1 往下數；從第 47 位往第 0 位掃，遇到 1 就把種子對應位元翻轉並做一次 SHA-256。示範種子為 32 個 0x00（BOLT 3 測試向量），I = 2⁴⁸−1 時結果應為 <code>02a40c85…3148</code>。"
+>
+  <div data-lnb2-shachain>
+    <label class="block">
+      <span class="v-label">第幾次承諾更新 n（I = 2⁴⁸ − 1 − n）</span>
+      <div class="mt-2 flex items-center gap-3">
+        <input
+          type="range"
+          min="0"
+          max="64"
+          value="0"
+          data-n
+          aria-label="承諾編號"
+          class="flex-1"
+        />
+        <input
+          type="number"
+          min="0"
+          max="281474976710655"
+          value="0"
+          data-n2
+          aria-label="承諾編號（數字）"
+          class="h-9 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+        />
+      </div>
+    </label>
+
+    <p class="v-label mt-5">索引 I 的 48 個位元（亮的位元 = 翻轉一次並 SHA-256）</p>
+    <div class="mt-2 grid grid-cols-12 gap-1 sm:grid-cols-[repeat(24,minmax(0,1fr))]" data-bits>
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">SHA-256 次數</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-ops>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">結尾 0 的個數 → 存進第幾格</p>
+        <p class="v-stat mt-1 text-xl text-[var(--accent-ink)]" data-bucket>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">可由它推出的較早 secret</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-derive>—</p>
+      </div>
+    </div>
+
+    <div class="mt-4 rounded-xl border border-[var(--border-default)] p-4">
+      <p class="v-label">per_commitment_secret（示範種子）</p>
+      <p
+        class="v-stat mt-1 break-all text-sm text-[var(--text-primary)]"
+        data-secret
+        aria-live="polite"
+      >
+        —
+      </p>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  const MAX = (1n << 48n) - 1n;
+
+  async function generate(I: bigint) {
+    let p = new Uint8Array(32);
+    for (let b = 47; b >= 0; b--) {
+      if ((I >> BigInt(b)) & 1n) {
+        p[Math.floor(b / 8)] ^= 1 << (b % 8);
+        p = new Uint8Array(await crypto.subtle.digest('SHA-256', p));
+      }
+    }
+    return [...p].map((x) => x.toString(16).padStart(2, '0')).join('');
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const range = root.querySelector<HTMLInputElement>('[data-n]')!;
+    const num = root.querySelector<HTMLInputElement>('[data-n2]')!;
+    const bitsEl = root.querySelector<HTMLElement>('[data-bits]')!;
+    bitsEl.innerHTML = Array.from(
+      { length: 48 },
+      (_, i) =>
+        `<span data-bit="${47 - i}" class="grid h-6 place-items-center rounded font-mono text-[10px] transition-colors" title="bit ${47 - i}"></span>`
+    ).join('');
+    const cells = [...bitsEl.querySelectorAll<HTMLElement>('[data-bit]')];
+    let seq = 0;
+
+    async function render(n: bigint) {
+      if (n < 0n) n = 0n;
+      if (n > MAX) n = MAX;
+      const I = MAX - n;
+      let ops = 0;
+      cells.forEach((c) => {
+        const on = ((I >> BigInt(Number(c.dataset.bit))) & 1n) === 1n;
+        if (on) ops++;
+        c.textContent = on ? '1' : '0';
+        c.style.background = on
+          ? 'color-mix(in srgb, var(--accent) 22%, transparent)'
+          : 'var(--bg-secondary)';
+        c.style.color = on ? 'var(--accent-ink)' : 'var(--text-tertiary)';
+      });
+      let tz = 0;
+      while (tz < 48 && ((I >> BigInt(tz)) & 1n) === 0n) tz++;
+      root.querySelector('[data-ops]')!.textContent = String(ops);
+      root.querySelector('[data-bucket]')!.textContent = `${tz} 個 → 第 ${tz} 格`;
+      root.querySelector('[data-derive]')!.textContent =
+        tz === 0 ? '0 個' : tz >= 48 ? '全部' : `${((1n << BigInt(tz)) - 1n).toLocaleString()} 個`;
+      const my = ++seq;
+      const hex = await generate(I);
+      if (my === seq) root.querySelector('[data-secret]')!.textContent = hex;
+    }
+
+    range.addEventListener('input', () => {
+      num.value = range.value;
+      render(BigInt(range.value));
+    });
+    num.addEventListener('input', () => {
+      let v = 0n;
+      try {
+        v = BigInt(Math.floor(Number(num.value) || 0));
+      } catch {
+        v = 0n;
+      }
+      if (v <= 64n) range.value = String(v);
+      render(v);
+    });
+    render(0n);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb2-shachain]').forEach(mount)
+  );
+</script>

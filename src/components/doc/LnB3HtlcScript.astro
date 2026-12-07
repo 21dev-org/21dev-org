@@ -1,0 +1,273 @@
+---
+/**
+ * BOLT 3 HTLC output script explorer.
+ * Pick offered / received, pick a spending path, toggle option_anchors:
+ * the lines of the witness script that execute are highlighted and the
+ * witness + spending conditions are shown below.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  caption?: string;
+}
+const { label = '互動圖', caption } = Astro.props;
+
+type Path = 'r' | 'p' | 't';
+interface Line {
+  text: string;
+  on: Path[];
+  anchor?: boolean;
+  comment?: boolean;
+}
+const ALL: Path[] = ['r', 'p', 't'];
+const PT: Path[] = ['p', 't'];
+
+const scripts: Record<'offered' | 'received', Line[]> = {
+  offered: [
+    { text: '# 撤銷路徑：對方持有撤銷金鑰', on: ['r'], comment: true },
+    { text: 'OP_DUP OP_HASH160 <RIPEMD160(SHA256(revocationpubkey))> OP_EQUAL', on: ALL },
+    { text: 'OP_IF', on: ALL },
+    { text: '    OP_CHECKSIG', on: ['r'] },
+    { text: 'OP_ELSE', on: PT },
+    { text: '    <remote_htlcpubkey> OP_SWAP OP_SIZE 32 OP_EQUAL', on: PT },
+    { text: '    OP_NOTIF', on: PT },
+    { text: '        # 經 HTLC-timeout 交易回到本地（有時間鎖）', on: ['t'], comment: true },
+    { text: '        OP_DROP 2 OP_SWAP <local_htlcpubkey> 2 OP_CHECKMULTISIG', on: ['t'] },
+    { text: '    OP_ELSE', on: ['p'] },
+    { text: '        # 對方出示 preimage 直接領取', on: ['p'], comment: true },
+    { text: '        OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY', on: ['p'] },
+    { text: '        OP_CHECKSIG', on: ['p'] },
+    { text: '    OP_ENDIF', on: PT },
+    { text: '    1 OP_CHECKSEQUENCEVERIFY OP_DROP', on: PT, anchor: true },
+    { text: 'OP_ENDIF', on: ALL },
+  ],
+  received: [
+    { text: '# 撤銷路徑：對方持有撤銷金鑰', on: ['r'], comment: true },
+    { text: 'OP_DUP OP_HASH160 <RIPEMD160(SHA256(revocationpubkey))> OP_EQUAL', on: ALL },
+    { text: 'OP_IF', on: ALL },
+    { text: '    OP_CHECKSIG', on: ['r'] },
+    { text: 'OP_ELSE', on: PT },
+    { text: '    <remote_htlcpubkey> OP_SWAP OP_SIZE 32 OP_EQUAL', on: PT },
+    { text: '    OP_IF', on: PT },
+    { text: '        # 經 HTLC-success 交易給本地', on: ['p'], comment: true },
+    { text: '        OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY', on: ['p'] },
+    { text: '        2 OP_SWAP <local_htlcpubkey> 2 OP_CHECKMULTISIG', on: ['p'] },
+    { text: '    OP_ELSE', on: ['t'] },
+    { text: '        # 逾時後歸對方', on: ['t'], comment: true },
+    { text: '        OP_DROP <cltv_expiry> OP_CHECKLOCKTIMEVERIFY OP_DROP', on: ['t'] },
+    { text: '        OP_CHECKSIG', on: ['t'] },
+    { text: '    OP_ENDIF', on: PT },
+    { text: '    1 OP_CHECKSEQUENCEVERIFY OP_DROP', on: PT, anchor: true },
+    { text: 'OP_ENDIF', on: ALL },
+  ],
+};
+
+interface Info {
+  who: string;
+  when: string;
+  witness: string;
+  after: string;
+}
+const info: Record<'offered' | 'received', Record<Path, Info>> = {
+  offered: {
+    r: {
+      who: '對方（remote）',
+      when: '本地廣播了一份已撤銷的舊承諾交易',
+      witness: '<revocation_sig> <revocationpubkey>',
+      after: '立即可花費，懲罰作弊者，不需二級交易。',
+    },
+    p: {
+      who: '對方（remote）',
+      when: '對方知道 preimage，任何時間都可以',
+      witness: '<remotehtlcsig> <payment_preimage>',
+      after:
+        '直接花費，不經二級交易。堆疊頂端是 32 位元組的 preimage，所以 OP_SIZE 32 OP_EQUAL 為真、走 OP_ELSE 分支。',
+    },
+    t: {
+      who: '本地（local，HTLC 的提供方）',
+      when: '過了 cltv_expiry——HTLC-timeout 交易的 locktime 就是 cltv_expiry',
+      witness: '0 <remotehtlcsig> <localhtlcsig> <>',
+      after:
+        '只能透過預先由對方簽好的 HTLC-timeout 交易；其輸出還要再等 to_self_delay，給對方時間用撤銷金鑰處罰作弊。',
+    },
+  },
+  received: {
+    r: {
+      who: '對方（remote）',
+      when: '本地廣播了一份已撤銷的舊承諾交易',
+      witness: '<revocation_sig> <revocationpubkey>',
+      after: '立即可花費，懲罰作弊者，不需二級交易。',
+    },
+    p: {
+      who: '本地（local，HTLC 的接收方）',
+      when: '本地知道 preimage',
+      witness: '0 <remotehtlcsig> <localhtlcsig> <payment_preimage>',
+      after:
+        '只能透過預先由對方簽好的 HTLC-success 交易（locktime 0）；其輸出要等 to_self_delay 才能動用。',
+    },
+    t: {
+      who: '對方（remote，HTLC 的提供方）',
+      when: '區塊高度到達 cltv_expiry（OP_CHECKLOCKTIMEVERIFY）',
+      witness: '<remotehtlcsig> <>',
+      after: '對方直接花費，不經二級交易。空字串不是 32 位元組，所以走逾時分支。',
+    },
+  },
+};
+const pathName: Record<Path, string> = { r: '撤銷', p: 'Preimage', t: '逾時' };
+---
+
+<VizFrame
+  label={label}
+  title="HTLC 輸出腳本：誰、在什麼條件下能花這筆錢"
+  hint="選視角與路徑"
+  caption={caption ??
+    '腳本取自 BOLT 3。「本地 / 對方」以這份承諾交易的持有者為準：同一個 HTLC，在提供方的承諾交易裡是 offered，在接收方的承諾交易裡是 received。'}
+  tone="bitcoin"
+>
+  <div data-lnb3-script data-info={JSON.stringify(info)}>
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="v-label mr-1">視角</span>
+      <button type="button" class="v-btn" data-view="offered" aria-pressed="true">Offered</button>
+      <button type="button" class="v-btn" data-view="received" aria-pressed="false">Received</button
+      >
+      <span class="v-label ml-3 mr-1">路徑</span>
+      {
+        (['r', 'p', 't'] as Path[]).map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-path={p}
+            aria-pressed={i === 1 ? 'true' : 'false'}
+          >
+            {pathName[p]}
+          </button>
+        ))
+      }
+      <label class="ml-auto inline-flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+        <input type="checkbox" data-anchors checked />
+        option_anchors
+      </label>
+    </div>
+
+    {
+      (['offered', 'received'] as const).map((v) => (
+        <div
+          class:list={[
+            'lnb3-code mt-4 overflow-x-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 font-mono text-[12.5px] leading-relaxed',
+            v !== 'offered' && 'hidden',
+          ]}
+          data-script={v}
+        >
+          {scripts[v].map((l) => (
+            <span
+              class:list={['lnb3-line block whitespace-pre', l.comment && 'is-comment']}
+              data-on={l.on.join('')}
+              data-anchor={l.anchor ? '1' : undefined}
+              set:text={l.text}
+            />
+          ))}
+        </div>
+      ))
+    }
+
+    <dl class="mt-4 grid gap-3 sm:grid-cols-2" aria-live="polite">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <dt class="v-label">誰能花</dt>
+        <dd class="mt-1 text-sm font-semibold text-[var(--text-primary)]" data-o="who">—</dd>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <dt class="v-label">條件</dt>
+        <dd class="mt-1 text-sm text-[var(--text-primary)]" data-o="when">—</dd>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4 sm:col-span-2">
+        <dt class="v-label">Witness</dt>
+        <dd class="v-stat mt-1 break-all text-sm text-[var(--accent-ink)]" data-o="witness">—</dd>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4 sm:col-span-2">
+        <dt class="v-label">接下來</dt>
+        <dd class="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]" data-o="after">—</dd>
+      </div>
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-lnb3-script] :global(.lnb3-line) {
+    color: var(--text-secondary);
+    border-left: 2px solid transparent;
+    padding-left: 0.5rem;
+    transition:
+      opacity 200ms var(--ease-out),
+      background 200ms var(--ease-out);
+  }
+  [data-lnb3-script] :global(.lnb3-line.is-comment) {
+    color: var(--text-tertiary);
+  }
+  [data-lnb3-script] :global(.lnb3-line.is-off) {
+    opacity: 0.32;
+  }
+  [data-lnb3-script] :global(.lnb3-line.is-on) {
+    color: var(--text-primary);
+    background: var(--accent-soft);
+    border-left-color: var(--accent);
+  }
+  [data-lnb3-script] :global(.lnb3-line.is-hidden) {
+    display: none;
+  }
+</style>
+
+<script>
+  type Info = { who: string; when: string; witness: string; after: string };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const info: Record<string, Record<string, Info>> = JSON.parse(root.dataset.info || '{}');
+    const anchors = root.querySelector<HTMLInputElement>('[data-anchors]')!;
+    let view = 'offered';
+    let path = 'p';
+
+    const render = () => {
+      root
+        .querySelectorAll<HTMLElement>('[data-view]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+      root
+        .querySelectorAll<HTMLElement>('[data-path]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.path === path)));
+      root.querySelectorAll<HTMLElement>('[data-script]').forEach((pre) => {
+        pre.classList.toggle('hidden', pre.dataset.script !== view);
+        pre.querySelectorAll<HTMLElement>('.lnb3-line').forEach((l) => {
+          const hit = (l.dataset.on || '').includes(path);
+          l.classList.toggle('is-on', hit);
+          l.classList.toggle('is-off', !hit);
+          l.classList.toggle('is-hidden', l.dataset.anchor === '1' && !anchors.checked);
+        });
+      });
+      const i = info[view][path];
+      let after = i.after;
+      if (anchors.checked && path !== 'r') {
+        after +=
+          ' 在 option_anchors 通道，這條路徑多了 1 OP_CHECKSEQUENCEVERIFY：花費的輸入 nSequence 必須是 1，也就是承諾交易至少要有 1 個確認。';
+      }
+      (['who', 'when', 'witness'] as const).forEach(
+        (k) => (root.querySelector(`[data-o="${k}"]`)!.textContent = i[k])
+      );
+      root.querySelector('[data-o="after"]')!.textContent = after;
+    };
+
+    root.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view],[data-path]');
+      if (!b) return;
+      if (b.dataset.view) view = b.dataset.view;
+      if (b.dataset.path) path = b.dataset.path;
+      render();
+    });
+    anchors.addEventListener('change', render);
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb3-script]').forEach(mount)
+  );
+</script>

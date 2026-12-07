@@ -1,5 +1,11 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import LnB1Commitment from '@/components/doc/LnB1Commitment.astro';
 ---
 
 <ArticleLayout
@@ -11,339 +17,189 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: '承諾交易' },
   ]}
   difficulty="advanced"
-  readingTime="20 分鐘"
+  readingTime="15 分鐘"
+  tags={['BOLT 2', 'BOLT 3']}
   prevPage={{ title: 'HTLC 詳解', href: '/tech/lightning/htlc' }}
   nextPage={{ title: '通道狀態機', href: '/tech/lightning/channel-states' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是承諾交易？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    承諾交易（Commitment Transaction）是支付通道的核心。它是一筆預先簽署但未廣播的交易，
-    代表通道在某一時刻的餘額狀態。雙方各自持有一個版本，可以隨時廣播來關閉通道。
+  <TLDR tone="bitcoin">
+    <p>① 承諾交易是一筆<strong>已簽好但不廣播</strong>的交易，記錄通道此刻的餘額。</p>
+    <p>② 雙方各持一份<strong>鏡像版本</strong>：自己的錢要等時間鎖，對方的錢立即可領。</p>
+    <p>③ 每次更新都交出舊版本的撤銷秘密，誰廣播舊版本，誰的 <code>to_local</code> 就會被沒收。</p>
+  </TLDR>
+
+  <h2>每一個狀態都是一筆預簽交易</h2>
+  <p>
+    承諾交易花費注資交易的 2-of-2
+    輸出，把資金依目前狀態分給雙方。下圖可以切換「誰持有的版本」與通道類型，看看每個輸出的腳本，以及誰在什麼條件下能花它：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>關鍵洞見：</strong>
-      承諾交易的巧妙設計在於：雙方持有的版本略有不同， 這種「不對稱性」使得撤銷機制成為可能。
-    </p>
-  </div>
+  <LnB1Commitment label="Fig. 1" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">承諾交易結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`承諾交易（Alice 持有的版本）：
-
-輸入：
-  funding_txid:0  (2-of-2 多簽)
-    └─ 需要 Alice + Bob 的簽名
-
-輸出：
-  0: to_local (Alice 的餘額)
-     ├─ 金額: 600,000 sats
-     └─ 腳本:
-        OP_IF
-          <revocation_pubkey>  # Bob 可用撤銷密鑰取走
-        OP_ELSE
-          <to_self_delay> OP_CSV
-          <alice_delayed_pubkey>  # 等待後 Alice 可取
-        OP_ENDIF
-        OP_CHECKSIG
-
-  1: to_remote (Bob 的餘額)
-     ├─ 金額: 400,000 sats
-     └─ 腳本: <bob_pubkey> OP_CHECKSIG  # 立即可取
-
-  2-N: HTLC 輸出 (如有待處理的 HTLC)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">不對稱性設計</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Alice 和 Bob 持有的承諾交易是「鏡像」版本：
+  <p>
+    輸出依 BOLT 3 的規則排序：先比金額（由小到大），再比 <code>scriptpubkey</code>，HTLC 最後比 <code
+      >cltv_expiry</code
+    >。低於持有者 <code>dust_limit_satoshis</code> 的輸出不會建立，金額改算進手續費（詳見 <a
+      href="/tech/lightning/dust-limits">Dust Limits</a
+    >）。
   </p>
 
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Alice 持有的版本</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>Alice 的輸出：有延遲 + 可被撤銷</li>
-        <li>Bob 的輸出：立即可取</li>
-        <li>由 Bob 簽名給 Alice</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Bob 持有的版本</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>Bob 的輸出：有延遲 + 可被撤銷</li>
-        <li>Alice 的輸出：立即可取</li>
-        <li>由 Alice 簽名給 Bob</li>
-      </ul>
-    </div>
-  </div>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`為什麼需要不對稱？
-
-如果雙方持有相同的交易：
-- 無法區分誰廣播了舊狀態
-- 無法實現懲罰機制
-
-不對稱設計：
-- 廣播者自己的輸出有延遲
-- 對方的輸出可以立即取走
-- 廣播舊狀態會被對方用撤銷密鑰懲罰
-
-這確保了：
-1. 誠實方可以立即取回資金
-2. 作弊方會損失全部資金`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">撤銷機制</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    當通道狀態更新時，舊的承諾交易需要被「撤銷」：
+  <h2>為什麼兩份不一樣</h2>
+  <Compare
+    options={[
+      {
+        title: 'Alice 持有的版本',
+        tag: 'Bob 簽名',
+        points: [
+          'Alice 的 <code>to_local</code>：等 <code>to_self_delay</code>，且可被撤銷',
+          'Bob 的 <code>to_remote</code>：立即可領（anchors 下等 1 區塊）',
+          '只有 Alice 能廣播它',
+        ],
+      },
+      {
+        title: 'Bob 持有的版本',
+        tag: 'Alice 簽名',
+        points: [
+          'Bob 的 <code>to_local</code>：等 <code>to_self_delay</code>，且可被撤銷',
+          'Alice 的 <code>to_remote</code>：立即可領（anchors 下等 1 區塊）',
+          '只有 Bob 能廣播它',
+        ],
+      },
+    ]}
+  />
+  <p>
+    如果雙方持有同一筆交易，就分不出是誰廣播了舊狀態，也就無從懲罰。不對稱的設計讓「廣播者自己的錢被延遲並可被撤銷」，於是誠實的一方總能先領到錢，作弊的一方則可能失去自己那一份。
   </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`撤銷密鑰生成：
-
-每個承諾交易使用一對「撤銷基點」：
-- Alice 的 revocation_basepoint
-- Bob 的 revocation_basepoint
-
-撤銷公鑰：
-revocation_pubkey =
-  revocation_basepoint_alice * SHA256(revocation_basepoint_alice || per_commitment_point_bob)
-  + per_commitment_point_bob * SHA256(per_commitment_point_bob || revocation_basepoint_alice)
-
-撤銷時：
-- Alice 向 Bob 揭示 per_commitment_secret
-- Bob 可以計算出 revocation_privkey
-- 如果 Alice 廣播舊狀態，Bob 可以取走全部資金`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Per-Commitment Secret</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    每個承諾交易都有一個唯一的秘密值，使用高效的樹狀結構生成：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Shachain: 高效的秘密儲存
-
-種子 → 生成 2^48 個秘密
-只需儲存 O(log n) 個值即可重建任意舊秘密
-
-           seed
-          /    \\
-       H(0)    H(1)
-       /  \\    /  \\
-     H(00) H(01) H(10) H(11)
-     ...
-
-揭示順序：從最新到最舊
-每次揭示後，可以驗證並壓縮儲存
-
-優點：
-- 支持數十億次狀態更新
-- 儲存空間固定（約 1KB）`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">to_local 輸出</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    廣播者自己的餘額輸出，有兩種花費路徑：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`to_local 腳本：
-
-OP_IF
-    # 撤銷路徑：對方懲罰
+  <p><code>to_local</code> 的腳本（BOLT 3）：</p>
+  <pre><code>{`OP_IF
+    # 懲罰：對方拿到撤銷私鑰後可立即花費
     <revocationpubkey>
 OP_ELSE
-    # 正常路徑：等待後自己取回
-    <to_self_delay>
+    # 正常：自己等 to_self_delay 個區塊
+    \`to_self_delay\`
     OP_CHECKSEQUENCEVERIFY
     OP_DROP
     <local_delayedpubkey>
 OP_ENDIF
 OP_CHECKSIG
 
-to_self_delay 典型值：
-- 144 blocks (~1 天)
-- 可協商，更大的值更安全
-- 給對方足夠時間檢測作弊`}</pre>
-  </div>
+# 正常領取的見證：<local_delayedsig> <>   （nSequence = to_self_delay）
+# 懲罰的見證：    <revocation_sig> 1`}</code></pre>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">to_remote 輸出</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">對方的餘額輸出，可以立即花費：</p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`to_remote 腳本（原始版本）：
-<remotepubkey> OP_CHECKSIG
-
-to_remote 腳本（錨點版本）：
-<remotepubkey> OP_CHECKSIGVERIFY 1 OP_CHECKSEQUENCEVERIFY
-
-錨點版本添加 1 block 延遲
-允許使用 CPFP 調整手續費`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">HTLC 輸出</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">待處理的 HTLC 創建額外的輸出：</p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Offered HTLC 腳本（Alice 提供給 Bob）：
-
-# 撤銷
-OP_DUP OP_HASH160 <RIPEMD160(revocationpubkey)> OP_EQUAL
-OP_IF
-    OP_CHECKSIG
-OP_ELSE
-    <remote_htlcpubkey> OP_SWAP OP_SIZE 32 OP_EQUAL
-    OP_NOTIF
-        # 超時：Alice 取回（需要 HTLC-timeout tx）
-        OP_DROP 2 OP_SWAP <local_htlcpubkey> 2 OP_CHECKMULTISIG
-    OP_ELSE
-        # 成功：Bob 提供原像
-        OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY
-        OP_CHECKSIG
-    OP_ENDIF
-OP_ENDIF`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錨點輸出</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    現代承諾交易包含「錨點輸出」，解決手續費問題：
+  <h2>更新狀態：先簽新的，再撤舊的</h2>
+  <p>
+    Alice 付款給 Bob 時，雙方要各換一份新的承諾交易，並且各自撤銷舊的。順序不能亂：<strong
+      >先拿到新版本的簽名，才交出舊版本的撤銷秘密</strong
+    >。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`承諾交易（含錨點）：
+  <SeqFlow
+    label="Fig. 2"
+    title="一次完整的狀態更新"
+    actors={['Alice', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'update_add_htlc',
+        note: '提出變更（新增 HTLC）。此時變更還沒寫進任何一份承諾交易。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'commitment_signed',
+        note: 'Alice 簽好 Bob 的新版本（含每個 HTLC 的二階段交易簽名 <code>htlc_signatures</code>）送給 Bob。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'revoke_and_ack',
+        note: 'Bob 有了新版本，交出舊版本的 <code>per_commitment_secret</code>，並給出下一份要用的 <code>next_per_commitment_point</code>。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'commitment_signed',
+        note: 'Bob 也簽好 Alice 的新版本。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'revoke_and_ack',
+        note: 'Alice 撤銷她的舊版本。現在雙方都只剩新版本有效，任何一方廣播舊版本都會被懲罰。',
+        kind: 'secret',
+      },
+    ]}
+    caption="<code>update_fulfill_htlc</code>、<code>update_fail_htlc</code> 與 <code>update_fee</code> 之後也走同樣的兩輪簽署與撤銷。"
+  />
 
-輸出：
-  0: to_local           (Alice，延遲)
-  1: to_remote          (Bob，1 block CSV)
-  2: anchor_alice       (330 sats)
-  3: anchor_bob         (330 sats)
-  4-N: HTLCs
+  <h2>撤銷金鑰從哪來</h2>
+  <p>
+    每份承諾交易都有自己的 <code>per_commitment_point</code>。持有者的 <code>to_local</code> 用的撤銷公鑰，由<strong
+      >對方</strong
+    >的 <code>revocation_basepoint</code> 與<strong>持有者</strong>的 <code
+      >per_commitment_point</code
+    > 混合而成，任何一方單獨都算不出私鑰：
+  </p>
+  <pre><code>{`revocationpubkey =
+    revocation_basepoint * SHA256(revocation_basepoint || per_commitment_point)
+  + per_commitment_point * SHA256(per_commitment_point || revocation_basepoint)
 
-錨點輸出腳本：
-<local_pubkey> OP_CHECKSIG
-OP_IFDUP OP_NOTIF
-    16 OP_CHECKSEQUENCEVERIFY
-OP_ENDIF
-
-用途：
-- 允許 CPFP 提高手續費
-- 承諾交易可以使用最低手續費
-- 廣播時動態調整`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">狀態更新流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`更新通道狀態（例如：Alice 付 Bob 1000 sats）：
-
-1. Alice 發送 update_add_htlc 或直接更新
-2. Alice 發送 commitment_signed
-   └─ 包含新承諾交易的簽名
-3. Bob 驗證並發送 revoke_and_ack
-   └─ 揭示舊狀態的 per_commitment_secret
-   └─ 發送新的 per_commitment_point
-4. Bob 發送 commitment_signed
-5. Alice 發送 revoke_and_ack
-
-完成後：
-- 雙方都有新的承諾交易
-- 舊的承諾交易已被撤銷
-- 任一方廣播舊狀態都會被懲罰`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">懲罰交易</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    當檢測到對方廣播舊狀態時，可以創建懲罰交易：
+# 持有者撤銷時交出 per_commitment_secret，對方就能算出：
+revocationprivkey =
+    revocation_basepoint_secret * SHA256(revocation_basepoint || per_commitment_point)
+  + per_commitment_secret       * SHA256(per_commitment_point || revocation_basepoint)`}</code></pre>
+  <KeyFacts
+    facts={[
+      {
+        label: '可產生的 per-commitment secret',
+        value: '2⁴⁸ − 1',
+        note: '從單一種子產生，索引由大到小使用',
+      },
+      { label: '接收方最多需保存', value: '49 組', note: '(secret, index)，即可推出所有舊秘密' },
+      { label: 'commitment number', value: '48 bits', note: '混淆後藏在 locktime 與 sequence 裡' },
+    ]}
+  />
+  <p>
+    秘密的產生與壓縮儲存方式（俗稱 shachain）見 <a href="/tech/lightning/revocation">撤銷機制</a
+    >；作弊被抓到時的處理見 <a href="/tech/lightning/penalty-tx">懲罰交易</a>。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`懲罰交易（Justice Transaction）：
-
-前提：Bob 廣播了舊的承諾交易
-Alice 有對應的 revocation_secret
-
-懲罰交易：
-輸入：
-  - Bob 的 to_local 輸出（使用撤銷密鑰）
-  - 所有 HTLC 輸出（使用撤銷密鑰）
-輸出：
-  - Alice 的地址
-
-結果：
-- Bob 損失所有通道資金
-- Alice 獲得全部資金
-
-時間窗口：
-- 必須在 to_self_delay 期間內
-- 這就是為什麼需要監控區塊鏈或使用瞭望塔`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">定期在線</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        節點需要定期檢查區塊鏈，在 to_self_delay 期間內發現作弊並懲罰。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">瞭望塔服務</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果無法持續在線，可以使用瞭望塔服務代為監控和懲罰。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">備份撤銷數據</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        必須安全備份通道狀態和撤銷密鑰，丟失可能導致無法懲罰作弊。
-      </p>
-    </div>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/channel-states"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道狀態機</a
-      >
-      的完整狀態轉換和訊息交互。
+  <h2>手續費與錨點</h2>
+  <p>
+    承諾交易的手續費由開通者支付，依 <code>feerate_per_kw</code> 與 BOLT 3 的<strong
+      >預期重量</strong
+    >計算。舊格式的費率在簽名時就固定了；<a href="/tech/lightning/anchor-outputs">anchor outputs</a> 讓雙方各有一個
+    330 sat 的錨點輸出，廣播時可以用 CPFP 補手續費。
+  </p>
+  <KeyFacts
+    facts={[
+      { label: '承諾交易（舊格式）', value: '724 WU', note: '+ 每個 HTLC 172 WU' },
+      { label: '承諾交易（option_anchors）', value: '1,124 WU', note: '+ 每個 HTLC 172 WU' },
+      {
+        label: 'HTLC-timeout / success',
+        value: '663 / 703 WU',
+        note: 'anchors 下這兩筆的手續費為 0',
+      },
+      { label: '錨點輸出', value: '330 sat', note: 'P2WSH 的預設 dust limit' },
+    ]}
+  />
+  <Callout type="tip" title="安全習慣">
+    <p>
+      在 <code>to_self_delay</code> 內一定要有人盯著鏈上：自己保持在線，或使用 <a
+        href="/tech/lightning/watchtowers">瞭望塔</a
+      >。撤銷資料與通道狀態也要妥善備份——用過時的備份重新上線、廣播舊狀態，會被當成作弊懲罰。
     </p>
-  </div>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/revocation">撤銷機制</a>：per-commitment secret 與 shachain</li>
+    <li>
+      <a href="/tech/lightning/htlc-scripts">HTLC 腳本</a>：offered / received HTLC 的完整腳本
+    </li>
+    <li><a href="/tech/lightning/anchor-outputs">Anchor Outputs</a>：廣播時再決定手續費</li>
+    <li><a href="/tech/lightning/channel-states">通道狀態機</a>：更新在整個生命週期中的位置</li>
+  </ul>
 </ArticleLayout>

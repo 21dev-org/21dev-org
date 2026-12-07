@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB3HtlcLimits from '@/components/doc/LnB3HtlcLimits.astro';
 ---
 
 <ArticleLayout
@@ -12,138 +17,150 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 2', 'BOLT 3', 'BOLT 7']}
   prevPage={{ title: 'Dust Limits', href: '/tech/lightning/dust-limits' }}
   nextPage={{ title: 'Channel Capacity', href: '/tech/lightning/channel-capacity' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼需要限制？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    HTLC 限制保護節點免受資源耗盡攻擊，並確保承諾交易可以在合理的費用內上鏈。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 每個節點都替<strong>對方送來的</strong> HTLC 設上限：數量（<code>max_accepted_htlcs</code
+      >）與總額（<code>max_htlc_value_in_flight_msat</code>）。
+    </p>
+    <p>② 協議硬上限是每方向 483 個，確保 <code>commitment_signed</code> 與懲罰交易都不會太大。</p>
+    <p>③ 限制是防堵塞、防交易膨脹的第一道防線，但不能完全解決 channel jamming。</p>
+  </TLDR>
+
+  <h2>為什麼需要限制</h2>
+  <p>
+    每個待處理的 HTLC
+    都會在承諾交易裡多一個輸出，也會佔住通道容量直到結算。沒有限制的話，攻擊者可以用大量小額 HTLC
+    塞滿通道，或把承諾交易撐到強制關閉時代價極高。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>攻擊向量：</strong>
-      沒有限制的話，攻擊者可以用大量小額 HTLC 堵塞通道，或創建巨大的承諾交易。
-    </p>
-  </div>
+  <KeyFacts
+    facts={[
+      { label: 'max_accepted_htlcs 上限', value: '483', note: '每個方向；BOLT 2' },
+      { label: 'zero_fee_commitments 通道', value: '114', note: 'v3 交易限 10 kvB' },
+      { label: '每個 HTLC 輸出的 weight', value: '172', note: 'BOLT 3' },
+      { label: '承諾交易基本 weight', value: '724 / 1124', note: '一般 / anchor 通道' },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">主要限制類型</h2>
+  <h2>四個參數，各管一件事</h2>
+  <table>
+    <thead>
+      <tr><th>參數</th><th>在哪裡設定</th><th>限制什麼</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>max_accepted_htlcs</code></td>
+        <td><code>open_channel</code> / <code>accept_channel</code></td>
+        <td>對方同時能提供給我的 HTLC 數量</td>
+      </tr>
+      <tr>
+        <td><code>max_htlc_value_in_flight_msat</code></td>
+        <td><code>open_channel</code> / <code>accept_channel</code></td>
+        <td>對方提供給我、尚未結算的 HTLC 總額</td>
+      </tr>
+      <tr>
+        <td><code>htlc_minimum_msat</code></td>
+        <td
+          ><code>open_channel</code> / <code>accept_channel</code>，也出現在 <code
+            >channel_update</code
+          ></td
+        >
+        <td>我願意接受的最小單筆 HTLC</td>
+      </tr>
+      <tr>
+        <td><code>htlc_maximum_msat</code></td>
+        <td><code>channel_update</code>（gossip）</td>
+        <td>經這條通道轉發的最大單筆 HTLC，可隨時更新做流動性管理</td>
+      </tr>
+    </tbody>
+  </table>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC Limit Parameters
+  <Callout type="warning" title="不是取雙方最小值">
+    這些限制是<strong>有方向</strong>的：我在 <code>open_channel</code> 裡填的 <code
+      >max_accepted_htlcs</code
+    >
+    限制的是對方送給我的 HTLC；對方在 <code>accept_channel</code> 裡填的值，限制的是我送給他的。兩個方向各自獨立，不會合併成一個「min(雙方)」。
+  </Callout>
 
-Count Limit (max_accepted_htlcs):
+  <h2>試試看：撞到哪一個上限</h2>
+  <p>
+    送出 HTLC
+    的一方必須自己檢查：加上這一筆之後，是否超過對方的數量上限或在途金額上限。超過的話規範要求
+    <strong>不得</strong>送出；若對方違反，接收方應該發出警告並斷線，或讓通道失敗。
+  </p>
 
-BOLT 規範限制：每方向最多 483 個 HTLC
+  <LnB3HtlcLimits label="Fig. 1" />
 
-為什麼是 483？
-  • 比特幣交易最大 400,000 weight units
-  • 每個 HTLC 輸出約 172 bytes
-  • 483 x 2 方向 = 966 個 HTLC
-  • 加上其他輸出，剛好在限制內
+  <p>
+    為什麼是 483？BOLT 2 的理由是：即使雙方都送滿上限，<code>commitment_signed</code>
+    訊息（每個 HTLC 都要附一個簽名）仍在最大訊息大小之內，而且<strong>單一筆懲罰交易</strong
+    >就能花掉整份承諾交易的所有輸出。
+  </p>
 
-實際配置：
-  • LND 預設：483
-  • CLN 預設：30（保守設定）
+  <h2>攻擊與防禦</h2>
+  <Compare
+    options={[
+      {
+        title: 'HTLC 堵塞',
+        tag: 'Jamming',
+        tone: 'bad',
+        points: [
+          '攻擊：送出大量 HTLC 但遲遲不結算，佔滿數量額度',
+          '防禦：<code>max_accepted_htlcs</code>、<code>htlc_minimum_msat</code>',
+          '仍未根治，見通道堵塞專頁',
+        ],
+      },
+      {
+        title: '交易膨脹',
+        tag: 'Bloat',
+        tone: 'bad',
+        points: [
+          '攻擊：讓承諾交易帶著大量 HTLC 輸出，強制關閉時手續費高昂',
+          '防禦：HTLC 數量上限、dust 修剪',
+          'Anchor 通道可以在上鏈時再追加手續費',
+        ],
+      },
+      {
+        title: '資金鎖定',
+        tag: 'Liquidity',
+        tone: 'bad',
+        points: [
+          '攻擊：用大額 HTLC 鎖住通道容量',
+          '防禦：<code>max_htlc_value_in_flight_msat</code>、<code>htlc_maximum_msat</code>',
+          '分散通道連接',
+        ],
+      },
+    ]}
+  />
 
-Amount Limits:
+  <h2>實務上怎麼設定</h2>
+  <p>
+    規範只定上限（483），實際值由各實作與節點自訂，預設值也隨版本調整，請以你使用的實作文件為準。一般原則是：
+  </p>
+  <Compare
+    options={[
+      {
+        title: '路由節點',
+        tone: 'neutral',
+        points: ['設定較高的數量與在途額度，才能同時承接更多轉發', '需要搭配監控與 jamming 防護'],
+      },
+      {
+        title: '終端使用者',
+        tone: 'neutral',
+        points: ['保守設定即可，減少攻擊面', '一般使用很少同時有大量 HTLC 待處理'],
+      },
+    ]}
+  />
 
-max_htlc_value_in_flight_msat:
-  • 同時在途的最大 HTLC 總額
-  • 預設通常是通道容量的某個百分比
-
-htlc_minimum_msat:
-  • 單個 HTLC 的最小金額
-  • 用於避免粉塵攻擊
-
-htlc_maximum_msat:
-  • 單個 HTLC 的最大金額
-  • 用於流動性管理`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通道協商</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Open Negotiation
-
-open_channel message:
-{
-  "max_htlc_value_in_flight_msat": 990000000,
-  "max_accepted_htlcs": 30,
-  "htlc_minimum_msat": 1000
-}
-
-accept_channel response:
-  • 對方可以設定不同的限制
-  • 最終限制 = min(雙方各自的限制)
-
-channel_update dynamic update:
-  • htlc_maximum_msat 可以通過 channel_update 更新
-  • 用於動態流動性管理`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Attack Scenarios and Defenses
-
-HTLC Jamming Attack:
-  Attack: 發送大量 HTLC 但不解決
-  Defense: max_accepted_htlcs 限制
-  Best Practice: 設定合理的上限（如 30-100）
-
-Transaction Bloat Attack:
-  Attack: 創建巨大的承諾交易，使強制關閉成本高昂
-  Defense:
-    • HTLC 數量限制
-    • Anchor Outputs（可動態加費）
-
-Fund Locking Attack:
-  Attack: 用大額 HTLC 鎖定通道容量
-  Defense:
-    • max_htlc_value_in_flight 限制
-    • 分散通道連接`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">路由節點</h4>
-      <p class="text-sm text-[var(--text-secondary)]">設定較高的 HTLC 限制以提供更好的路由服務。</p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">終端用戶</h4>
-      <p class="text-sm text-[var(--text-secondary)]">保守設定減少攻擊面，降低複雜性。</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/dust-limits"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">粉塵限制</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/channel-jamming"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道堵塞</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/htlc" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >HTLC 詳解</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/dust-limits">Dust 限制</a>：小額 HTLC 為什麼會被修剪</li>
+    <li><a href="/tech/lightning/channel-jamming">通道堵塞</a>：限制之外還需要什麼</li>
+    <li><a href="/tech/lightning/htlc">HTLC 詳解</a>：HTLC 的基本結構</li>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：HTLC 輸出怎麼排列</li>
   </ul>
 </ArticleLayout>

@@ -1,0 +1,136 @@
+---
+/**
+ * Hashlock playground: the receiver picks a preimage, the page computes
+ * payment_hash = SHA256(preimage) with WebCrypto; anyone can then try a guess.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const field =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-xs text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="雜湊鎖：只有 preimage 打得開"
+  hint="在瀏覽器裡算 SHA-256"
+  caption="真實的 preimage 是 32 位元組隨機數，這裡以 64 個十六進位字元表示；雜湊用瀏覽器內建的 WebCrypto 計算，不會送出任何資料。"
+  tone="bitcoin"
+>
+  <div data-lnb3-hash>
+    <div class="grid gap-4 lg:grid-cols-2">
+      <div class="rounded-xl border border-[var(--border-default)] p-4">
+        <p class="text-sm font-semibold text-[var(--text-primary)]">① 收款方：產生秘密</p>
+        <label class="mt-3 block">
+          <span class="v-label">preimage（32 bytes hex，保密）</span>
+          <input type="text" spellcheck="false" data-pre class={field} aria-label="preimage" />
+        </label>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button type="button" class="v-btn v-btn-primary" data-rand>隨機產生</button>
+        </div>
+        <p class="v-label mt-4">payment_hash = SHA256(preimage)（放進發票，公開）</p>
+        <p class="v-stat mt-1 break-all text-xs text-[var(--accent-ink)]" data-hash>—</p>
+      </div>
+
+      <div class="rounded-xl border border-[var(--border-default)] p-4">
+        <p class="text-sm font-semibold text-[var(--text-primary)]">② 任何人：嘗試解鎖 HTLC</p>
+        <label class="mt-3 block">
+          <span class="v-label">猜測的 preimage（hex）</span>
+          <input
+            type="text"
+            spellcheck="false"
+            data-guess
+            class={field}
+            aria-label="猜測的 preimage"
+          />
+        </label>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button type="button" class="v-btn" data-copy>貼上正確的 preimage</button>
+          <button type="button" class="v-btn" data-flip>改掉一個字元</button>
+        </div>
+        <p class="v-label mt-4">SHA256(猜測)</p>
+        <p class="v-stat mt-1 break-all text-xs text-[var(--text-secondary)]" data-ghash>—</p>
+        <p class="mt-3 text-sm font-semibold" data-verdict aria-live="polite">—</p>
+      </div>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  const hex = (b: ArrayBuffer) =>
+    [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const fromHex = (s: string) => {
+    const clean = s.trim().toLowerCase();
+    if (!/^([0-9a-f]{2})*$/.test(clean)) return null;
+    return new Uint8Array(clean.match(/../g)?.map((h) => parseInt(h, 16)) ?? []);
+  };
+  const sha = async (bytes: Uint8Array) =>
+    hex(await crypto.subtle.digest('SHA-256', bytes as BufferSource));
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const pre = root.querySelector<HTMLInputElement>('[data-pre]')!;
+    const guess = root.querySelector<HTMLInputElement>('[data-guess]')!;
+    const hashEl = root.querySelector<HTMLElement>('[data-hash]')!;
+    const ghashEl = root.querySelector<HTMLElement>('[data-ghash]')!;
+    const verdict = root.querySelector<HTMLElement>('[data-verdict]')!;
+    let target = '';
+
+    const random = () => {
+      const b = new Uint8Array(32);
+      crypto.getRandomValues(b);
+      pre.value = hex(b.buffer);
+    };
+
+    async function update() {
+      const p = fromHex(pre.value);
+      target = p ? await sha(p) : '';
+      hashEl.textContent = p ? target : '不是有效的 hex';
+      const g = fromHex(guess.value);
+      if (!guess.value.trim()) {
+        ghashEl.textContent = '—';
+        verdict.textContent = '輸入一個 preimage 試試看';
+        verdict.style.color = 'var(--text-tertiary)';
+        return;
+      }
+      if (!g) {
+        ghashEl.textContent = '不是有效的 hex';
+        verdict.textContent = '—';
+        return;
+      }
+      const gh = await sha(g);
+      ghashEl.textContent = gh;
+      const ok = !!target && gh === target;
+      verdict.textContent = ok ? '✓ 雜湊相符：可以領取這個 HTLC' : '✕ 雜湊不符：HTLC 拒絕解鎖';
+      verdict.style.color = ok ? 'var(--ok)' : 'var(--danger)';
+    }
+
+    root.querySelector('[data-rand]')!.addEventListener('click', () => {
+      random();
+      update();
+    });
+    root.querySelector('[data-copy]')!.addEventListener('click', () => {
+      guess.value = pre.value;
+      update();
+    });
+    root.querySelector('[data-flip]')!.addEventListener('click', () => {
+      const s = (guess.value || pre.value).trim();
+      if (!s) return;
+      const i = s.length - 1;
+      guess.value = s.slice(0, i) + (s[i] === '0' ? '1' : '0');
+      update();
+    });
+    pre.addEventListener('input', update);
+    guess.addEventListener('input', update);
+    random();
+    update();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb3-hash]').forEach(mount)
+  );
+</script>

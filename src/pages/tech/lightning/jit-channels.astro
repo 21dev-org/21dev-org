@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB7FeeCalc from '@/components/doc/LnB7FeeCalc.astro';
 ---
 
 <ArticleLayout
@@ -12,371 +17,207 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="12 分鐘"
+  tags={['LSPS2']}
   prevPage={{ title: 'LSP', href: '/tech/lightning/lsp' }}
   nextPage={{ title: 'Zero-Conf Channels', href: '/tech/lightning/zero-conf' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 JIT Channels？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    JIT Channels（Just-In-Time Channels，即時通道）是一種在用戶收到支付時才開設通道的技術。
-    而不是預先開設通道等待使用，LSP 在檢測到發往用戶的支付時實時創建通道，
-    通道開設費用直接從首筆支付中扣除。
+  <TLDR tone="bitcoin">
+    <p>① 使用者先向 LSP 拿一個特殊的 SCID，放進發票的路由提示裡。</p>
+    <p>② 付款抵達 LSP 時，LSP 認出這個 SCID，當場開一條零確認通道給使用者。</p>
+    <p>③ LSP 把付款扣掉開通道費後轉過去——使用者不需要任何初始資金就能收到第一筆錢。</p>
+  </TLDR>
+
+  <h2>傳統開通道 vs. JIT</h2>
+  <Compare
+    options={[
+      {
+        title: '傳統流程',
+        tone: 'bad',
+        points: [
+          '先買或轉入鏈上 BTC，等確認',
+          '開通道（又一筆鏈上交易），再等確認',
+          '開完通道仍沒有入站容量，收不到錢',
+          '耗時數小時到一天以上，門檻高',
+        ],
+      },
+      {
+        title: 'JIT 通道',
+        tone: 'good',
+        points: [
+          '下載錢包、產生發票即可',
+          '第一筆付款抵達時 LSP 即時開通道並轉發',
+          '開通道費直接從這筆付款扣除',
+          '對付款方完全透明，幾秒內完成',
+        ],
+      },
+    ]}
+  />
+
+  <h2>LSPS2 的完整流程</h2>
+  <p>
+    <a href="https://github.com/BitcoinAndLightningLayerSpecs/lsp/blob/main/LSPS2/README.md"
+      >LSPS2</a
+    > 把 JIT 通道的協商標準化。逐步看一筆付款如何觸發開通道：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>用戶體驗：</strong>
-      用戶不需要任何初始資金。只需分享收款地址，收到第一筆支付時通道自動開設。 這大大降低了新用戶的入門門檻。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="LSPS2：第一筆付款觸發開通道"
+    actors={['付款方', 'LSP', '使用者']}
+    messages={[
+      {
+        from: '使用者',
+        to: 'LSP',
+        label: 'lsps2.get_info',
+        note: 'LSP 回傳 <code>opening_fee_params_menu</code>：每個選項有最低費用、比例費、有效期限、付款金額上下限，以及 LSP 簽的 <code>promise</code>。',
+      },
+      {
+        from: '使用者',
+        to: 'LSP',
+        label: 'lsps2.buy',
+        note: '原封不動帶回選中的費用參數；固定金額發票可附 <code>payment_size_msat</code>。LSP 回傳 <code>jit_channel_scid</code> 與 <code>lsp_cltv_expiry_delta</code>。',
+      },
+      {
+        from: '使用者',
+        to: '付款方',
+        label: 'BOLT 11 發票',
+        note: '路由提示：最後一跳是「LSP 節點 + jit_channel_scid」。這條通道其實還不存在。',
+      },
+      {
+        from: '付款方',
+        to: 'LSP',
+        label: 'update_add_htlc',
+        note: '付款經網路抵達 LSP，洋蔥指示下一跳是 <code>jit_channel_scid</code>。',
+      },
+      {
+        from: 'LSP',
+        to: 'LSP',
+        label: '認出 JIT 請求',
+        note: '這個 SCID 代表一筆 JIT 訂單。LSP 自己決定通道大小，至少要能容納「付款 − 開通道費」加上自己的準備金。',
+      },
+      {
+        from: 'LSP',
+        to: '使用者',
+        label: 'open_channel',
+        note: '零確認通道：必須設 <code>option_scid_alias</code>、<code>announce_channel</code> = false。使用者此時必須在線。',
+        kind: 'onchain',
+      },
+      {
+        from: 'LSP',
+        to: '使用者',
+        label: 'update_add_htlc',
+        note: '轉發的金額 = 付款 − 開通道費。使用者事先知道這筆差額，會接受這個「少給」的 HTLC。',
+      },
+      {
+        from: '使用者',
+        to: 'LSP',
+        label: 'update_fulfill_htlc',
+        note: '揭露 preimage，收下款項；通道從此存在，可以繼續使用。',
+        kind: 'secret',
+      },
+      {
+        from: 'LSP',
+        to: '付款方',
+        label: 'update_fulfill_htlc',
+        note: 'LSP 拿 preimage 向上游領回全額，差額就是開通道費。',
+        kind: 'secret',
+      },
+    ]}
+    caption="用 SCID 而不是 payment hash 來辨識 JIT 請求，是為了相容未來由付款方產生 preimage 的協定。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">傳統 vs JIT 對比</h2>
+  <h2>開通道費怎麼算</h2>
+  <p>LSPS2 規定的公式：比例費無條件進位，再和最低費用取大者。</p>
+  <pre><code>{`opening_fee = ((payment_size_msat × proportional) + 999,999) / 1,000,000   # 整數除法
+if opening_fee < min_fee_msat:
+    opening_fee = min_fee_msat
+# opening_fee 必須嚴格小於 payment_size_msat`}</code></pre>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Traditional Channel Opening Flow:
+  <LnB7FeeCalc label="Fig. 2" mode="jit" />
 
-1. User decides to use Lightning Network
-2. User buys/transfers on-chain BTC
-3. Wait for on-chain confirmation
-4. Open channel (another on-chain TX)
-5. Wait for channel confirmation
-6. Finally can use!
-
-Total time: Hours to days
-Entry barrier: Need BTC and technical knowledge first
-
-JIT Channel Flow:
-
-1. User downloads wallet, gets receiving address
-2. Someone sends payment to user
-3. LSP intercepts payment, instantly opens channel
-4. Payment completes through new channel
-5. User receives funds, channel established!
-
-Total time: Seconds
-Entry barrier: None
-
-Timing Comparison:
-
-Traditional:
-[Buy BTC]->[Wait confirm]->[Open channel]->[Wait confirm]->[Use]
-   |________________ 1-24 hours ________________|
-
-JIT:
-[Receive payment request]->[Open channel + forward]->[Use]
-   |________________ seconds ________________|`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`JIT Channel Opening Flow:
-
-Sender -> Routing Network -> LSP -> New User
-
-Step 1: Payment Arrives at LSP
-
-  Sender initiates payment to user's invoice
-
-  LSP receives HTLC:
-    - payment_hash: abc123...
-    - amount: 100,000 sats
-    - target: user node
-
-  LSP discovers: User has no channel!
-
-Step 2: LSP Instantly Opens Channel
-
-  LSP calculates fee:
-    - Channel open fee: 2,000 sats
-    - User receivable: 98,000 sats
-
-  LSP opens Zero-Conf channel:
-    - Capacity: 100,000 sats
-    - User side: 98,000 sats
-    - LSP side: 2,000 sats (fee)
-
-  Uses SCID Alias for immediate usability
-
-Step 3: Forward Payment
-
-  LSP forwards HTLC through new channel:
-
-  Inbound HTLC: 100,000 sats
-      |
-      v
-  Outbound HTLC: 98,000 sats (minus fee)
-      |
-      v
-  User reveals preimage
-      |
-      v
-  Payment complete!
-
-Result:
-  - User receives 98,000 sats
-  - User now has a usable channel
-  - LSP collects 2,000 sats fee
-  - Entire process transparent to sender`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">LSPS2 規範</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LSPS2: JIT Channels 規範
-
-流程：
-
-1. 客戶端請求 JIT 通道信息
-{
-  "method": "lsps2.get_info",
-  "params": {}
-}
-
-響應：
+  <p>
+    例：最低費用 2,000 sat、比例費 1000 ppm（0.1%）。付 100,000 sat 時比例費只有 100 sat，收最低費用
+    2,000 sat，使用者實收 98,000 sat；付 5,000,000 sat 時比例費 5,000 sat 超過下限，就收 5,000 sat。
+  </p>
+  <pre><code>{`// lsps2.get_info 回覆範例（msat 金額依 LSPS0 以字串表示）
 {
   "opening_fee_params_menu": [
     {
-      "min_fee_msat": 2000000,
-      "proportional": 1000,  // 0.1%
-      "valid_until": "2024-01-01T00:00:00Z",
-      "min_lifetime": 1008,  // 區塊
+      "min_fee_msat": "2000000",
+      "proportional": 1000,
+      "valid_until": "<ISO 8601 時間>",
+      "min_lifetime": 1008,
       "max_client_to_self_delay": 2016,
-      "promise": "signature..."
+      "min_payment_size_msat": "1000000",
+      "max_payment_size_msat": "100000000000",
+      "promise": "<LSP 對以上參數的承諾>"
     }
-  ],
-  "min_payment_size_msat": 1000000,
-  "max_payment_size_msat": 100000000000
-}
+  ]
+}`}</code></pre>
+  <p>
+    <code>min_lifetime</code> 是 LSP 承諾至少維持通道的區塊數。LSP 可以依鏈上費率調整報價：鏈上費高時開通道費也高。若不帶
+    <code>payment_size_msat</code>（金額可變的發票），付款方就不能使用 MPP。
+  </p>
 
-2. 客戶端購買 JIT 通道
-{
-  "method": "lsps2.buy",
-  "params": {
-    "opening_fee_params": { ... },
-    "payment_size_msat": 100000000
-  }
-}
+  <h2>零確認、SCID alias 與信任</h2>
+  <p>
+    JIT 通道必須立刻能用，所以它是 <a href="/tech/lightning/zero-conf">零確認通道</a>：funding
+    交易還沒確認就開始轉發 HTLC。因為沒有真正的 SCID，通道以 <a href="/tech/lightning/scid-alias"
+      >SCID alias</a
+    > 識別，也因此不能公告。
+  </p>
+  <Compare
+    options={[
+      {
+        title: 'client_trusts_lsp = false（預設）',
+        tone: 'good',
+        points: [
+          'LSP 必須立刻廣播 funding 交易並送出 <code>channel_ready</code>',
+          '使用者可以先確認 funding 交易出現在 mempool 或鏈上、輸出正確，再繼續',
+          '想等更多確認才揭露 preimage 的使用者，要相應加大發票的 CLTV 餘裕',
+        ],
+      },
+      {
+        title: 'client_trusts_lsp = true',
+        tone: 'bad',
+        points: [
+          'LSP 可以等使用者揭露 preimage 之後才廣播 funding 交易',
+          '使用者必須信任 LSP 真的會建立並確認通道',
+          'LSP 若這樣要求，使用者可以中止流程',
+        ],
+      },
+    ]}
+  />
+  <Callout type="warning" title="零確認的風險在使用者這邊">
+    funding 交易確認之前，LSP 理論上可以雙花它：LSP 已經用 preimage
+    向上游領到錢，使用者收到的款項卻可能落空。所以這段期間使用者是在信任
+    LSP。另外首筆付款必須大於開通道費，太小的付款會被費用吃光，LSP 也會設最低付款金額。
+  </Callout>
 
-響應：
-{
-  "jit_channel_scid": "1234567x123x1",
-  "lsp_cltv_expiry_delta": 144,
-  "client_trusts_lsp": false
-}
+  <h2>與 Splicing 及實作現況</h2>
+  <p>
+    每位新使用者都開一條新通道，代表一筆鏈上交易；使用者一多，鏈上費用就累積起來。<a
+      href="/tech/lightning/splicing">Splicing</a
+    >
+    提供另一條路：LSP 對既有通道 splice-in 增加容量、或把多位使用者的操作批次處理，減少鏈上交易數。Phoenix
+    就採用「每位使用者一條通道、所有調整都靠 splice」的模式。
+  </p>
+  <table>
+    <thead>
+      <tr><th>實作</th><th>狀態</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Breez SDK</td><td>新使用者首次收款時自動以 JIT 通道開通道</td></tr>
+      <tr><td>Phoenix（ACINQ）</td><td>類似概念，搭配 splicing 管理單一通道</td></tr>
+      <tr><td>LSPS2</td><td>把 JIT 通道協商標準化，讓錢包與不同 LSP 互通</td></tr>
+    </tbody>
+  </table>
 
-3. 客戶端創建發票
-使用 jit_channel_scid 作為路由提示
-發送方支付時，LSP 攔截並開通道`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Zero-Conf 結合</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">為什麼需要 Zero-Conf</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        傳統通道需要等待鏈上確認才能使用。JIT 通道使用
-        <a
-          href="/tech/lightning/zero-conf"
-          class="text-yellow-600 dark:text-yellow-400 hover:underline">零確認通道</a
-        >
-        技術，讓通道在資金交易未確認時就能使用。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">SCID Alias</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用別名短通道 ID（SCID Alias）而不是基於區塊位置的真實 SCID。
-        允許在通道確認前就能路由支付。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">費用模式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`JIT Channel Fee Structure:
-
-Fee Components:
-  1. Fixed fee: covers on-chain TX cost
-  2. Proportional fee: covers liquidity cost
-
-Calculation Example:
-  Minimum fee: 2,000 sats
-  Proportional fee: 0.1% (1000 ppm)
-
-  Payment 100,000 sats:
-  Fee = max(2000, 100000 * 0.001) = 2,000 sats
-
-  Payment 1,000,000 sats:
-  Fee = max(2000, 1000000 * 0.001) = 2,000 sats
-
-  Payment 5,000,000 sats:
-  Fee = max(2000, 5000000 * 0.001) = 5,000 sats
-
-Fee Transparency to User:
-
-  Sender pays:    100,000 sats
-  JIT fee:         -2,000 sats
-  --------------------
-  User receives:   98,000 sats
-
-  User knows how much they'll receive before payment
-
-Dynamic Fees (based on on-chain fee rate):
-  - Low fee period: lower JIT fees
-  - High fee period: higher JIT fees
-  - LSP can adjust quotes in real-time`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">LSP 信任</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        JIT 通道依賴 LSP 的配合。如果 LSP 惡意或離線，支付會失敗。
-        用戶資金仍然安全（閃電通道的標準保護），但服務可用性依賴 LSP。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">Zero-Conf 風險</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Zero-Conf 通道在資金交易確認前有雙花風險。但由於 LSP 控制資金交易， 實際風險由 LSP
-        承擔。如果 LSP 雙花自己的交易，用戶不會損失。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-orange-500/30 bg-orange-500/10">
-      <h4 class="font-semibold text-orange-700 dark:text-orange-400 mb-2">支付大小限制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        首筆支付必須大於最低費用才有意義。太小的支付可能全部被費用吞掉。 LSP
-        會設定最低支付金額限制。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 Splicing 的關係</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`JIT + Splicing Future:
-
-Current (JIT Channels):
-  Each new user needs new channel -> new on-chain TX
-
-Problem:
-  - If 1000 new users
-  - Need 1000 on-chain TXs
-  - On-chain fees accumulate
-
-Splicing Solution:
-
-  LSP has one large channel pool
-
-  New user joins -> Splice-in to existing channel
-  User leaves -> Splice-out from channel
-
-  Can batch multiple users' splice operations
-  Reduces total on-chain TX count
-
-Phoenix Wallet Already Uses This Model:
-  - Single channel model
-  - All operations via splice
-  - More efficient fund management
-  - Better user experience`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Breez</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">生產可用</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Breez SDK 完整支持 JIT 通道。新用戶首次收款時自動開通道。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >Phoenix</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">生產可用</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Phoenix 使用類似概念配合 Splicing，提供無縫的通道管理體驗。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LSPS2</span
-        >
-        <span class="text-sm font-semibold text-green-700 dark:text-green-400">規範化</span>
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        LSPS2 規範標準化了 JIT 通道協議，促進不同 LSP 之間的互操作性。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/BitcoinAndLightningLayerSpecs/lsp/blob/main/LSPS2/README.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LSPS2 規範</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/lsp" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >LSP 閃電服務提供商</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/zero-conf"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Zero-Conf Channels</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/splicing"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Splicing</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/lsp">LSP</a>：提供 JIT 通道的服務商與 LSPS 規格</li>
+    <li><a href="/tech/lightning/zero-conf">零確認通道</a>：JIT 通道為何能立刻使用</li>
+    <li><a href="/tech/lightning/scid-alias">SCID Alias</a>：確認前的通道代號</li>
+    <li><a href="/tech/lightning/splicing">Splicing</a>：不開新通道也能擴容</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/zero-conf"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Zero-Conf Channels</a
-      >
-      如何讓通道在鏈上確認前就能使用。
-    </p>
-  </div>
 </ArticleLayout>

@@ -1,0 +1,224 @@
+---
+/**
+ * Feature-bit negotiation between two peers exchanging `init`.
+ * Each node marks a feature as 不支援 / 可選 (odd bit) / 必須 (even bit).
+ * Shows the resulting `features` byte string and, per BOLT 1 / BOLT 9,
+ * whether each feature is negotiated, unused, or forces a disconnect.
+ * Bit numbers are from lightning/bolts 09-features.md.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+}
+const { label = '互動圖', title = '兩個節點交換 init：功能位協商' } = Astro.props;
+
+const features = [
+  { bit: 0, name: 'option_data_loss_protect', assumed: true },
+  { bit: 6, name: 'gossip_queries' },
+  { bit: 8, name: 'var_onion_optin', assumed: true },
+  { bit: 12, name: 'option_static_remotekey', assumed: true },
+  { bit: 14, name: 'payment_secret', assumed: true },
+  { bit: 16, name: 'basic_mpp', dep: 14 },
+  { bit: 22, name: 'option_anchors' },
+  { bit: 24, name: 'option_route_blinding' },
+  { bit: 28, name: 'option_dual_fund' },
+  { bit: 38, name: 'option_onion_messages' },
+  { bit: 44, name: 'option_channel_type', assumed: true },
+  { bit: 46, name: 'option_scid_alias' },
+  { bit: 50, name: 'option_zeroconf', dep: 46 },
+  { bit: 62, name: 'option_splice' },
+];
+const nodes = ['Alice', 'Bob'];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="切換每個功能"
+  tone="bitcoin"
+  caption="位元編號取自 BOLT 9。偶數位 = 必須（compulsory），奇數位 = 可選（optional）。「不支援」在此代表節點不認識這個功能：收到對方設了它的偶數位就必須斷線，奇數位則忽略。標 ASSUMED 的功能已被視為所有節點都支援。"
+>
+  <div data-lnb6-feat>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-scn="match">雙方相容</button>
+      <button type="button" class="v-btn" data-scn="optional"
+        >Bob 不懂 route_blinding（Alice 可選）</button
+      >
+      <button type="button" class="v-btn" data-scn="required"
+        >Bob 不懂 route_blinding（Alice 必須）</button
+      >
+      <button type="button" class="v-btn" data-scn="dep">Alice 漏設相依功能</button>
+    </div>
+
+    <div class="mt-4 overflow-x-auto">
+      <table class="w-full min-w-[520px] border-collapse text-[12.5px]">
+        <thead>
+          <tr class="text-left text-[11px] text-[var(--text-tertiary)]">
+            <th class="py-1.5 pr-2 font-medium">bits</th>
+            <th class="py-1.5 pr-2 font-medium">功能</th>
+            {nodes.map((n) => <th class="py-1.5 pr-2 font-medium">{n}</th>)}
+            <th class="py-1.5 font-medium">結果</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            features.map((f) => (
+              <tr
+                class="border-t border-[var(--border-default)]"
+                data-row
+                data-bit={f.bit}
+                data-dep={f.dep ?? ''}
+                data-name={f.name}
+              >
+                <td class="v-stat py-1.5 pr-2 text-[var(--text-tertiary)]">
+                  {f.bit}/{f.bit + 1}
+                </td>
+                <td class="py-1.5 pr-2 font-mono text-[var(--text-primary)]">
+                  {f.name}
+                  {f.assumed && (
+                    <span class="ml-1 rounded bg-[var(--bg-tertiary)] px-1 text-[10px] text-[var(--text-tertiary)]">
+                      ASSUMED
+                    </span>
+                  )}
+                </td>
+                {nodes.map((n) => (
+                  <td class="py-1.5 pr-2">
+                    <select
+                      data-node={n}
+                      aria-label={`${n} 對 ${f.name} 的設定`}
+                      class="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-secondary)] px-1.5 text-[12px] text-[var(--text-primary)]"
+                    >
+                      <option value="none">不支援</option>
+                      <option value="opt">可選（{f.bit + 1}）</option>
+                      <option value="req">必須（{f.bit}）</option>
+                    </select>
+                  </td>
+                ))}
+                <td class="py-1.5 text-[12px]" data-res />
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-2">
+      {
+        nodes.map((n) => (
+          <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+            <p class="v-label">{n} 的 init.features（hex，大端序）</p>
+            <p class="v-stat mt-1 break-all text-sm text-[var(--text-primary)]" data-hex={n} />
+          </div>
+        ))
+      }
+    </div>
+    <p class="mt-4 text-sm font-medium" data-verdict aria-live="polite"></p>
+  </div>
+</VizFrame>
+
+<script>
+  type Mode = 'none' | 'opt' | 'req';
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const rows = [...root.querySelectorAll<HTMLTableRowElement>('[data-row]')];
+    const sel = (r: HTMLElement, n: string) =>
+      r.querySelector<HTMLSelectElement>(`select[data-node="${n}"]`)!;
+    const verdict = root.querySelector<HTMLElement>('[data-verdict]')!;
+    const assumedBits = new Set([0, 8, 12, 14, 44]);
+
+    const scenario = (s: string) => {
+      rows.forEach((r) => {
+        const bit = Number(r.dataset.bit);
+        const base: Mode = assumedBits.has(bit) ? 'req' : 'opt';
+        sel(r, 'Alice').value = base;
+        sel(r, 'Bob').value = base;
+        if (bit === 62) sel(r, 'Bob').value = 'none';
+        if (bit === 24 && (s === 'optional' || s === 'required')) {
+          sel(r, 'Bob').value = 'none';
+          sel(r, 'Alice').value = s === 'required' ? 'req' : 'opt';
+        }
+        if (bit === 46 && s === 'dep') sel(r, 'Alice').value = 'none';
+      });
+      root
+        .querySelectorAll<HTMLButtonElement>('[data-scn]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.scn === s)));
+      render();
+    };
+
+    const render = () => {
+      const vec: Record<string, bigint> = { Alice: 0n, Bob: 0n };
+      const modes: Record<string, Record<number, Mode>> = { Alice: {}, Bob: {} };
+      rows.forEach((r) => {
+        const bit = Number(r.dataset.bit);
+        for (const n of ['Alice', 'Bob']) {
+          const m = sel(r, n).value as Mode;
+          modes[n][bit] = m;
+          if (m === 'req') vec[n] |= 1n << BigInt(bit);
+          if (m === 'opt') vec[n] |= 1n << BigInt(bit + 1);
+        }
+      });
+      const problems: string[] = [];
+      rows.forEach((r) => {
+        const bit = Number(r.dataset.bit);
+        const name = r.dataset.name!;
+        const a = modes.Alice[bit];
+        const b = modes.Bob[bit];
+        const cell = r.querySelector<HTMLElement>('[data-res]')!;
+        let txt = '';
+        let c = 'var(--text-tertiary)';
+        if ((a === 'req' && b === 'none') || (b === 'req' && a === 'none')) {
+          const who = a === 'req' ? 'Bob' : 'Alice';
+          txt = `${who} 收到不認識的偶數位 → 斷線`;
+          c = 'var(--danger)';
+          problems.push(`${name}：${who} 不認識對方要求的偶數位 ${bit}`);
+        } else if (a !== 'none' && b !== 'none') {
+          txt = '協商成功，可使用';
+          c = 'var(--ok)';
+        } else if (a === 'none' && b === 'none') {
+          txt = '雙方都沒有';
+        } else {
+          txt = '只有一方支援（奇數位）→ 不使用';
+        }
+        const dep = r.dataset.dep ? Number(r.dataset.dep) : null;
+        if (dep !== null) {
+          for (const n of ['Alice', 'Bob']) {
+            if (modes[n][bit] !== 'none' && modes[n][dep] === 'none') {
+              const depName = rows.find((x) => Number(x.dataset.bit) === dep)!.dataset.name;
+              txt = `${n} 設了它卻沒設相依的 ${depName} → 對方斷線`;
+              c = 'var(--danger)';
+              problems.push(`${name}：${n} 缺少相依功能 ${depName}`);
+            }
+          }
+        }
+        cell.textContent = txt;
+        cell.style.color = c;
+      });
+      for (const n of ['Alice', 'Bob']) {
+        let h = vec[n].toString(16);
+        if (h.length % 2) h = '0' + h;
+        if (vec[n] === 0n) h = '（空）';
+        root.querySelector<HTMLElement>(`[data-hex="${n}"]`)!.textContent =
+          h === '（空）' ? h : `${h}（${h.length / 2} bytes）`;
+      }
+      verdict.textContent = problems.length
+        ? `連線會被關閉：${problems[0]}`
+        : '連線建立：雙方可以使用綠色的功能。';
+      verdict.style.color = problems.length ? 'var(--danger)' : 'var(--ok)';
+    };
+
+    rows.forEach((r) =>
+      r.querySelectorAll('select').forEach((s) => s.addEventListener('change', render))
+    );
+    root
+      .querySelectorAll<HTMLButtonElement>('[data-scn]')
+      .forEach((b) => b.addEventListener('click', () => scenario(b.dataset.scn!)));
+    scenario('match');
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb6-feat]').forEach(mount)
+  );
+</script>

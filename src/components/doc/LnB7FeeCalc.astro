@@ -1,0 +1,136 @@
+---
+/**
+ * Liquidity fee calculators.
+ *  mode="jit":   LSPS2 opening fee —
+ *                fee = max(min_fee_msat, ceil(payment_size_msat × proportional / 1e6))
+ *  mode="lease": liquidity-ads lease fee (Core Lightning option_will_fund) —
+ *                fee = lease_fee_base + requested × lease_fee_basis / 10000
+ *                      + funding_feerate_perkw × funding_weight / 1000
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  mode: 'jit' | 'lease';
+  label?: string;
+}
+const { mode, label = '互動圖' } = Astro.props;
+
+const fields =
+  mode === 'jit'
+    ? [
+        { k: 'pay', name: '付款金額 payment_size（sat）', v: 100000 },
+        { k: 'min', name: 'min_fee_msat（換算成 sat）', v: 2000 },
+        { k: 'ppm', name: 'proportional（ppm）', v: 1000 },
+      ]
+    : [
+        { k: 'amt', name: '請求的流動性（sat）', v: 1000000 },
+        { k: 'base', name: 'lease_fee_base（sat）', v: 1000 },
+        { k: 'basis', name: 'lease_fee_basis（萬分之）', v: 50 },
+        { k: 'weight', name: 'funding_weight', v: 666 },
+        { k: 'feerate', name: 'funding_feerate_perkw', v: 2500 },
+      ];
+const title = mode === 'jit' ? 'LSPS2 開通道費計算' : '流動性租約費用計算';
+const caption =
+  mode === 'jit'
+    ? 'LSPS2：<code>opening_fee = max(min_fee_msat, ⌈payment_size_msat × proportional / 10⁶⌉)</code>。費用必須嚴格小於付款金額，否則 LSP 會回 <code>payment_size_too_small</code>。數值僅為示意。'
+    : 'Core Lightning 的租約費 = 固定費 + 請求金額 × basis / 10000 + 注資費率（perkw）× 賣方輸入的 funding_weight / 1000。數值僅為示意。';
+---
+
+<VizFrame label={label} title={title} hint="改任何數字" caption={caption} tone="bitcoin">
+  <div data-lnb7fee={mode}>
+    <div
+      class:list={[
+        'grid gap-4',
+        mode === 'jit' ? 'sm:grid-cols-3' : 'sm:grid-cols-3 lg:grid-cols-5',
+      ]}
+    >
+      {
+        fields.map((f) => (
+          <label class="block">
+            <span class="v-label">{f.name}</span>
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={f.v}
+              data-k={f.k}
+              class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+            />
+          </label>
+        ))
+      }
+    </div>
+    <div class="mt-5 grid gap-3 sm:grid-cols-3" data-out></div>
+    <div
+      class="mt-4 flex h-3 overflow-hidden rounded-full bg-[var(--border-default)]"
+      data-bar
+      aria-hidden="true"
+    >
+    </div>
+    <p class="mt-3 text-sm text-[var(--text-secondary)]" data-note aria-live="polite"></p>
+  </div>
+</VizFrame>
+
+<script>
+  const box = (label: string, value: string, accent = false) =>
+    `<div class="rounded-xl bg-[var(--bg-secondary)] p-4"><p class="v-label">${label}</p><p class="v-stat mt-1 text-lg ${accent ? 'text-[var(--accent-ink)]' : 'text-[var(--text-primary)]'}">${value}</p></div>`;
+  const seg = (flex: number, color: string, op = 1) =>
+    `<span style="flex:${Math.max(flex, 0)};background:${color};opacity:${op}"></span>`;
+  const sat = (v: number) => `${v.toLocaleString(undefined, { maximumFractionDigits: 3 })} sat`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const mode = root.dataset.lnb7fee;
+    const out = root.querySelector<HTMLElement>('[data-out]')!;
+    const bar = root.querySelector<HTMLElement>('[data-bar]')!;
+    const note = root.querySelector<HTMLElement>('[data-note]')!;
+    const val = (k: string) =>
+      Math.max(0, Number(root.querySelector<HTMLInputElement>(`[data-k="${k}"]`)!.value) || 0);
+
+    const calc = () => {
+      if (mode === 'jit') {
+        const pay = val('pay') * 1000;
+        const min = val('min') * 1000;
+        const ppm = val('ppm');
+        const prop = Math.floor((pay * ppm + 999_999) / 1_000_000);
+        const fee = Math.max(min, prop);
+        const ok = fee < pay;
+        out.innerHTML =
+          box('開通道費', sat(fee / 1000), true) +
+          box('使用者實收', ok ? sat((pay - fee) / 1000) : '—') +
+          box('費率實際占比', pay ? `${((fee / pay) * 100).toFixed(2)}%` : '—');
+        bar.innerHTML = seg(pay - fee, 'var(--quantum)', 0.75) + seg(fee, 'var(--accent)');
+        note.textContent = !ok
+          ? '費用 ≥ 付款金額：LSP 會拒絕（payment_size_too_small）。'
+          : fee === min && prop < min
+            ? `比例費只有 ${sat(prop / 1000)}，低於下限，所以收 min_fee。小額付款的費率占比因此很高。`
+            : '比例費已超過下限，按比例收費。';
+      } else {
+        const amt = val('amt');
+        const baseFee = val('base');
+        const pct = (amt * val('basis')) / 10_000;
+        // feerate_perkw is sat per 1000 weight units
+        const chain = (val('feerate') * val('weight')) / 1000;
+        const total = baseFee + pct + chain;
+        out.innerHTML =
+          box('比例費', sat(pct)) +
+          box('賣方輸入的鏈上費', sat(chain)) +
+          box('買方總共要付', sat(total), true);
+        bar.innerHTML =
+          seg(baseFee, 'var(--accent)') +
+          seg(pct, 'var(--quantum)') +
+          seg(chain, 'var(--quantum-2)');
+        note.textContent = amt
+          ? `相當於請求金額的 ${((total / amt) * 100).toFixed(3)}%，換來 4032 個區塊（約四週）的租約。`
+          : '';
+      }
+    };
+    root.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb7fee]').forEach(mount)
+  );
+</script>

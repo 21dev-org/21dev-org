@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -12,267 +17,241 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="10 分鐘"
+  tags={['BOLT 12', 'BOLT 4']}
   prevPage={{ title: 'BOLT12 Offers', href: '/tech/lightning/bolt12-offers' }}
   nextPage={{ title: 'Onion Messages', href: '/tech/lightning/onion-messages' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">發票請求概述</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Invoice Request 是 BOLT 12 協議的核心部分，允許買家向賣家請求發票。 這是從靜態 Offer 到動態
-    Invoice 的橋樑。
+  <TLDR tone="bitcoin">
+    <p>
+      ① <code>invoice_request</code> 是連接靜態 offer 與一次性 invoice 的橋樑：付款方複製 offer 的全部欄位，再加上自己的
+      <code>invreq_*</code> 欄位。
+    </p>
+    <p>
+      ② 它透過 onion message 送出，附上付款方自己的 <code>reply_path</code>，收款方用同一條路回傳
+      invoice。
+    </p>
+    <p>
+      ③ 付款方每次用一把<strong>臨時金鑰</strong>
+      <code>invreq_payer_id</code> 簽名，收款方無法得知付款方的節點身分。
+    </p>
+  </TLDR>
+
+  <h2>完整流程</h2>
+  <p>
+    不同於 BOLT 11「收款方先開好發票」，BOLT 12 讓買賣雙方透過 onion message 互動：賣家只公布一個
+    offer，每位買家各自索取專屬的 invoice。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>互動式協議：</strong>
-      不同於 BOLT 11 的一次性發票，BOLT 12 允許買賣雙方通過 洋蔥訊息互動，實現更靈活的支付流程。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="Offer → invoice_request → invoice → 付款"
+    actors={['買家', '轉發節點', '賣家']}
+    messages={[
+      {
+        from: '賣家',
+        to: '買家',
+        label: '公布 offer（lno…）',
+        note: '透過網頁、QR code、NFC 等管道傳遞，不經過閃電網路。offer 帶有 <code>offer_issuer_id</code> 或 <code>offer_paths</code>（盲化路徑）。',
+      },
+      {
+        from: '買家',
+        to: '買家',
+        label: '組 invoice_request',
+        note: '複製 offer 的所有欄位（包含不認識的欄位），加上 <code>invreq_metadata</code>、<code>invreq_payer_id</code>、必要時的 <code>invreq_amount</code> / <code>invreq_quantity</code>，再用臨時金鑰做 BIP-340 簽名。',
+      },
+      {
+        from: '買家',
+        to: '轉發節點',
+        label: 'onion_message',
+        note: 'onion message（型別 513）的 <code>invoice_request</code> 欄位（64）放請求本體，<code>reply_path</code>（2）放買家自己的盲化回程路徑。',
+      },
+      {
+        from: '轉發節點',
+        to: '賣家',
+        label: 'onion_message',
+        note: '若 offer 有 <code>offer_paths</code>，請求必須經由其中一條路抵達，否則賣家會忽略。',
+      },
+      {
+        from: '賣家',
+        to: '賣家',
+        label: '驗證並開票',
+        note: '確認 offer 欄位與一個有效、未過期的 offer 完全相符；檢查金額、數量、鏈；產生新的 preimage 與 <code>invoice_payment_hash</code>。',
+      },
+      {
+        from: '賣家',
+        to: '轉發節點',
+        label: 'onion_message',
+        note: '沿買家的 <code>reply_path</code> 回傳，欄位 <code>invoice</code>（66）放發票本體。',
+      },
+      { from: '轉發節點', to: '買家', label: 'onion_message' },
+      {
+        from: '買家',
+        to: '買家',
+        label: '驗證 invoice',
+        note: '確認發票複製了自己請求的欄位、簽名來自 <code>invoice_node_id</code>、金額與預期相符、未過期。',
+      },
+      {
+        from: '買家',
+        to: '賣家',
+        label: 'HTLC 付款',
+        note: '經 <code>invoice_paths</code>（盲化路徑）付款，HTLC 鎖在 <code>invoice_payment_hash</code> 上；中間節點省略。',
+      },
+      {
+        from: '賣家',
+        to: '買家',
+        label: 'preimage',
+        note: 'preimage 加上簽過名的 invoice，構成密碼學收據。',
+        kind: 'secret',
+      },
+    ]}
+    caption="onion message 不帶資金、不鎖 HTLC，只是借用閃電網路的節點與洋蔥加密來傳訊息。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">完整流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`BOLT 12 Payment Flow:
-
-  Seller                                    Buyer
-    |                                         |
-    | [1. Publish Offer]                      |
-    |---------------------------------------->|
-    |     (website, QR code, NFC, etc.)       |
-    |                                         |
-    |                     [2. Parse Offer]    |
-    |                     [3. Create Request] |
-    |                                         |
-    | <-------- invoice_request --------------|
-    |           (via onion message)           |
-    |                                         |
-    | [4. Validate Request]                   |
-    | [5. Generate Invoice]                   |
-    |                                         |
-    |----------- invoice -------------------->|
-    |           (via onion message)           |
-    |                                         |
-    |                     [6. Validate Invoice]
-    |                     [7. Send Payment]   |
-    |                                         |
-    | <=========== HTLC =====================|
-    |                                         |
-    | [8. Confirm Receipt]                    |
-    |                                         |`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Invoice Request 結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`invoice_request TLV Fields:
-
-Required Fields:
-• offer_id (4): 32 bytes
-  - Offer 的 ID（Offer 的 merkle root）
-
-• payer_key (38): 33 bytes
-  - 買家的公鑰（用於簽名和回覆路由）
-
-• payer_signature (240): 64 bytes
-  - 買家的 Schnorr 簽名
-
-Optional Fields:
-• chain (3): 32 bytes
-  - 區塊鏈識別（如果 Offer 支援多條鏈）
-
-• amount (8): TU64
-  - 請求金額（如果 Offer 沒有固定金額）
-
-• quantity (32): TU64
-  - 數量（如果 Offer 支援數量）
-
-• payer_info (50): variable
-  - 買家附加資訊（賣家會在 Invoice 中回傳）
-
-• payer_note (34): UTF-8 string
-  - 買家備註`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">驗證規則</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`賣家驗證 invoice_request：
-
-必要檢查：
-
-1. offer_id 匹配
-   - 確認請求對應到有效的 Offer
-
-2. 簽名驗證
-   - payer_signature 與 payer_key 匹配
-   - 簽名覆蓋所有請求欄位
-
-3. 金額檢查
-   - 如果 Offer 有固定金額：不應有 amount 欄位
-   - 如果 Offer 無固定金額：必須有 amount 欄位
-   - 金額在 Offer 的 min/max 範圍內
-
-4. 數量檢查（如果適用）
-   - 數量在 Offer 允許範圍內
-   - 總金額 = 單價 * 數量
-
-5. 鏈檢查
-   - chain 在 Offer 支援的鏈列表中
-
-失敗處理：
-
-如果驗證失敗，賣家可以：
-• 靜默忽略（推薦，避免資訊洩漏）
-• 發送 invoice_error 訊息（告知原因）
-
-invoice_error 包含：
-• erroneous_field: 有問題的欄位
-• error: 錯誤描述`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Invoice 回應</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`賣家生成 invoice：
-
-Invoice 繼承 Offer 欄位：
-
-從 Offer 複製（不變）：
-• description
-• features
-• chains
-• offer_id 參考
-
-從 invoice_request 複製：
-• payer_key
-• payer_info（如果提供）
-• quantity（如果適用）
-
-Invoice 新增欄位：
-
-• payment_hash: 32 bytes
-  - 為此支付新生成
-
-• amount: TU64
-  - 最終確定的金額
-
-• created_at: TU64
-  - 發票創建時間
-
-• relative_expiry: TU32
-  - 從 created_at 算起的過期秒數
-
-• paths: blinded_path[]
-  - 支付路徑（可以是盲化路徑）
-
-• signature: 64 bytes
-  - 賣家的 Schnorr 簽名`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">洋蔥訊息傳輸</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`通過洋蔥訊息傳輸：
-
-發送 invoice_request：
-
-買家：
-1. 從 Offer 獲取 paths（盲化路徑到賣家）
-2. 構建洋蔥訊息：
-   • 目的地：Offer 的 paths 之一
-   • 回覆路徑：買家的盲化路徑
-   • 內容：invoice_request TLV
-3. 通過閃電網路發送
-
-接收和回覆：
-
-賣家：
-1. 解密洋蔥訊息
-2. 提取 invoice_request
-3. 驗證請求
-4. 生成 invoice
-5. 使用回覆路徑發送 invoice
-
-買家：
-1. 接收洋蔥訊息
-2. 提取 invoice
-3. 驗證 invoice
-4. 發送 HTLC 支付
-
-回覆路徑重要性：
-• 買家創建自己的盲化路徑
-• 賣家不知道買家真實身份
-• 雙向隱私保護
-• 需要買家在線接收回覆`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">非互動式 Offer</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果 Offer 包含 invoice，則可以直接支付， 無需 invoice_request 步驟。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">重試機制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果沒有收到 invoice，買家可以重新發送請求。 賣家應該能處理重複請求。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>在線需求：</strong>
-      invoice_request 流程需要賣家在線以生成發票。 對於離線收款，可以考慮預生成的 BOLT 11 發票或其他方案。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/12-offer-encoding.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 12 Offers</a
+  <h2>invoice_request 的欄位</h2>
+  <p>
+    BOLT 12 的三種訊息共用同一套 TLV 編號：offer 用 1–79，invoice_request 的新欄位用 80–159（加上
+    0），invoice 的新欄位用 160–239，簽章用
+    240–1000。因為下游會原封不動複製上游的欄位，各自的範圍不能重疊。
+  </p>
+  <table>
+    <thead>
+      <tr><th scope="col">type</th><th scope="col">欄位</th><th scope="col">說明</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>0</td><td><code>invreq_metadata</code></td><td
+          >必填，不可預測的位元組；排在最前面，讓 Merkle 葉子無法被猜到</td
+        ></tr
       >
+      <tr><td>2–22</td><td><code>offer_*</code></td><td>回應 offer 時，從 offer 原樣複製</td></tr>
+      <tr><td>80</td><td><code>invreq_chain</code></td><td>選擇的鏈；比特幣時通常省略</td></tr>
+      <tr
+        ><td>82</td><td><code>invreq_amount</code></td><td
+          >msat；offer 沒有金額時必填，也可用來多付（小費）</td
+        ></tr
+      >
+      <tr><td>84</td><td><code>invreq_features</code></td><td>功能位</td></tr>
+      <tr
+        ><td>86</td><td><code>invreq_quantity</code></td><td
+          >offer 有 <code>offer_quantity_max</code> 時必填</td
+        ></tr
+      >
+      <tr><td>88</td><td><code>invreq_payer_id</code></td><td>必填，臨時公鑰</td></tr>
+      <tr><td>89</td><td><code>invreq_payer_note</code></td><td>付款方備註（UTF-8）</td></tr>
+      <tr
+        ><td>90</td><td><code>invreq_paths</code></td><td>付款方的盲化路徑（退款等情境使用）</td
+        ></tr
+      >
+      <tr
+        ><td>91</td><td><code>invreq_bip_353_name</code></td><td
+          >若 offer 是透過 BIP 353 名稱查到的，附上 name 與 domain</td
+        ></tr
+      >
+      <tr
+        ><td>240</td><td><code>signature</code></td><td
+          >以 <code>invreq_payer_id</code> 做的 BIP-340 簽名，簽的是所有欄位的 Merkle root</td
+        ></tr
+      >
+    </tbody>
+  </table>
+
+  <h2>賣家如何驗證</h2>
+  <Steps
+    steps={[
+      {
+        title: '必要欄位',
+        body: '缺少 <code>invreq_payer_id</code> 或 <code>invreq_metadata</code> 就拒絕；欄位編號超出允許範圍也拒絕。',
+      },
+      { title: '簽名', body: '用 <code>invreq_payer_id</code> 驗證 <code>signature</code>。' },
+      {
+        title: 'offer 是否相符',
+        body: '複製來的 offer 欄位必須與一個有效、未過期的 offer 完全一致；有 <code>offer_paths</code> 時，請求必須經由其中一條路送達。',
+      },
+      {
+        title: '數量',
+        body: 'offer 有 <code>offer_quantity_max</code> 就必須有 <code>invreq_quantity</code>，且大於 0、不超過上限（上限為 0 代表不限）；offer 沒有就不能帶。',
+      },
+      {
+        title: '金額',
+        body: '預期金額 = <code>offer_amount</code>（換算成 msat）×數量。<code>invreq_amount</code> 低於預期就拒絕，遠高於預期可以拒絕；offer 沒有金額時必須有 <code>invreq_amount</code>。',
+      },
+      { title: '鏈', body: '<code>invreq_chain</code>（或預設的比特幣）必須是支援的鏈。' },
+    ]}
+  />
+  <p>
+    驗證失敗時，賣家可以不回應，也可以沿 <code>reply_path</code> 回傳 <code>invoice_error</code>：
+  </p>
+  <pre><code>{`invoice_error（TLV）
+1  erroneous_field   出問題的欄位編號（可選）
+3  suggested_value   建議值（需先有 erroneous_field）
+5  error             說明文字（必填）`}</code></pre>
+
+  <h2>Invoice 回應裡有什麼</h2>
+  <Compare
+    options={[
+      {
+        title: '照抄',
+        tag: '0–159',
+        tone: 'neutral',
+        points: [
+          '請求中所有非簽章欄位（包含不認識的）',
+          '因此 offer 與 invoice_request 的內容都在發票裡',
+          '<code>invoice_amount</code> 等於 <code>invreq_amount</code>，沒有就等於預期金額',
+        ],
+      },
+      {
+        title: '新增',
+        tag: '160–239',
+        tone: 'good',
+        points: [
+          '<code>invoice_paths</code> + <code>invoice_blindedpay</code>：盲化付款路徑與彙總費率（必填）',
+          '<code>invoice_created_at</code>、<code>invoice_payment_hash</code>、<code>invoice_amount</code>、<code>invoice_node_id</code>（必填）',
+          '<code>invoice_relative_expiry</code>：預設 7200 秒',
+          '<code>invoice_features</code>、<code>invoice_fallbacks</code>（可選）',
+        ],
+      },
+    ]}
+  />
+  <p>
+    <code>invoice_node_id</code> 必須等於 <code>offer_issuer_id</code>；offer 只有 <code
+      >offer_paths</code
+    > 時，則是請求抵達的那條盲化路徑的最後一個 <code>blinded_node_id</code>。發票的 <code
+      >signature</code
+    > 由它簽署。
+  </p>
+
+  <h2>隱私與實務</h2>
+  <ul>
+    <li>
+      <strong>雙向隱私</strong>：賣家可用 <code>offer_paths</code> 藏起節點；買家用臨時的 <code
+        >invreq_payer_id</code
+      > 與自己的 <code>reply_path</code>，賣家不知道買家是誰。
     </li>
     <li>
-      <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT12 Offers 介紹</a
-      >
+      <strong>重送</strong>：沒收到回覆時，買家可以重送，甚至一次送多個請求。<code
+        >invreq_metadata</code
+      > 相同且有 <code>offer_issuer_id</code> 時，賣家可直接回傳先前的發票。
     </li>
     <li>
-      <a
-        href="/tech/lightning/onion-messages"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Onion Messages</a
-      >
+      <strong>無狀態的賣家</strong>：因為請求帶回整個 offer，賣家可以把驗證用的資料放在 <code
+        >offer_metadata</code
+      >，不必為每個 offer 存狀態。
     </li>
   </ul>
+  <Callout type="warning" title="雙方都要在線">
+    賣家必須在線才能回應 invoice_request 並產生發票；買家也必須在線才能沿 <code>reply_path</code> 收到回覆。賣家無法常駐時，可參考
+    <a href="/tech/lightning/async-payments">Async Payments</a> 等延伸方案，或改用預先產生的 BOLT 11 發票。
+  </Callout>
 
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/onion-messages"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Onion Messages</a
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/bolt12-offers">BOLT 12 Offers</a>：offer 的欄位與設計</li>
+    <li><a href="/tech/lightning/onion-messages">Onion Messages</a>：請求與回覆的傳輸層</li>
+    <li>
+      <a href="/tech/lightning/blinded-paths">Blinded Paths</a>：<code>offer_paths</code> 與 <code
+        >invoice_paths</code
       >
-      如何傳輸這些請求和回覆。
-    </p>
-  </div>
+    </li>
+    <li><a href="/tech/lightning/offers-refunds">Offers 退款</a>：沒有 offer 的 invoice_request</li>
+  </ul>
 </ArticleLayout>

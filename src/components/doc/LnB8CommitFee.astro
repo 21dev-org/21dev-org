@@ -1,0 +1,136 @@
+---
+/**
+ * Commitment-transaction fee estimator (BOLT 3 weights).
+ *   commitment weight = base + 172 × untrimmed HTLC outputs
+ *     base = 724 (legacy) | 1124 (option_anchors)
+ *   fee = feerate_per_kw × weight / 1000      (1 sat/vB = 250 sat/kw)
+ *   second-stage HTLC txs: timeout 663 / success 703 (legacy),
+ *     666 / 706 with anchors — pre-signed at zero fee, paid at broadcast.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="強制關閉要付多少鏈上費？"
+  hint="改費率、HTLC 數、通道類型"
+  tone="bitcoin"
+  caption="權重取自 BOLT 3：承諾交易基礎權重 724（傳統）／1124（anchor），每個 HTLC 輸出 +172；HTLC-timeout／success 交易 663／703（anchor：666／706）。未計 anchor CPFP 子交易與額外輸入的大小，第二階段以一半 timeout、一半 success 粗估。"
+>
+  <div data-lnb8-commitfee class="space-y-5">
+    <div class="grid gap-5 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label">鏈上費率：<span class="v-stat" data-rate-out>—</span> sat/vB</span>
+        <input
+          type="range"
+          min="1"
+          max="200"
+          step="1"
+          value="20"
+          data-rate
+          class="mt-3"
+          aria-label="鏈上費率"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >未修剪（untrimmed）的 HTLC 數：<span class="v-stat" data-n-out>—</span></span
+        >
+        <input
+          type="range"
+          min="0"
+          max="30"
+          step="1"
+          value="3"
+          data-n
+          class="mt-3"
+          aria-label="HTLC 數量"
+        />
+      </label>
+    </div>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="通道類型">
+      <button type="button" class="v-btn" data-type="legacy" aria-pressed="false"
+        >傳統（static_remotekey）</button
+      >
+      <button type="button" class="v-btn" data-type="anchors" aria-pressed="true"
+        >Anchor outputs</button
+      >
+    </div>
+
+    <div class="grid gap-3 sm:grid-cols-3" aria-live="polite">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">承諾交易大小</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-w>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label" data-fee-label>承諾交易費用</p>
+        <p class="v-stat mt-1 text-xl text-[var(--accent-ink)]" data-fee>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">第二階段 HTLC 交易（合計）</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-htlc>—</p>
+      </div>
+    </div>
+    <p class="text-sm leading-relaxed text-[var(--text-secondary)]" data-note></p>
+  </div>
+</VizFrame>
+
+<script>
+  const W = {
+    legacy: { base: 724, timeout: 663, success: 703 },
+    anchors: { base: 1124, timeout: 666, success: 706 },
+  } as const;
+  type T = keyof typeof W;
+  const fmt = (v: number) => Math.round(v).toLocaleString();
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const q = <E extends Element>(s: string) => root.querySelector<E>(s)!;
+    const rate = q<HTMLInputElement>('[data-rate]');
+    const n = q<HTMLInputElement>('[data-n]');
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-type]')];
+    let type: T = 'anchors';
+
+    function calc() {
+      const r = Number(rate.value);
+      const k = Number(n.value);
+      const perKw = r * 250;
+      const w = W[type];
+      const weight = w.base + 172 * k;
+      const fee = (perKw * weight) / 1000;
+      const htlcW = k * ((w.timeout + w.success) / 2);
+      const htlcFee = (perKw * htlcW) / 1000;
+      q('[data-rate-out]').textContent = String(r);
+      q('[data-n-out]').textContent = String(k);
+      q('[data-w]').textContent = `${fmt(weight)} WU ≈ ${fmt(weight / 4)} vB`;
+      q('[data-fee]').textContent = `${fmt(fee)} sat`;
+      q('[data-htlc]').textContent = k ? `${fmt(htlcFee)} sat` : '—';
+      q('[data-fee-label]').textContent =
+        type === 'anchors' ? '承諾交易費用（+ 2 × 330 sat anchor）' : '承諾交易費用（預簽）';
+      q('[data-note]').innerHTML =
+        type === 'anchors'
+          ? 'Anchor 通道：承諾交易可用較保守的費率預簽，廣播時再透過 330 sat 的 anchor 輸出做 CPFP 加速；HTLC 交易預簽為零手續費，廣播時要另外加入輸入支付上面估算的費用——所以錢包裡必須保留可用的 UTXO。'
+          : '傳統通道：上面的費用在簽署時就固定在承諾交易與 HTLC 交易裡。若廣播時市場費率遠高於當初的費率，交易可能遲遲無法確認。';
+    }
+
+    btns.forEach((b) =>
+      b.addEventListener('click', () => {
+        type = b.dataset.type as T;
+        btns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        calc();
+      })
+    );
+    root.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb8-commitfee]').forEach(mount)
+  );
+</script>

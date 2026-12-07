@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB8Rebalance from '@/components/doc/LnB8Rebalance.astro';
 ---
 
 <ArticleLayout
@@ -11,155 +16,153 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Circular Rebalancing' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['流動性', '節點營運']}
   prevPage={{ title: 'Rebalancing', href: '/tech/lightning/rebalancing' }}
   nextPage={{ title: 'Liquidity', href: '/tech/lightning/liquidity' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是循環再平衡？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    循環再平衡是一種通過「自己付錢給自己」來調整通道流動性的技術。
-    資金從一個通道流出，經過網路，再從另一個通道流入。
+  <TLDR tone="bitcoin">
+    <p>① 循環再平衡就是<strong>自己付錢給自己</strong>：從一條通道送出，繞一圈從另一條通道收回。</p>
+    <p>② 總餘額不變，只是把出站流動性從 A 搬到 B——唯一的成本是沿路的路由手續費。</p>
+    <p>③ 值不值得做，取決於搬過去的流動性之後能替你賺回多少轉發手續費。</p>
+  </TLDR>
+
+  <h2>為什麼需要再平衡</h2>
+  <p>
+    通道的容量是固定的，但餘額會隨支付流動。路由節點常見的狀況是：通道 A
+    幾乎全部在自己這邊（收不到錢），通道 B
+    幾乎全部在對方那邊（送不出去）。這兩條通道都無法雙向轉發。
+  </p>
+  <p>
+    循環再平衡的做法是建立一張發給自己的發票，然後指定<strong>從 A 送出、經由 B 收回</strong
+    >。中間的節點只當它是一筆普通的轉發支付。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>零成本轉移：</strong>
-      除了路由費用外，循環再平衡不會改變你的總餘額。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="一次循環再平衡：從 A 送出、從 B 收回"
+    actors={['你的節點', 'Peer A', '中間節點', 'Peer B']}
+    messages={[
+      {
+        from: '你的節點',
+        to: '你的節點',
+        label: '開發票給自己',
+        note: '產生 preimage 與 payment_hash，並在找路時限制：第一跳必須走通道 A（<code>--outgoing_chan_id</code>），最後一跳必須是 Peer B（LND 的 <code>--last_hop</code>）。',
+        kind: 'secret',
+      },
+      {
+        from: '你的節點',
+        to: 'Peer A',
+        label: 'update_add_htlc',
+        note: '支付從通道 A 送出——你在 A 的本地餘額減少，A 的入站容量增加。',
+      },
+      {
+        from: 'Peer A',
+        to: '中間節點',
+        label: 'update_add_htlc',
+        note: '對中間節點而言這只是一筆普通轉發，它收取自己的手續費。',
+      },
+      { from: '中間節點', to: 'Peer B', label: 'update_add_htlc' },
+      {
+        from: 'Peer B',
+        to: '你的節點',
+        label: 'update_add_htlc',
+        note: '支付從通道 B 回到你——你在 B 的本地餘額增加，B 重新有了出站容量。',
+      },
+      {
+        from: '你的節點',
+        to: 'Peer B',
+        label: 'update_fulfill_htlc',
+        note: '你同時是收款方，揭露 preimage 結算；preimage 沿原路傳回，每一跳依序結算。',
+        kind: 'secret',
+      },
+      { from: 'Peer B', to: '中間節點', label: 'update_fulfill_htlc', kind: 'secret' },
+      { from: '中間節點', to: 'Peer A', label: 'update_fulfill_htlc', kind: 'secret' },
+      {
+        from: 'Peer A',
+        to: '你的節點',
+        label: 'update_fulfill_htlc',
+        note: '完成。你的總餘額只少了沿路的路由手續費。',
+        kind: 'secret',
+      },
+    ]}
+    caption="和一般支付完全相同的 HTLC 流程，只是發送方與收款方是同一個節點。每個 <code>update_*</code> 之後的 <code>commitment_signed</code> / <code>revoke_and_ack</code> 省略。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
+  <h2>餘額怎麼移動、要花多少</h2>
+  <p>拖動下方的金額，看兩條通道的餘額如何變化，以及這次再平衡要靠通道 B 轉出多少流量才能回本：</p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`循環再平衡流程：
+  <LnB8Rebalance label="Fig. 2" />
 
-初始狀態：
-你的節點
-    |                              |
-    | 通道 A                  通道 B
-    | 本地: 900k            本地: 100k
-    | 遠程: 100k            遠程: 900k
-    |                              |
-    +--[對方 A]---網路---[對方 B]--+
+  <Callout type="info" title="總餘額不變，成本只有路由費">
+    再平衡不會增加或減少你的資金，只是改變它在通道之間的分布。例如「再平衡 500,000 sats、路徑費率
+    500 ppm，費用約 250 sats」就是這個公式：<code>500,000 × 500 / 10⁶ = 250</code>。
+  </Callout>
 
-問題：
-• 通道 A 無法接收（入站容量少）
-• 通道 B 無法發送（出站容量少）
+  <p>
+    回本計算是理想情況：實際上搬過去的容量不一定都會被用到，流動性也會再次失衡，所以再平衡往往需要持續進行。設定一個「最高願付費率」，只在路徑費率低於你在
+    B 上收的費率時才執行，是最常見的守則。
+  </p>
 
-循環再平衡：
-操作：從通道 A 發送 400k 給自己，經由通道 B 接收
+  <h2>實作工具</h2>
+  <pre><code>{`# LND：手動指定出口通道與最後一跳
+lncli payinvoice --outgoing_chan_id=<通道 A 的 chan_id> \\
+                 --last_hop=<Peer B 的 pubkey> \\
+                 <自己產生的發票>
 
-    你 --400k--> 對方A --網路--> 對方B --400k--> 你
-    ^                                           |
-    +-------------------------------------------+
+# Balance of Satoshis（bos）
+bos rebalance --out <Peer A> --in <Peer B> --amount 500000
 
-結果：
-• 通道 A: 本地 500k / 遠程 500k
-• 通道 B: 本地 500k / 遠程 500k`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實作方式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`使用 LND：
-
-# 手動循環再平衡
-lncli payinvoice --outgoing_chan_id=<from_channel> \\
-                 --last_hop_pubkey=<entry_node_pubkey> \\
-                 <self_generated_invoice>
-
-# 使用 bos（Balance of Satoshis）
-bos rebalance --out <outgoing_peer> --in <incoming_peer> \\
-              --amount 500000
-
-自動化工具：
-• bos（Balance of Satoshis）
-• rebalance-lnd
-• lndmanage
-• charge-lnd（自動調整費率觸發再平衡）
-
-使用 CLN：
-# 使用 rebalance 插件
+# Core Lightning：社群 rebalance 插件
 lightning-cli rebalance <outgoing_scid> <incoming_scid> \\
-              <amount_msat> <maxfeepercent>`}</pre>
-  </div>
+              [msatoshi] [retry_for] [maxfeepercent]`}</code></pre>
+  <p>
+    常見的自動化工具包括 bos（Balance of
+    Satoshis）、rebalance-lnd、lndmanage、LNDg，以及以費率調整間接引導流量的
+    charge-lnd。參數名稱各版本可能不同，請以各工具的 <code>--help</code> 為準。
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">成本效益分析</h2>
+  <h2>替代方案與注意事項</h2>
+  <Compare
+    options={[
+      {
+        title: '循環再平衡',
+        tag: '鏈下',
+        tone: 'neutral',
+        points: ['即時完成，不需上鏈', '成本 = 沿路路由費', '需要找到有足夠流動性的環狀路徑'],
+      },
+      {
+        title: '調整費率',
+        tag: '被動',
+        tone: 'good',
+        points: [
+          '提高缺流動性方向的費率、降低另一方向',
+          '讓市場流量自然把餘額推回來',
+          '不花錢，但比較慢',
+        ],
+      },
+      {
+        title: 'Submarine Swap',
+        tag: '鏈上 ↔ 鏈下',
+        tone: 'neutral',
+        points: ['用鏈上資金換回通道流動性', '不受環狀路徑限制', '要付鏈上手續費與服務費'],
+      },
+    ]}
+  />
+  <p>
+    時機也很重要：在網路費率低的時段再平衡，或利用提供負入站費用（inbound fee
+    折扣）的通道，都能降低成本。
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`再平衡經濟學：
+  <Callout type="warning" title="隱私考量">
+    循環再平衡的支付起點與終點是同一個節點。路徑上的節點若能關聯前後兩跳，可能推測出你正在再平衡，進而洩漏通道餘額的資訊。
+  </Callout>
 
-成本：
-再平衡 500,000 sats，路由費率 500 ppm：
-費用 = 500,000 × 0.0005 = 250 sats
-
-注意：實際費用取決於路徑長度和各節點費率
-
-收益考量：
-假設：
-• 你的通道費率：1000 ppm
-• 再平衡後可路由：5,000,000 sats 流量
-
-潛在收益 = 5,000,000 × 0.001 = 5,000 sats
-ROI = (5,000 - 250) / 250 = 1900%
-
-但實際上：
-• 不是所有容量都會被使用
-• 流動性會再次失衡
-• 需要持續再平衡`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">時機選擇</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        在低費率時段再平衡，或使用負入站費用的通道。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">替代方案</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        調整費率讓市場自然再平衡，或使用 Submarine Swaps。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>隱私考量：</strong>
-      循環再平衡會向路徑上的節點暴露你正在進行再平衡，可能洩漏通道狀態資訊。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="/tech/lightning/rebalancing"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道再平衡</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/liquidity"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">流動性管理</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/submarine-swaps"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Submarine Swaps</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/rebalancing">通道再平衡</a>：再平衡的各種方法總覽</li>
+    <li><a href="/tech/lightning/liquidity">流動性管理</a>：入站與出站容量的基本觀念</li>
+    <li><a href="/tech/lightning/submarine-swaps">Submarine Swaps</a>：用鏈上資金調整流動性</li>
+    <li><a href="/tech/lightning/inbound-fees">Inbound Fees</a>：用入站費用引導流量</li>
   </ul>
 </ArticleLayout>

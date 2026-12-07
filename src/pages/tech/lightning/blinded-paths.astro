@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
@@ -11,295 +16,151 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Blinded Paths' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="11 分鐘"
+  tags={['BOLT 4', 'BOLT 12']}
   prevPage={{ title: 'Route Blinding', href: '/tech/lightning/route-blinding' }}
   nextPage={{ title: 'BOLT12 Offers', href: '/tech/lightning/bolt12-offers' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是盲化路徑？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    盲化路徑（Blinded Paths）是一種隱私技術，允許收款人隱藏其節點身份和
-    最後幾跳的路徑資訊。付款人只能看到路徑的起點（引入點）， 無法知道實際的收款人位置。
+  <TLDR tone="bitcoin">
+    <p>① 一條盲化路徑 = 公開的<strong>入口節點</strong> + 初始盲化點 + 一串盲化節點與加密資料。</p>
+    <p>② 付款方能路由到入口，但之後每一跳是誰、走哪條通道，都只有該跳自己解得開。</p>
+    <p>③ BOLT 12 的 offer 與發票可附多條盲化路徑，兼顧備援與隱私。</p>
+  </TLDR>
+
+  <h2>一條盲化路徑裡有什麼</h2>
+  <KeyFacts
+    facts={[
+      { label: 'first_node_id', value: '33 B', note: '入口節點的真實 ID' },
+      { label: 'first_path_key', value: '33 B', note: '初始盲化點 E₀' },
+      { label: 'num_hops', value: '1 B', note: '盲化跳數' },
+      { label: '每跳', value: '33 B + 資料', note: '盲化節點 ID + 加密資料' },
+    ]}
+  />
+  <pre><code>{`blinded_path
+  first_node_id        point      # 入口節點（BOLT 12 也允許以 scid + 方向表示）
+  first_path_key       point      # E₀，舊稱 blinding point
+  num_hops             byte
+  path                 num_hops × blinded_path_hop
+
+blinded_path_hop
+  blinded_node_id      point      # B_i = HMAC256("blinded_node_id", ss_i) · N_i
+  enclen               u16
+  encrypted_recipient_data  enclen bytes   # ChaCha20-Poly1305 加密`}</code></pre>
+  <p>最後一個 <code>blinded_node_id</code> 就是收款方自己（盲化後的版本）。</p>
+
+  <h2>付款方看得到、看不到的</h2>
+  <Compare
+    options={[
+      {
+        title: '看得到',
+        tone: 'neutral',
+        points: ['入口節點的真實 ID', '盲化段的跳數', '整段彙總的手續費與 CLTV 需求'],
+      },
+      {
+        title: '看不到',
+        tone: 'good',
+        points: ['盲化段內的節點身分', '使用的通道（含私人通道）', '收款方是誰'],
+      },
+    ]}
+  />
+
+  <h2>中繼節點怎麼處理</h2>
+  <p>以入口節點 Erin 為例，看它如何只靠自己的私鑰找到下一跳：</p>
+
+  <SeqFlow
+    label="Fig. 1"
+    title="盲化段中每一跳的處理"
+    actors={['上一跳', 'Erin（入口）', 'Fred', 'Bob（收款方）']}
+    messages={[
+      {
+        from: '上一跳',
+        to: 'Erin（入口）',
+        label: 'HTLC + 洋蔥',
+        note: '入口節點的洋蔥 payload 帶有 <code>current_path_key</code> = E₀ 與自己的 <code>encrypted_recipient_data</code>。',
+      },
+      {
+        from: 'Erin（入口）',
+        to: 'Erin（入口）',
+        label: 'ss = SHA256(k·E₀)',
+        kind: 'secret',
+        note: '用自己的節點私鑰 k 與 E₀ 做 ECDH。',
+      },
+      {
+        from: 'Erin（入口）',
+        to: 'Erin（入口）',
+        label: '解密轉發資料',
+        kind: 'secret',
+        note: '金鑰 <code>rho = HMAC256("rho", ss)</code>，用 ChaCha20-Poly1305 解出 <code>short_channel_id</code>、<code>payment_relay</code>、<code>payment_constraints</code>。',
+      },
+      {
+        from: 'Erin（入口）',
+        to: 'Erin（入口）',
+        label: '算 E₁',
+        note: '<code>E₁ = SHA256(E₀ ‖ ss) · E₀</code>；若資料裡有 <code>next_path_key_override</code> 就改用它。',
+      },
+      {
+        from: 'Erin（入口）',
+        to: 'Fred',
+        label: 'update_add_htlc + E₁',
+        note: '依 <code>payment_relay</code> 扣手續費、依 <code>payment_constraints</code> 檢查限制後轉出，E₁ 放在 <code>update_add_htlc</code> 的 TLV。',
+      },
+      {
+        from: 'Fred',
+        to: 'Fred',
+        label: '同樣步驟',
+        kind: 'secret',
+        note: 'Fred 用 E₁ 算 ss，解出下一跳。他不知道 Bob 是不是終點。',
+      },
+      { from: 'Fred', to: 'Bob（收款方）', label: 'update_add_htlc + E₂' },
+      {
+        from: 'Bob（收款方）',
+        to: 'Bob（收款方）',
+        label: '驗 path_id',
+        kind: 'secret',
+        note: '解出自己當初放入的 <code>path_id</code>，確認是自己發出的路徑。',
+      },
+    ]}
+    caption="付款時盲化點以 <code>update_add_htlc</code> 的 TLV 傳遞；onion message 則放在 <code>path_key</code> 欄位。"
+  />
+
+  <h2>在 BOLT 12 裡的用法</h2>
+  <p>
+    BOLT 12 的 <code>offer_paths</code> 可放一或多條盲化路徑，付款方透過其中一條送出 <code
+      >invoice_request</code
+    >（onion message）；收款方回覆的 <code>invoice</code> 再附上用於<strong>付款</strong
+    >的盲化路徑（<code>invoice_paths</code>，搭配每條路徑的手續費與 CLTV 資訊）。
+  </p>
+  <Compare
+    options={[
+      { title: '備援', points: ['某條路徑失敗，改走另一條'] },
+      { title: '隱私', points: ['不同請求走不同入口，較難關聯'] },
+      { title: '分散負載', points: ['流量分攤到多個入口節點'] },
+    ]}
+  />
+  <Callout type="tip" title="路徑長度的取捨">
+    每多一跳盲化，洋蔥 payload
+    就多一段加密資料，付款方能用於公開段的空間變少、手續費也更多。收款方要在隱私與成功率之間權衡跳數。
+  </Callout>
+
+  <h2>隱私效果與實作</h2>
+  <ul>
+    <li><strong>付款方隱私</strong>：仍由一般洋蔥路由保護，收款方只看到最後一段。</li>
+    <li><strong>收款方隱私</strong>：節點 ID 與最後幾跳被隱藏。</li>
+    <li><strong>中繼節點</strong>：盲化段內的節點不知道彼此在路徑中的位置。</li>
+    <li><strong>抗關聯</strong>：每次產生路徑都用新的盲化私鑰，同一段真實路徑看起來完全不同。</li>
+  </ul>
+  <p>
+    Core Lightning、LDK、Eclair 已支援盲化路徑與 BOLT 12；Core Lightning 可用 <code
+      >lightning-cli offer</code
+    > 建立帶盲化路徑的 offer。其他實作的支援範圍請以各自文件為準。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>收款人隱私：</strong>
-      傳統發票暴露收款人節點 ID，盲化路徑則完全隱藏。 即使付款人也無法確定誰是最終收款人。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作原理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Blinded Path Mechanism
-
-Traditional Routing vs Blinded Paths:
-
-Traditional:
-  Sender → A → B → C → Receiver
-                       ↑
-                   Exposed in invoice
-
-Blinded:
-  Sender → A → B → [Blinded Zone]
-               ↑    ╔═══════════════════╗
-         Introduction ║ C → Receiver    ║
-            Point     ║ (encrypted)     ║
-                      ╚═══════════════════╝
-
-Blinding Process (by receiver):
-
-1. Select introduction point
-   • This is the last node visible to sender
-
-2. Generate blinded data for each subsequent node:
-   • blinded_node_id = node_id * blinding_factor
-   • encrypted_data = encrypted routing info
-
-3. Include blinded path in Offer/Invoice`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">密碼學基礎</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Blinding Cryptography
-
-ECDH Key Derivation (for each node i in path):
-
-1. Blinding factor derivation:
-   e_i = SHA256(e_{i-1} || blinded_node_id_{i-1})
-
-2. Blinded node ID:
-   blinded_node_id_i = node_id_i * e_i
-
-3. Shared secret (ECDH):
-   ss_i = SHA256(e_i * node_id_i)
-        = SHA256(e_i * k_i * G)
-        = SHA256(k_i * blinded_node_id_i)  <- node can compute
-
-Encrypted Data (encrypted_data_i via ChaCha20-Poly1305):
-
-Contents:
-• padding: optional padding
-• short_channel_id: next hop channel
-• payment_relay: fee and timelock info
-• payment_constraints: payment restrictions
-• next_blinding_override: optional blinding factor override
-
-Key: HKDF(ss_i, "blinded_path")
-Nonce: 0`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">路徑結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Blinded Path TLV Format
-
-blinded_path:
-┌─────────────────────────────────────────────────────────────┐
-│ introduction_node_id: 33 bytes                              │
-│   Real node ID of introduction point                        │
-│                                                             │
-│ blinding_point: 33 bytes                                    │
-│   Initial blinding point (for ECDH)                         │
-│                                                             │
-│ blinded_hops: array                                         │
-│   [0] blinded_node_id: 33 bytes                             │
-│       encrypted_data: variable                              │
-│   [1] blinded_node_id: 33 bytes                             │
-│       encrypted_data: variable                              │
-│   [n] last one is receiver                                  │
-└─────────────────────────────────────────────────────────────┘
-
-Sender's View:
-
-Visible:
-• introduction_node_id (can route to here)
-• Number of blinded hops
-• Total fee and timelock requirements
-
-Hidden:
-• Actual node IDs
-• Channel IDs
-• Receiver identity`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">中繼節點處理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`How Nodes Process Blinded Payments
-
-Receiving Blinded Onion:
-
-Onion contains:
-• current_blinding_point
-• encrypted_data
-
-Node Processing Steps:
-
-1. Compute shared secret:
-   ss = SHA256(private_key * current_blinding_point)
-
-2. Decrypt encrypted_data:
-   key = HKDF(ss, "blinded_path")
-   data = ChaCha20-Poly1305_Decrypt(encrypted_data, key)
-
-3. Extract from decrypted data:
-   • Next hop channel ID
-   • Fee and timelock
-   • Next blinding point (if override exists)
-
-4. Compute next blinding point (default):
-   next_blinding = SHA256(ss || current_blinding) * current
-
-5. Forward payment to specified channel`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">BOLT12 整合</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Blinded Paths in BOLT12
-
-Blinded Paths in Offers:
-
-offer_paths: one or more blinded paths
-
-Buyer flow:
-1. Receives Offer
-2. Selects a blinded path
-3. Sends invoice_request via that path
-
-Seller flow:
-1. Receives request via blinded path
-2. Generates Invoice (may also contain blinded paths)
-3. Replies via onion message
-
-Multiple Blinded Paths - Benefits:
-• Redundancy: if one path fails, use another
-• Privacy: harder to correlate different requests
-• Availability: distribute load
-
-Example:
-offer_paths:
-  - path_1: A -> [blinded] -> Receiver
-  - path_2: B -> [blinded] -> Receiver
-  - path_3: C -> [blinded] -> Receiver`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私保護</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">付款人隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        收款人只看到引入點，不知道付款人的真實位置或路徑。 洋蔥路由保護付款人身份。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">收款人隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        盲化路徑隱藏收款人節點和最後幾跳。 付款人無法知道誰是最終收款人。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">中繼節點隱私</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        盲化區域的節點 ID 被隱藏，中繼節點無法識別彼此。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">抗關聯性</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        每次使用不同盲化因子，相同路徑看起來不同， 防止跨支付關聯。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現狀態</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Implementation Support Status
-
-Core Lightning:
-  [x] Full blinded path support
-  [x] BOLT12 Offers integration
-  [x] Onion message support
-
-  # Create Offer with blinded path
-  lightning-cli offer any "my offer"
-
-LND:
-  [~] Partial support (in development)
-  [~] Route blinding as forwarding node
-  [ ] BOLT12 not fully supported yet
-
-Eclair:
-  [x] Blinded path support
-  [x] BOLT12 partial support
-  [x] Used in Phoenix wallet
-
-LDK:
-  [x] Blinded path construction
-  [x] Blinded path parsing
-  [x] BOLT12 support`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>路徑長度：</strong>
-      盲化路徑增加 payload 大小。建議限制盲化跳數在 2-3 跳， 平衡隱私和效率。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/route-blinding">Route Blinding</a>：完整的盲化密碼學推導</li>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/04-onion-routing.md#route-blinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 4 Route Blinding</a
-      >
+      <a href="/tech/lightning/bolt12-offers">BOLT 12 Offers</a>：offer、invoice_request 與 invoice
     </li>
-    <li>
-      <a
-        href="/tech/lightning/route-blinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">路徑盲化概覽</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT12 Offers</a
-      >
-    </li>
+    <li><a href="/tech/lightning/onion-messages">Onion Messages</a>：盲化路徑上的訊息傳遞</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/bolt12-offers"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT12 Offers</a
-      >
-      如何使用盲化路徑提供隱私支付請求。
-    </p>
-  </div>
 </ArticleLayout>

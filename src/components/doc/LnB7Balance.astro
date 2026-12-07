@@ -1,0 +1,203 @@
+---
+/**
+ * Channel balance explorer. Each channel is a bar split into local (outbound)
+ * and remote (inbound) balance; drag the slider to move the split.
+ * Optional `rebalance`: a circular-rebalance button that pushes `amount` out
+ * of channel `from` and back in through channel `to`, paying `feePpm` on the way.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Channel {
+  peer: string;
+  capacity: number; // sat
+  local: number; // sat
+}
+interface Props {
+  title: string;
+  label?: string;
+  caption?: string;
+  channels: Channel[];
+  rebalance?: { from: number; to: number; feePpm: number; amount: number };
+}
+const { title, label = '互動圖', caption, channels, rebalance } = Astro.props;
+const data = JSON.stringify({ channels, rebalance: rebalance ?? null });
+---
+
+<VizFrame label={label} title={title} hint="拖曳滑桿" caption={caption} tone="bitcoin">
+  <div data-lnb7bal={data}>
+    <div class="space-y-5">
+      {
+        channels.map((c, i) => (
+          <div data-ch={i}>
+            <div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+              <span class="font-semibold text-[var(--text-primary)]">
+                你 ⇄ {c.peer}
+                <span class="ml-2 font-mono text-xs font-normal text-[var(--text-tertiary)]">
+                  容量 {c.capacity.toLocaleString()} sat
+                </span>
+              </span>
+              <span class="v-stat text-xs text-[var(--text-secondary)]">
+                出站 <b class="text-[var(--accent-ink)]" data-out={i} /> · 入站{' '}
+                <b class="text-[var(--quantum-ink)]" data-in={i} />
+              </span>
+            </div>
+            <div
+              class="mt-2 flex h-4 overflow-hidden rounded-full bg-[var(--border-default)]"
+              aria-hidden="true"
+            >
+              <span class="bal-local h-full" data-bar-l={i} />
+              <span class="bal-remote h-full" data-bar-r={i} />
+            </div>
+            <input
+              type="range"
+              min="0"
+              max={c.capacity}
+              step={Math.max(1, Math.round(c.capacity / 100))}
+              value={c.local}
+              data-slider={i}
+              class="mt-3"
+              aria-label={`與 ${c.peer} 的通道中你的本地餘額`}
+            />
+          </div>
+        ))
+      }
+    </div>
+
+    <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">總出站（可付款）</p>
+        <p class="v-stat mt-1 text-lg text-[var(--accent-ink)]" data-t-out>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">總入站（可收款）</p>
+        <p class="v-stat mt-1 text-lg text-[var(--quantum-ink)]" data-t-in>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">單一通道最大可付</p>
+        <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-m-out>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">單一通道最大可收</p>
+        <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-m-in>—</p>
+      </div>
+    </div>
+
+    {
+      rebalance && (
+        <div class="mt-5 flex flex-wrap items-center gap-3">
+          <button type="button" class="v-btn v-btn-primary" data-rb>
+            循環再平衡 {rebalance.amount.toLocaleString()} sat：{channels[rebalance.from].peer} 出 →{' '}
+            {channels[rebalance.to].peer} 回
+          </button>
+          <button type="button" class="v-btn" data-reset>
+            重設
+          </button>
+        </div>
+      )
+    }
+    <p
+      class="mt-4 min-h-[1.5rem] text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-msg
+      aria-live="polite"
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-lnb7bal] :global(.bal-local) {
+    background: var(--accent);
+    transition: flex-grow 300ms var(--ease-out);
+  }
+  [data-lnb7bal] :global(.bal-remote) {
+    background: var(--quantum);
+    opacity: 0.75;
+    transition: flex-grow 300ms var(--ease-out);
+  }
+</style>
+
+<script>
+  interface Channel {
+    peer: string;
+    capacity: number;
+    local: number;
+  }
+  interface Cfg {
+    channels: Channel[];
+    rebalance: { from: number; to: number; feePpm: number; amount: number } | null;
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const cfg: Cfg = JSON.parse(root.dataset.lnb7bal || '{}');
+    const initial = cfg.channels.map((c) => c.local);
+    const local = [...initial];
+    const sliders = [...root.querySelectorAll<HTMLInputElement>('[data-slider]')];
+    const msg = root.querySelector<HTMLElement>('[data-msg]')!;
+    const n = (v: number) => `${Math.round(v).toLocaleString()} sat`;
+    const set = (sel: string, v: string) => (root.querySelector(sel)!.textContent = v);
+
+    const render = () => {
+      let tOut = 0;
+      let tIn = 0;
+      let mOut = 0;
+      let mIn = 0;
+      cfg.channels.forEach((c, i) => {
+        const l = local[i];
+        const r = c.capacity - l;
+        tOut += l;
+        tIn += r;
+        mOut = Math.max(mOut, l);
+        mIn = Math.max(mIn, r);
+        set(`[data-out="${i}"]`, n(l));
+        set(`[data-in="${i}"]`, n(r));
+        root.querySelector<HTMLElement>(`[data-bar-l="${i}"]`)!.style.flexGrow = String(l);
+        root.querySelector<HTMLElement>(`[data-bar-r="${i}"]`)!.style.flexGrow = String(r);
+        sliders[i].value = String(l);
+      });
+      set('[data-t-out]', n(tOut));
+      set('[data-t-in]', n(tIn));
+      set('[data-m-out]', n(mOut));
+      set('[data-m-in]', n(mIn));
+    };
+
+    sliders.forEach((s, i) =>
+      s.addEventListener('input', () => {
+        local[i] = Number(s.value);
+        msg.textContent = '';
+        render();
+      })
+    );
+
+    const rb = cfg.rebalance;
+    root.querySelector('[data-rb]')?.addEventListener('click', () => {
+      if (!rb) return;
+      const fee = Math.ceil((rb.amount * rb.feePpm) / 1_000_000);
+      const out = rb.amount + fee;
+      const to = cfg.channels[rb.to];
+      if (local[rb.from] < out) {
+        msg.textContent = `${cfg.channels[rb.from].peer} 通道的出站不足 ${n(out)}，付不出這筆再平衡。`;
+        return;
+      }
+      if (to.capacity - local[rb.to] < rb.amount) {
+        msg.textContent = `${to.peer} 通道的入站不足 ${n(rb.amount)}，錢回不來。`;
+        return;
+      }
+      local[rb.from] -= out;
+      local[rb.to] += rb.amount;
+      msg.textContent = `付出 ${n(out)}、收回 ${n(rb.amount)}：總餘額少了 ${n(fee)} 路由費（${rb.feePpm} ppm），但兩條通道的出站／入站分布變了。`;
+      render();
+    });
+    root.querySelector('[data-reset]')?.addEventListener('click', () => {
+      initial.forEach((v, i) => (local[i] = v));
+      msg.textContent = '';
+      render();
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb7bal]').forEach(mount)
+  );
+</script>

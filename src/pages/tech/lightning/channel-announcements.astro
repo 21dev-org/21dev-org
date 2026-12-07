@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
@@ -12,305 +17,190 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="intermediate"
   readingTime="10 分鐘"
+  tags={['BOLT 7']}
   prevPage={{ title: 'Funding Transaction', href: '/tech/lightning/funding-tx' }}
   nextPage={{ title: 'Sphinx', href: '/tech/lightning/sphinx' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是通道公告？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    通道公告（Channel Announcement）是閃電網路 gossip 協議的核心訊息類型。
-    當兩個節點開設公開通道後，它們會向網路廣播通道的存在， 讓其他節點可以通過這個通道進行路由支付。
+  <TLDR tone="bitcoin">
+    <p>① 只有開通道時設了 <code>announce_channel</code> 的通道，才會被公告到全網。</p>
+    <p>
+      ② funding 交易滿 6 個確認後，雙方互傳 <code>announcement_signatures</code>，拼成帶四個簽名的 <code
+        >channel_announcement</code
+      >。
+    </p>
+    <p>③ 收到的節點用 SCID 回鏈上找 funding 輸出，確認它真的存在、未花費、由這兩把金鑰鎖住。</p>
+  </TLDR>
+
+  <h2>一則公告怎麼誕生</h2>
+  <p>
+    <code>channel_announcement</code> 把每把鏈上的 funding 公鑰和閃電節點公鑰綁在一起，並證明兩端都同意公告。它需要兩端各出兩個簽名，所以得先在兩人之間交換：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>公開 vs 私有：</strong>
-      只有公開通道會發送 channel_announcement。 私有通道不公告，但仍可通過發票路由提示使用。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="從開通道到廣播公告"
+    actors={['Alice', 'Bob', '網路']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'open_channel',
+        note: '<code>channel_flags</code> 的 <code>announce_channel</code> 位元表示發起方願意公告這條通道。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'channel_ready',
+        note: '雙方都送出並收到 <code>channel_ready</code> 後，通道就能開始收發 HTLC，但還不能公告。',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '等 6 個確認',
+        note: '在確認數足以避免重組之前公告，會讓 SCID 在重組後失效。BOLT 7 規定 funding 交易少於 6 個確認時不得送出 <code>channel_announcement</code>。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'announcement_signatures',
+        note: '附上 <code>short_channel_id</code>、Alice 的 <code>node_signature</code> 與 <code>bitcoin_signature</code>。這是兩人之間的直接訊息，不會廣播。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'announcement_signatures',
+        note: 'Bob 回傳自己的兩個簽名。重新連線時若還沒收到對方的，必須重送。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '組成公告',
+        note: '兩邊各自把四個簽名填進 <code>channel_announcement</code>。',
+      },
+      {
+        from: 'Alice',
+        to: '網路',
+        label: 'channel_announcement',
+        note: '排進 gossip 佇列，下一次 flush 時送給對等節點。',
+      },
+      {
+        from: 'Alice',
+        to: '網路',
+        label: 'channel_update',
+        note: 'Alice 公告自己這個方向（Alice → Bob）的轉發政策；Bob 也會公告他的方向。',
+      },
+      {
+        from: 'Bob',
+        to: '網路',
+        label: 'node_announcement',
+        note: '有了已公告的通道，節點的 <code>node_announcement</code> 才會被別人接受。',
+      },
+    ]}
+    caption="紫色：只在通道兩端之間交換的簽名；「等 6 個確認」是等待鏈上的步驟。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Gossip 訊息類型</h2>
+  <h2>訊息結構</h2>
+  <pre><code>{`channel_announcement (type 256)
+  node_signature_1      64 bytes   node_id_1 的簽名
+  node_signature_2      64 bytes   node_id_2 的簽名
+  bitcoin_signature_1   64 bytes   bitcoin_key_1 的簽名
+  bitcoin_signature_2   64 bytes   bitcoin_key_2 的簽名
+  len                    2 bytes
+  features             len bytes   通道的 feature bits
+  chain_hash            32 bytes   哪條鏈
+  short_channel_id       8 bytes   funding 輸出的位置
+  node_id_1             33 bytes   字典序較小的節點公鑰
+  node_id_2             33 bytes   字典序較大的節點公鑰
+  bitcoin_key_1         33 bytes   node_id_1 的 funding_pubkey
+  bitcoin_key_2         33 bytes   node_id_2 的 funding_pubkey
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Three Main Gossip Message Types
+簽名對象：從第 256 byte 起（跳過四個簽名）到訊息結尾的 double-SHA256`}</code></pre>
+  <p>因為簽名涵蓋「四個簽名之後的全部內容」，未來在結尾追加的欄位也自動受到保護。</p>
 
-1. node_announcement
-Purpose: Announce node existence and connection info
-Sender: Node itself
-Contents:
-• signature: node signature
-• features: supported features
-• timestamp
-• node_id: node public key
-• rgb_color: node color
-• alias: node alias (max 32 bytes)
-• addresses: IP/Tor address list
+  <h2>收到後怎麼驗證</h2>
+  <Steps
+    steps={[
+      {
+        title: '檢查格式',
+        body: '<code>node_id_1</code> 必須字典序小於 <code>node_id_2</code>；<code>features</code> 必須最小編碼；不認得的 <code>chain_hash</code> 直接忽略。',
+      },
+      {
+        title: '回鏈上找 funding 輸出',
+        body: '依 SCID 找到「區塊 → 交易 → 輸出」。這個輸出必須是由 <code>bitcoin_key_1</code> 與 <code>bitcoin_key_2</code> 組成的 2-of-2 P2WSH、尚未花費、且至少 6 個確認（接近 6 個時可暫時接受，以防自己還沒收到最新區塊）。',
+      },
+      {
+        title: '驗證四個簽名',
+        body: '任何一個無效：應送 <code>warning</code>、可斷線、並忽略此訊息。',
+      },
+      {
+        title: '檢查衝突',
+        body: '若同一筆交易已有另一則公告、卻是不同的節點公鑰，應把兩組節點都列入黑名單並遺忘它們的通道。',
+      },
+      {
+        title: '存入通道圖、排入轉播',
+        body: '通道先記下兩端節點；要等到 <code>channel_update</code> 才知道手續費與 CLTV，才能真正用來找路。',
+      },
+    ]}
+  />
 
-2. channel_announcement
-Purpose: Announce channel existence
-Sender: Both channel parties co-sign
-Contents: See detailed structure below
+  <h3>讀懂 short_channel_id</h3>
+  <table>
+    <thead>
+      <tr><th>欄位</th><th>長度</th><th>例：<code>700000x1x0</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td>區塊高度</td><td>3 bytes</td><td>700000</td></tr>
+      <tr><td>交易在區塊中的索引</td><td>3 bytes</td><td>1</td></tr>
+      <tr><td>輸出索引</td><td>2 bytes</td><td>0</td></tr>
+    </tbody>
+  </table>
+  <p>
+    SCID 只是一個指向鏈上輸出的座標，驗證者因此能用它直接查到 funding 交易。使用 splicing 時，每次
+    splice 確認後都會產生新的 <code>channel_announcement</code>（新的 SCID），funding
+    輸出被花費後別人也會等 72 個區塊才移除通道，好分辨這是 splice 而不是關閉。
+  </p>
 
-3. channel_update
-Purpose: Update channel routing parameters
-Sender: One channel party
-Contents:
-• signature: sender's signature
-• short_channel_id: channel ID
-• timestamp
-• channel_flags: direction and status
-• cltv_expiry_delta: CLTV delta
-• htlc_minimum_msat: minimum HTLC
-• fee_base_msat: base fee
-• fee_proportional_millionths: proportional fee
-• htlc_maximum_msat: maximum HTLC`}</pre>
-  </div>
+  <h2>公開通道與私有通道</h2>
+  <Compare
+    options={[
+      {
+        title: '公開通道',
+        tag: 'announce_channel = 1',
+        tone: 'good',
+        points: [
+          '廣播 <code>channel_announcement</code> 與兩個方向的 <code>channel_update</code>',
+          '出現在所有人的通道圖裡，可以替別人轉發付款賺手續費',
+          '通道容量與兩端身分公開',
+        ],
+      },
+      {
+        title: '私有（未公告）通道',
+        tag: 'announce_channel = 0',
+        tone: 'neutral',
+        points: [
+          '不送 <code>announcement_signatures</code>，不進公開圖',
+          '<code>channel_update</code> 只帶 <code>dont_forward</code> 送給對端',
+          '收款時靠 BOLT 11 發票的路由提示（<code>r</code> 欄位，SCID 可用 alias）',
+        ],
+      },
+    ]}
+  />
+  <Callout type="info" title="Zero-conf 通道可以公告嗎？">
+    零確認通道在確認前就能使用，靠的是 SCID alias；但公告仍得等 funding 交易滿 6 個確認、有了真正的
+    SCID 之後。實務上許多 zero-conf 通道（例如 LSP 給手機錢包的）本來就設為不公告。
+  </Callout>
+  <p>
+    通道公告之後，定期的 <code>channel_update</code> 讓別人知道它仍然活著；兩週都沒有新更新的通道，可能被其他節點從圖中剪除。
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">channel_announcement 結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`channel_announcement Detailed Structure
-
-┌───────────────────────┬──────────┬────────────────────────┐
-│ Field                 │ Size     │ Description            │
-├───────────────────────┼──────────┼────────────────────────┤
-│ node_signature_1      │ 64 bytes │ Node 1 signature       │
-│ node_signature_2      │ 64 bytes │ Node 2 signature       │
-│ bitcoin_signature_1   │ 64 bytes │ Bitcoin key 1 sig      │
-│ bitcoin_signature_2   │ 64 bytes │ Bitcoin key 2 sig      │
-│ features              │ var      │ Feature bit vector     │
-│ chain_hash            │ 32 bytes │ Blockchain identifier  │
-│ short_channel_id      │ 8 bytes  │ Channel short ID       │
-│ node_id_1             │ 33 bytes │ Node 1 pubkey          │
-│ node_id_2             │ 33 bytes │ Node 2 pubkey          │
-│ bitcoin_key_1         │ 33 bytes │ Bitcoin pubkey 1       │
-│ bitcoin_key_2         │ 33 bytes │ Bitcoin pubkey 2       │
-└───────────────────────┴──────────┴────────────────────────┘
-
-Signature Verification:
-
-Signed data:
-SHA256(SHA256(
-  features || chain_hash || short_channel_id ||
-  node_id_1 || node_id_2 ||
-  bitcoin_key_1 || bitcoin_key_2
-))
-
-Must verify:
-• All 4 signatures valid
-• node_id corresponds to active node
-• bitcoin_key corresponds to funding tx output
-• Funding tx confirmed and unspent`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">公告流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Announcement Sequence
-
-Alice                                 Bob
-  |                                    |
-  | [Channel open complete, waiting]   |
-  |                                    |
-  | [Funding tx gets enough confirms]  |
-  |                                    |
-  |---- announcement_signatures ------>|
-  |     short_channel_id               |
-  |     node_signature                 |
-  |     bitcoin_signature              |
-  |                                    |
-  |<--- announcement_signatures -------|
-  |     short_channel_id               |
-  |     node_signature                 |
-  |     bitcoin_signature              |
-  |                                    |
-  | [Both combine into channel_announcement]
-  |                                    |
-  | [Broadcast channel_announcement]   |
-  | [Broadcast channel_update (dir 0)] |
-  | [Broadcast channel_update (dir 1)] |
-
-Confirmation Requirements:
-• Standard: 6 confirmations
-• Configurable: minimum_depth parameter
-• Zero-conf channels don't send announcement (private)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">鏈上驗證</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Receiving Node Verification Steps
-
-1. Signature Verification
-Verify 4 signatures:
-• node_signature_1 by node_id_1
-• node_signature_2 by node_id_2
-• bitcoin_signature_1 by bitcoin_key_1
-• bitcoin_signature_2 by bitcoin_key_2
-
-2. On-Chain Verification
-Use short_channel_id to find funding tx:
-• Block height -> block
-• Transaction index -> transaction
-• Output index -> output
-
-Verify:
-• Output exists and unspent
-• Output is P2WSH 2-of-2 multisig
-• Script uses bitcoin_key_1 and bitcoin_key_2
-• Pubkeys in correct order (lexicographic)
-
-3. Store in Routing Graph
-• Add channel to local graph
-• Record both nodes
-• Wait for channel_update to get routing params`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">channel_update</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`channel_update Fields
-
-channel_flags bits:
-• bit 0 (direction): 0=node_1->node_2, 1=node_2->node_1
-• bit 1 (disabled): 0=enabled, 1=disabled
-
-Each channel needs two channel_updates:
-• Direction 0: sent by node_1, describes node_1->node_2 params
-• Direction 1: sent by node_2, describes node_2->node_1 params
-
-Routing Parameter Meanings:
-
-cltv_expiry_delta:
-  CLTV delta required per hop
-
-htlc_minimum_msat:
-  Minimum accepted HTLC amount
-
-htlc_maximum_msat:
-  Maximum accepted HTLC amount
-
-fee_base_msat + fee_proportional_millionths:
-  Routing fee = base + (amount * proportional / 1,000,000)
-
-Update Triggers:
-• Periodic updates (stay active)
-• Parameter changes
-• Channel enable/disable
-• Peer node status changes`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Gossip 傳播</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">洪泛傳播</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        節點收到有效的 gossip 訊息後，轉發給所有對等節點。 訊息最終傳播到整個網路。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">去重機制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 short_channel_id 和 timestamp 去重。 只接受更新的訊息，忽略舊的或重複的。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">查詢同步</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        新節點可以使用 gossip_queries 請求歷史訊息。 按區塊範圍或 SCID 範圍查詢。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">過期清理</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        2 週未更新的 channel_update 可能被視為過期。 注資交易被花費的通道會被移除。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">私有通道處理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Private Channels (Unannounced)
-
-Private Channel Behavior:
-• No channel_announcement sent
-• No channel_update to gossip
-• Does not appear in network routing graph
-
-But can still be used:
-• Direct payments to peer
-• Receive payments via invoice route hints
-
-Invoice Route Hints:
-
-BOLT 11 invoice 'r' tag:
-
-route_hints:
-  - pubkey: entry node pubkey
-    short_channel_id: channel ID (can use alias)
-    fee_base_msat: fee
-    fee_proportional_millionths: fee
-    cltv_expiry_delta: CLTV delta
-
-Sender uses this info to construct final hop`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>網路健康：</strong>
-      定期發送 channel_update 表示通道仍然活躍。 長時間沒有更新的通道可能被其他節點忽略。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/07-routing-gossip.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 7 - Gossip Protocol</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/gossip" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Gossip 協議</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/private-channels"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">私有通道</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/gossip">Gossip 協議</a>：三種公告訊息如何傳遍網路</li>
+    <li><a href="/tech/lightning/channel-update-gossip">通道更新廣播</a>：公告之後的手續費政策</li>
+    <li><a href="/tech/lightning/private-channels">私有通道</a>：不公告的通道怎麼收款</li>
+    <li><a href="/tech/lightning/scid-alias">SCID Alias</a>：確認前就能用的通道代號</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/sphinx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Sphinx 封包</a
-      >
-      如何實現洋蔥路由的隱私。
-    </p>
-  </div>
 </ArticleLayout>

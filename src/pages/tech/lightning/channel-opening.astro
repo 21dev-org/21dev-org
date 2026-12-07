@@ -1,5 +1,9 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -11,317 +15,256 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Channel Opening' },
   ]}
   difficulty="intermediate"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BOLT 2']}
   prevPage={{ title: 'Payment Channels', href: '/tech/lightning/payment-channels' }}
   nextPage={{ title: 'Funding Transaction', href: '/tech/lightning/funding-tx' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通道開設概述</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    開設閃電通道需要雙方協作完成一系列訊息交換，最終創建一筆鏈上的注資交易。
-    這個過程確保雙方都同意通道參數，並且資金安全鎖定在 2-of-2 多簽中。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 開通方用 <code>open_channel</code> 提出參數，對方用 <code>accept_channel</code> 回覆自己的要求。
+    </p>
+    <p>② 雙方<strong>先簽好第一份承諾交易</strong>，開通方才廣播注資交易——確保錢永遠拿得回來。</p>
+    <p>③ 注資交易確認後互送 <code>channel_ready</code>，通道才開始收付款。</p>
+  </TLDR>
+
+  <h2>開通的六個訊息</h2>
+  <p>
+    BOLT 2 定義的傳統開通（v1，只有一方出資）由六個訊息組成。出資的一方稱為 funder（下圖的
+    Alice），另一方稱為 fundee（Bob）。逐步看：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>BOLT 2：</strong>
-      通道開設協議定義在 BOLT 2 中，包括單向資金和雙向資金（Dual-Funded）兩種模式。
+  <SeqFlow
+    label="Fig. 1"
+    title="v1 單方出資的開通流程"
+    actors={['Alice', 'Bitcoin 鏈', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'open_channel',
+        note: '提出容量 <code>funding_satoshis</code>、要求 Bob 遵守的限制（儲備金、最小 HTLC、<code>to_self_delay</code>…），以及 Alice 的公鑰集合與 <code>channel_type</code>。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'accept_channel',
+        note: 'Bob 回覆他要求 Alice 遵守的限制、需要的確認數 <code>minimum_depth</code>，以及自己的公鑰集合。<code>channel_type</code> 必須與 Alice 提出的相同。',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '組注資交易',
+        note: 'Alice 用雙方的 <code>funding_pubkey</code> 組出 2-of-2 輸出，<strong>先不廣播</strong>。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'funding_created',
+        note: '告訴 Bob 注資輸出的位置（<code>funding_txid</code> + <code>funding_output_index</code>），並附上 Alice 對 <strong>Bob 那一份</strong>承諾交易的簽名。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'funding_signed',
+        note: 'Bob 回傳對 <strong>Alice 那一份</strong>承諾交易的簽名。從這裡開始改用正式的 <code>channel_id</code>。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: '廣播 funding tx',
+        note: '拿到 <code>funding_signed</code> 之後才能廣播。現在就算 Bob 消失，Alice 也能用手上的承諾交易拿回資金。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Bitcoin 鏈',
+        to: 'Bob',
+        label: '等 minimum_depth',
+        note: 'Bob 通常等到自己要求的確認數才繼續。若 2016 個區塊內都沒看到注資交易，Bob 應該忘掉這條通道。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'channel_ready',
+        note: '附上下一份承諾交易用的 <code>second_per_commitment_point</code>，也可以附上 SCID 別名。這個訊息以前叫 <code>funding_locked</code>。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'channel_ready',
+        note: '雙方都送出 <code>channel_ready</code> 後，通道進入正常運作。',
+      },
+    ]}
+    caption="關鍵順序：先交換承諾交易簽名，再廣播注資交易。反過來的話，錢可能被永遠鎖在對方不肯簽的 2-of-2 裡。"
+  />
+
+  <h2>open_channel 與 accept_channel 帶什麼</h2>
+  <p>
+    多數限制是「我要求<strong>對方</strong>遵守的」，所以兩邊可以不同。容量、初始費率等則由 funder
+    單方決定。
+  </p>
+  <table>
+    <thead>
+      <tr><th>欄位</th><th>型別</th><th>意思</th><th>誰決定</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>chain_hash</code></td><td>32 bytes</td><td>哪條鏈（通常是創世區塊雜湊）</td><td
+          >funder</td
+        ></tr
+      >
+      <tr
+        ><td><code>temporary_channel_id</code></td><td>32 bytes</td><td
+          >隨機臨時 ID，對同一個 peer 必須唯一</td
+        ><td>funder</td></tr
+      >
+      <tr><td><code>funding_satoshis</code></td><td>u64</td><td>通道容量</td><td>funder</td></tr>
+      <tr
+        ><td><code>push_msat</code></td><td>u64</td><td>開通時無條件送給對方的金額</td><td
+          >funder</td
+        ></tr
+      >
+      <tr
+        ><td><code>feerate_per_kw</code></td><td>u32</td><td
+          >承諾交易的初始費率（sat / 1000 weight），之後可用 <code>update_fee</code> 調整</td
+        ><td>funder</td></tr
+      >
+      <tr
+        ><td><code>channel_flags</code></td><td>1 byte</td><td
+          >目前只定義最低位 <code>announce_channel</code>：要不要公開這條通道</td
+        ><td>funder</td></tr
+      >
+      <tr
+        ><td><code>dust_limit_satoshis</code></td><td>u64</td><td
+          >自己的承諾交易裡，低於此值的輸出不建立（不得低於 354 sat）</td
+        ><td>各自</td></tr
+      >
+      <tr
+        ><td><code>channel_reserve_satoshis</code></td><td>u64</td><td
+          >對方必須保留的最低餘額（建議容量的 1%）</td
+        ><td>各自</td></tr
+      >
+      <tr
+        ><td><code>max_htlc_value_in_flight_msat</code></td><td>u64</td><td
+          >對方同時掛著的 HTLC 總額上限</td
+        ><td>各自</td></tr
+      >
+      <tr
+        ><td><code>htlc_minimum_msat</code></td><td>u64</td><td>願意接受的最小 HTLC</td><td>各自</td
+        ></tr
+      >
+      <tr
+        ><td><code>to_self_delay</code></td><td>u16</td><td
+          >對方單方關閉時，對方的 to-self 輸出要等幾個區塊</td
+        ><td>各自</td></tr
+      >
+      <tr
+        ><td><code>max_accepted_htlcs</code></td><td>u16</td><td
+          >對方同時可掛的 HTLC 數量（一般通道最多 483）</td
+        ><td>各自</td></tr
+      >
+      <tr
+        ><td><code>minimum_depth</code></td><td>u32</td><td
+          >注資交易需要的確認數（只在 <code>accept_channel</code>）</td
+        ><td>fundee</td></tr
+      >
+      <tr
+        ><td>公鑰集合</td><td>各 33 bytes</td><td
+          ><code>funding_pubkey</code>、<code>revocation_basepoint</code>、<code
+            >payment_basepoint</code
+          >、<code>delayed_payment_basepoint</code>、<code>htlc_basepoint</code>、<code
+            >first_per_commitment_point</code
+          ></td
+        ><td>各自</td></tr
+      >
+      <tr
+        ><td><code>channel_type</code>（TLV）</td><td>位元組</td><td
+          >承諾交易格式，例如 <code>option_anchors</code>；缺少時對方必須拒絕</td
+        ><td>funder 提出，fundee 照抄</td></tr
+      >
+      <tr
+        ><td><code>upfront_shutdown_script</code>（TLV）</td><td>腳本</td><td
+          >預先承諾協商關閉時的收款地址</td
+        ><td>各自</td></tr
+      >
+    </tbody>
+  </table>
+
+  <h2>從臨時 ID 到正式 ID</h2>
+  <Steps
+    steps={[
+      {
+        title: 'temporary_channel_id',
+        body: '<code>open_channel</code> 到 <code>funding_created</code> 期間使用的隨機 32 bytes。不同 peer 之間可能重複，不能拿來當全域識別。',
+      },
+      {
+        title: 'channel_id',
+        body: '<code>funding_signed</code> 起改用：把 <code>funding_txid</code> 與 <code>funding_output_index</code> 做 big-endian XOR，也就是 output index 只改動最後 2 bytes。',
+        code: 'channel_id = funding_txid XOR (0x00…00 || funding_output_index[2 bytes])',
+      },
+      {
+        title: 'short_channel_id（SCID）',
+        body: '注資交易上鏈後才知道的 8 bytes 位置編碼，用於 gossip 與路由：區塊高度 3 bytes、區塊內交易序號 3 bytes、輸出序號 2 bytes。',
+        code: '700000x1234x0  →  區塊 700000 的第 1234 筆交易的第 0 個輸出',
+      },
+    ]}
+  />
+  <p>
+    採用 v2 開通（<a href="/tech/lightning/dual-funded">雙向注資</a>）時，<code>channel_id</code> 改為兩方
+    <code>revocation_basepoint</code> 依序串接後的 SHA256，不再依賴注資交易。私人通道可以用 <a
+      href="/tech/lightning/scid-alias">SCID 別名</a
+    >取代真正的 SCID。
+  </p>
+
+  <h2>出錯時怎麼辦</h2>
+  <table>
+    <thead>
+      <tr><th>情況</th><th>規格要求的處理</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>參數不能接受（容量太小、儲備金太大、<code>channel_type</code> 不合適…）</td><td
+          >拒絕並放棄開通；有些條件（例如 <code>to_self_delay</code> 大得離譜、<code>push_msat</code
+          > 超過容量）是<strong>必須</strong>拒絕。</td
+        ></tr
+      >
+      <tr
+        ><td>簽名無效</td><td
+          >送出 <code>warning</code> 並斷線，或送出 <code>error</code> 讓通道失敗；funder 絕不能廣播注資交易。</td
+        ></tr
+      >
+      <tr
+        ><td>注資交易遲遲不確認</td><td
+          >funder 應確保 2016 個區塊內確認（必要時用找零輸出做 CPFP）；fundee
+          超時後可以忘掉通道，此時 funder 要靠承諾交易取回資金。</td
+        ></tr
+      >
+      <tr
+        ><td>等 <code>channel_ready</code> 時對方沒回應</td><td
+          >任一方在合理逾時後可送 <code>error</code> 讓通道失敗。</td
+        ></tr
+      >
+    </tbody>
+  </table>
+
+  <Callout type="warning" title="不要提前廣播">
+    <p>
+      收到有效的 <code>funding_signed</code> 之前，funder <strong>不得</strong
+      >廣播注資交易。注資交易也應只用 SegWit 輸入，避免 txid
+      被第三方改寫，讓預先簽好的承諾交易失效。規格原文見 <a
+        href="https://github.com/lightning/bolts/blob/master/02-peer-protocol.md">BOLT 2</a
+      >。
     </p>
-  </div>
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">單向資金通道（傳統）</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Traditional Channel Opening Flow:
-
-Message Exchange:
-
-  Funder                           Fundee
-    |                                |
-    |---- open_channel ------------->|
-    |     (propose channel params)   |
-    |                                |
-    |<--- accept_channel ------------|
-    |     (accept or modify params)  |
-    |                                |
-    |---- funding_created ---------->|
-    |     (funding tx + signature)   |
-    |                                |
-    |<--- funding_signed ------------|
-    |     (counterparty signature)   |
-    |                                |
-    | [Broadcast funding tx]         |
-    |                                |
-    | [Wait for confirmations...]    |
-    |                                |
-    |---- channel_ready ------------>|
-    |<--- channel_ready -------------|
-    |                                |
-    |     [Channel ready to use]     |`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">open_channel 訊息</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`open_channel 欄位：
-
-必要欄位：
-
-• chain_hash: 32 bytes
-  區塊鏈識別（主網、測試網等）
-
-• temporary_channel_id: 32 bytes
-  臨時通道 ID（最終 ID 由注資交易決定）
-
-• funding_satoshis: 8 bytes
-  通道總容量
-
-• push_msat: 8 bytes
-  初始贈送給對方的金額
-
-• dust_limit_satoshis: 8 bytes
-  灰塵限制（低於此值不創建輸出）
-
-• max_htlc_value_in_flight_msat: 8 bytes
-  同時進行中 HTLC 的最大總值
-
-• channel_reserve_satoshis: 8 bytes
-  對方必須保留的最小餘額
-
-• htlc_minimum_msat: 8 bytes
-  最小 HTLC 金額
-
-• feerate_per_kw: 4 bytes
-  承諾交易費率（satoshis per 1000 weight）
-
-• to_self_delay: 2 bytes
-  對方的 CSV 延遲（區塊數）
-
-• max_accepted_htlcs: 2 bytes
-  最大同時 HTLC 數量
-
-公鑰欄位（各 33 bytes）：
-• funding_pubkey：注資輸出公鑰
-• revocation_basepoint：撤銷基點
-• payment_basepoint：支付基點
-• delayed_payment_basepoint：延遲支付基點
-• htlc_basepoint：HTLC 基點
-• first_per_commitment_point：首個承諾點`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">accept_channel 訊息</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`accept_channel 回應：
-
-回應者提供自己的參數：
-
-• temporary_channel_id：必須匹配
-• dust_limit_satoshis：回應者的灰塵限制
-• max_htlc_value_in_flight_msat：回應者的限制
-• channel_reserve_satoshis：發起者必須保留的餘額
-• htlc_minimum_msat：回應者的最小 HTLC
-• minimum_depth：需要的確認數
-• to_self_delay：發起者的 CSV 延遲
-• max_accepted_htlcs：回應者接受的最大 HTLC 數
-• 加上回應者的公鑰集合
-
-參數協商：
-
-某些參數可以不同（各方設定自己的限制）：
-• dust_limit：各方可以不同
-• channel_reserve：各方可以不同
-• to_self_delay：各方可以不同
-• htlc_minimum：各方可以不同
-
-某些參數必須由發起者決定：
-• funding_satoshis
-• feerate_per_kw`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">注資交易創建</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`funding_created 訊息：
-
-發起者構建注資交易：
-
-注資交易結構：
-
-輸入：
-  發起者的 UTXO（足夠支付 funding + 費用）
-
-輸出：
-  [0] 注資輸出（P2WSH 2-of-2 多簽）
-      金額 = funding_satoshis
-  [1] 找零輸出（可選）
-
-funding_created 欄位：
-
-• temporary_channel_id: 32 bytes
-
-• funding_txid: 32 bytes
-  注資交易的 txid
-
-• funding_output_index: 2 bytes
-  注資輸出的索引（通常是 0）
-
-• signature: 64 bytes
-  對回應者承諾交易的簽名
-
-重要：發起者先簽名對方的承諾交易，再發送
-這確保對方可以在任何時候單方面關閉通道`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通道 ID 計算</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`通道 ID 格式：
-
-臨時通道 ID：
-
-temporary_channel_id = random 32 bytes
-在 funding_signed 之前使用
-
-正式通道 ID：
-
-channel_id = funding_txid XOR funding_output_index
-
-計算方式：
-1. 取 funding_txid（32 bytes）
-2. 將 funding_output_index 放入最後 2 bytes
-3. XOR 運算
-
-範例：
-txid: 0x1234...（32 bytes）
-index: 0（2 bytes）
-channel_id: txid XOR (0...0 || index)
-
-短通道 ID（SCID）：
-
-8 bytes 編碼：
-• block_height: 3 bytes
-• tx_index: 3 bytes
-• output_index: 2 bytes
-
-格式：block_height:tx_index:output_index
-範例：700000:1234:0
-
-用於 gossip 和路由`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">等待確認</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`確認過程：
-
-funding_signed 後：
-
-1. 發起者廣播注資交易
-2. 雙方監控區塊鏈
-3. 等待 minimum_depth 個確認
-   （回應者在 accept_channel 中指定）
-4. 達到確認數後發送 channel_ready
-
-channel_ready 訊息：
-
-• channel_id: 32 bytes
-  正式通道 ID（不再是臨時 ID）
-
-• second_per_commitment_point: 33 bytes
-  第二個承諾交易的 per_commitment_point
-  （第一個在 open/accept 中交換）
-
-雙方都發送 channel_ready 後：
-• 通道正式可用
-• 可以開始發送/接收支付
-• 如果啟用，可以發送 channel_announcement`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錯誤處理</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">參數拒絕</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果回應者不接受參數（如容量太小、費率太低）， 發送 error 訊息並終止流程。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">簽名無效</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果簽名驗證失敗，立即發送 error 並放棄通道。 不要廣播注資交易。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">超時</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果注資交易長時間未確認，任一方可以放棄。 資金仍在發起者控制下。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">重組處理</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果注資交易被重組移除，需要重新等待確認 或最終放棄通道。
-      </p>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>安全提示：</strong>
-      在收到 funding_signed 之前，不要廣播注資交易。 否則資金可能被鎖定在無法使用的通道中。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/funding-tx">注資交易</a>：2-of-2 輸出的結構與 SCID</li>
+    <li><a href="/tech/lightning/dual-funded">Dual-Funded Channels</a>：雙方一起出資的 v2 開通</li>
     <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/02-peer-protocol.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 2 Peer Protocol</a
-      >
+      <a href="/tech/lightning/channel-types">通道類型</a>：<code>channel_type</code> 能選哪些
     </li>
-    <li>
-      <a
-        href="/tech/lightning/funding-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">注資交易</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/dual-funded"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Dual-Funded Channels</a
-      >
-    </li>
+    <li><a href="/tech/lightning/zero-conf">零確認通道</a>：跳過等待確認的取捨</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/funding-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">注資交易</a
-      >
-      的詳細結構。
-    </p>
-  </div>
 </ArticleLayout>

@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import LnB4Split from '@/components/doc/LnB4Split.astro';
 ---
 
 <ArticleLayout
@@ -12,147 +17,159 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="12 分鐘"
+  tags={['BOLT 4']}
   prevPage={{ title: 'MPP', href: '/tech/lightning/mpp' }}
   nextPage={{ title: 'AMP', href: '/tech/lightning/amp' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">分割策略的重要性</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    多路徑支付（MPP）允許將大額支付分割成多個較小的 HTLC。 如何分割直接影響支付成功率和費用成本。
+  <TLDR tone="bitcoin">
+    <p>① MPP 把一筆付款拆成多個 HTLC，各走不同路徑；怎麼拆，直接決定成功率與手續費。</p>
+    <p>
+      ② 拆得越細，每片越容易找到流動性，但每片都要再付一次 <code>base_fee</code>、多佔一個 HTLC 槽。
+    </p>
+    <p>③ 發送方只能<strong>估計</strong>流動性，所以實作都是「先試、失敗、再拆」的迭代過程。</p>
+  </TLDR>
+
+  <h2>三種基本策略</h2>
+  <p>
+    付 1,000,000
+    sats，眼前有三條候選路徑。切換策略、修改各路徑的估計容量，看看哪種分法能一次成功、要付多少手續費：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>核心權衡：</strong>
-      分割越多，單個 HTLC 越小容易路由，但總費用和複雜度增加。
-    </p>
-  </div>
+  <LnB4Split label="Fig. 1" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">分割演算法</h2>
+  <Compare
+    options={[
+      {
+        title: '均勻分割',
+        tag: 'even',
+        tone: 'neutral',
+        points: [
+          '總額 ÷ N，每片一樣大',
+          '優點：簡單',
+          '缺點：不管路徑實際能承載多少，容易有一片卡住',
+        ],
+      },
+      {
+        title: '依流動性比例',
+        tag: 'proportional',
+        tone: 'neutral',
+        points: [
+          '依各路徑的估計容量按比例分配',
+          '例：容量 400k / 300k / 500k → 約 333k / 250k / 417k',
+          '缺點：估計錯了一樣會失敗',
+        ],
+      },
+      {
+        title: '二分法',
+        tag: 'binary split',
+        tone: 'neutral',
+        points: [
+          '先試整筆；失敗就對半切，遞迴再試',
+          '優點：盡量少拆，省 base_fee 與 HTLC 槽',
+          '缺點：每次失敗都多一輪往返延遲',
+        ],
+      },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`常見分割策略：
+  <h2>分得越多，手續費越高</h2>
+  <p>
+    比例費（ppm）只看總額，拆不拆都一樣；<code>base_fee</code> 卻是<strong>每個 HTLC 收一次</strong
+    >。以整條路徑
+    <code>base_fee = 1000 msat</code>、<code>fee_rate = 100 ppm</code> 為例：
+  </p>
 
-1. 均勻分割：
-總額 = 1,000,000 sats
-分割數 = 4
-每份 = 250,000 sats
+  <table>
+    <thead>
+      <tr><th>方案</th><th>計算</th><th>手續費</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>單路徑 1,000,000 sats</td>
+        <td><code>1000 + 1,000,000,000 × 100 / 10⁶</code></td>
+        <td>101,000 msat</td>
+      </tr>
+      <tr>
+        <td>4 片 × 250,000 sats</td>
+        <td><code>4 × (1000 + 250,000,000 × 100 / 10⁶)</code></td>
+        <td>104,000 msat</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    差額正好是 3 個多出來的 <code>base_fee</code
+    >。大額付款時這點差距不大；但把小額付款拆成很多片，base_fee 就會變成主要成本。
+  </p>
 
-優點：簡單
-缺點：可能不匹配可用流動性
+  <h2>實作怎麼決定</h2>
+  <p>各實作細節不同，但大致都是同一個迴圈：</p>
+  <Steps
+    steps={[
+      {
+        title: '估計每條通道的流動性',
+        body: '依過去成功與失敗的紀錄（如 LND 的 Mission Control）推算每條通道能承載某金額的機率。',
+      },
+      { title: '為目前金額找路', body: '在手續費、時間鎖與成功機率之間權衡，選出最划算的路徑。' },
+      { title: '送出分片', body: '所有分片盡量平行送出，避免依序等待造成延遲。' },
+      {
+        title: '失敗就更新並重拆',
+        body: '從錯誤得知哪條通道不夠，更新估計，把失敗的那片拆小或換路再送。',
+      },
+      {
+        title: '直到湊齊或放棄',
+        body: '收款方收齊 <code>total_msat</code> 才會結算；達到分片上限或逾時就放棄。',
+      },
+    ]}
+  />
 
-2. 基於流動性的分割：
-分析可用路徑的估計流動性：
-• 路徑 A：估計容量 400,000 sats
-• 路徑 B：估計容量 300,000 sats
-• 路徑 C：估計容量 500,000 sats
+  <p>LND 的 <code>SendPaymentV2</code> 提供兩個常用的分割參數：</p>
+  <pre><code>max_parts            # 最多拆成幾片
+max_shard_size_msat  # 單片金額上限</code></pre>
+  <p>LND 也用 <code>routerrpc.minrtprob</code> 設定可接受路徑的最低成功機率。</p>
 
-分割：按比例分配
-• A: 333,333 sats
-• B: 250,000 sats
-• C: 416,667 sats
-
-3. 二分法分割（Binary Split）：
-嘗試完整金額
-├── 成功 → 完成
-└── 失敗 → 分成兩半，遞歸嘗試
-
-優點：最大化單路徑使用
-缺點：失敗探測增加延遲`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">LND 分割實現</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`LND Mission Control 分割：
-
-配置參數：
-[routerrpc]
-routerrpc.maxparts=16              # 最大分片數
-routerrpc.minrtprob=0.01           # 最小成功概率
-
-SendPaymentV2 參數：
-• max_parts: 限制分片數量
-• max_shard_size_msat: 最大分片大小
-
-分割決策流程：
-1. 計算所有可能路徑
-2. 評估每條路徑的成功概率
-3. 計算期望成本：
-   cost = (fees + timelock_penalty) / success_prob
-4. 選擇最優路徑組合
-5. 根據路徑容量限制分配金額`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">分割限制</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`實際限制因素：
-
-接收者限制：
-• max_accepted_htlcs：同時接受的 HTLC 數量上限
-• 通常 30-483 個
-• 所有分片必須同時待處理
-
-費用影響：
-假設路徑費用：base_fee=1000 + fee_rate=100ppm
-
-單路徑 1M sats：
-fee = 1000 + 100 = 1100 msat
-
-4 路徑各 250k sats：
-fee = 4 × (1000 + 25) = 4100 msat
-
-base_fee 是固定成本，分割越多費用越高！
-
-最小分片大小：
-• 受 htlc_minimum_msat 限制
-• 太小的分片不經濟
-• 建議最小 10,000 sats`}</pre>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">原子性保證</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        所有分片使用相同的 payment_hash，要麼全部成功，要麼全部失敗。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">超時協調</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        所有分片必須在發票過期前到達，否則接收者會拒絕。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>分割的限制</h2>
+  <ul>
     <li>
-      <a href="/tech/lightning/mpp" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >多路徑支付</a
-      >
+      <strong>HTLC 槽位</strong>：每個分片在路徑上的每條通道都佔一個槽；收款方的
+      <code>max_accepted_htlcs</code> 依實作設定，規格上限為 483，而且所有分片必須同時掛著。
     </li>
     <li>
-      <a
-        href="/tech/lightning/pathfinding"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">路徑搜索</a
-      >
+      <strong>最小分片</strong>：受各通道 <code>htlc_minimum_msat</code> 限制；切得太小也可能低於
+      <a href="/tech/lightning/dust-limits">粉塵門檻</a>，加上 base_fee 也不划算。
     </li>
-    <li>
-      <a
-        href="/tech/lightning/channel-scoring"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">通道評分</a
-      >
-    </li>
+    <li><strong>失敗延遲</strong>：每次失敗都要等錯誤沿路傳回，拆分輪數越多，付款越慢。</li>
+  </ul>
+
+  <Compare
+    options={[
+      {
+        title: '原子性',
+        tone: 'good',
+        points: [
+          '所有分片鎖在同一個 <code>payment_hash</code>',
+          '收款方收齊才揭露 preimage：要嘛全部成功，要嘛全部失敗',
+        ],
+      },
+      {
+        title: '逾時協調',
+        tone: 'neutral',
+        points: [
+          '分片必須在收款方的等待時限內到齊',
+          '否則收款方以 <code>mpp_timeout</code> 讓已到的分片全部失敗',
+        ],
+      },
+    ]}
+  />
+
+  <Callout type="tip" title="拆分不是越多越好">
+    能一條路付清就別拆；必須拆時，先從少量大片開始，失敗再細分。這正是二分法背後的直覺。
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/mpp">多路徑支付</a>：MPP 的協議機制與 payment_secret</li>
+    <li><a href="/tech/lightning/pathfinding">路徑搜尋</a>：如何為每一片找路</li>
+    <li><a href="/tech/lightning/channel-scoring">通道評分</a>：流動性估計從哪來</li>
+    <li><a href="/tech/lightning/amp">AMP</a>：每片用不同雜湊的多路徑支付</li>
   </ul>
 </ArticleLayout>

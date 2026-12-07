@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
@@ -11,307 +16,164 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Force Close' },
   ]}
   difficulty="intermediate"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BOLT 3', 'BOLT 5']}
   prevPage={{ title: 'Channel States', href: '/tech/lightning/channel-states' }}
   nextPage={{ title: 'Cooperative Close', href: '/tech/lightning/cooperative-close' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是強制關閉？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    強制關閉（Force Close），也稱為單方面關閉（Unilateral Close），是指通道一方
-    在沒有對方配合的情況下，通過廣播承諾交易來關閉通道。這是閃電網路的安全逃生機制，
-    確保即使對方離線或不配合，你也能取回自己的資金。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-orange-500/10 border border-orange-500/30">
-    <p class="text-sm text-orange-700 dark:text-orange-400">
-      <strong>成本較高：</strong>
-      強制關閉比協商關閉需要更多的鏈上交易和時間。應該優先嘗試協商關閉， 只有在必要時才使用強制關閉。
+  <TLDR tone="bitcoin">
+    <p>① 不需要對方同意：把自己手上<strong>最新的承諾交易</strong>補上簽名、廣播出去即可。</p>
+    <p>
+      ② 對方的錢幾乎立即可領；自己的錢要等 <code>to_self_delay</code>，好讓對方檢查是不是舊狀態。
     </p>
-  </div>
+    <p>③ 掛著的 HTLC 要在鏈上個別收尾，所以比協商關閉更慢、更貴。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">何時發生強制關閉</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">對方離線</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        對方節點長時間不可達，無法進行協商關閉。你需要資金但無法等待。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">對方不配合</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        對方拒絕簽署協商關閉交易，或者對關閉條款有爭議無法達成一致。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">HTLC 超時風險</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        有未結算的 HTLC 即將超時，必須上鏈解決以避免資金損失。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">檢測到欺詐</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        對方廣播了舊的承諾交易（作弊），你需要廣播懲罰交易。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">協議違規</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        對方發送無效訊息或違反協議規則，節點自動觸發強制關閉。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">強制關閉流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Force Close Transaction Structure:
-
-Step 1: Broadcast Commitment Transaction
-+-------------------------------------------------------+
-| Commitment Transaction                                |
-+-------------------------------------------------------+
-| Input:                                                |
-|   - Funding TX output (2-of-2 multisig)               |
-+-------------------------------------------------------+
-| Outputs:                                              |
-|   - to_local (initiator balance, timelocked)          |
-|   - to_remote (counterparty, immediately spendable)   |
-|   - Offered HTLCs                                     |
-|   - Received HTLCs                                    |
-|   - Anchor outputs (if enabled)                       |
-+-------------------------------------------------------+
-
-Step 2: Wait for Confirmation
-  - Commitment TX needs miner confirmation
-  - Timelock starts after confirmation
-  - Usually needs 1-6 confirmations
-
-Step 3: Handle to_local Output
-  to_local has to_self_delay timelock
-  Example: 144 blocks = ~1 day
-
-  Must wait for timelock to expire before spending.
-  This gives counterparty time to detect and punish fraud.
-
-Step 4: Handle HTLC Outputs
-  - HTLC-Success TX: claim received HTLC with preimage
-  - HTLC-Timeout TX: reclaim sent HTLC after timeout
-  - These are second-level TXs requiring additional on-chain fees`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">時間鎖機制</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`to_self_delay Timelock:
-
-Purpose:
-  - Give counterparty time to detect fraud
-  - If you broadcast old state
-  - Counterparty can broadcast penalty TX in this window
-
-Typical Settings:
-  - Small channels: 144 blocks (~1 day)
-  - Medium channels: 288 blocks (~2 days)
-  - Large channels: 1008-2016 blocks (1-2 weeks)
-
-Timeline Example:
-  T0: You broadcast commitment TX
-  T1: TX confirmed (T0 + ~10 min)
-  T2: Timelock starts (T1)
-  T3: Timelock ends (T1 + 144 blocks = T1 + ~1 day)
-  T4: You can spend to_local output
-
-If counterparty detects cheating (old state broadcast):
-  - They broadcast penalty TX during T1-T3
-  - Penalty TX has no timelock restriction
-  - All your funds confiscated by counterparty
-
-Honest close is fine:
-  - You broadcast latest state
-  - Waiting for timelock is just inconvenient
-  - Funds settle correctly in the end`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">HTLC 處理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`HTLC Handling During Force Close:
-
-Scenario: Channel has pending HTLCs
-
-Offered HTLC (you sent):
-  You --HTLC--> Counterparty
-
-  Possible outcomes:
-    1. Counterparty knows preimage
-       -> They claim with HTLC-Success TX
-    2. HTLC times out
-       -> You reclaim with HTLC-Timeout TX
-
-  Note: HTLC-Timeout TX also has timelock!
-
-Received HTLC (you received):
-  Counterparty --HTLC--> You
-
-  Possible outcomes:
-    1. You know preimage
-       -> You claim with HTLC-Success TX
-    2. HTLC times out
-       -> Counterparty reclaims with HTLC-Timeout TX
-
-  Must claim with preimage before timeout!
-
-Fee Considerations:
-  - Each HTLC output needs separate TX to resolve
-  - Small HTLCs may not be worth claiming due to fees
-  - This is why HTLC dust limits exist`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Anchor Outputs 的影響</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">沒有 Anchor 的問題</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        承諾交易費率在簽署時固定。如果網路擁堵，費率可能太低導致交易卡住， HTLC
-        可能超時，資金面臨風險。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">有 Anchor 的優勢</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 <a href="/tech/lightning/anchor-outputs" class="underline">Anchor Outputs</a>
-        可以通過 CPFP 動態調整費率，確保交易即時確認。需要維護額外的鏈上 UTXO。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">強制關閉的成本</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Force Close Cost Analysis:
-
-1. Commitment TX Fee
-   - Paid by initiator (from channel balance)
-   - Fee rate fixed at signing (or adjusted with Anchor)
-   - Typical size: 500-1000 vB
-
-2. to_local Spending TX Fee
-   - Another TX needed after timelock expires
-   - Paid by you
-
-3. HTLC Resolution Fees
-   - Each HTLC needs separate second-level TX
-   - HTLC-Success: ~150 vB
-   - HTLC-Timeout: ~150 vB
-   - Multiple HTLCs = cumulative fees
-
-4. Time Cost
-   - Wait for commitment TX confirmation
-   - Wait for to_self_delay timelock
-   - Funds locked and unusable
-
-Cost Comparison (assuming 50 sat/vB):
-
-Cooperative Close:
-  - 1 TX ~350 vB = 17,500 sats
-  - Immediate settlement
-
-Force Close (no HTLC):
-  - Commitment TX ~700 vB = 35,000 sats
-  - to_local spend ~200 vB = 10,000 sats
-  - Wait ~1 day
-  - Total: 45,000 sats + time
-
-Force Close (3 HTLCs):
-  - Commitment TX ~1000 vB = 50,000 sats
-  - 3 HTLC TXs ~450 vB = 22,500 sats
-  - to_local spend ~200 vB = 10,000 sats
-  - Total: 82,500 sats + time`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">最佳實踐</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">優先協商關閉</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        始終先嘗試協商關閉。等待對方上線，多次重試後再考慮強制關閉。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">維護 Anchor UTXO</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 Anchor Outputs 的通道需要維護用於 CPFP 的 UTXO。確保錢包有足夠的鏈上資金。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">監控待處理 HTLC</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        在強制關閉前確認所有待處理 HTLC 的狀態和超時時間。確保有足夠時間處理。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">使用 Watchtower</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        <a href="/tech/lightning/watchtowers" class="underline">Watchtower</a>
-        可以在你離線時監控並響應對方的強制關閉。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>什麼時候會強制關閉</h2>
+  <ul>
+    <li><strong>對方長期離線</strong>：無法協商，又需要動用資金。</li>
+    <li><strong>對方不配合</strong>：拒絕簽關閉交易，或手續費談不攏。</li>
     <li>
-      <a
-        href="/tech/lightning/cooperative-close"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">協商關閉</a
-      >
+      <strong>HTLC 快到期</strong>：對方不結清，只能上鏈才保得住資金，節點會自動觸發。
     </li>
     <li>
-      <a
-        href="/tech/lightning/commitment-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">承諾交易</a
-      >
+      <strong>協定錯誤</strong>：對方送出無效的訊息或簽名，節點送出 <code>error</code> 並讓通道失敗。
     </li>
     <li>
-      <a
-        href="/tech/lightning/penalty-tx"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">懲罰交易</a
-      >
-    </li>
-    <li>
-      <a
-        href="/tech/lightning/anchor-outputs"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Anchor Outputs</a
-      >
+      <strong>資料遺失</strong>：從舊備份恢復的一方請對方強制關閉（自己不能廣播，見 <a
+        href="/tech/lightning/data-loss-protection">資料遺失保護</a
+      >）。
     </li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/cooperative-close"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">協商關閉</a
-      >
-      如何更高效、更便宜地關閉通道。
+  <Callout type="warning" title="對方廣播舊狀態不是強制關閉">
+    <p>
+      那是作弊，應對方式是廣播<a href="/tech/lightning/penalty-tx">懲罰交易</a
+      >，在等待期內把對方的輸出拿走。
     </p>
-  </div>
+  </Callout>
+
+  <h2>一次強制關閉的時間軸</h2>
+  <p>
+    Alice 對 Bob 強制關閉，通道是 <code>option_anchors</code> 類型，還掛著一筆 Alice 送出、尚未結清的
+    HTLC：
+  </p>
+
+  <SeqFlow
+    label="Fig. 1"
+    title="Alice 廣播承諾交易之後"
+    actors={['Alice', 'Bitcoin 鏈', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: '承諾交易',
+        note: 'Alice 手上的版本已有 Bob 的簽名，她補上自己的簽名後廣播。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: 'CPFP（錨點）',
+        note: '承諾交易的費率是很久以前簽的。Alice 花費自己的 330 sat 錨點輸出，用子交易補足手續費，讓它盡快確認。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Bitcoin 鏈',
+        to: 'Bob',
+        label: 'to_remote',
+        note: '承諾交易確認 1 個區塊後，Bob 就能領走自己的餘額（無 anchors 的通道則立即可領）。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: 'HTLC-timeout tx',
+        note: '過了 <code>cltv_expiry</code> 還沒被 Bob 用 preimage 領走，Alice 就廣播預先簽好的 HTLC-timeout 交易。anchors 下它的手續費為 0，Alice 要自己加輸入付費。',
+        kind: 'onchain',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '等 to_self_delay',
+        note: 'Alice 的 <code>to_local</code> 與 HTLC-timeout 交易的輸出都要再等 <code>to_self_delay</code> 個區塊。這段時間若證明是舊狀態，Bob 可以懲罰。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bitcoin 鏈',
+        label: '取回 to_local',
+        note: '等待期結束，Alice 用 <code>local_delayedpubkey</code> 把錢掃回自己的錢包。',
+        kind: 'onchain',
+      },
+    ]}
+    caption="若 Bob 在逾時前拿到 preimage，他會直接用 preimage 花掉那個 HTLC 輸出，Alice 就不需要 HTLC-timeout 交易。"
+  />
+
+  <h2>HTLC 怎麼收尾</h2>
+  <p>
+    關鍵規則：<strong>凡是回到廣播者自己手上的錢，都要延遲 <code>to_self_delay</code></strong
+    >。所以廣播者領 HTLC 需要多走一筆二階段交易，對方則可以直接花：
+  </p>
+  <table>
+    <thead>
+      <tr><th>在 Alice 廣播的承諾交易上</th><th>Alice（廣播者）</th><th>Bob</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Alice 送出的 HTLC（offered）</td>
+        <td>逾時後用 HTLC-timeout 交易，再等 <code>to_self_delay</code></td>
+        <td>拿 preimage 直接領</td>
+      </tr>
+      <tr>
+        <td>Alice 收到的 HTLC（received）</td>
+        <td>拿 preimage 用 HTLC-success 交易，再等 <code>to_self_delay</code></td>
+        <td>逾時後直接領回</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    收款方要特別注意：手上有 preimage 時，必須在 <code>cltv_expiry</code> 之前上鏈領取，否則對方逾時後就能把錢拿回去。金額低於
+    <code>dust_limit_satoshis</code> 的 HTLC 根本不會出現在承諾交易裡，金額直接變成手續費。
+  </p>
+
+  <h2>成本有多高</h2>
+  <p>BOLT 3 用「預期重量」計算承諾交易與 HTLC 交易的手續費：</p>
+  <KeyFacts
+    facts={[
+      { label: '承諾交易（無 anchors）', value: '724 WU', note: '+ 每個 HTLC 172 WU' },
+      { label: '承諾交易（option_anchors）', value: '1,124 WU', note: '+ 每個 HTLC 172 WU' },
+      { label: 'HTLC-timeout', value: '663 WU', note: 'anchors：666 WU，預簽手續費為 0' },
+      { label: 'HTLC-success', value: '703 WU', note: 'anchors：706 WU，預簽手續費為 0' },
+    ]}
+  />
+  <p>
+    4 WU = 1 vB。以無 anchors 的承諾交易帶 3 個 HTLC 為例：724 + 3 × 172 = 1,240 WU ≈ 310
+    vB，還沒算每個 HTLC 的二階段交易、錨點 CPFP 子交易，以及等待期結束後把 <code>to_local</code> 掃回錢包的那一筆。協商關閉則只有一筆小交易。
+  </p>
+
+  <h2>降低風險的做法</h2>
+  <Steps
+    steps={[
+      { title: '先試協商關閉', body: '對方可能只是暫時離線。能等就多等一下，再考慮強制關閉。' },
+      {
+        title: '留一些鏈上 UTXO',
+        body: 'anchors 通道靠 CPFP 與自備輸入付手續費。錢包裡沒有鏈上資金時，承諾交易與 HTLC 交易可能卡在 mempool。',
+      },
+      {
+        title: '留意待處理的 HTLC',
+        body: '強制關閉前確認每個 HTLC 的到期高度，預留足夠時間讓鏈上交易確認。',
+      },
+      {
+        title: '使用瞭望塔',
+        body: '<a href="/tech/lightning/watchtowers">瞭望塔</a>能在你離線時代為監看，對方若廣播舊狀態就替你送出懲罰交易。',
+      },
+    ]}
+  />
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/cooperative-close">協商關閉</a>：更快、更便宜的關閉方式</li>
+    <li><a href="/tech/lightning/anchor-outputs">Anchor Outputs</a>：廣播時再加手續費</li>
+    <li><a href="/tech/lightning/commitment-tx">承諾交易</a>：每個輸出的腳本</li>
+    <li><a href="/tech/lightning/penalty-tx">懲罰交易</a>：對方廣播舊狀態時怎麼辦</li>
+  </ul>
 </ArticleLayout>

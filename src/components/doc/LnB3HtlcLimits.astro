@@ -1,0 +1,125 @@
+---
+/**
+ * HTLC slot / in-flight / commitment-weight meter.
+ * Uses BOLT 2 limits (max_accepted_htlcs ≤ 483, max_htlc_value_in_flight_msat)
+ * and BOLT 3 commitment weight (724 or 1124 with anchors, + 172 per untrimmed HTLC output).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const field =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="我還能再送一個 HTLC 嗎？"
+  hint="調整數字"
+  caption="規則來自 BOLT 2：送出新 HTLC 前，提供方必須確認不超過<strong>對方</strong>設定的 <code>max_accepted_htlcs</code> 與 <code>max_htlc_value_in_flight_msat</code>。承諾交易 weight 依 BOLT 3：724（anchor 通道為 1124）+ 每個未修剪的 HTLC 輸出 172；此處假設所有 HTLC 都未被修剪。"
+  tone="bitcoin"
+>
+  <div data-lnb3-limits>
+    <div class="grid gap-4 sm:grid-cols-3">
+      <label class="block">
+        <span class="v-label">對方的 max_accepted_htlcs</span>
+        <input type="number" min="1" max="483" value="30" data-k="max" class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">對方的 max_htlc_value_in_flight（sats）</span>
+        <input type="number" min="1" value="500000" data-k="inflight" class={field} />
+      </label>
+      <label class="block">
+        <span class="v-label">每個 HTLC 金額（sats）</span>
+        <input type="number" min="1" value="20000" data-k="amt" class={field} />
+      </label>
+    </div>
+
+    <div class="mt-5 grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label"
+          >我方送出、尚未結算的 HTLC：<span class="v-stat" data-show="mine">10</span></span
+        >
+        <input type="range" min="0" max="483" value="10" data-k="mine" class="mt-3" />
+      </label>
+      <label class="block">
+        <span class="v-label"
+          >對方送出、尚未結算的 HTLC：<span class="v-stat" data-show="theirs">5</span></span
+        >
+        <input type="range" min="0" max="483" value="5" data-k="theirs" class="mt-3" />
+      </label>
+    </div>
+    <label class="mt-3 inline-flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+      <input type="checkbox" data-k="anchors" checked />
+      option_anchors 通道
+    </label>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3" aria-live="polite">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">數量檢查</p>
+        <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-o="count">—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">在途金額檢查</p>
+        <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-o="value">—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">結論</p>
+        <p class="mt-1 text-lg font-semibold" data-o="verdict">—</p>
+      </div>
+    </div>
+
+    <div class="mt-5 rounded-xl bg-[var(--bg-secondary)] p-4">
+      <p class="v-label">承諾交易 weight（HTLC 輸出越多，交易越大、上鏈越貴）</p>
+      <p class="v-stat mt-1 text-sm text-[var(--text-primary)]" data-o="weight">—</p>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const get = (k: string) => root.querySelector<HTMLInputElement>(`[data-k="${k}"]`)!;
+    const out = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const num = (k: string) => Math.max(0, Math.round(Number(get(k).value) || 0));
+
+    function calc() {
+      const max = Math.min(483, Math.max(1, num('max')));
+      const inflight = num('inflight');
+      const amt = Math.max(1, num('amt'));
+      const mine = num('mine');
+      const theirs = num('theirs');
+      root.querySelector('[data-show="mine"]')!.textContent = String(mine);
+      root.querySelector('[data-show="theirs"]')!.textContent = String(theirs);
+
+      const countOk = mine + 1 <= max;
+      const valueAfter = (mine + 1) * amt;
+      const valueOk = valueAfter <= inflight;
+      out('count').textContent = `${mine + 1} / ${max} ${countOk ? '✓' : '✕'}`;
+      out('value').textContent =
+        `${valueAfter.toLocaleString()} / ${inflight.toLocaleString()} ${valueOk ? '✓' : '✕'}`;
+      const v = out('verdict');
+      if (countOk && valueOk) {
+        v.textContent = '可以送出';
+        v.style.color = 'var(--ok)';
+      } else {
+        v.textContent = !countOk ? '被數量上限擋下' : '被在途金額上限擋下';
+        v.style.color = 'var(--danger)';
+      }
+
+      const base = get('anchors').checked ? 1124 : 724;
+      const w = base + 172 * (mine + theirs);
+      out('weight').textContent = `${base} + 172 × ${mine + theirs} = ${w.toLocaleString()} WU`;
+    }
+
+    root.addEventListener('input', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb3-limits]').forEach(mount)
+  );
+</script>

@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB4Shares from '@/components/doc/LnB4Shares.astro';
 ---
 
 <ArticleLayout
@@ -12,301 +17,177 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="10 分鐘"
+  tags={['LND', 'BOLT 4']}
   prevPage={{ title: 'SCID Alias', href: '/tech/lightning/scid-alias' }}
   nextPage={{ title: 'Neutrino', href: '/tech/lightning/neutrino' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 AMP？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    原子多路徑支付（Atomic Multi-Path Payments，AMP）是閃電網路的一種多路徑支付機制，
-    由發送者生成支付密鑰，無需接收者預先提供發票。與基礎 MPP 不同，AMP 使用
-    密鑰分割技術確保所有部分同時結算，提供更強的原子性保證。
+  <TLDR tone="bitcoin">
+    <p>① AMP 由<strong>發送方</strong>產生秘密，把它拆成多份 share，每個分片帶一份。</p>
+    <p>② 每個分片的 <code>payment_hash</code> 都不同，路由節點無法把它們關聯成同一筆付款。</p>
+    <p>
+      ③ 收款方必須收齊所有 share 才算得出任何一個 preimage——原子性來自數學，而不是收款方的自律。
+    </p>
+  </TLDR>
+
+  <h2>AMP 與 Basic MPP 的差別</h2>
+  <Compare
+    options={[
+      {
+        title: 'Basic MPP',
+        tag: 'BOLT 標準',
+        tone: 'neutral',
+        points: [
+          '需要發票：是',
+          'preimage 來源：收款方產生',
+          '所有分片：同一個 payment_hash',
+          '原子性：收款方「承諾」收齊才結算',
+          '問題：中間節點看到相同的雜湊，可關聯分片',
+        ],
+      },
+      {
+        title: 'AMP',
+        tag: 'LND',
+        tone: 'good',
+        points: [
+          '需要發票：否（自發支付）；也可用可重複付款的 AMP 發票',
+          'preimage 來源：發送方產生並拆分',
+          '每個分片：不同的 payment_hash',
+          '原子性：缺任何一份 share 就算不出 preimage',
+          '中間節點無法關聯分片',
+        ],
+      },
+    ]}
+  />
+
+  <h2>秘密怎麼拆</h2>
+  <p>
+    發送方隨機選 n 份 32 bytes 的 share，它們的 XOR 就是 <code>root_seed</code
+    >。每個分片在洋蔥裡帶一份 share 與自己的編號
+    <code>child_index</code>。勾掉任何一片，看收款方還算不算得出來：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>功能位 30/31：</strong>
-      option_amp 啟用原子多路徑支付功能。 這是一種「自發支付」的多路徑版本。
-    </p>
-  </div>
+  <LnB4Shares label="Fig. 1" />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">AMP vs 基礎 MPP</h2>
+  <pre><code>root_seed   = share_1 ⊕ share_2 ⊕ … ⊕ share_n
+preimage_i  = SHA256(root_seed ‖ child_index_i)
+hash_i      = SHA256(preimage_i)        # 第 i 個分片的 HTLC 鎖在這裡</code></pre>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Two Multi-Path Payment Types Compared
+  <p>
+    收到 2 片時只有 <code>share_1 ⊕ share_2</code>，和真正的 root 毫無關係；收齊之後才能還原
+    root、推出所有 preimage、一次結算所有 HTLC。
+  </p>
 
-Basic MPP (Multi-Path Payments):
-• Requires invoice: Yes
-• Preimage source: Receiver generates
-• All parts use: Same payment_hash
-• Settlement: Receiver reveals preimage for all parts
+  <h2>一筆 AMP 付款的流程</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="AMP：發送方產生秘密，收款方收齊後結算"
+    actors={['Alice', 'Bob', 'Eve', 'Dave']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '產生 share',
+        note: '隨機產生 share₁、share₂，算出 root_seed 與兩個分片各自的 preimage / payment_hash。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'add_htlc (H₁)',
+        note: '洋蔥最內層帶 share₁、set_id 與 child_index。',
+      },
+      { from: 'Bob', to: 'Dave', label: 'add_htlc (H₁)' },
+      {
+        from: 'Alice',
+        to: 'Eve',
+        label: 'add_htlc (H₂)',
+        note: '另一條路徑，另一個雜湊 H₂。Bob 與 Eve 即使串通，也看不出 H₁、H₂ 屬於同一筆付款。',
+      },
+      { from: 'Eve', to: 'Dave', label: 'add_htlc (H₂)' },
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '收齊 → 還原 root',
+        note: '依 set_id 歸組，XOR 所有 share 得到 root_seed，推出 preimage₁、preimage₂ 並檢查它們的雜湊。',
+        kind: 'secret',
+      },
+      { from: 'Dave', to: 'Bob', label: 'fulfill (preimage₁)', kind: 'secret' },
+      { from: 'Dave', to: 'Eve', label: 'fulfill (preimage₂)', kind: 'secret' },
+      { from: 'Bob', to: 'Alice', label: 'fulfill', kind: 'secret' },
+      { from: 'Eve', to: 'Alice', label: 'fulfill', kind: 'secret' },
+    ]}
+    caption="若有分片未抵達，Dave 一個 preimage 都算不出來，已到的 HTLC 最終失敗或逾時退回。發送方可重試失敗的那片，或放棄整筆付款。"
+  />
 
-Problems:
-• Intermediate nodes see the same payment_hash
-• Can identify different parts of the same payment
-• Poor privacy
+  <h2>洋蔥裡的欄位</h2>
+  <p>AMP 不在 BOLT 規格中，以下為 LND 的編碼：</p>
+  <pre><code>最後一跳 payload
+  amp record (type 14)
+    root_share    32 bytes   # 這一片的 share
+    set_id        32 bytes   # 標示同一筆 AMP 付款的所有分片，發送方隨機產生
+    child_index    4 bytes   # 分片編號
+  payment_data (type 8)      # total_msat 等 MPP 欄位，讓收款方知道總額
 
-AMP (Atomic Multi-Path Payments):
-• Requires invoice: No (spontaneous payment)
-• Preimage source: Sender generates and splits
-• Each part uses: Different payment_hash
-• Settlement: Receiver reconstructs preimage then settles all parts
+feature bits：30 / 31（LND 的 amp）</code></pre>
+  <p><code>set_id</code> 在洋蔥加密之內，中間節點看不到。</p>
 
-Advantages:
-• Each part has different payment_hash
-• Intermediate nodes cannot correlate parts
-• Stronger privacy protection
-• No need to pre-request invoice`}</pre>
-  </div>
+  <h2>用途與限制</h2>
+  <Compare
+    options={[
+      {
+        title: '適合',
+        tone: 'good',
+        points: [
+          '<strong>自發支付</strong>：打賞、捐款，不必先向收款方要發票',
+          '<strong>大額付款</strong>：拆成多條完全不同的路徑',
+          '<strong>重複付款</strong>：同一張 AMP 發票可被付多次，適合訂閱、串流',
+          '<strong>隱私</strong>：路由節點無法把分片串起來',
+        ],
+      },
+      {
+        title: '注意',
+        tone: 'bad',
+        points: [
+          '收款方必須支援 AMP（feature bit 30/31）',
+          '<strong>沒有傳統付款證明</strong>：preimage 是發送方自己產生的，拿到它不能證明對方收到錢',
+          '分片沒到齊時，已到的 HTLC 要等失敗或逾時才釋放流動性',
+        ],
+      },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">AMP 工作原理</h2>
+  <h3>在 LND 中使用</h3>
+  <pre><code># 自發支付到節點（AMP）
+lncli sendpayment --dest &lt;pubkey&gt; --amt 100000 --amp
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`AMP Key Splitting Mechanism
+# 限制最多拆成 5 片
+lncli sendpayment --dest &lt;pubkey&gt; --amt 100000 --amp --max_parts 5
 
-Sender (Alice) generates:
-1. Generate root key (root_share)
-   root_share = random_bytes(32)
+# 附帶自訂 TLV 記錄
+lncli sendpayment --dest &lt;pubkey&gt; --amt 100000 --amp --data &lt;type&gt;=&lt;hex&gt;
 
-2. Generate child key for each part
-   child_share[i] = HMAC(root_share, i)
-
-3. Calculate payment_hash for each part
-   preimage[i] = child_share[i] XOR (sum of child_share[j])
-   payment_hash[i] = SHA256(preimage[i])
-
-4. Pass child_share to receiver via onion
-
-Three-Part Payment Example:
-root_share = R
-
-Part 1: child_share[1] = HMAC(R, 1) = S1
-Part 2: child_share[2] = HMAC(R, 2) = S2
-Part 3: child_share[3] = HMAC(R, 3) = S3
-
-After receiver gets all parts:
-• Reconstruct: root = S1 XOR S2 XOR S3
-• Verify all child_shares are from same root
-• Calculate all preimages
-• Settle all HTLCs`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">TLV 載荷</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`AMP Onion TLV Fields
-
-Final Hop TLV Payload:
-
-TLV Type 8: amp_record
-• root_share: 32 bytes (child key shard)
-• set_id: 32 bytes (identifies this payment set)
-• child_index: 4 bytes (which part number)
-
-TLV Type 16: payment_metadata (optional)
-• Extra payment data
-
-set_id Purpose:
-• Identifies all parts belonging to the same AMP payment
-• Receiver uses it to collect and match all parts
-• Randomly generated by sender
-• Invisible to intermediate nodes (inside onion encryption)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">原子性保證</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`AMP Atomicity
-
-Why is it atomic?
-Receiver can only calculate preimage after receiving all parts.
-
-If 3-part payment, only 2 parts received:
-• Have S1, S2
-• Cannot calculate root = S1 XOR S2 XOR S3
-• Cannot calculate any preimage
-• Cannot claim any part
-
-When all 3 parts received:
-• Have S1, S2, S3
-• Calculate root = S1 XOR S2 XOR S3
-• Calculate all preimages
-• Claim all parts simultaneously
-
-Failure Handling:
-• If a part fails to route: sender can retry that part
-• Or abandon entire payment
-• Receiver cannot partially claim
-• All unclaimed HTLCs eventually timeout and refund`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">自發支付</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        無需向接收者請求發票。適合打賞、捐款等場景， 發送者主動發起支付。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">隱私增強</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        每個部分有不同的 payment_hash，路由節點無法識別 哪些 HTLC 屬於同一筆支付。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">流式支付</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        可以持續發送小額支付給同一接收者， 無需每次請求新發票。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">大額支付</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        拆分大額支付通過多條路徑，比單路徑更容易成功。 不同部分可以使用完全不同的路由。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">發送 AMP 支付</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`發送 AMP 支付命令：
-
-LND：
-# 發送 AMP 支付（自發支付到節點）
-lncli sendpayment --dest <pubkey> \\
-  --amt 100000 \\           # 金額（satoshis）
-  --amp                     # 啟用 AMP
-
-# 指定分割數量
-lncli sendpayment --dest <pubkey> \\
-  --amt 100000 \\
-  --amp \\
-  --max_parts 5             # 最多分成 5 個部分
-
-# 帶消息的 AMP 支付（keysend 風格）
-lncli sendpayment --dest <pubkey> \\
-  --amt 100000 \\
-  --amp \\
-  --data 7629168=<hex_message>
-
-接收 AMP 支付：
-# 查看收到的 AMP 支付
-lncli listinvoices
-
-# AMP 支付會顯示多個 HTLC
-# 但屬於同一個 set_id`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">AMP 發票</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`AMP Invoices (Optional)
-
-Although AMP doesn't require invoices, you can create AMP invoices:
-
-# Create AMP invoice
+# 建立可重複付款的 AMP 發票
 lncli addinvoice --amt 100000 --amp
 
-Features:
-• Invoice doesn't contain payment_hash (receiver doesn't pre-generate)
-• Contains AMP feature flag
-• Sender generates payment_hash
-• Can be paid multiple times (reusable)
+# 收到的 AMP 付款會顯示多個 HTLC，屬於同一個 set_id
+lncli listinvoices</code></pre>
 
-AMP Invoice Feature Bits:
-• BOLT 11 invoice's '9' tag contains AMP feature bits
-• Sender sees this and uses AMP protocol`}</pre>
-  </div>
+  <Callout type="info" title="AMP 發票">
+    AMP 發票不需要收款方預先產生
+    preimage——每次付款的秘密都由發送方產生，所以發票裡的雜湊不用於結算，同一張發票可被付多次。發送方從發票的
+    feature bits 得知要改用 AMP。
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考慮</h2>
+  <Callout type="tip" title="與 Keysend 比較">
+    <a href="/tech/lightning/keysend">Keysend</a> 是單路徑的自發支付，AMP 是多路徑的自發支付。兩者都沒有付款證明；金額大、單一路徑承載不了時，AMP
+    更容易成功。
+  </Callout>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`AMP Security
-
-Advantages:
-1. Unlinkability
-   • Each part has different payment_hash
-   • Routing nodes cannot identify different parts of same payment
-
-2. No interaction required
-   • Sender doesn't need to wait for receiver to generate invoice
-   • Reduces privacy leakage opportunities
-
-3. Atomicity
-   • Mathematically guarantees all parts settle simultaneously
-   • No partial payment success scenarios
-
-Considerations:
-1. Receiver must support AMP (feature bits 30/31)
-
-2. No traditional proof of payment
-   • Sender generates preimage, cannot prove receiver received
-   • Suitable for scenarios not requiring receipts
-
-3. Timeout handling
-   • If parts don't arrive, must wait for all HTLCs to timeout
-   • May lock funds for extended time`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>與 Keysend 比較：</strong>
-      Keysend 是單路徑自發支付，AMP 是多路徑自發支付。 AMP 適合大額支付，Keysend 適合小額即時支付。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightning/bolts/blob/master/04-onion-routing.md"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">BOLT 4 - Onion Routing</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/mpp" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >多路徑支付</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/keysend" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >Keysend</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/mpp">多路徑支付</a>：Basic MPP 的機制</li>
+    <li><a href="/tech/lightning/keysend">Keysend</a>：單路徑自發支付</li>
+    <li><a href="/tech/lightning/custom-records">Custom Records</a>：在付款中附帶自訂資料</li>
+    <li><a href="/tech/lightning/ptlcs">PTLCs</a>：每一跳不同鎖、且保留付款證明的下一代方案</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/neutrino"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">Neutrino 輕客戶端</a
-      >
-      如何實現輕量級節點。
-    </p>
-  </div>
 </ArticleLayout>

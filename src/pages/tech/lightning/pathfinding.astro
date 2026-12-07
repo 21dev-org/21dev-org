@@ -1,5 +1,10 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
+import LnB5SuccessProb from '@/components/doc/LnB5SuccessProb.astro';
 ---
 
 <ArticleLayout
@@ -11,373 +16,191 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
     { label: 'Pathfinding' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="14 分鐘"
+  tags={['BOLT 7']}
   prevPage={{ title: 'Fees & Economics', href: '/tech/lightning/fees' }}
   nextPage={{ title: 'Multi-Path Payments', href: '/tech/lightning/mpp' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是路徑搜索？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    路徑搜索（Pathfinding）是在閃電網路中找到從發送方到接收方的支付路徑的過程。
-    由於網路是去中心化的，每個節點只知道公開的網路圖和自己的私有通道信息，
-    必須使用演算法在有限信息下找到可行且低成本的路徑。
+  <TLDR tone="bitcoin">
+    <p>① 路徑搜索是在<strong>部分未知</strong>的圖上找路：容量公開，餘額不公開。</p>
+    <p>
+      ② 實作用 Dijkstra 變體、<strong>從收款方往回</strong>搜尋，成本混合手續費、時間鎖與成功機率。
+    </p>
+    <p>③ 每次付款嘗試的成敗都會更新對餘額的估計，讓下一次找路更準。</p>
+  </TLDR>
+
+  <h2>圖上有什麼、沒有什麼</h2>
+  <p>
+    每個公開通道是一條邊（以 <code>short_channel_id</code> 識別），透過
+    <code>channel_announcement</code> 宣告、<code>channel_update</code> 更新。每個<strong
+      >方向</strong
+    >有自己的參數：
+  </p>
+  <table>
+    <thead><tr><th>屬性</th><th>來源</th><th>發送方知道嗎？</th></tr></thead>
+    <tbody>
+      <tr><td>容量</td><td>funding 輸出金額</td><td>知道</td></tr>
+      <tr>
+        <td><code>fee_base_msat</code>、<code>fee_proportional_millionths</code></td>
+        <td><code>channel_update</code></td>
+        <td>知道（可能過時）</td>
+      </tr>
+      <tr
+        ><td><code>cltv_expiry_delta</code></td><td><code>channel_update</code></td><td>知道</td
+        ></tr
+      >
+      <tr>
+        <td><code>htlc_minimum_msat</code> / <code>htlc_maximum_msat</code></td>
+        <td><code>channel_update</code></td>
+        <td>知道</td>
+      </tr>
+      <tr><td>兩端各自的<strong>餘額</strong></td><td>—</td><td><strong>不知道</strong></td></tr>
+    </tbody>
+  </table>
+  <p>
+    發送方另外知道自己通道的確切餘額，以及發票裡收款方提供的 <a href="/tech/lightning/route-hints"
+      >路由提示</a
+    > 或盲化路徑。網路規模（節點數、通道數）隨時間變動，可在公開的網路瀏覽器上查到即時數字。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>挑戰：</strong>
-      路徑搜索不只是找到最短路徑。需要考慮費用、容量限制、可靠性、時間鎖等多個因素， 且通道餘額是動態變化且部分未知的。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">網路圖結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Lightning Network Graph Structure:
-
-Nodes (Vertices):
-  - Each Lightning node is a vertex
-  - Identified by 33-byte public key
-  - Announced via node_announcement message
-
-Edges:
-  - Each public channel is an edge
-  - Actually bidirectional (each direction independent)
-  - Announced via channel_announcement
-  - Updated via channel_update
-
-Edge Properties:
-  short_channel_id: channel identifier
-  capacity: total capacity (known)
-  balance: each party's balance (unknown!)
-
-  Per-direction parameters:
-    - base_fee: base fee
-    - fee_rate: proportional fee (ppm)
-    - cltv_delta: timelock delta
-    - htlc_min: minimum HTLC
-    - htlc_max: maximum HTLC
-
-Typical Network Size (2024):
-  - Nodes: ~15,000
-  - Channels: ~50,000
-  - Total capacity: ~5,000 BTC
-  - Graph size: ~10MB`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">基礎演算法</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Dijkstra Algorithm Variant:
-
-Basic Idea:
-Find lowest "cost" path from source to target
-
-Cost Function Design:
-cost(edge) = f(fee, probability, time_lock, ...)
-
-LND Cost Function Example:
-cost = fee
-     + amount * risk_factor * cltv_delta
-     + amount * (1 - success_probability) * penalty
-
-Parameters:
-  - fee: direct fee cost
-  - risk_factor: time value (fund locking cost)
-  - cltv_delta: timelock increase for this hop
-  - success_probability: historical success estimate
-  - penalty: failure penalty factor
-
-Algorithm Flow:
-  1. Search backwards from target (more efficient)
-  2. Maintain priority queue (sorted by cost)
-  3. Pop lowest cost node each time
-  4. Update optimal path for neighbor nodes
-  5. Until reaching source node
-
-Pseudocode:
-function dijkstra(source, target, amount):
+  <h2>演算法骨架</h2>
+  <p>
+    基本上是
+    Dijkstra：維護一個依成本排序的優先佇列，每次取出成本最低的節點、鬆弛它的鄰邊。關鍵差別在於<strong
+      >從收款方往回搜</strong
+    >——因為每一跳該轉多少錢、該設多少 CLTV，都取決於它之後的所有跳。
+  </p>
+  <pre><code>{`function find_route(source, target, amount):
   dist[target] = 0
-  queue.add(target, 0)
+  queue.push(target, 0)
 
   while queue not empty:
     node = queue.pop_min()
+    if node == source: break
 
-    for edge in node.incoming_edges:
-      if can_forward(edge, amount):
-        new_cost = dist[node] + edge_cost(edge, amount)
-        if new_cost < dist[edge.source]:
-          dist[edge.source] = new_cost
-          prev[edge.source] = edge
-          queue.update(edge.source, new_cost)
+    for edge in node.incoming_edges:          # 往回走
+      amt_here = amount_needed_at(node) + fee(edge)
+      if not can_forward(edge, amt_here):     # HTLC 上下限、已知失敗…
+        continue
+      cost = dist[node] + edge_cost(edge, amt_here)
+      if cost < dist[edge.source]:
+        dist[edge.source] = cost
+        prev[edge.source] = edge
+        queue.push(edge.source, cost)
 
-  return reconstruct_path(prev, source, target)`}</pre>
-  </div>
+  return walk(prev, source, target)`}</code></pre>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">容量不確定性</h2>
+  <p>邊的成本通常是幾項的加權組合，各實作權重不同：</p>
+  <Steps
+    steps={[
+      { title: '手續費', body: '這一跳實際要付的 <code>base + 金額 × ppm / 10⁶</code>。' },
+      {
+        title: '時間鎖成本',
+        body: '<code>cltv_expiry_delta</code> 越大，失敗時資金卡得越久；常以「金額 × delta × 風險係數」計價。',
+      },
+      {
+        title: '失敗懲罰',
+        body: '用估計的成功機率換算成一個「嘗試成本」：機率越低，懲罰越重。',
+      },
+      {
+        title: '剪枝',
+        body: '容量太小、已知失敗、超過 HTLC 上限或總 CLTV 上限的邊，直接排除。',
+      },
+    ]}
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Channel Balance Uncertainty:
+  <h2>成功機率：容量不等於餘額</h2>
+  <p>
+    假設一條容量 C 的通道，可用餘額在 0 到 C 之間均勻分布，那麼送 a 過去成功的機率大約是
+    <code>(C + 1 − a) / (C + 1)</code
+    >。整條路徑的機率是每一跳相乘——這就是大額付款常失敗的原因。試著拖動金額，並在某一跳按「成功」或「失敗」，看估計如何收斂：
+  </p>
 
-Problem:
-  - Only know total capacity, not individual balances
-  - Balances change in real-time
-  - Selected path may fail due to insufficient balance
+  <LnB5SuccessProb label="Fig. 1" />
 
-Example:
-Channel capacity: 1 BTC
-Possible balance distributions:
-  - Alice: 0.0 BTC, Bob: 1.0 BTC
-  - Alice: 0.3 BTC, Bob: 0.7 BTC
-  - Alice: 0.5 BTC, Bob: 0.5 BTC
-  - Alice: 1.0 BTC, Bob: 0.0 BTC
-  - Any value in between...
+  <Callout type="tip" title="例子">
+    三跳、每跳 90% 成功，整條路徑只剩 0.9³ ≈
+    72.9%。金額減半，每跳機率上升，整體成功率回升得很快——這是 MPP 有效的直覺。
+  </Callout>
 
-Probability Model:
-Assume balance uniformly distributed in [0, capacity]
+  <h2>從歷史學習</h2>
+  <p>每次付款嘗試都會帶回資訊，實作把它們存起來修正下一次的估計：</p>
+  <Steps
+    steps={[
+      {
+        title: '在某一跳失敗',
+        body: '收到 <code>temporary_channel_failure</code>：「這個方向撐不住這個金額」，可用餘額上限下修。',
+      },
+      {
+        title: '通過某一跳',
+        body: 'HTLC 被轉到下一跳，表示這個方向至少有這麼多可用餘額，下限上修。',
+      },
+      {
+        title: '時間衰減',
+        body: '餘額會隨其他人的付款變動，舊資訊的權重要逐漸降低，失敗過的通道過一段時間再給機會。衰減速度是各實作的可調參數。',
+      },
+    ]}
+  />
+  <Compare
+    options={[
+      {
+        title: 'LND',
+        tag: 'Mission Control',
+        points: [
+          '記錄節點對（node pair）之間的成敗歷史',
+          '提供可替換的機率估計器（apriori、bimodal）',
+          '成本函數考慮手續費、時間鎖與成功機率',
+        ],
+      },
+      {
+        title: 'Core Lightning',
+        tag: 'renepay',
+        points: [
+          '<code>renepay</code> 外掛以機率模型搭配最小成本流（min-cost flow）拆單',
+          '外掛架構，路徑選擇可擴充',
+        ],
+      },
+      {
+        title: 'LDK',
+        tag: 'ProbabilisticScorer',
+        points: ['維護每條通道的流動性上下界', '評分器可客製，方便嵌入各種應用'],
+      },
+    ]}
+  />
 
-P(can_forward amount) = (capacity - amount) / capacity
+  <h2>多路徑與委託</h2>
+  <p>當單一路徑機率太低時，常見的拆單策略：</p>
+  <Compare
+    options={[
+      {
+        title: '貪婪拆分',
+        points: ['找最佳路徑，放上它能承受的金額', '在剩餘圖上重複，直到湊滿'],
+      },
+      {
+        title: '最小成本流',
+        points: [
+          '把問題建模成網路流',
+          '容量 = 估計可用餘額，成本 = 手續費 + 風險',
+          '一次求出整體最佳分配',
+        ],
+      },
+      {
+        title: '失敗再拆',
+        points: ['先試全額單一路徑', '失敗就把金額切半重試', '簡單，但嘗試次數較多'],
+      },
+    ]}
+  />
+  <p>
+    另一條路是不在本地算完整路徑：<a href="/tech/lightning/trampoline">Trampoline 路由</a
+    >讓輕量錢包只算到第一個 trampoline
+    節點，剩下的交給它。若收款方提供路由提示，發送方也能把「到入口節點」與「入口到收款方」兩段接起來。
+  </p>
 
-amount = 0.1 BTC, capacity = 1 BTC
-P(success) = 0.9 (90%)
-
-amount = 0.9 BTC, capacity = 1 BTC
-P(success) = 0.1 (10%)
-
-Multi-hop Success Rate:
-P(path success) = P(hop1) * P(hop2) * ... * P(hopN)
-
-3-hop path, 90% success rate each hop:
-P(success) = 0.9^3 = 0.729 (73%)
-
-This is why large payments often fail!`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">任務控制</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Mission Control (LND's Learning Mechanism):
-
-Concept: Learn path reliability from payment history
-
-Recording Each Attempt:
-
-  Payment Attempt #1:
-    Path: A -> B -> C -> D
-    Result: Failed at B->C (TEMPORARY_CHANNEL_FAILURE)
-    Learned: B->C may have insufficient balance
-
-  Payment Attempt #2:
-    Path: A -> E -> F -> D (avoiding B->C)
-    Result: Success
-    Learned: E->F->D path is reliable
-
-Mission Control Data Structure:
-{
-  "node_pairs": {
-    "B->C": {
-      "last_fail_time": "2024-01-01T12:00:00Z",
-      "fail_amount": 100000,
-      "success_amount": 50000
-    }
-  }
-}
-
-Success Rate Estimation Update:
-if (amount > fail_amount):
-  P(success) = 0  // will definitely fail
-else if (amount <= success_amount):
-  P(success) = high  // likely to succeed
-else:
-  P(success) = interpolate(...)
-
-Decay Mechanism:
-  - Old data weight decreases (balances change)
-  - Retry failed paths after some time
-  - Typical decay time: 1-24 hours`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">多路徑搜索</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`MPP Path Finding:
-
-Problem: How to find multiple paths that work together?
-
-Method 1: Greedy Split
-  1. Find best single path, allocate max possible amount
-  2. Repeat on residual graph
-  3. Until total amount satisfied
-
-Method 2: Min-Cost Flow
-  - Model as network flow problem
-  - Capacity = estimated available balance
-  - Cost = fee + risk
-  - Solve minimum cost maximum flow
-
-Method 3: Opportunistic
-  1. Try single path for full amount
-  2. If fails, halve amount and retry
-  3. Recursively split until success or give up
-
-LND's Approach:
-  1. Compute multiple candidate paths (K shortest paths)
-  2. Evaluate success probability and cost for each path
-  3. Select optimal combination (lowest total cost with
-     sufficient probability)
-  4. Send shards in parallel
-  5. Re-route failed shards`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">優化技術</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">圖剪枝</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        移除明顯不可行的邊（容量太小、費率太高、節點離線）。 減少搜索空間，加速計算。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">A* 啟發式</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用啟發式函數估計剩餘成本，優先探索更有前途的路徑。 適用於大型網路。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">路徑緩存</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        緩存常用目的地的路徑。定期刷新以反映網路變化。 注意緩存失效策略。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">雙向搜索</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        如果知道接收方的私有通道信息（route hints），可以從兩端同時搜索， 在中間相遇。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Trampoline 路由</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`How Trampoline Routing Changes Path Finding:
-
-Traditional Mode:
-  - Sender maintains complete network graph
-  - Sender computes full path
-  - High computation cost, not mobile-friendly
-
-Trampoline Mode:
-  - Sender only knows a few Trampoline nodes
-  - Sender computes path to Trampoline
-  - Trampoline nodes compute subsequent paths
-  - Greatly reduces sender's computation and storage
-
-Path Finding Responsibility Distribution:
-
-  Sender:
-    -> Finds path to first Trampoline
-
-  Trampoline 1:
-    -> Finds path to Trampoline 2 (or destination)
-
-  Trampoline 2:
-    -> Finds path to final destination
-
-See: /tech/lightning/trampoline`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實現差異</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LND</span
-        >
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 Mission Control 學習機制，Dijkstra + A* 混合，支持 MPP 分片。
-        成本函數考慮費用、時間鎖、歷史成功率。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >CLN</span
-        >
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用概率模型估計成功率，Dijkstra 變體，插件可擴展路徑選擇。 renepay 插件提供高級路徑搜索。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <div class="flex items-center gap-3 mb-2">
-        <span
-          class="px-2 py-1 text-xs font-mono rounded bg-green-500/20 text-green-600 dark:text-green-400"
-          >LDK</span
-        >
-      </div>
-      <p class="text-sm text-[var(--text-secondary)]">
-        概率評分器（Probabilistic Scorer），可定制成本函數， 適合集成到各種應用中。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>
-      <a
-        href="https://github.com/lightningnetwork/lnd/blob/master/routing/pathfind.go"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">LND Pathfinding 源碼</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/routing" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >路由與尋路</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/mpp" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >多路徑支付</a
-      >
-    </li>
-    <li>
-      <a href="/tech/lightning/fees" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >費用與經濟</a
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/channel-scoring">通道評分</a>：機率模型與評分的細節</li>
+    <li><a href="/tech/lightning/routing">路由與尋路</a>：gossip、失敗處理與整體流程</li>
+    <li><a href="/tech/lightning/mpp">多路徑支付</a>：拆單的協定細節</li>
+    <li><a href="/tech/lightning/fees">費用與經濟</a>：成本函數裡的手續費從哪來</li>
   </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/lightning/mpp"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">多路徑支付</a
-      >
-      如何利用多條路徑提高大額支付的成功率。
-    </p>
-  </div>
 </ArticleLayout>

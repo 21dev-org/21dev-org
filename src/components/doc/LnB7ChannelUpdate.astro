@@ -1,0 +1,146 @@
+---
+/**
+ * channel_update builder: pick the publishing node and flag bits, set the fee
+ * policy, and see the resulting channel_flags / message_flags bytes and the
+ * fee charged for a forwarded amount (BOLT 7).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+}
+const { label = '互動圖' } = Astro.props;
+const inputCls =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none';
+---
+
+<VizFrame
+  label={label}
+  title="組一則 channel_update"
+  hint="切換發布者與旗標"
+  tone="bitcoin"
+  caption="node_id_1 是兩把壓縮公鑰中字典序較小的那個。<code>direction</code> 位元決定這則更新由誰簽、描述哪個方向的轉發政策；手續費公式為 <code>fee_base_msat + 金額 × fee_proportional_millionths / 10⁶</code>。"
+>
+  <div data-lnb7cu>
+    <div class="grid gap-3 sm:grid-cols-2">
+      <button type="button" class="v-btn justify-center" data-pub="0" aria-pressed="true">
+        Alice 發布（02aa…）
+      </button>
+      <button type="button" class="v-btn justify-center" data-pub="1" aria-pressed="false">
+        Bob 發布（03bb…）
+      </button>
+    </div>
+
+    <div class="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm text-[var(--text-secondary)]">
+      <label class="inline-flex items-center gap-2"
+        ><input type="checkbox" data-dis /> <code>disable</code>（暫停此方向）</label
+      >
+      <label class="inline-flex items-center gap-2"
+        ><input type="checkbox" data-df /> <code>dont_forward</code>（未公告通道，只給對端）</label
+      >
+    </div>
+
+    <div class="mt-4 grid gap-4 sm:grid-cols-3">
+      <label class="block"
+        ><span class="v-label">fee_base_msat</span><input
+          type="number"
+          min="0"
+          value="1000"
+          data-base
+          class={inputCls}
+        /></label
+      >
+      <label class="block"
+        ><span class="v-label">fee_proportional_millionths</span><input
+          type="number"
+          min="0"
+          value="100"
+          data-ppm
+          class={inputCls}
+        /></label
+      >
+      <label class="block"
+        ><span class="v-label">轉出金額（sat）</span><input
+          type="number"
+          min="1"
+          value="1000"
+          data-amt
+          class={inputCls}
+        /></label
+      >
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">描述的方向</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-o-dir>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">channel_flags</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-o-cf>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">message_flags</p>
+        <p class="v-stat mt-1 text-base text-[var(--text-primary)]" data-o-mf>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">轉發手續費</p>
+        <p class="v-stat mt-1 text-base text-[var(--accent-ink)]" data-o-fee>—</p>
+      </div>
+    </div>
+    <p
+      class="mt-4 rounded-xl border border-[var(--border-default)] p-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-o-note
+      aria-live="polite"
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<script>
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    let pub = 0;
+    const q = <T extends Element>(s: string) => root.querySelector<T>(s)!;
+    const pubBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-pub]')];
+    const bits = (n: number) => n.toString(2).padStart(8, '0');
+
+    const calc = () => {
+      const dis = q<HTMLInputElement>('[data-dis]').checked;
+      const df = q<HTMLInputElement>('[data-df]').checked;
+      const base = Math.max(0, Number(q<HTMLInputElement>('[data-base]').value) || 0);
+      const ppm = Math.max(0, Number(q<HTMLInputElement>('[data-ppm]').value) || 0);
+      const amt = Math.max(1, Number(q<HTMLInputElement>('[data-amt]').value) || 1) * 1000;
+      const cf = pub | (dis ? 2 : 0);
+      const mf = 1 | (df ? 2 : 0);
+      const fee = Math.floor(base + (amt * ppm) / 1_000_000);
+      const name = pub ? 'Bob' : 'Alice';
+      const other = pub ? 'Alice' : 'Bob';
+      pubBtns.forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.pub) === pub)));
+      q('[data-o-dir]').textContent = `${name} → ${other}`;
+      q('[data-o-cf]').textContent = `0b${bits(cf)}`;
+      q('[data-o-mf]').textContent = `0b${bits(mf)}`;
+      q('[data-o-fee]').textContent =
+        fee >= 1000 ? `${(fee / 1000).toLocaleString()} sat` : `${fee} msat`;
+      q('[data-o-note]').textContent = dis
+        ? `${name} 宣告「${name} → ${other}」暫時不可用：付款方在找路時會略過這個方向，但另一方向不受影響。`
+        : df
+          ? `這則更新只送給 ${other}，讓對方知道轉發參數；不會被轉傳到網路上。`
+          : `由 ${name}（node_id_${pub + 1}）以節點金鑰簽名後經 gossip 傳播。付款經 ${name} 轉給 ${other} 時，${name} 收取上面的手續費。`;
+    };
+    pubBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        pub = Number(b.dataset.pub);
+        calc();
+      })
+    );
+    root.addEventListener('input', calc);
+    root.addEventListener('change', calc);
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-lnb7cu]').forEach(mount)
+  );
+</script>
