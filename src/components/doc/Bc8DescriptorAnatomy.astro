@@ -3,7 +3,8 @@
  * Descriptor anatomy: pick a preset or edit the string; the coloured token bar
  * is re-parsed from the textarea on every edit, the BIP-380 checksum is
  * recomputed, a pasted #checksum is compared against it, and malformed input
- * (unbalanced brackets, unknown functions, empty) shows a parse error.
+ * (unbalanced brackets, unknown functions, empty, wrong arity, or a function in a
+ * context BIP-380..386 forbids, e.g. sh(tr(…)) or a top-level multi_a) shows a parse error.
  */
 import VizFrame from '@/components/viz/VizFrame.astro';
 
@@ -246,6 +247,37 @@ const presets: { name: string; s: string }[] = [
   const esc = (x: string) =>
     x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
+  // Where each function may appear (BIP-380..386, Bitcoin Core descriptor.cpp ParseScript contexts).
+  const TOP_ONLY = new Set(['sh', 'tr', 'rawtr', 'combo', 'addr', 'raw']);
+  const TAP_ONLY = new Set(['multi_a', 'sortedmulti_a']);
+  const MS_ONLY = new Set(
+    (
+      'pk_k pk_h older after sha256 hash256 ripemd160 hash160 andor and_v and_b and_n ' +
+      'or_b or_c or_d or_i thresh'
+    ).split(' ')
+  );
+  /** Nesting-context check when function `name` opens inside the frames on `stack`. */
+  function checkCtx(name: string, stack: Frame[]): string | undefined {
+    const fns = stack.filter((f) => f.fn).map((f) => f.fn!);
+    const parent = fns[fns.length - 1];
+    const inTr = fns.includes('tr');
+    const inWsh = fns.includes('wsh');
+    const c = `<code>${esc(name)}()</code>`;
+    const where = parent ? `，不能放在 <code>${esc(parent)}()</code> 裡` : '';
+    if (TOP_ONLY.has(name) && parent) return `${c} 只能出現在最外層${where}`;
+    if (name === 'wsh' && parent && parent !== 'sh')
+      return `${c} 只能在最外層或直接包在 <code>sh()</code> 裡${where}`;
+    if (name === 'wpkh' && parent && parent !== 'sh')
+      return `${c} 只能在最外層或直接包在 <code>sh()</code> 裡${where}`;
+    if (TAP_ONLY.has(name) && !inTr)
+      return `${c} 只能用在 <code>tr()</code> 的腳本樹裡（tapscript 的 OP_CHECKSIGADD）`;
+    if ((name === 'multi' || name === 'sortedmulti') && inTr)
+      return `${c} 不能用在 <code>tr()</code> 的腳本樹裡；tapscript 請改用 <code>${name === 'multi' ? 'multi_a' : 'sortedmulti_a'}()</code>`;
+    if (MS_ONLY.has(name) && !inTr && !inWsh)
+      return `${c} 是 Miniscript 片段，只能放在 <code>wsh()</code> 或 <code>tr()</code> 的腳本裡`;
+    return undefined;
+  }
+
   /** Tokenise a descriptor body; returns tokens or a parse-error message. */
   function parse(body: string, fnD: Record<string, string>): { toks: Tok[]; err?: string } {
     const toks: Tok[] = [];
@@ -260,6 +292,7 @@ const presets: { name: string; s: string }[] = [
       if ((m = rest.match(/^((?:[a-z]+:)?)([a-z_][a-z0-9_]*)\(/))) {
         const name = m[2];
         if (!KNOWN.has(name) && !err) err = `不認得的函式 <code>${esc(name)}()</code>`;
+        if (KNOWN.has(name) && !err) err = checkCtx(name, stack);
         toks.push({
           t: m[1] + name,
           k: 'fn',

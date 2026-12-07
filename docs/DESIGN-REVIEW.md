@@ -48,6 +48,17 @@
 | L2 | ≈ 8.2 | commitment-tx 8.8 | 行動版時序圖、搜尋正規化、規格修正 |
 | L3 | ≈ 8.5 | commitment-tx 9.1 | 描述改寫；同輪發現計算器回歸，已修 |
 
+### Bitcoin Core 區塊（`tech/bitcoin-core`，162 頁全數改寫）
+
+固定抽樣：樞紐頁、block-header、transaction、mempool、taproot、difficulty、version-handshake、compact-blocks、descriptors、rbf、pruning。
+
+| 輪次 | 區塊平均 | 最佳頁 | 備註 |
+| --- | --- | --- | --- |
+| BC1 | ≈ 8.6 | taproot 8.9 | 全部改寫、67 個自訂互動元件 |
+| BC2 | ≈ 8.8 | taproot / version-handshake / compact-blocks 9.1 | nBits 精確計算、ByteLayout 換行、31.0 來源 |
+| BC3 | ≈ 9.0 | block-header / rbf 9.2 | 描述符解析、29.1 手續費事實、圖文同欄寬 |
+| BC4 | ≈ 9.0 | block-header 9.3 | 剪枝不可逆、描述符語境規則；之後再修一輪（未重評） |
+
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
 
 ## 尚未達標的部分
