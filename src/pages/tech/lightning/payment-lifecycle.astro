@@ -1,87 +1,209 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import RouteMath from '@/components/doc/RouteMath.astro';
+import Steps from '@/components/doc/Steps.astro';
+import Compare from '@/components/doc/Compare.astro';
 ---
 
 <ArticleLayout
   title="Payment Lifecycle 支付生命週期"
-  description="深入了解閃電網路支付的完整生命週期，從發票創建到支付完成的每個階段。"
+  description="一筆閃電支付從發票、找路、HTLC 逐跳轉發到 preimage 回傳的完整旅程——用可逐步播放的時序圖看懂。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Lightning Network', href: '/tech/lightning/' },
     { label: 'Payment Lifecycle' },
   ]}
   difficulty="intermediate"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['BOLT 2', 'BOLT 4', 'BOLT 11']}
   prevPage={{ title: 'HTLC', href: '/tech/lightning/htlc' }}
   nextPage={{ title: 'Failure Codes', href: '/tech/lightning/failure-codes' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">支付流程概覽</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電支付涉及多個階段：發票創建、路由發現、HTLC 轉發、preimage 揭露和結算。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 收款方先選一個秘密 <strong>preimage</strong>，把它的雜湊 <code>payment_hash</code> 放進發票。
+    </p>
+    <p>② 發送方沿路由逐跳鎖定 <strong>HTLC</strong>：「拿出 preimage 就能領錢，過期就退回」。</p>
+    <p>③ 收款方揭露 preimage，它沿原路傳回、逐跳結算——支付要嘛全成功，要嘛全失敗。</p>
+  </TLDR>
+
+  <h2>一筆支付的完整旅程</h2>
+  <p>
+    Alice 要付錢給 Dave，但兩人之間沒有直接通道，必須經過 Bob 與 Carol
+    轉發。按「下一步」逐條看每個訊息：
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>原子性：</strong>
-      閃電支付要麼完全成功，要麼完全失敗。
-    </p>
-  </div>
+  <SeqFlow
+    label="Fig. 1"
+    title="成功的支付：發票 → 轉發 → 結算"
+    actors={['Alice', 'Bob', 'Carol', 'Dave']}
+    messages={[
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '產生 preimage',
+        note: '隨機選 32 bytes 的 preimage，計算 <code>payment_hash = SHA256(preimage)</code>，另產生 <code>payment_secret</code> 防止中間人探測。',
+        kind: 'secret',
+      },
+      {
+        from: 'Dave',
+        to: 'Alice',
+        label: 'BOLT 11 發票',
+        note: '發票裡有 payment_hash、金額、到期時間與 min_final_cltv_expiry。它透過 QR code 或文字傳遞，不經過閃電網路。',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '找路 + 包洋蔥',
+        note: 'Alice 在本地的通道圖上找路，從終點往回算每一跳的金額與 CLTV，再把指示層層加密成 Sphinx 洋蔥。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'update_add_htlc',
+        note: '附上洋蔥封包；接著雙方以 <code>commitment_signed</code> / <code>revoke_and_ack</code> 把 HTLC 寫進承諾交易。',
+      },
+      {
+        from: 'Bob',
+        to: 'Carol',
+        label: 'update_add_htlc',
+        note: 'Bob 剝開一層洋蔥，只知道上一跳與下一跳。他鎖定的金額比收到的少一點（差額就是手續費），CLTV 也更短。',
+      },
+      {
+        from: 'Carol',
+        to: 'Dave',
+        label: 'update_add_htlc',
+        note: '最後一跳。每一跳的 HTLC 都鎖在同一個 payment_hash 上。',
+      },
+      {
+        from: 'Dave',
+        to: 'Dave',
+        label: '檢查並接受',
+        note: '確認 payment_secret、金額與 CLTV 都符合自己的發票。',
+      },
+      {
+        from: 'Dave',
+        to: 'Carol',
+        label: 'update_fulfill_htlc',
+        note: '揭露 preimage 領走款項。Carol 拿到 preimage，就能向 Bob 領錢。',
+        kind: 'secret',
+      },
+      {
+        from: 'Carol',
+        to: 'Bob',
+        label: 'update_fulfill_htlc',
+        note: '同一個 preimage 往回傳。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'update_fulfill_htlc',
+        note: 'Alice 拿到 preimage——這就是「已付款」的密碼學收據。',
+        kind: 'secret',
+      },
+    ]}
+    caption="橘色：鎖定資金的訊息；紫色：與秘密 preimage 有關。每個 <code>update_*</code> 之後雙方都要交換 <code>commitment_signed</code> 與 <code>revoke_and_ack</code>，圖中省略。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">完整流程</h2>
+  <h2>每一跳收多少手續費？</h2>
+  <p>
+    中間節點用手續費換取鎖住流動性的風險。發送方必須<strong>從收款方往回算</strong>：先決定 Dave
+    要收到多少，再一跳一跳加上手續費與時間鎖。試著改改看：
+  </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Payment Lifecycle
+  <RouteMath label="Fig. 2" />
 
-1. Invoice Creation (Receiver):
-preimage = random(32)
-payment_hash = SHA256(preimage)
-payment_secret = random(32)
-invoice = encode(hash, secret, amount, expiry)
+  <p>
+    注意 CLTV 是往回<strong>累加</strong>的：越靠近發送方，HTLC
+    的到期時間越長。這讓每個轉發節點在下游拖延時，仍有足夠的區塊時間上鏈取回資金。
+  </p>
 
-2. Route Discovery (Sender):
-decode(invoice)
-paths = dijkstra(graph, source, destination, amount)
-best_path = select_best(paths)
+  <h2>失敗時發生什麼？</h2>
+  <p>
+    任何一跳都可能失敗：流動性不足、手續費不對、節點離線。失敗會以 <code>update_fail_htlc</code> 沿原路傳回，錯誤訊息經過加密，只有發送方解得開。
+  </p>
 
-3. HTLC Forwarding:
-Alice --HTLC--> Bob --HTLC--> Carol --HTLC--> Dave
-每跳：update_add_htlc + commitment_signed
+  <SeqFlow
+    label="Fig. 3"
+    title="失敗與重試"
+    actors={['Alice', 'Bob', 'Carol', 'Dave']}
+    messages={[
+      { from: 'Alice', to: 'Bob', label: 'update_add_htlc' },
+      { from: 'Bob', to: 'Carol', label: 'update_add_htlc' },
+      {
+        from: 'Carol',
+        to: 'Carol',
+        label: '往 Dave 餘額不足',
+        note: 'Carol 在往 Dave 的通道裡沒有足夠的出站流動性。',
+        kind: 'fail',
+      },
+      {
+        from: 'Carol',
+        to: 'Bob',
+        label: 'update_fail_htlc',
+        note: '帶回加密錯誤，例如 <code>temporary_channel_failure</code>。',
+        kind: 'fail',
+      },
+      { from: 'Bob', to: 'Alice', label: 'update_fail_htlc', kind: 'fail' },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '扣分並換路',
+        note: '解開錯誤、得知是哪一條通道失敗，暫時降低它的評分，改走其他路徑重試。',
+      },
+    ]}
+    caption="錯誤以共享秘密逐層加密（BOLT 4），中間節點看不懂內容，也無法偽造來源。"
+  />
 
-4. Settlement (Preimage Reveal):
-Dave 驗證 hash/secret -> 揭露 preimage
-Dave -> Carol -> Bob -> Alice: update_fulfill_htlc
-支付完成！`}</pre>
-  </div>
+  <Compare
+    options={[
+      {
+        title: '成功',
+        tag: 'update_fulfill_htlc',
+        tone: 'good',
+        points: [
+          'preimage 從收款方傳回發送方',
+          '每一跳都用同一個 preimage 結算',
+          '發送方得到付款證明',
+        ],
+      },
+      {
+        title: '失敗',
+        tag: 'update_fail_htlc',
+        tone: 'bad',
+        points: [
+          '所有 HTLC 被移除，資金回到原處',
+          '發送方得知失敗位置與原因',
+          '可立即換路重試，或拆成多段（MPP）',
+        ],
+      },
+    ]}
+  />
 
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">典型時間</h4>
-      <p class="text-sm text-[var(--text-secondary)]">成功支付通常在 1-5 秒內完成。</p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">失敗處理</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        失敗會反向傳播加密錯誤，發送者重試其他路由。
-      </p>
-    </div>
-  </div>
+  <h2>發票裡有什麼</h2>
+  <Steps
+    steps={[
+      { title: 'payment_hash', body: 'preimage 的 SHA-256。每一跳的 HTLC 都鎖在這個雜湊上。' },
+      {
+        title: 'payment_secret',
+        body: '只有發送方與收款方知道，防止中間節點探測收款方是否就是終點。',
+      },
+      { title: '金額與到期時間', body: '發票過期後，收款方應拒絕付款。' },
+      { title: 'min_final_cltv_expiry', body: '收款方要求最後一跳至少保留多少區塊的時間鎖。' },
+      { title: '路由提示（可選）', body: '收款方若只有私人通道，會在發票中附上進入路徑。' },
+    ]}
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關資源</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/lightning/htlc">HTLC 詳解</a>：時間鎖與雜湊鎖如何寫成腳本</li>
+    <li><a href="/tech/lightning/sphinx">Sphinx 洋蔥路由</a>：為什麼中間節點看不到終點</li>
     <li>
-      <a href="/tech/lightning/htlc" class="text-yellow-600 dark:text-yellow-400 hover:underline"
-        >HTLC 詳解</a
-      >
+      <a href="/tech/lightning/failure-codes">錯誤代碼</a>：<code>update_fail_htlc</code> 可能帶回的原因
     </li>
-    <li>
-      <a
-        href="/tech/lightning/failure-codes"
-        class="text-yellow-600 dark:text-yellow-400 hover:underline">錯誤代碼</a
-      >
-    </li>
+    <li><a href="/tech/lightning/mpp">MPP 多路徑支付</a>：一筆付款拆成多條路</li>
   </ul>
 </ArticleLayout>

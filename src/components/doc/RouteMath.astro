@@ -1,0 +1,207 @@
+---
+/**
+ * Lightning route fee / CLTV calculator.
+ * The sender works backwards from the recipient: each forwarding node charges
+ * fee = base_fee + amount_out × ppm / 1e6 and needs cltv_delta extra blocks.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Hop {
+  name: string;
+  base: number; // msat
+  ppm: number;
+  delta: number; // blocks
+}
+interface Props {
+  hops?: Hop[];
+  amountSat?: number;
+  finalCltv?: number;
+  label?: string;
+}
+const {
+  hops = [
+    { name: 'Bob', base: 1000, ppm: 100, delta: 40 },
+    { name: 'Carol', base: 0, ppm: 500, delta: 80 },
+    { name: 'Erin', base: 1000, ppm: 1, delta: 144 },
+  ],
+  amountSat = 100_000,
+  finalCltv = 18,
+  label = '互動圖',
+} = Astro.props;
+---
+
+<VizFrame
+  label={label}
+  title="路由手續費與 CLTV 計算器"
+  hint="改任何數字"
+  caption="發送者從收款方往回算：每個轉發節點收 <code>base_fee + 轉出金額 × ppm / 10⁶</code>，並要求額外的 <code>cltv_delta</code> 個區塊。示意用的節點費率可自行修改。"
+>
+  <div data-routemath data-hops={JSON.stringify(hops)} data-final={finalCltv}>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="block">
+        <span class="v-label">收款金額（sats）</span>
+        <input
+          type="number"
+          min="1"
+          step="1"
+          value={amountSat}
+          data-amt
+          aria-label="收款金額（聰）"
+          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+        />
+      </label>
+      <label class="block">
+        <span class="v-label">收款方 min_final_cltv_expiry（區塊）</span>
+        <input
+          type="number"
+          min="1"
+          step="1"
+          value={finalCltv}
+          data-fcltv
+          aria-label="收款方最小 CLTV"
+          class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
+        />
+      </label>
+    </div>
+
+    <div class="mt-5 overflow-x-auto">
+      <table class="w-full min-w-[540px] text-sm">
+        <thead>
+          <tr class="text-left text-xs text-[var(--text-tertiary)]">
+            <th class="py-2 pr-3 font-medium">節點</th>
+            <th class="py-2 pr-3 font-medium">base_fee (msat)</th>
+            <th class="py-2 pr-3 font-medium">fee_rate (ppm)</th>
+            <th class="py-2 pr-3 font-medium">cltv_delta</th>
+            <th class="py-2 pr-3 font-medium text-right">收到 → 轉出（sat）</th>
+            <th class="py-2 font-medium text-right">手續費</th>
+          </tr>
+        </thead>
+        <tbody data-rows></tbody>
+      </table>
+    </div>
+
+    <div class="mt-5 grid gap-3 sm:grid-cols-3">
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">發送方需付出</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-out-total>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">總路由手續費</p>
+        <p class="v-stat mt-1 text-xl text-[var(--accent-ink)]" data-out-fee>—</p>
+      </div>
+      <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+        <p class="v-label">第一跳 HTLC 的 CLTV 總長</p>
+        <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-out-cltv>—</p>
+      </div>
+    </div>
+
+    <div
+      class="mt-4 flex h-3 overflow-hidden rounded-full bg-[var(--border-default)]"
+      data-bar
+      aria-hidden="true"
+    >
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  interface Hop {
+    name: string;
+    base: number;
+    ppm: number;
+    delta: number;
+  }
+
+  const sat = (msat: number) =>
+    (msat / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 });
+  const fmt = (msat: number) =>
+    msat >= 1000
+      ? `${(msat / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 })} sat`
+      : `${msat} msat`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const hops: Hop[] = JSON.parse(root.dataset.hops || '[]');
+    const amt = root.querySelector<HTMLInputElement>('[data-amt]')!;
+    const fcltv = root.querySelector<HTMLInputElement>('[data-fcltv]')!;
+    const rows = root.querySelector<HTMLElement>('[data-rows]')!;
+    const bar = root.querySelector<HTMLElement>('[data-bar]')!;
+    const palette = [
+      'var(--accent)',
+      'var(--quantum)',
+      'var(--quantum-2)',
+      '#eab308',
+      'var(--danger)',
+    ];
+
+    const input = (v: number, key: string, i: number) =>
+      `<input type="number" min="0" step="1" value="${v}" data-k="${key}" data-i="${i}" aria-label="${hops[i].name} ${key}" class="h-8 w-20 rounded-lg border border-[var(--border-default)] bg-[var(--bg-secondary)] px-2 font-mono text-xs text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none" />`;
+
+    rows.innerHTML = hops
+      .map(
+        (h, i) => `<tr class="border-t border-[var(--border-default)]">
+          <td class="py-2.5 pr-3 font-semibold text-[var(--text-primary)]"><span class="mr-2 inline-block h-2 w-2 rounded-full" style="background:${palette[i % palette.length]}"></span>${h.name}</td>
+          <td class="py-2.5 pr-3">${input(h.base, 'base', i)}</td>
+          <td class="py-2.5 pr-3">${input(h.ppm, 'ppm', i)}</td>
+          <td class="py-2.5 pr-3">${input(h.delta, 'delta', i)}</td>
+          <td class="whitespace-nowrap py-2.5 pr-3 text-right font-mono text-xs text-[var(--text-secondary)]" data-flow="${i}">—</td>
+          <td class="whitespace-nowrap py-2.5 text-right font-mono text-xs text-[var(--accent-ink)]" data-fee="${i}">—</td>
+        </tr>`
+      )
+      .join('');
+
+    function calc() {
+      const target = Math.max(1, Math.round(Number(amt.value) || 1)) * 1000; // msat
+      let out = target; // amount leaving the current hop toward the recipient
+      let cltv = Math.max(1, Math.round(Number(fcltv.value) || 1));
+      const fees: number[] = new Array(hops.length).fill(0);
+      const flows: [number, number][] = new Array(hops.length);
+      // iterate from the last forwarding hop back to the first
+      for (let i = hops.length - 1; i >= 0; i--) {
+        const h = hops[i];
+        const fee = Math.floor(h.base + (out * h.ppm) / 1_000_000);
+        fees[i] = fee;
+        flows[i] = [out + fee, out];
+        out += fee;
+        cltv += h.delta;
+      }
+      const totalFee = fees.reduce((a, b) => a + b, 0);
+      hops.forEach((_, i) => {
+        root.querySelector(`[data-flow="${i}"]`)!.textContent =
+          `${sat(flows[i][0])} → ${sat(flows[i][1])}`;
+        root.querySelector(`[data-fee="${i}"]`)!.textContent = fmt(fees[i]);
+      });
+      root.querySelector('[data-out-total]')!.textContent = fmt(out);
+      root.querySelector('[data-out-fee]')!.textContent =
+        `${fmt(totalFee)}（${((totalFee / target) * 100).toFixed(3)}%）`;
+      root.querySelector('[data-out-cltv]')!.textContent =
+        `${cltv} 區塊 ≈ ${(cltv / 144).toFixed(1)} 天`;
+      bar.innerHTML =
+        `<span style="flex:${target};background:var(--text-tertiary);opacity:.35" title="收款金額"></span>` +
+        fees
+          .map(
+            (f, i) =>
+              `<span style="flex:${Math.max(f, target * 0.004)};background:${palette[i % palette.length]}" title="${hops[i].name}"></span>`
+          )
+          .join('');
+    }
+
+    root.addEventListener('input', (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.dataset.k) {
+        const i = Number(t.dataset.i);
+        (hops[i] as unknown as Record<string, number>)[t.dataset.k] = Math.max(
+          0,
+          Number(t.value) || 0
+        );
+      }
+      calc();
+    });
+    calc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-routemath]').forEach(mount)
+  );
+</script>
