@@ -62,6 +62,8 @@
 | BC6  | 抽樣 9.35／保留組 9.31、9.22       | —                                                 | BIP 383、getaddr 方向、MINIMALDATA 等事實修正；SeqFlow 圖例                              |
 | BC7  | 抽樣 9.45／保留組 9.43、9.44、9.37 | hub / rbf / cluster-mempool / coinstatsindex 9.50 | 對照 Core v30.0 原始碼修正日誌等級與 getaddr 時機；之後修 SeqFlow 對比、圖內清單樣式外洩 |
 
+| BC8 | 抽樣 9.41／保留組 9.40、9.42、9.45、新保留組 9.20 | block-header / transaction / taproot 等 11 頁 9.50 | SeqFlow 未到步驟對比仍不足、kind 被當配色用；之後全面稽核 52 頁 SeqFlow 圖例、修 4 處經原始碼確認的事實錯誤 |
+
 保留組（holdout）每輪換新的隨機頁，避免只把抽樣頁修到滿分。
 
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
