@@ -1,0 +1,300 @@
+---
+/**
+ * NIP-09 deletion request checker. Pick what a kind 5 from Alice references
+ * and when it was created; the table shows what relays SHOULD do and what
+ * clients MUST check (09.md:9, 31, 35, 41, 49, 53). Target events are signed
+ * at build time: Alice = DEMO_SECRET, Bob = DEMO_SECRET_B, so ids are real.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+import { signEvent, getPublicKey, DEMO_SECRET, DEMO_SECRET_B } from '@/lib/nostr';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '這個刪除請求會刪掉什麼？',
+  caption = 'Alice、Bob 的事件都在建置時用兩把公開的測試金鑰簽出，id 是真的；刪除請求本身只列出標籤，不重新簽章。',
+} = Astro.props;
+
+const DAY = 86400;
+const T0 = 1767225600; // 2026-01-01
+const alice = getPublicKey(DEMO_SECRET);
+const note = signEvent(
+  { pubkey: '', created_at: T0, kind: 1, tags: [], content: '早安' },
+  DEMO_SECRET
+);
+const bobNote = signEvent(
+  { pubkey: '', created_at: T0, kind: 1, tags: [], content: 'Bob 的早安' },
+  DEMO_SECRET_B
+);
+const oldDel = signEvent(
+  {
+    pubkey: '',
+    created_at: T0,
+    kind: 5,
+    tags: [
+      ['e', note.id],
+      ['k', '1'],
+    ],
+    content: '',
+  },
+  DEMO_SECRET
+);
+const versions = [0, 2, 4].map((d, i) =>
+  signEvent(
+    {
+      pubkey: '',
+      created_at: T0 + d * DAY,
+      kind: 30023,
+      tags: [['d', 'draft']],
+      content: `草稿第 ${i + 1} 版`,
+    },
+    DEMO_SECRET
+  )
+);
+const data = {
+  alice,
+  coord: `30023:${alice}:draft`,
+  targets: [
+    { key: 'note', label: 'Alice 的短文', kind: 1, id: note.id, mine: true },
+    { key: 'bob', label: 'Bob 的短文', kind: 1, id: bobNote.id, mine: false },
+    { key: 'del', label: 'Alice 先前的刪除請求', kind: 5, id: oldDel.id, mine: true },
+  ],
+  versions: versions.map((v, i) => ({ id: v.id, created_at: v.created_at, n: i + 1 })),
+};
+const times = [1, 3, 5].map((d) => ({
+  t: T0 + d * DAY,
+  label: new Date((T0 + d * DAY) * 1000).toISOString().slice(5, 10).replace('-', '/'),
+}));
+---
+
+<VizFrame label={label} title={title} hint="勾選引用、選時間" caption={caption} tone="quantum">
+  <div data-ns-b2-del data-cfg={JSON.stringify(data)}>
+    <fieldset>
+      <legend class="text-[12px] text-[var(--text-secondary)]">Alice 的 kind 5 引用哪些事件</legend>
+      <div class="mt-2 grid gap-1 sm:grid-cols-2">
+        {
+          data.targets.map((t) => (
+            <label class="dl-check">
+              <input type="checkbox" data-dl-target={t.key} checked={t.key === 'note'} />
+              <span>
+                <code>e</code> → {t.label}（kind {t.kind}）
+              </span>
+            </label>
+          ))
+        }
+        <label class="dl-check">
+          <input type="checkbox" data-dl-target="article" checked />
+          <span>
+            <code>a</code> → Alice 的長文 <code>30023:…:draft</code>
+          </span>
+        </label>
+      </div>
+    </fieldset>
+    <div class="mt-3">
+      <span class="text-[12px] text-[var(--text-secondary)]">刪除請求的 created_at</span>
+      <div class="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="刪除請求的時間">
+        {
+          times.map((x, i) => (
+            <button
+              type="button"
+              class="v-btn font-mono"
+              data-dl-time={x.t}
+              aria-pressed={i === 1 ? 'true' : 'false'}
+            >
+              2026/{x.label}
+            </button>
+          ))
+        }
+      </div>
+    </div>
+    <p class="dl-err mt-2 text-[12px]" data-dl-err hidden></p>
+    <div
+      class="mt-3 overflow-x-auto rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12.5px] leading-6 text-[var(--code-text)]"
+    >
+      <pre class="m-0 whitespace-pre" data-dl-tags></pre>
+    </div>
+    <div class="mt-3 overflow-x-auto rounded-xl border border-[var(--border-default)]">
+      <table class="dl-table">
+        <thead>
+          <tr><th>被引用的事件</th><th>中繼器</th><th>客戶端</th></tr>
+        </thead>
+        <tbody data-dl-rows aria-live="polite"></tbody>
+      </table>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b2-del] .dl-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  [data-ns-b2-del] .dl-check input {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+  }
+  [data-ns-b2-del] .dl-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b2-del] .dl-table {
+    width: 100%;
+    min-width: 34rem;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+  [data-ns-b2-del] .dl-table th,
+  [data-ns-b2-del] .dl-table :global(td) {
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--border-default);
+    color: var(--text-secondary);
+  }
+  [data-ns-b2-del] .dl-table th {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  [data-ns-b2-del] :global(.dl-del) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-ns-b2-del] :global(.dl-keep) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-ns-b2-del] :global(.dl-none) {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Cfg = {
+    alice: string;
+    coord: string;
+    targets: { key: string; label: string; kind: number; id: string; mine: boolean }[];
+    versions: { id: string; created_at: number; n: number }[];
+  };
+  const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
+  const short = (h: string) => `${h.slice(0, 8)}…`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const cfg = JSON.parse(root.dataset.cfg!) as Cfg;
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('[data-dl-target]')];
+    const timeBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-dl-time]')];
+    const err = root.querySelector<HTMLElement>('[data-dl-err]')!;
+    const tagsOut = root.querySelector<HTMLElement>('[data-dl-tags]')!;
+    const rows = root.querySelector<HTMLElement>('[data-dl-rows]')!;
+    let when = Number(
+      timeBtns.find((b) => b.getAttribute('aria-pressed') === 'true')!.dataset.dlTime
+    );
+
+    const render = () => {
+      const on = new Set(boxes.filter((b) => b.checked).map((b) => b.dataset.dlTarget!));
+      timeBtns.forEach((b) =>
+        b.setAttribute('aria-pressed', String(Number(b.dataset.dlTime) === when))
+      );
+      if (on.size === 0) {
+        err.textContent = '刪除請求至少要有一個 e 或 a 標籤：請勾選要刪除的事件。';
+        err.hidden = false;
+        tagsOut.textContent = '"tags": []';
+        rows.innerHTML = '';
+        return;
+      }
+      err.hidden = true;
+      const tags: string[][] = [];
+      const kinds = new Set<number>();
+      for (const t of cfg.targets)
+        if (on.has(t.key)) {
+          tags.push(['e', t.id]);
+          kinds.add(t.kind);
+        }
+      if (on.has('article')) {
+        tags.push(['a', cfg.coord]);
+        kinds.add(30023);
+      }
+      for (const k of kinds) tags.push(['k', String(k)]);
+      tagsOut.textContent =
+        `{\n  "kind": 5,\n  "pubkey": "${short(cfg.alice)}",  // Alice\n  "created_at": ${when},  // ${day(when)}\n  "tags": [\n` +
+        tags
+          .map(
+            (t) =>
+              `    ${JSON.stringify([t[0], t[0] === 'e' ? short(t[1]) : t[0] === 'a' ? cfg.coord.replace(cfg.alice, short(cfg.alice)) : t[1]])}`
+          )
+          .join(',\n') +
+        `\n  ],\n  "content": "這些是不小心發的"\n}`;
+
+      const out: string[] = [];
+      const row = (what: string, relay: string, client: string) =>
+        out.push(`<tr><td>${what}</td><td>${relay}</td><td>${client}</td></tr>`);
+      for (const t of cfg.targets) {
+        if (!on.has(t.key)) continue;
+        const what = `${t.label}<br><code>${short(t.id)}</code>`;
+        if (t.kind === 5)
+          row(
+            what,
+            '<span class="dl-none">無效果</span>：對刪除請求發刪除請求沒有作用，中繼器與客戶端都不必支援「撤回刪除」。',
+            '同左。'
+          );
+        else if (t.mine)
+          row(
+            what,
+            '<span class="dl-del">應刪除或停止發布</span>：pubkey 與刪除請求相同。',
+            '先驗證被引用事件的 pubkey 與刪除請求相同（<strong>必須</strong>），再<span class="dl-del">應隱藏或標示</span>。'
+          );
+        else
+          row(
+            what,
+            '<span class="dl-keep">不刪</span>：pubkey 不同。中繼器<strong>可以</strong>做這個比對，但不一定有這個事件可比。',
+            '<span class="dl-keep">不可隱藏</span>：pubkey 與刪除請求不同，驗證失敗。中繼器的處理不算數。'
+          );
+      }
+      if (on.has('article'))
+        for (const v of cfg.versions) {
+          const what = `長文第 ${v.n} 版，${day(v.created_at)}<br><code>${short(v.id)}</code>`;
+          if (v.created_at <= when)
+            row(
+              what,
+              `<span class="dl-del">應刪除</span>：<code>a</code> 標籤刪除 created_at 不晚於刪除請求（${day(when)}）的所有版本。`,
+              '<span class="dl-del">應隱藏或標示</span>。'
+            );
+          else
+            row(
+              what,
+              `<span class="dl-keep">保留</span>：比刪除請求新，不在 <code>a</code> 標籤的刪除範圍內。`,
+              'NIP-09 只替中繼器規定了 created_at 的界線。'
+            );
+        }
+      rows.innerHTML = out.join('');
+    };
+    const onTime = (e: Event) => {
+      when = Number((e.currentTarget as HTMLElement).dataset.dlTime);
+      render();
+    };
+    boxes.forEach((b) => b.addEventListener('change', render));
+    timeBtns.forEach((b) => b.addEventListener('click', onTime));
+    onTeardown(() => {
+      boxes.forEach((b) => b.removeEventListener('change', render));
+      timeBtns.forEach((b) => b.removeEventListener('click', onTime));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b2-del]').forEach(mount)
+  );
+</script>

@@ -1,0 +1,224 @@
+---
+/**
+ * NIP-50 search query parser: splits a `search` string into free text and
+ * `key:value` extensions, marks the five extensions NIP-50 lists (relays MAY
+ * support them) and unknown ones (relays SHOULD ignore), and shows the REQ a
+ * client would send (50.md:17-35, 48-55). Nothing is sent anywhere.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '拆開一個 search 字串',
+  caption = '只在你的瀏覽器裡拆解字串，不會連到任何中繼器。實際怎麼比對、怎麼排序由各中繼器自己決定。',
+} = Astro.props;
+const presets = [
+  'best nostr apps',
+  'orange language:zh',
+  'bitcoin domain:example.com nsfw:false',
+  'purple include:spam color:blue',
+  'news sentiment:happy',
+];
+---
+
+<VizFrame label={label} title={title} hint="輸入查詢" caption={caption} tone="quantum">
+  <div data-ns-b2-search data-init={presets[1]}>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]"><code>search</code> 的值</span>
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="300"
+        data-sr-in
+        class="sr-in mt-1.5 text-sm"
+      />
+    </label>
+    <p class="sr-err mt-1.5 text-[12px]" data-sr-err hidden></p>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例查詢">
+      {
+        presets.map((p) => (
+          <button type="button" class="v-btn font-mono" data-sr-preset={p} aria-pressed="false">
+            {p}
+          </button>
+        ))
+      }
+    </div>
+    <ul class="sr-list mt-4 grid list-none gap-2 !pl-0" aria-live="polite" data-sr-out></ul>
+    <div
+      class="mt-3 overflow-x-auto rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12.5px] leading-6 text-[var(--code-text)]"
+    >
+      <pre class="m-0 whitespace-pre" data-sr-req>—</pre>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b2-search] .sr-in {
+    height: 2.5rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b2-search] .sr-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b2-search] .sr-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b2-search] .sr-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b2-search] :global(.sr-item) {
+    display: grid;
+    gap: 0.25rem;
+    border: 1px solid var(--border-default);
+    border-left-width: 3px;
+    border-radius: 0.75rem;
+    background: var(--bg-secondary);
+    padding: 0.6rem 0.8rem;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+  }
+  [data-ns-b2-search] :global(.sr-item[data-t='text']) {
+    border-left-color: var(--border-strong);
+  }
+  [data-ns-b2-search] :global(.sr-item[data-t='known']) {
+    border-left-color: var(--quantum);
+  }
+  [data-ns-b2-search] :global(.sr-item[data-t='bad']) {
+    border-left-color: var(--danger);
+  }
+  [data-ns-b2-search] :global(.sr-item[data-t='unknown']) {
+    border-left-color: var(--text-tertiary);
+  }
+  [data-ns-b2-search] :global(.sr-tok) {
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-ns-b2-search] :global(.sr-bad) {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, type Parsed } from '@/lib/validate';
+
+  const MAX = 256;
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  /** The five extensions NIP-50 lists, with the value shapes it gives. */
+  const KNOWN: Record<string, { ok: (v: string) => boolean; means: string; shape: string }> = {
+    include: {
+      ok: (v) => v === 'spam',
+      means: '關掉中繼器預設的垃圾訊息過濾',
+      shape: '只有 <code>include:spam</code>',
+    },
+    domain: {
+      ok: (v) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(v),
+      means: '只要有效 NIP-05 網域等於它的使用者的事件',
+      shape: '一個網域，例如 <code>example.com</code>',
+    },
+    language: {
+      ok: (v) => /^[a-z]{2}$/.test(v),
+      means: '只要這個語言的事件',
+      shape: '兩個小寫字母的 ISO 639-1 語言代碼，例如 <code>zh</code>',
+    },
+    sentiment: {
+      ok: (v) => ['negative', 'neutral', 'positive'].includes(v),
+      means: '只要這種情緒的事件',
+      shape: '<code>negative</code>、<code>neutral</code> 或 <code>positive</code>',
+    },
+    nsfw: {
+      ok: (v) => v === 'true' || v === 'false',
+      means: '包含或排除 NSFW 事件（預設 true，也就是包含）',
+      shape: '<code>true</code> 或 <code>false</code>',
+    },
+  };
+
+  function parse(raw: string): Parsed<string> {
+    if (raw.trim() === '') return { ok: false, error: '請輸入查詢字串。' };
+    if (raw.length > MAX)
+      return { ok: false, error: `查詢太長（${raw.length} 字元）：這個示範最多 ${MAX} 字元。` };
+    return { ok: true, value: raw };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLInputElement>('[data-sr-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-sr-err]')!;
+    const out = root.querySelector<HTMLElement>('[data-sr-out]')!;
+    const req = root.querySelector<HTMLElement>('[data-sr-req]')!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-sr-preset]')];
+    input.value = root.dataset.init ?? '';
+
+    const render = () => {
+      const r = parse(input.value);
+      reflect(input, err, r);
+      presets.forEach((p) =>
+        p.setAttribute('aria-pressed', String(p.dataset.srPreset === input.value))
+      );
+      if (!r.ok) {
+        out.innerHTML = '';
+        req.textContent = '—';
+        return;
+      }
+      const words: string[] = [];
+      const items: string[] = [];
+      for (const tok of r.value.trim().split(/\s+/)) {
+        const m = /^([^:]+):([^:]+)$/.exec(tok);
+        if (!m) {
+          words.push(tok);
+          continue;
+        }
+        const [, k, v] = m;
+        const spec = Object.hasOwn(KNOWN, k) ? KNOWN[k] : undefined;
+        if (!spec)
+          items.push(
+            `<li class="sr-item" data-t="unknown"><span class="sr-tok">${esc(tok)}</span><span>不在 NIP-50 列出的擴充裡：不支援的中繼器<strong>應</strong>忽略它。</span></li>`
+          );
+        else if (spec.ok(v))
+          items.push(
+            `<li class="sr-item" data-t="known"><span class="sr-tok">${esc(tok)}</span><span>NIP-50 列出的擴充：${spec.means}。中繼器<strong>可以</strong>支援，不支援就<strong>應</strong>忽略。</span></li>`
+          );
+        else
+          items.push(
+            `<li class="sr-item" data-t="bad"><span class="sr-tok">${esc(tok)}</span><span class="sr-bad">值不符合 NIP-50 寫的格式：${spec.shape}。</span></li>`
+          );
+      }
+      const text = words.length
+        ? `<li class="sr-item" data-t="text"><span class="sr-tok">${esc(words.join(' '))}</span><span>一般查詢文字：中繼器<strong>應</strong>盡力理解，並<strong>應</strong>拿來比對 <code>content</code>；對某些 kind 合理時，<strong>也可以</strong>比對其他欄位。</span></li>`
+        : `<li class="sr-item" data-t="text"><span>沒有一般查詢文字，只有擴充。</span></li>`;
+      out.innerHTML = text + items.join('');
+      req.textContent = `["REQ", "search-1", {\n  "kinds": [1],\n  "search": ${JSON.stringify(r.value)},\n  "limit": 20\n}]`;
+    };
+    const onPreset = (e: Event) => {
+      input.value = (e.currentTarget as HTMLElement).dataset.srPreset!;
+      render();
+    };
+    input.addEventListener('input', render);
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b2-search]').forEach(mount)
+  );
+</script>

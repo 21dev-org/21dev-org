@@ -1,0 +1,219 @@
+---
+/**
+ * NIP-21 `nostr:` URI checker: requires the `nostr:` scheme, decodes the rest
+ * with nip19Decode from @/lib/nostr, and refuses `nsec` (21.md:11-13).
+ * Nothing is opened or fetched.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: { uri: string; label: string }[];
+}
+const {
+  label = '互動圖',
+  title = '這個 nostr: URI 指向什麼？',
+  caption = '解碼用 <code>@/lib/nostr</code> 在你的瀏覽器裡完成，不會開啟或連到任何東西。不要貼上自己的 nsec。',
+  presets,
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="貼上 URI" caption={caption} tone="quantum">
+  <div data-ns-b2-uri data-init={presets[0]?.uri ?? ''}>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">nostr: URI</span>
+      <textarea
+        rows="3"
+        spellcheck="false"
+        autocomplete="off"
+        data-ur-in
+        class="ur-in mt-1.5 font-mono text-[13px]"></textarea>
+    </label>
+    <p class="ur-err mt-1.5 text-[12px]" data-ur-err hidden></p>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例 URI">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-ur-preset={p.uri}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.label}
+          </button>
+        ))
+      }
+    </div>
+    <dl
+      class="ur-out mt-4 grid gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+      aria-live="polite"
+      data-ur-out
+    >
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b2-uri] .ur-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-ns-b2-uri] .ur-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b2-uri] .ur-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b2-uri] .ur-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b2-uri] :global(.ur-row) {
+    display: grid;
+    gap: 0.25rem;
+  }
+  @media (min-width: 640px) {
+    [data-ns-b2-uri] :global(.ur-row) {
+      grid-template-columns: 7rem minmax(0, 1fr);
+    }
+  }
+  [data-ns-b2-uri] :global(.ur-row dt) {
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+  [data-ns-b2-uri] :global(.ur-row dd) {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-ns-b2-uri] :global(.ur-muted) {
+    color: var(--text-tertiary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { nip19Decode, type Nip19 } from '@/lib/nostr';
+  import { reflect, type Parsed } from '@/lib/validate';
+
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const MAX = 5000 + 6;
+
+  function parse(raw: string): Parsed<{ rest: string; d: Nip19 }> {
+    const s = raw.trim();
+    if (s === '') return { ok: false, error: '請貼上一個 nostr: URI。' };
+    if (s.length > MAX)
+      return {
+        ok: false,
+        error: `太長了（${s.length} 字元）：NIP-19 建議 bech32 字串不超過 5000 字元。`,
+      };
+    if (/^nostr:\/\//i.test(s))
+      return { ok: false, error: '格式是 nostr: 後面直接接 NIP-19 字串，中間沒有 //。' };
+    if (!/^nostr:/i.test(s)) {
+      if (/^(npub|nsec|note|nprofile|nevent|naddr)1/i.test(s))
+        return { ok: false, error: '這是裸的 NIP-19 字串：前面加上 nostr: 才是 NIP-21 URI。' };
+      return { ok: false, error: '不是 nostr: URI：開頭必須是 nostr:。' };
+    }
+    const rest = s.slice(6);
+    if (/^nsec1/i.test(rest))
+      return {
+        ok: false,
+        error: 'NIP-21 明確排除 nsec：私鑰不該出現在 URI 裡，也不要把自己的私鑰貼到任何網頁。',
+      };
+    try {
+      return { ok: true, value: { rest, d: nip19Decode(rest) } };
+    } catch (e) {
+      return { ok: false, error: `nostr: 後面不是有效的 NIP-19 字串：${(e as Error).message}` };
+    }
+  }
+
+  const row = (k: string, v: string) => `<div class="ur-row"><dt>${k}</dt><dd>${v}</dd></div>`;
+  const relays = (r: string[]) =>
+    r.length ? r.map(esc).join('<br>') : '<span class="ur-muted">（沒有）</span>';
+
+  function describe(d: Nip19): string {
+    switch (d.type) {
+      case 'npub':
+        return row('指向', '一位使用者（公鑰）') + row('公鑰', d.hex);
+      case 'note':
+        return row('指向', '一個事件（只有 id）') + row('事件 id', d.hex);
+      case 'nprofile':
+        return (
+          row('指向', '一位使用者，附中繼器提示') +
+          row('公鑰', d.pubkey) +
+          row('中繼器', relays(d.relays))
+        );
+      case 'nevent':
+        return (
+          row('指向', '一個事件，附中繼器、作者、kind 提示') +
+          row('事件 id', d.id) +
+          row('中繼器', relays(d.relays)) +
+          row('作者', d.author ?? '<span class="ur-muted">（沒有）</span>') +
+          row(
+            'kind',
+            d.kind === undefined ? '<span class="ur-muted">（沒有）</span>' : String(d.kind)
+          )
+        );
+      case 'naddr':
+        return (
+          row('指向', '一個可定址事件的座標') +
+          row('kind', String(d.kind)) +
+          row('作者', d.pubkey) +
+          row(
+            'd 識別碼',
+            d.identifier ? esc(d.identifier) : '<span class="ur-muted">（空字串）</span>'
+          ) +
+          row('中繼器', relays(d.relays))
+        );
+      default:
+        return '';
+    }
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLTextAreaElement>('[data-ur-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-ur-err]')!;
+    const out = root.querySelector<HTMLElement>('[data-ur-out]')!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-ur-preset]')];
+    input.value = root.dataset.init ?? '';
+
+    const render = () => {
+      const r = parse(input.value);
+      reflect(input, err, r);
+      presets.forEach((p) =>
+        p.setAttribute('aria-pressed', String(p.dataset.urPreset === input.value.trim()))
+      );
+      if (!r.ok) {
+        out.innerHTML = '<p class="ur-muted text-sm">—</p>';
+        return;
+      }
+      out.innerHTML = row('類型', `<code>${r.value.d.type}</code>`) + describe(r.value.d);
+    };
+    const onPreset = (e: Event) => {
+      input.value = (e.currentTarget as HTMLElement).dataset.urPreset!;
+      render();
+    };
+    input.addEventListener('input', render);
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b2-uri]').forEach(mount)
+  );
+</script>

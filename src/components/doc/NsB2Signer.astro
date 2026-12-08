@@ -1,0 +1,156 @@
+---
+/**
+ * Simulated NIP-07 signer: the page passes { created_at, kind, tags, content }
+ * to a stand-in `signEvent` that adds id, pubkey and sig with the published
+ * demo key (07.md:14-15). It never touches the reader's real window.nostr.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '模擬的 window.nostr',
+  caption = '這是本站自己的模擬，用公開的測試金鑰簽章，<strong>不會</strong>呼叫你瀏覽器裡真正的 <code>window.nostr</code>，也不會送出任何東西。',
+} = Astro.props;
+const init = JSON.stringify(
+  { created_at: 1767225600, kind: 1, tags: [['t', 'nostr']], content: '從網頁簽一則短文' },
+  null,
+  2
+);
+---
+
+<VizFrame label={label} title={title} hint="改事件、按簽章" caption={caption} tone="quantum">
+  <div data-ns-b2-signer data-init={init}>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-sg-pk>await getPublicKey()</button>
+      <button type="button" class="v-btn v-btn-primary" data-sg-sign>await signEvent(event)</button>
+    </div>
+    <label class="mt-3 block">
+      <span class="text-[12px] text-[var(--text-secondary)]">網頁交給 signEvent 的 event</span>
+      <textarea rows="8" spellcheck="false" data-sg-in class="sg-in mt-1.5 font-mono text-[12.5px]"
+      ></textarea>
+    </label>
+    <p class="sg-err mt-1.5 text-[12px]" data-sg-err hidden></p>
+    <p class="mt-3 text-[12px] text-[var(--text-secondary)]">回傳值</p>
+    <div
+      class="mt-1.5 overflow-x-auto rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12.5px] leading-6 text-[var(--code-text)]"
+      aria-live="polite"
+    >
+      <pre class="m-0 whitespace-pre" data-sg-out>—</pre>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b2-signer] .sg-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b2-signer] .sg-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b2-signer] .sg-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b2-signer] .sg-err {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { getPublicKey, signEvent, DEMO_SECRET } from '@/lib/nostr';
+  import { reflect, type Parsed } from '@/lib/validate';
+
+  type Tpl = { created_at: number; kind: number; tags: string[][]; content: string };
+  const KEYS = ['created_at', 'kind', 'tags', 'content'];
+
+  function parse(raw: string): Parsed<Tpl> {
+    const bad = (error: string): Parsed<Tpl> => ({ ok: false, error });
+    if (raw.trim() === '') return bad('請輸入一個 event 物件。');
+    if (raw.length > 4000) return bad(`太長了（${raw.length} 字元）：這個示範最多 4000 字元。`);
+    let o: unknown;
+    try {
+      o = JSON.parse(raw);
+    } catch {
+      return bad('不是合法的 JSON。');
+    }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('event 必須是一個物件。');
+    const e = o as Record<string, unknown>;
+    const extra = Object.keys(e).filter((k) => !KEYS.includes(k));
+    if (extra.length)
+      return bad(
+        `多了 ${extra.join('、')}：signEvent 只收 created_at、kind、tags、content，id、pubkey、sig 由簽署器補上。`
+      );
+    const missing = KEYS.filter((k) => !(k in e));
+    if (missing.length) return bad(`缺少 ${missing.join('、')}。`);
+    if (!Number.isInteger(e.created_at) || (e.created_at as number) < 0)
+      return bad('created_at 必須是非負整數（Unix 秒數）。');
+    if (!Number.isInteger(e.kind) || (e.kind as number) < 0 || (e.kind as number) > 65535)
+      return bad('kind 必須是 0 到 65535 的整數。');
+    if (
+      !Array.isArray(e.tags) ||
+      !e.tags.every(
+        (t) => Array.isArray(t) && t.length > 0 && t.every((x) => typeof x === 'string')
+      )
+    )
+      return bad('tags 必須是陣列的陣列，每個標籤至少一個元素，而且都是字串。');
+    if (typeof e.content !== 'string') return bad('content 必須是字串。');
+    return { ok: true, value: e as unknown as Tpl };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLTextAreaElement>('[data-sg-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-sg-err]')!;
+    const out = root.querySelector<HTMLElement>('[data-sg-out]')!;
+    const pkBtn = root.querySelector<HTMLButtonElement>('[data-sg-pk]')!;
+    const signBtn = root.querySelector<HTMLButtonElement>('[data-sg-sign]')!;
+    input.value = root.dataset.init ?? '';
+    const pubkey = getPublicKey(DEMO_SECRET);
+
+    const onPk = () => {
+      out.textContent = JSON.stringify(pubkey) + '  // 十六進位公鑰';
+    };
+    const onSign = () => {
+      const r = parse(input.value);
+      reflect(input, err, r);
+      if (!r.ok) {
+        out.textContent = '—  // 輸入不合格，沒有簽章';
+        return;
+      }
+      const ev = signEvent({ pubkey: '', ...r.value }, DEMO_SECRET);
+      const { id, pubkey: pk, created_at, kind, tags, content, sig } = ev;
+      out.textContent = JSON.stringify(
+        { id, pubkey: pk, created_at, kind, tags, content, sig },
+        null,
+        2
+      );
+    };
+    const onInput = () => {
+      reflect(input, err, parse(input.value));
+    };
+    pkBtn.addEventListener('click', onPk);
+    signBtn.addEventListener('click', onSign);
+    input.addEventListener('input', onInput);
+    onTeardown(() => {
+      pkBtn.removeEventListener('click', onPk);
+      signBtn.removeEventListener('click', onSign);
+      input.removeEventListener('input', onInput);
+    });
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b2-signer]').forEach(mount)
+  );
+</script>

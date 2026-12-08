@@ -1,0 +1,490 @@
+---
+/**
+ * NIP-13 proof-of-work: count leading zero bits of an event id, mine a small
+ * nonce in the browser, and judge the result against a required difficulty
+ * and the committed target (13.md:11-13, 24-26). Ids come from `eventId` in
+ * @/lib/nostr with the demo pubkey. Mining runs in short chunks off a timer,
+ * is capped (MAX_BITS, MAX_TRIES), cancellable, and stops on page swap.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+import { getPublicKey, DEMO_SECRET } from '@/lib/nostr';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  /** ids offered as presets: { id, label } */
+  presets?: { id: string; label: string }[];
+  createdAt?: number;
+  content?: string;
+}
+const {
+  label = '互動圖',
+  title = '數前導零、挖一個 nonce',
+  caption = '挖礦在你的瀏覽器裡用本站的 SHA-256 實作逐一計算 id，固定 <code>created_at</code>、從 nonce 0 開始；目標最多 20 位元、最多試 200 萬次，找不到就停。作者是公開的測試金鑰，這裡只算 id、不簽章。',
+  presets = [],
+  createdAt = 1767225600,
+  content = '挖一點工作量證明',
+} = Astro.props;
+const pubkey = getPublicKey(DEMO_SECRET);
+---
+
+<VizFrame label={label} title={title} hint="輸入 id 或開始挖" caption={caption} tone="quantum">
+  <div data-ns-b2-pow data-pubkey={pubkey} data-created={createdAt} data-content={content}>
+    <h4 class="pw-h">一、算難度</h4>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">事件 id（64 個十六進位字元）</span>
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="80"
+        data-pw-id
+        class="pw-in mt-1.5 font-mono text-[13px]"
+      />
+    </label>
+    <p class="pw-err mt-1.5 text-[12px]" data-pw-id-err hidden></p>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例 id">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-pw-preset={p.id}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.label}
+          </button>
+        ))
+      }
+    </div>
+    <div class="pw-bits mt-3 overflow-x-auto rounded-xl bg-[var(--code-bg)] p-3" aria-hidden="true">
+      <div class="font-mono text-[13px] leading-6 whitespace-nowrap" data-pw-bin></div>
+    </div>
+    <p class="mt-2 text-sm text-[var(--text-secondary)]" aria-live="polite" data-pw-count>—</p>
+
+    <h4 class="pw-h mt-6">二、挖一個 nonce，再由收件方判定</h4>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">content</span>
+      <input type="text" maxlength="200" data-pw-content class="pw-in mt-1.5 text-sm" />
+    </label>
+    <p class="pw-err mt-1.5 text-[12px]" data-pw-content-err hidden></p>
+    <div class="mt-3 grid gap-3 sm:grid-cols-2">
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">目標難度（1–20 位元）</span>
+        <input
+          type="text"
+          inputmode="numeric"
+          maxlength="4"
+          value="12"
+          data-pw-target
+          class="pw-in mt-1.5 font-mono text-sm"
+        />
+      </label>
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">收件方要求的難度（1–64 位元）</span>
+        <input
+          type="text"
+          inputmode="numeric"
+          maxlength="4"
+          value="10"
+          data-pw-req
+          class="pw-in mt-1.5 font-mono text-sm"
+        />
+      </label>
+    </div>
+    <p class="pw-err mt-1.5 text-[12px]" data-pw-target-err hidden></p>
+    <p class="pw-err mt-1.5 text-[12px]" data-pw-req-err hidden></p>
+    <label class="pw-check mt-3 flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+      <input type="checkbox" data-pw-commit checked class="h-4 w-4" />
+      在 nonce 標籤第三格寫出目標難度（承諾）
+    </label>
+    <div class="mt-3 flex flex-wrap items-center gap-2">
+      <button type="button" class="v-btn v-btn-primary" data-pw-go>開始挖</button>
+      <button type="button" class="v-btn" data-pw-stop disabled>取消</button>
+      <span class="v-stat text-[12px] text-[var(--text-tertiary)]" data-pw-progress></span>
+    </div>
+    <div
+      class="mt-3 overflow-x-auto rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12.5px] leading-6 text-[var(--code-text)]"
+    >
+      <pre class="m-0 whitespace-pre" data-pw-event>—</pre>
+    </div>
+    <p
+      class="pw-verdict mt-3 rounded-xl border p-3 text-sm"
+      aria-live="polite"
+      data-pw-verdict
+      hidden
+    >
+    </p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b2-pow] .pw-h {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 0.5rem;
+  }
+  [data-ns-b2-pow] .pw-in {
+    height: 2.5rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b2-pow] .pw-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b2-pow] .pw-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b2-pow] .pw-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b2-pow] .pw-check {
+    min-height: 2.5rem;
+  }
+  [data-ns-b2-pow] :global(.pw-z) {
+    color: var(--code-text);
+    background: color-mix(in srgb, var(--quantum) 55%, var(--code-bg));
+    font-weight: 600;
+  }
+  [data-ns-b2-pow] :global(.pw-one) {
+    color: var(--code-text);
+    text-decoration: underline;
+  }
+  [data-ns-b2-pow] :global(.pw-rest) {
+    color: color-mix(in srgb, var(--code-text) 72%, var(--code-bg));
+  }
+  [data-ns-b2-pow] .pw-bits {
+    color: var(--code-text);
+  }
+  [data-ns-b2-pow] .pw-verdict {
+    border-color: var(--border-default);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  [data-ns-b2-pow] .pw-verdict[data-ok='true'] {
+    border-color: var(--ok);
+  }
+  [data-ns-b2-pow] .pw-verdict[data-ok='false'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b2-pow] :global(.pw-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-ns-b2-pow] :global(.pw-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-ns-b2-pow] button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+</style>
+
+<script>
+  import { onTeardown, prefersReducedMotion } from '@/lib/ec';
+  import { eventId } from '@/lib/nostr';
+  import { parseIntStrict, reflect, type Parsed } from '@/lib/validate';
+
+  const MAX_BITS = 20;
+  const MAX_TRIES = 2_000_000;
+  const CHUNK = 4000;
+
+  /** NIP-13 countLeadingZeroes (13.md:82-96). */
+  function leadingZeroBits(hex: string): number {
+    let count = 0;
+    for (const ch of hex) {
+      const nibble = parseInt(ch, 16);
+      if (nibble === 0) count += 4;
+      else {
+        count += Math.clz32(nibble) - 28;
+        break;
+      }
+    }
+    return count;
+  }
+
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  /** First nibbles as bits; leading zeros highlighted, first 1 underlined. */
+  function binHtml(hex: string): string {
+    const bits = leadingZeroBits(hex);
+    const nibbles = Math.min(hex.length, Math.floor(bits / 4) + 3);
+    let pos = 0;
+    const parts: string[] = [];
+    for (let i = 0; i < nibbles; i++) {
+      const b = parseInt(hex[i], 16).toString(2).padStart(4, '0');
+      let s = '';
+      for (const c of b) {
+        if (pos < bits) s += `<span class="pw-z">${c}</span>`;
+        else if (pos === bits) s += `<span class="pw-one">${c}</span>`;
+        else s += `<span class="pw-rest">${c}</span>`;
+        pos++;
+      }
+      parts.push(`<span title="${hex[i]}">${s}</span>`);
+    }
+    return `${parts.join(' ')} <span class="pw-rest">…</span><div class="pw-rest">${esc(hex.slice(0, nibbles).split('').join('    '))}</div>`;
+  }
+
+  function parseId(raw: string): Parsed<string> {
+    const s = raw.trim();
+    if (s === '') return { ok: false, error: '請輸入一個事件 id。' };
+    if (!/^[0-9a-fA-F]*$/.test(s))
+      return { ok: false, error: 'id 只能包含 0–9、a–f（不要加 0x，也不是 note1… 的 bech32）。' };
+    if (s !== s.toLowerCase())
+      return { ok: false, error: 'NIP-01 的 id 是小寫十六進位；請改成小寫。' };
+    if (s.length !== 64) return { ok: false, error: `id 需要 64 個字元（目前 ${s.length} 個）。` };
+    return { ok: true, value: s };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const q = <T extends Element>(s: string) => root.querySelector<T>(s)!;
+    const idIn = q<HTMLInputElement>('[data-pw-id]');
+    const idErr = q<HTMLElement>('[data-pw-id-err]');
+    const bin = q<HTMLElement>('[data-pw-bin]');
+    const count = q<HTMLElement>('[data-pw-count]');
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-pw-preset]')];
+    const contentIn = q<HTMLInputElement>('[data-pw-content]');
+    const contentErr = q<HTMLElement>('[data-pw-content-err]');
+    const targetIn = q<HTMLInputElement>('[data-pw-target]');
+    const reqIn = q<HTMLInputElement>('[data-pw-req]');
+    const targetErr = q<HTMLElement>('[data-pw-target-err]');
+    const reqErr = q<HTMLElement>('[data-pw-req-err]');
+    const commit = q<HTMLInputElement>('[data-pw-commit]');
+    const go = q<HTMLButtonElement>('[data-pw-go]');
+    const stop = q<HTMLButtonElement>('[data-pw-stop]');
+    const progress = q<HTMLElement>('[data-pw-progress]');
+    const evOut = q<HTMLElement>('[data-pw-event]');
+    const verdict = q<HTMLElement>('[data-pw-verdict]');
+    const pubkey = root.dataset.pubkey!;
+    const created = Number(root.dataset.created);
+    contentIn.value = root.dataset.content ?? '';
+    idIn.value = presets[0]?.dataset.pwPreset ?? '';
+
+    /* ---- part 1: count ---- */
+    const renderId = () => {
+      const r = parseId(idIn.value);
+      reflect(idIn, idErr, r);
+      presets.forEach((p) =>
+        p.setAttribute('aria-pressed', String(r.ok && p.dataset.pwPreset === r.value))
+      );
+      if (!r.ok) {
+        bin.innerHTML = '';
+        count.textContent = '—';
+        return;
+      }
+      const n = leadingZeroBits(r.value);
+      bin.innerHTML = binHtml(r.value);
+      if (n === 256) {
+        count.textContent = '難度 256：全部 64 個字元都是 0（現實中不會出現）。';
+        return;
+      }
+      count.textContent = `難度 ${n}：前 ${Math.floor(n / 4)} 個十六進位字元是 0，${
+        n % 4
+          ? `下一個字元 ${r.value[Math.floor(n / 4)]} ≤ 7，還多貢獻 ${n % 4} 個 0 位元。`
+          : '下一個字元 ≥ 8，沒有額外的 0 位元。'
+      }`;
+    };
+    const onPreset = (e: Event) => {
+      idIn.value = (e.currentTarget as HTMLElement).dataset.pwPreset!;
+      renderId();
+    };
+
+    /* ---- part 2: mine and judge ---- */
+    let timer: number | undefined;
+    let running = false;
+    let found: {
+      nonce: number;
+      id: string;
+      bits: number;
+      target: number;
+      committed: boolean;
+    } | null = null;
+
+    const readNums = () => {
+      const t = parseIntStrict(targetIn.value, { min: 1, max: MAX_BITS, label: '目標難度' });
+      const r = parseIntStrict(reqIn.value, { min: 1, max: 64, label: '要求的難度' });
+      reflect(targetIn, targetErr, t);
+      reflect(reqIn, reqErr, r);
+      return t.ok && r.ok ? { target: t.value, req: r.value } : null;
+    };
+    const readContent = (): Parsed<string> => {
+      const v = contentIn.value;
+      const r: Parsed<string> =
+        v.length > 200
+          ? { ok: false, error: 'content 最多 200 字元（示範限制）。' }
+          : { ok: true, value: v };
+      reflect(contentIn, contentErr, r);
+      return r;
+    };
+    const tagFor = (nonce: number, target: number, committed: boolean) =>
+      committed ? ['nonce', String(nonce), String(target)] : ['nonce', String(nonce)];
+
+    const showEvent = (
+      nonce: number | null,
+      id: string | null,
+      target: number,
+      committed: boolean
+    ) => {
+      const tag =
+        nonce === null
+          ? committed
+            ? `["nonce","…","${target}"]`
+            : '["nonce","…"]'
+          : JSON.stringify(tagFor(nonce, target, committed));
+      evOut.textContent = `{\n  "id": ${id ? `"${id}"` : '…'},\n  "pubkey": "${pubkey.slice(0, 8)}…",\n  "created_at": ${created},\n  "kind": 1,\n  "tags": [${tag}],\n  "content": ${JSON.stringify(contentIn.value)}\n}`;
+    };
+
+    const judge = () => {
+      const nums = readNums();
+      if (!found || !nums) {
+        verdict.hidden = true;
+        return;
+      }
+      const { bits, target, committed } = found;
+      const req = nums.req;
+      let ok: boolean;
+      let html: string;
+      if (bits < req) {
+        ok = false;
+        html = `<span class="pw-bad">拒絕</span>：實際難度 ${bits} 位元，低於要求的 ${req}。`;
+      } else if (!committed) {
+        ok = false;
+        html = `<span class="pw-bad">可以拒絕</span>：實際難度 ${bits} ≥ ${req}，但 nonce 標籤沒有第三格的目標難度。NIP-13 說收件方<strong>可以</strong>拒收沒有承諾的事件。`;
+      } else if (target < req) {
+        ok = false;
+        html = `<span class="pw-bad">可以拒絕</span>：實際難度 ${bits} ≥ ${req}，但承諾的目標只有 ${target}。它是瞄準較低難度、碰巧挖得更好的事件，收件方可以放心拒收。`;
+      } else {
+        ok = true;
+        html = `<span class="pw-ok">接受</span>：實際難度 ${bits}，承諾目標 ${target}，都不低於要求的 ${req}。`;
+      }
+      verdict.dataset.ok = String(ok);
+      verdict.innerHTML = html;
+      verdict.hidden = false;
+    };
+
+    const setRunning = (on: boolean) => {
+      running = on;
+      go.disabled = on;
+      stop.disabled = !on;
+      contentIn.disabled = on;
+      targetIn.disabled = on;
+      commit.disabled = on;
+    };
+    const cancel = (msg?: string) => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      if (running) {
+        setRunning(false);
+        if (msg) progress.textContent = msg;
+      }
+    };
+
+    const start = () => {
+      const nums = readNums();
+      const c = readContent();
+      if (!nums || !c.ok) return;
+      const target = nums.target;
+      const committed = commit.checked;
+      const content = contentIn.value;
+      found = null;
+      verdict.hidden = true;
+      setRunning(true);
+      let nonce = 0;
+      let best = 0;
+      const t0 = performance.now();
+      let lastPaint = 0;
+      const paintEvery = prefersReducedMotion() ? 1000 : 150;
+      const step = () => {
+        const end = Math.min(nonce + CHUNK, MAX_TRIES);
+        for (; nonce < end; nonce++) {
+          const id = eventId({
+            pubkey,
+            created_at: created,
+            kind: 1,
+            tags: [tagFor(nonce, target, committed)],
+            content,
+          });
+          const bits = leadingZeroBits(id);
+          if (bits > best) best = bits;
+          if (bits >= target) {
+            found = { nonce, id, bits, target, committed };
+            const secs = (performance.now() - t0) / 1000;
+            setRunning(false);
+            timer = undefined;
+            progress.textContent = `找到了：試了 ${(nonce + 1).toLocaleString('en-US')} 次，${secs.toFixed(1)} 秒。`;
+            showEvent(nonce, id, target, committed);
+            idIn.value = id;
+            renderId();
+            judge();
+            return;
+          }
+        }
+        const now = performance.now();
+        if (now - lastPaint > paintEvery) {
+          lastPaint = now;
+          progress.textContent = `已試 ${nonce.toLocaleString('en-US')} 次，目前最好 ${best} 位元…`;
+        }
+        if (nonce >= MAX_TRIES) {
+          cancel(
+            `試滿 ${MAX_TRIES.toLocaleString('en-US')} 次仍沒有達到 ${target} 位元（最好 ${best}），停止。每多 1 位元，平均要多試一倍。`
+          );
+          return;
+        }
+        timer = window.setTimeout(step, 0);
+      };
+      progress.textContent = '開始…';
+      showEvent(null, null, target, committed);
+      timer = window.setTimeout(step, 0);
+    };
+
+    const onStop = () => cancel('已取消。');
+    const onNums = () => {
+      readNums();
+      judge();
+    };
+    const onContent = () => {
+      readContent();
+      found = null;
+      verdict.hidden = true;
+      showEvent(null, null, Number(targetIn.value) || 0, commit.checked);
+    };
+
+    idIn.addEventListener('input', renderId);
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    go.addEventListener('click', start);
+    stop.addEventListener('click', onStop);
+    targetIn.addEventListener('input', onNums);
+    reqIn.addEventListener('input', onNums);
+    contentIn.addEventListener('input', onContent);
+    commit.addEventListener('change', onContent);
+    onTeardown(() => {
+      cancel();
+      idIn.removeEventListener('input', renderId);
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+      go.removeEventListener('click', start);
+      stop.removeEventListener('click', onStop);
+      targetIn.removeEventListener('input', onNums);
+      reqIn.removeEventListener('input', onNums);
+      contentIn.removeEventListener('input', onContent);
+      commit.removeEventListener('change', onContent);
+    });
+    renderId();
+    readNums();
+    showEvent(null, null, 12, true);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b2-pow]').forEach(mount)
+  );
+</script>

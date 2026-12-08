@@ -1,352 +1,137 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import NsB2Delete from '@/components/doc/NsB2Delete.astro';
+import { signEvent, getPublicKey, DEMO_SECRET } from '@/lib/nostr';
+
+// 被刪除的兩個事件，與 Fig. 1 的刪除請求同一把測試金鑰（同一位作者）
+const note = signEvent(
+  { pubkey: '', created_at: 1767225600, kind: 1, tags: [], content: '早安' },
+  DEMO_SECRET
+);
+const coord = `30023:${getPublicKey(DEMO_SECRET)}:draft`;
 ---
 
 <ArticleLayout
-  title="NIP-09 事件刪除"
-  description="深入了解 Nostr 的事件刪除機制，刪除請求和中繼器處理。"
+  title="NIP-09 刪除請求"
+  description="kind 5 用 e、a 標籤請求刪除自己發過的事件。中繼器應刪除或停止發布同一作者的事件，客戶端必須先比對作者；但刪除永遠只是請求。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-09 事件刪除' },
+    { label: 'NIP-09 刪除請求' },
   ]}
   difficulty="beginner"
-  readingTime="8 分鐘"
+  readingTime="6 分鐘"
+  tags={['NIP-09']}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 NIP-09？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    NIP-09 定義了 Nostr 中的事件刪除機制。用戶可以發布 kind 5 事件來請求刪除
-    自己先前發布的事件。這是一種「刪除請求」而非強制刪除，中繼器可以選擇是否執行。
+  <TLDR>
+    <p>
+      ① kind 5 是刪除<strong>請求</strong>：用 <code>e</code> 或 <code>a</code> 標籤列出要刪的事件，並<strong
+        >應</strong
+      >附上 <code>k</code> 標籤。
+    </p>
+    <p>② 中繼器應刪除或停止發布同一作者的被引用事件；客戶端必須先確認作者相同，才能隱藏。</p>
+    <p>③ 不可能從所有中繼器和客戶端刪掉一個事件；對刪除請求再發刪除請求沒有效果。</p>
+  </TLDR>
+
+  <h2>kind 5 長什麼樣</h2>
+  <p>
+    刪除請求是 kind 5 的事件，帶一或多個 <code>e</code> 或 <code>a</code> 標籤，每個引用一個作者想刪除的事件；<code
+      >content</code
+    >
+    <strong>可以</strong>寫刪除原因。點標籤看說明：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="Alice 請求刪除一則短文和一篇長文"
+    kind={5}
+    createdAt={1767484800}
+    content="這些是不小心發的"
+    tags={[
+      {
+        tag: ['e', note.id],
+        note: '<code>e</code>：要刪除的事件 id。這則短文也由同一把測試金鑰簽出，所以作者相同，請求有效。',
+      },
+      {
+        tag: ['a', coord],
+        note: '<code>a</code>：可取代或可定址事件的座標 <code>&lt;kind&gt;:&lt;公鑰&gt;:&lt;d 值&gt;</code>。中繼器應刪除這個座標在刪除請求 <code>created_at</code> 之前（含）的<strong>所有版本</strong>。',
+      },
+      {
+        tag: ['k', '1'],
+        note: '<code>k</code>：被刪除事件的 kind。刪除請求<strong>應</strong>為每個被刪除事件的 kind 附上一個 <code>k</code> 標籤。',
+      },
+      {
+        tag: ['k', '30023'],
+        note: '第二個 <code>k</code>：長文的 kind 30023。',
+      },
+    ]}
+    caption="刪除請求與被引用的短文用同一把公開的測試金鑰在建置時簽出，id 與簽章都是真的；長文座標裡的公鑰也是這把。刪除請求的時間是 2026-01-04。"
+  />
+
+  <h2>中繼器與客戶端各做什麼</h2>
+  <p>
+    下面讓 Alice 的刪除請求引用不同的事件，看中繼器與客戶端分別<strong>應</strong>怎麼處理。勾選 Bob
+    的短文看「冒名刪除」，改時間看 <code>a</code> 標籤只刪到哪一版：
+  </p>
+  <NsB2Delete label="Fig. 2" />
+  <table>
+    <thead>
+      <tr><th></th><th>規格要求</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>中繼器</td>
+        <td>
+          <strong>應</strong>刪除或停止發布 pubkey 與刪除請求相同的被引用事件；<strong>應</strong
+          >無限期繼續發布刪除請求本身。<strong>可以</strong
+          >比對被引用事件的作者，但不強制：中繼器不一定有那些事件。
+        </td>
+      </tr>
+      <tr>
+        <td>客戶端</td>
+        <td>
+          <strong>必須</strong>先確認每個 <code>e</code> 引用的事件 pubkey 與刪除請求相同，才能隱藏或刪除；之後<strong
+            >應</strong
+          >隱藏或標示刪除狀態，並<strong>應</strong>把刪除請求廣播到還沒有它的中繼器。
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    客戶端要自己驗證，是因為中繼器一般做不到這個檢查，所以中繼器的處理<strong>不應</strong
+    >被當成權威。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>重要：</strong>
-      刪除在 Nostr 中不是強制性的。中繼器可能忽略刪除請求， 其他用戶可能已經保存了你的事件。發布前請謹慎考慮。
+  <h2>客戶端怎麼顯示</h2>
+  <ul>
+    <li>
+      <strong>可以</strong>完全隱藏被有效刪除請求引用的事件，包括短文、私訊或日後才定義的 kind。
+    </li>
+    <li><strong>也可以</strong>照常顯示，加上圖示或其他標示，表示作者已經「不認」這個事件。</li>
+    <li>
+      <code>content</code> 的刪除原因<strong>可以</strong
+      >拿來取代被刪事件的內容，但介面要清楚標明這是刪除原因，不是原文。
+    </li>
+    <li>刪除請求本身怎麼顯示由客戶端決定：完全不顯示，或醒目地提示都可以。</li>
+  </ul>
+
+  <h2>刪除只是請求</h2>
+  <Callout type="warning" title="不保證刪得掉">
+    <p>
+      中繼器與客戶端可能早就存了原事件，所以刪除請求要無限期保留、到處廣播。即使如此，也不可能從所有中繼器和客戶端刪掉一個事件；客戶端<strong
+        >可以</strong
+      >提醒使用者這一點。另外，對刪除請求再發刪除請求沒有效果，中繼器與客戶端都不必支援「撤回刪除」。
     </p>
-  </div>
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "kind": 5,
-  "pubkey": "<author-pubkey>",
-  "content": "刪除原因（可選）",
-  "tags": [
-    ["e", "<event-id-to-delete>"],
-    ["e", "<another-event-id>"],
-    ["a", "<kind>:<pubkey>:<d-tag>"]  // 刪除可替換事件
-  ],
-  "created_at": 1234567890,
-  "id": "...",
-  "sig": "..."
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">刪除類型</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >標籤</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >用途</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >格式</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-blue-500">"e"</td>
-          <td class="py-3 px-4">刪除特定事件</td>
-          <td class="py-3 px-4 font-mono text-xs">["e", "&lt;event-id&gt;"]</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-purple-500">"a"</td>
-          <td class="py-3 px-4">刪除可替換事件</td>
-          <td class="py-3 px-4 font-mono text-xs">["a", "&lt;kind&gt;:&lt;pubkey&gt;:&lt;d&gt;"]</td
-          >
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">刪除單個事件</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "kind": 5,
-  "content": "發錯了",
-  "tags": [
-    ["e", "abc123..."]
-  ]
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">刪除多個事件</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "kind": 5,
-  "content": "清理舊貼文",
-  "tags": [
-    ["e", "abc123..."],
-    ["e", "def456..."],
-    ["e", "ghi789..."]
-  ]
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    刪除可替換事件（如長文）
-  </h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "kind": 5,
-  "content": "撤回文章",
-  "tags": [
-    ["a", "30023:abc123...:my-article-slug"]
-  ]
-}
-
-// "a" 標籤格式：<kind>:<pubkey>:<d-tag>
-// 用於 kind 30000+ 的可替換事件`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">程式碼範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">發送刪除請求</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`async function deleteEvent(eventId, reason = '') {
-  const deleteEvent = {
-    kind: 5,
-    created_at: Math.floor(Date.now() / 1000),
-    content: reason,
-    tags: [
-      ['e', eventId]
-    ]
-  }
-
-  // 簽名
-  const signed = await window.nostr.signEvent(deleteEvent)
-
-  // 發送到中繼器
-  relay.send(JSON.stringify(['EVENT', signed]))
-
-  return signed
-}
-
-// 使用
-await deleteEvent('abc123...', '發布錯誤')
-await deleteEvent('def456...')  // 無原因`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">批量刪除</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`async function deleteEvents(eventIds, reason = '') {
-  const deleteEvent = {
-    kind: 5,
-    created_at: Math.floor(Date.now() / 1000),
-    content: reason,
-    tags: eventIds.map(id => ['e', id])
-  }
-
-  const signed = await window.nostr.signEvent(deleteEvent)
-  relay.send(JSON.stringify(['EVENT', signed]))
-
-  return signed
-}
-
-// 批量刪除
-await deleteEvents([
-  'abc123...',
-  'def456...',
-  'ghi789...'
-], '清理舊內容')`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">檢查事件是否已刪除</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`async function isDeleted(eventId, authorPubkey) {
-  return new Promise((resolve) => {
-    const sub = relay.subscribe([{
-      kinds: [5],
-      authors: [authorPubkey],
-      '#e': [eventId]
-    }])
-
-    let deleted = false
-
-    sub.on('event', (event) => {
-      // 確認刪除事件是同一作者發的
-      if (event.pubkey === authorPubkey) {
-        deleted = true
-      }
-    })
-
-    sub.on('eose', () => {
-      sub.close()
-      resolve(deleted)
-    })
-  })
-}
-
-// 使用
-const deleted = await isDeleted('abc123...', 'author-pubkey')
-if (deleted) {
-  console.log('此事件已被作者刪除')
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">中繼器行為</h2>
-
-  <div class="not-prose mb-8 space-y-3">
-    {
-      [
-        { behavior: '刪除事件', desc: '中繼器收到 kind 5 後，刪除對應的事件', support: '推薦' },
-        { behavior: '拒絕重發', desc: '已刪除的事件不再接受重新發布', support: '推薦' },
-        { behavior: '保留刪除記錄', desc: '保存 kind 5 事件供客戶端查詢', support: '可選' },
-        { behavior: '忽略刪除', desc: '某些中繼器可能完全忽略刪除請求', support: '允許' },
-      ].map((item) => (
-        <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border-default)]">
-          <div class="flex-1">
-            <h4 class="font-semibold text-[var(--text-primary)]">{item.behavior}</h4>
-            <p class="text-sm text-[var(--text-secondary)]">{item.desc}</p>
-          </div>
-          <span
-            class={`text-xs px-2 py-1 rounded ${
-              item.support === '推薦'
-                ? 'bg-green-500/20 text-green-600'
-                : item.support === '可選'
-                  ? 'bg-yellow-500/20 text-yellow-600'
-                  : 'bg-gray-500/20 text-gray-600'
-            }`}
-          >
-            {item.support}
-          </span>
-        </div>
-      ))
-    }
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">驗證規則</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`function validateDeletion(deleteEvent, targetEvent) {
-  // 1. 必須是 kind 5
-  if (deleteEvent.kind !== 5) return false
-
-  // 2. 刪除者必須是原事件作者
-  if (deleteEvent.pubkey !== targetEvent.pubkey) return false
-
-  // 3. 刪除事件必須引用目標事件
-  const eTags = deleteEvent.tags.filter(t => t[0] === 'e')
-  const hasTarget = eTags.some(t => t[1] === targetEvent.id)
-  if (!hasTarget) return false
-
-  return true
-}
-
-// 注意：只有作者可以刪除自己的事件
-// 其他人的刪除請求應該被忽略`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">客戶端處理</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">應該做</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>查詢時檢查 kind 5 事件</li>
-        <li>隱藏已刪除的事件</li>
-        <li>顯示「已刪除」提示</li>
-        <li>允許用戶刪除自己的內容</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">避免</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>執行他人的刪除請求</li>
-        <li>假設刪除一定成功</li>
-        <li>永久刪除本地快取</li>
-        <li>忽略刪除事件</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">查詢刪除事件</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 查詢特定事件是否被刪除
-["REQ", "check-deleted", {
-  "kinds": [5],
-  "#e": ["<event-id>"]
-}]
-
-// 查詢用戶的所有刪除請求
-["REQ", "user-deletions", {
-  "kinds": [5],
-  "authors": ["<pubkey>"]
-}]
-
-// 查詢特定可替換事件的刪除
-["REQ", "check-addr-deleted", {
-  "kinds": [5],
-  "#a": ["30023:<pubkey>:<d-tag>"]
-}]`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">限制與考量</h2>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400 mb-3">
-      <strong>刪除不是萬能的：</strong>
-    </p>
-    <ul class="space-y-1 text-sm text-red-700 dark:text-red-400">
-      <li>其他用戶可能已保存你的事件</li>
-      <li>某些中繼器可能不支援刪除</li>
-      <li>刪除前的內容可能已被引用或轉發</li>
-      <li>網路快照服務可能保留記錄</li>
-    </ul>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>最佳實踐：</strong>
-      在發布敏感內容前三思。使用刪除功能作為「盡力而為」的補救措施， 而非可靠的隱私保護機制。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：<code>e</code>、<code>a</code> 標籤與 kind 範圍
+    </li>
+    <li><a href="/tech/nostr/nip-40">NIP-40 過期時間戳</a>：事先約定事件何時過期</li>
+    <li><a href="/tech/nostr/nip-70">NIP-70 受保護事件</a>：限制誰能把事件發布到中繼器</li>
+  </ul>
 </ArticleLayout>
