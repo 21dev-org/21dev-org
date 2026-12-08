@@ -1,3 +1,5 @@
+import { makeNeighbors, titlesFrom } from '@/lib/reading-order';
+
 /**
  * Reading order of the Bitcoin Core section. The hub page groups by this,
  * and ArticleLayout derives every page's prev/next links from the flattened
@@ -77,22 +79,5 @@ const raw = import.meta.glob('../pages/tech/bitcoin-core/*.astro', {
   eager: true,
 }) as Record<string, string>;
 
-const titles: Record<string, string> = Object.fromEntries(
-  Object.entries(raw).map(([path, src]) => [
-    path.split('/').pop()!.replace('.astro', ''),
-    src.match(/\btitle="([^"]+)"/)?.[1] ?? '',
-  ])
-);
-
-type Link = { title: string; href: string };
-
 /** prev/next for a /tech/bitcoin-core/<slug> path; null for other paths. */
-export function coreNeighbors(pathname: string): { prev?: Link; next?: Link } | null {
-  const slug = pathname.match(/^\/tech\/bitcoin-core\/([^/]+)\/?$/)?.[1];
-  if (!slug) return null;
-  const i = coreOrder.indexOf(slug);
-  if (i < 0) return null;
-  const link = (s?: string): Link | undefined =>
-    s ? { title: titles[s] || s, href: `/tech/bitcoin-core/${s}` } : undefined;
-  return { prev: link(coreOrder[i - 1]), next: link(coreOrder[i + 1]) };
-}
+export const coreNeighbors = makeNeighbors('/tech/bitcoin-core', coreOrder, titlesFrom(raw));
