@@ -1,0 +1,213 @@
+---
+/**
+ * NIP-02 petname path resolver. A few follow lists (kind 3 p tags with a
+ * petname in the 4th slot) are given by the page; type a path such as
+ * `~/erin/charlie` or `~npub1…/charlie` and watch it resolve one component at
+ * a time, each looked up in the follow list of the previous result
+ * (02.md:50-68). Offline only: NIP-05 roots like `~carol@names.com` are
+ * recognised but not fetched.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Person {
+  name: string;
+  pubkey: string;
+  npub: string;
+  /** [pubkey, petname] pairs from this person's kind 3 */
+  follows: [string, string][];
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  /** first person is the logged-in user (the `~/` root) */
+  people: Person[];
+  presets: string[];
+}
+const { label = '互動圖', title = '解析 petname 路徑', caption, people, presets } = Astro.props;
+const nameOf = (pk: string) => people.find((p) => p.pubkey === pk)?.name ?? `${pk.slice(0, 8)}…`;
+---
+
+<VizFrame label={label} title={title} hint="輸入路徑" caption={caption} tone="quantum">
+  <div data-ns-b3-pet data-people={JSON.stringify(people)} data-default={presets[0]}>
+    <div class="grid gap-2 sm:grid-cols-2">
+      {
+        people.map((p, i) => (
+          <div
+            class="pt-card rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3"
+            data-pt-card={p.pubkey}
+          >
+            <strong class="text-sm text-[var(--text-primary)]">
+              {p.name}
+              {i === 0 && '（你）'}
+            </strong>
+            <span class="block font-mono text-[11px] text-[var(--text-secondary)]">
+              {p.pubkey.slice(0, 12)}…
+            </span>
+            <ul class="mt-2 list-none space-y-1 !pl-0 text-[12.5px] text-[var(--text-secondary)]">
+              {p.follows.map(([pk, pet]) => (
+                <li data-pt-row={`${p.pubkey}:${pet}`}>
+                  <code>{pet}</code> → {nameOf(pk)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </div>
+
+    <label class="mt-4 block">
+      <span class="text-[12px] text-[var(--text-secondary)]">路徑</span>
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="300"
+        data-pt-in
+        class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none"
+      />
+    </label>
+    <p class="pt-err mt-1.5 text-[12px]" data-pt-err hidden></p>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例路徑">
+      {
+        presets.map((p) => (
+          <button type="button" class="v-btn font-mono" data-pt-preset={p}>
+            {p.length > 28 ? `${p.slice(0, 18)}…${p.slice(-10)}` : p}
+          </button>
+        ))
+      }
+    </div>
+    <ol
+      class="mt-4 space-y-1.5 text-sm text-[var(--text-secondary)]"
+      data-pt-steps
+      aria-live="polite"
+    >
+    </ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b3-pet] .pt-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b3-pet] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b3-pet] .pt-card[data-on='true'] {
+    border-color: var(--quantum);
+  }
+  [data-ns-b3-pet] li[data-on='true'] {
+    color: var(--quantum-ink);
+    font-weight: 600;
+  }
+  [data-ns-b3-pet] .pt-ok {
+    color: var(--ok-ink);
+  }
+  [data-ns-b3-pet] .pt-bad {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { nip19Decode } from '@/lib/nostr';
+  import { reflect } from '@/lib/validate';
+
+  type Person = { name: string; pubkey: string; npub: string; follows: [string, string][] };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const people = JSON.parse(root.dataset.people || '[]') as Person[];
+    const input = root.querySelector<HTMLInputElement>('[data-pt-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-pt-err]');
+    const steps = root.querySelector<HTMLElement>('[data-pt-steps]')!;
+    const cards = [...root.querySelectorAll<HTMLElement>('[data-pt-card]')];
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-pt-row]')];
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-pt-preset]')];
+    const find = (pk: string) => people.find((p) => p.pubkey === pk);
+    const label = (pk: string) => find(pk)?.name ?? `${pk.slice(0, 8)}…`;
+    input.value = root.dataset.default ?? '~/';
+
+    const clear = () => {
+      cards.forEach((c) => (c.dataset.on = 'false'));
+      rows.forEach((r) => (r.dataset.on = 'false'));
+    };
+    const fail = (msg: string, lines: string[] = []) => {
+      reflect(input, err, { ok: false, error: msg });
+      steps.innerHTML = lines.join('');
+    };
+
+    const render = () => {
+      clear();
+      const raw = input.value.trim();
+      if (raw === '') return fail('請輸入路徑，例如 ~/erin/charlie。');
+      if (!raw.startsWith('~'))
+        return fail('路徑以 ~ 開頭：~/ 代表目前登入的使用者，~npub1…/ 指定其他起點。');
+      const slash = raw.indexOf('/');
+      const rootPart = slash < 0 ? raw.slice(1) : raw.slice(1, slash);
+      const comps = slash < 0 ? [] : raw.slice(slash + 1).split('/');
+      let cur: string;
+      if (rootPart === '') {
+        cur = people[0].pubkey;
+      } else if (rootPart.includes('@')) {
+        return fail(
+          `「${rootPart}」是「名字@網域」形式（NIP-05 識別碼）：要先向該網域查詢公鑰，這張圖不連網，所以只示範 ~/ 與 ~npub 起點。`
+        );
+      } else {
+        try {
+          const d = nip19Decode(rootPart);
+          if (d.type !== 'npub') return fail(`起點必須是 npub，這是 ${d.type}。`);
+          cur = d.hex;
+        } catch (e) {
+          return fail(`起點不是有效的 npub：${(e as Error).message}`);
+        }
+        if (!find(cur)) return fail('這個 npub 不在圖上的示範資料裡，查不到他的追蹤清單。');
+      }
+      if (comps.length === 0 || comps.every((c) => c === ''))
+        return fail('路徑至少要有一段 petname，例如 ~/erin。');
+      const lines: string[] = [`<li>起點：<strong>${esc(label(cur))}</strong></li>`];
+      for (const c of comps) {
+        if (c === '') return fail('路徑裡有空的一段（連續的 /）。', lines);
+        if (!/^[A-Za-z0-9_]+$/.test(c))
+          return fail(`「${c}」不合格：petname 只能有 ASCII 字母、數字或 _。`, lines);
+        const who = find(cur);
+        cards.find((x) => x.dataset.ptCard === cur)?.setAttribute('data-on', 'true');
+        const hit = who?.follows.find(([, pet]) => pet === c);
+        if (!who || !hit) {
+          lines.push(
+            `<li class="pt-bad">✗ 在 ${esc(label(cur))} 的追蹤清單裡找不到 <code>${esc(c)}</code></li>`
+          );
+          return fail(`解析失敗：${label(cur)} 沒有叫「${c}」的 petname。`, lines);
+        }
+        rows.find((r) => r.dataset.ptRow === `${cur}:${c}`)?.setAttribute('data-on', 'true');
+        lines.push(
+          `<li>在 <strong>${esc(label(cur))}</strong> 的清單查 <code>${esc(c)}</code> → <strong>${esc(label(hit[0]))}</strong></li>`
+        );
+        cur = hit[0];
+      }
+      reflect(input, err, { ok: true, value: cur });
+      lines.push(
+        `<li class="pt-ok">✓ 解析結果：${esc(label(cur))}（<code>${cur.slice(0, 16)}…</code>）</li>`
+      );
+      steps.innerHTML = lines.join('');
+    };
+    const onPreset = (e: Event) => {
+      input.value = (e.currentTarget as HTMLElement).dataset.ptPreset!;
+      render();
+    };
+    input.addEventListener('input', render);
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b3-pet]').forEach(mount)
+  );
+</script>

@@ -1,372 +1,165 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import NsB1HllOffset from '@/components/doc/NsB1HllOffset.astro';
 ---
 
 <ArticleLayout
-  title="NIP-45: Counting Results"
-  description="使用 COUNT 請求高效獲取事件數量統計"
+  title="NIP-45 事件計數"
+  description="COUNT 讓客戶端只問「有幾筆」而不必下載所有事件；中繼器還能附上 HyperLogLog 暫存器，讓客戶端合併多個中繼器的結果。附 offset 與暫存器的互動計算。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-45' },
+    { label: 'NIP-45 事件計數' },
   ]}
+  difficulty="advanced"
+  readingTime="9 分鐘"
+  tags={['NIP-45']}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR>
+    <p>
+      ① <code>COUNT</code> 用和 <code>REQ</code> 一樣的過濾條件，中繼器只回一個數字 <code
+        >{'{"count": n}'}</code
+      >。
+    </p>
+    <p>② 中繼器可以回近似值，並可附上 256 個暫存器的 HyperLogLog（<code>hll</code>）。</p>
+    <p>③ 不同中繼器的 <code>hll</code> 逐格取最大值就能合併，估出反應、留言、追蹤者等數量。</p>
+  </TLDR>
+
+  <h2>為什麼需要 COUNT</h2>
   <p>
-    NIP-45 定義了 <code>COUNT</code> 請求類型，允許客戶端向中繼器查詢符合條件的事件數量， 而無需下載所有事件。這對於顯示追蹤者數量、按讚數、回覆數等統計資訊非常有用。
+    有些查詢貴得離譜：要知道某人有多少追蹤者，客戶端得抓下所有提到他的 kind 3
+    追蹤清單，只為了數一數。把結果交給客戶端或獨立的索引伺服器快取都行，但 NIP-45
+    認為這兩種做法都等於在 Nostr 上加一層協議，侵蝕了去中心化。<code>COUNT</code>
+    讓中繼器直接回答數量。這個 NIP 是可選的；README 清單裡的標題是 Counting results，檔案本身的標題是
+    Event Counts。
   </p>
 
-  <h2 id="count-request">COUNT 請求</h2>
+  <h2>請求與回應</h2>
   <p>
-    COUNT 請求的格式與 REQ 類似，但使用 <code>COUNT</code> 動詞：
+    客戶端送 <code>["COUNT", &lt;查詢 id&gt;, &lt;過濾條件&gt;…]</code>，過濾條件和 <a
+      href="/tech/nostr/nip-01">NIP-01</a
+    > 的 <code>REQ</code> 相同；多個過濾條件之間是 OR，合併成<strong>一個</strong
+    >計數。按「下一步」看三種回應：
+  </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="精確、近似、拒絕"
+    tone="quantum"
+    actors={['客戶端', '中繼器']}
+    messages={[
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'COUNT "q1"',
+        note: '<code>["COUNT", "q1", {"kinds": [1, 7], "authors": [&lt;公鑰&gt;]}]</code>：某人發過幾則短文和反應。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'COUNT "q1" {count: 5}',
+        note: '<code>["COUNT", "q1", {"count": 5}]</code>：回應同樣以 <code>COUNT</code> 開頭，接查詢 id 與結果物件。',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'COUNT "q2"',
+        note: '<code>["COUNT", "q2", {"kinds": [1]}]</code>：全部的 kind 1，數量很大。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'COUNT "q2" 近似',
+        note: '<code>["COUNT", "q2", {"count": 93412452, "approximate": true}]</code>：中繼器可以用機率方法省運算，並<strong>可以</strong>用 <code>approximate</code> 標明這是估計值。',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'COUNT "q3"',
+        note: '<code>["COUNT", "q3", {"kinds": [1059], "#p": [&lt;公鑰&gt;]}]</code>：想數別人收到的 gift wrap 私訊。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'CLOSED auth-required',
+        note: '<code>["CLOSED", "q3", "auth-required: cannot count other people\'s DMs"]</code>：中繼器決定不回答時，<strong>必須</strong>回 <code>CLOSED</code>。<code>auth-required</code> 前綴來自 <a href="/tech/nostr/nip-42">NIP-42</a>。',
+        kind: 'fail',
+      },
+    ]}
+    legend={{ normal: '請求與計數結果', fail: '中繼器拒絕計數' }}
+    caption="三組請求與數字都取自 NIP-45 的範例。"
+  />
+
+  <h2>HyperLogLog：合併多個中繼器</h2>
+  <p>
+    單純的數字無法相加：同一個反應可能存在三個中繼器上，加起來就重複算了。所以中繼器可以多回一個十六進位的
+    <code>hll</code>：
+  </p>
+  <pre><code>{`["COUNT", <id>, {"count": <整數>, "hll": "<512 字元十六進位>"}]`}</code></pre>
+  <p>
+    <code>hll</code> 是 256 個暫存器，每個 1 byte（uint8）串起來。中繼器端的算法是互通唯一需要的部分：
+  </p>
+  <ol>
+    <li>收到符合資格的過濾條件，先從它確定性地算出 <code>offset</code>。</li>
+    <li>256 個暫存器全部設成 0。</li>
+    <li>
+      對每個要被計數的事件：讀作者 <code>pubkey</code> 第 <code>offset</code> 個位元組當暫存器編號
+      <code>ri</code>；從第 <code>offset+1</code> 個位元組開始數前導零位元數再加 1；比暫存器原值大就存進去。
+    </li>
+  </ol>
+  <p>
+    <code>offset</code> 的算法：取過濾條件裡第一個 <code>#</code> 標籤條件的第一個值，轉成 64 字元十六進位（id
+    或公鑰原樣使用；<code>&lt;kind&gt;:&lt;pubkey&gt;:&lt;d&gt;</code> 位址取 pubkey；其他字串取 SHA-256），讀第
+    32 個字元當十六進位數字，再加 8。所以 <code>offset</code> 一定落在 8 到 23。
+  </p>
+  <NsB1HllOffset label="Fig. 2" />
+  <p>
+    客戶端合併時，把各中繼器的 <code>hll</code>
+    逐格取最大值即可，不管來自哪個中繼器。最後從暫存器估計總數的方法，NIP-45 刻意不寫，請參考實作；估計方式也可能有不同變體。沒有標籤條件的過濾條件，目前沒有定義怎麼算
+    HLL。
+  </p>
+  <Callout type="info" title="offset 為什麼要固定">
+    <p>
+      <code>offset</code> 只由過濾條件決定，中繼器才能把某個 id 或公鑰的 HLL 快取起來，甚至不保存事件本身就預先算好（例如反應數），不必每次都從資料庫數上千個事件。
+    </p>
+  </Callout>
+
+  <h2>常用查詢與注意事項</h2>
+  <p>中繼器可能只對這些常見查詢快取或預算 HLL，其他查詢不數：</p>
+  <div class="overflow-x-auto">
+    <table>
+      <thead>
+        <tr><th>要數什麼</th><th>過濾條件</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>反應數</td><td><code>{'{"#e": ["<id>"], "kinds": [7]}'}</code></td></tr>
+        <tr><td>轉發數</td><td><code>{'{"#e": ["<id>"], "kinds": [6]}'}</code></td></tr>
+        <tr><td>引用數</td><td><code>{'{"#q": ["<id>"], "kinds": [1, 1111]}'}</code></td></tr>
+        <tr><td>回覆數</td><td><code>{'{"#e": ["<id>"], "kinds": [1]}'}</code></td></tr>
+        <tr><td>留言數</td><td><code>{'{"#E": ["<id>"], "kinds": [1111]}'}</code></td></tr>
+        <tr><td>追蹤者數</td><td><code>{'{"#p": ["<pubkey>"], "kinds": [3]}'}</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>這些查詢都只有一個標籤條件、裡面只有一個值，實作者不必在意欄位出現的順序。</p>
+  <Callout type="warning" title="計數可以被灌水">
+    <p>
+      有人可以刻意挖出在 HLL
+      讀取位置有很多前導零的公鑰，讓一個讚「算得比較多」；每個目標都得挖一把新公鑰，本質上和開一堆假帳號按讚差不多。對策也一樣：客戶端不要從什麼都收的開放中繼器取計數，改用有過濾機制、比較可能只有真人能發文的中繼器。
+    </p>
+  </Callout>
+  <p>
+    客戶端也可以把自己從原始事件算的 HLL 和中繼器回的合併：例如從不支援 HLL 的中繼器 A
+    抓反應事件逐一套用算法，再和 B、C 回傳的
+    <code>hll</code> 合併；存起來之後，下次只要抓 A 的新反應、重新下載 B、C 的值即可，下載量少得多。
   </p>
 
-  <pre><code class="language-json" is:raw>["COUNT", "&lt;subscription_id&gt;", &lt;filter&gt;, ...]</code></pre>
-
-  <h3>過濾器</h3>
-  <p>過濾器格式與 NIP-01 的 REQ 請求相同：</p>
-
-  <pre><code class="language-json" is:raw>{
-  "kinds": [1],
-  "authors": ["pubkey1", "pubkey2"],
-  "#e": ["event_id"],
-  "#p": ["pubkey"],
-  "since": 1700000000,
-  "until": 1700100000
-}</code></pre>
-
-  <h2 id="count-response">COUNT 回應</h2>
-  <p>中繼器回應包含計數結果：</p>
-
-  <pre><code class="language-json" is:raw>["COUNT", "&lt;subscription_id&gt;", {"count": 238}]</code></pre>
-
-  <h3>可選的近似值標記</h3>
-  <p>當計數可能不精確時，中繼器可以標記為近似值：</p>
-
-  <pre><code class="language-json" is:raw>["COUNT", "&lt;subscription_id&gt;", {"count": 238, "approximate": true}]</code></pre>
-
-  <h2 id="examples">使用範例</h2>
-
-  <h3>統計追蹤者數量</h3>
-  <pre><code class="language-json" is:raw>// 請求
-["COUNT", "followers", {"kinds": [3], "#p": ["目標用戶公鑰"]}]
-
-// 回應
-["COUNT", "followers", {"count": 1523}]</code></pre>
-
-  <h3>統計貼文按讚數</h3>
-  <pre><code class="language-json" is:raw>// 請求
-["COUNT", "likes", {"kinds": [7], "#e": ["貼文事件ID"]}]
-
-// 回應
-["COUNT", "likes", {"count": 42}]</code></pre>
-
-  <h3>統計回覆數</h3>
-  <pre><code class="language-json" is:raw>// 請求
-["COUNT", "replies", {"kinds": [1], "#e": ["原始貼文ID"]}]
-
-// 回應
-["COUNT", "replies", {"count": 15}]</code></pre>
-
-  <h3>統計用戶貼文數</h3>
-  <pre><code class="language-json" is:raw>// 請求
-["COUNT", "posts", {"kinds": [1], "authors": ["用戶公鑰"]}]
-
-// 回應
-["COUNT", "posts", {"count": 892}]</code></pre>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>基礎計數函數</h3>
-  <pre><code class="language-typescript" is:raw>interface CountResult {
-  count: number;
-  approximate?: boolean;
-}
-
-async function countEvents(
-  relay: WebSocket,
-  filter: object
-): Promise&lt;CountResult&gt; {
-  return new Promise((resolve, reject) => {
-    const subId = Math.random().toString(36).substring(7);
-    const timeout = setTimeout(() => {
-      reject(new Error('Count request timeout'));
-    }, 10000);
-
-    const handler = (event: MessageEvent) => {
-      const data = JSON.parse(event.data);
-
-      if (data[0] === 'COUNT' && data[1] === subId) {
-        clearTimeout(timeout);
-        relay.removeEventListener('message', handler);
-        resolve(data[2]);
-      }
-    };
-
-    relay.addEventListener('message', handler);
-    relay.send(JSON.stringify(['COUNT', subId, filter]));
-  });
-}
-
-// 使用範例
-const result = await countEvents(relay, {
-  kinds: [7],
-  '#e': ['event_id'],
-});
-console.log(`按讚數: ${result.count}`);</code></pre>
-
-  <h3>多中繼器計數</h3>
-  <pre><code class="language-typescript" is:raw>interface MultiRelayCountResult {
-  total: number;
-  byRelay: Map&lt;string, number&gt;;
-  hasApproximate: boolean;
-}
-
-async function countFromMultipleRelays(
-  relayUrls: string[],
-  filter: object
-): Promise&lt;MultiRelayCountResult&gt; {
-  const results = await Promise.allSettled(
-    relayUrls.map(async (url) => {
-      const ws = new WebSocket(url);
-      await new Promise((resolve) => (ws.onopen = resolve));
-
-      try {
-        const result = await countEvents(ws, filter);
-        return { url, ...result };
-      } finally {
-        ws.close();
-      }
-    })
-  );
-
-  const byRelay = new Map&lt;string, number&gt;();
-  let hasApproximate = false;
-  let maxCount = 0;
-
-  for (const result of results) {
-    if (result.status === 'fulfilled') {
-      byRelay.set(result.value.url, result.value.count);
-      maxCount = Math.max(maxCount, result.value.count);
-      if (result.value.approximate) {
-        hasApproximate = true;
-      }
-    }
-  }
-
-  return {
-    total: maxCount, // 取最大值作為總數
-    byRelay,
-    hasApproximate,
-  };
-}</code></pre>
-
-  <h3>社交統計類別</h3>
-  <pre><code class="language-typescript" is:raw>class NostrStats {
-  private relays: string[];
-
-  constructor(relays: string[]) {
-    this.relays = relays;
-  }
-
-  // 獲取追蹤者數量
-  async getFollowerCount(pubkey: string): Promise&lt;number&gt; {
-    const result = await countFromMultipleRelays(this.relays, {
-      kinds: [3],
-      '#p': [pubkey],
-    });
-    return result.total;
-  }
-
-  // 獲取關注數量
-  async getFollowingCount(pubkey: string): Promise&lt;number&gt; {
-    // 需要獲取 kind 3 事件並計算 p 標籤數量
-    // COUNT 無法直接計算這個
-    return 0;
-  }
-
-  // 獲取貼文按讚數
-  async getReactionCount(eventId: string): Promise&lt;number&gt; {
-    const result = await countFromMultipleRelays(this.relays, {
-      kinds: [7],
-      '#e': [eventId],
-    });
-    return result.total;
-  }
-
-  // 獲取貼文回覆數
-  async getReplyCount(eventId: string): Promise&lt;number&gt; {
-    const result = await countFromMultipleRelays(this.relays, {
-      kinds: [1],
-      '#e': [eventId],
-    });
-    return result.total;
-  }
-
-  // 獲取貼文轉發數
-  async getRepostCount(eventId: string): Promise&lt;number&gt; {
-    const result = await countFromMultipleRelays(this.relays, {
-      kinds: [6],
-      '#e': [eventId],
-    });
-    return result.total;
-  }
-
-  // 獲取貼文 Zap 數量
-  async getZapCount(eventId: string): Promise&lt;number&gt; {
-    const result = await countFromMultipleRelays(this.relays, {
-      kinds: [9735],
-      '#e': [eventId],
-    });
-    return result.total;
-  }
-
-  // 獲取用戶貼文數量
-  async getPostCount(pubkey: string): Promise&lt;number&gt; {
-    const result = await countFromMultipleRelays(this.relays, {
-      kinds: [1],
-      authors: [pubkey],
-    });
-    return result.total;
-  }
-}
-
-// 使用範例
-const stats = new NostrStats([
-  'wss://relay.damus.io',
-  'wss://relay.nostr.band',
-  'wss://nos.lol',
-]);
-
-const pubkey = '用戶公鑰';
-const followers = await stats.getFollowerCount(pubkey);
-const posts = await stats.getPostCount(pubkey);
-
-console.log(`追蹤者: ${followers}, 貼文: ${posts}`);</code></pre>
-
-  <h3>React Hook</h3>
-  <pre><code class="language-typescript" is:raw>import { useState, useEffect } from 'react';
-
-interface EventStats {
-  reactions: number;
-  replies: number;
-  reposts: number;
-  zaps: number;
-  loading: boolean;
-}
-
-function useEventStats(eventId: string, relays: string[]): EventStats {
-  const [stats, setStats] = useState&lt;EventStats&gt;({
-    reactions: 0,
-    replies: 0,
-    reposts: 0,
-    zaps: 0,
-    loading: true,
-  });
-
-  useEffect(() => {
-    const nostrStats = new NostrStats(relays);
-
-    Promise.all([
-      nostrStats.getReactionCount(eventId),
-      nostrStats.getReplyCount(eventId),
-      nostrStats.getRepostCount(eventId),
-      nostrStats.getZapCount(eventId),
-    ]).then(([reactions, replies, reposts, zaps]) => {
-      setStats({
-        reactions,
-        replies,
-        reposts,
-        zaps,
-        loading: false,
-      });
-    });
-  }, [eventId, relays]);
-
-  return stats;
-}
-
-// 使用範例
-function PostStats({ eventId }: { eventId: string }) {
-  const stats = useEventStats(eventId, RELAYS);
-
-  if (stats.loading) {
-    return &lt;div&gt;載入中...&lt;/div&gt;;
-  }
-
-  return (
-    &lt;div className="stats"&gt;
-      &lt;span&gt;❤️ {stats.reactions}&lt;/span&gt;
-      &lt;span&gt;💬 {stats.replies}&lt;/span&gt;
-      &lt;span&gt;🔁 {stats.reposts}&lt;/span&gt;
-      &lt;span&gt;⚡ {stats.zaps}&lt;/span&gt;
-    &lt;/div&gt;
-  );
-}</code></pre>
-
-  <h2 id="relay-support">中繼器支援檢測</h2>
-  <pre><code class="language-typescript" is:raw>async function supportsCount(relayUrl: string): Promise&lt;boolean&gt; {
-  try {
-    const response = await fetch(
-      relayUrl.replace('wss://', 'https://').replace('ws://', 'http://'),
-      { headers: { Accept: 'application/nostr+json' } }
-    );
-    const info = await response.json();
-    return info.supported_nips?.includes(45) ?? false;
-  } catch {
-    return false;
-  }
-}
-
-// 過濾支援 COUNT 的中繼器
-async function getCountSupportedRelays(relays: string[]): Promise&lt;string[]&gt; {
-  const results = await Promise.all(
-    relays.map(async (relay) => ({
-      relay,
-      supported: await supportsCount(relay),
-    }))
-  );
-  return results.filter((r) => r.supported).map((r) => r.relay);
-}</code></pre>
-
-  <h2 id="limitations">限制與注意事項</h2>
+  <h2>延伸閱讀</h2>
   <ul>
-    <li><strong>中繼器支援</strong>：並非所有中繼器都支援 COUNT</li>
-    <li><strong>準確性</strong>：不同中繼器可能返回不同數值</li>
-    <li><strong>近似值</strong>：大量資料時可能返回近似值</li>
-    <li><strong>效能限制</strong>：某些中繼器可能限制 COUNT 請求頻率</li>
-    <li><strong>無法聚合</strong>：無法直接進行 SUM、AVG 等聚合運算</li>
-  </ul>
-
-  <h2 id="best-practices">最佳實踐</h2>
-  <ul>
-    <li><strong>快取結果</strong>：統計資料變化不頻繁，可以快取</li>
-    <li><strong>降級處理</strong>：不支援時改用 REQ 計數</li>
-    <li><strong>多中繼器查詢</strong>：取最大值獲得更準確的統計</li>
-    <li><strong>顯示近似</strong>：當 approximate 為 true 時顯示 ≈ 符號</li>
-  </ul>
-
-  <h2 id="related-nips">相關 NIPs</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-01">NIP-01</a>：基本協議 - REQ 請求</li>
-    <li><a href="/tech/nostr/nip-11">NIP-11</a>：中繼器資訊 - 功能發現</li>
-    <li><a href="/tech/nostr/nip-25">NIP-25</a>：反應 - 按讚事件</li>
-    <li><a href="/tech/nostr/nip-57">NIP-57</a>：Zaps - 打賞事件</li>
-  </ul>
-
-  <h2 id="references">參考資源</h2>
-  <ul>
-    <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/45.md"
-        target="_blank"
-        rel="noopener noreferrer">NIP-45 規範</a
-      >
-    </li>
-    <li>
-      <a href="https://github.com/nbd-wtf/nostr-tools" target="_blank" rel="noopener noreferrer"
-        >nostr-tools</a
-      >
-    </li>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：過濾條件與 <code>CLOSED</code></li>
+    <li><a href="/tech/nostr/nip-25">NIP-25 反應</a>：kind 7，最常被計數的事件</li>
+    <li><a href="/tech/nostr/nip-65">NIP-65 中繼器清單</a>：該向哪些中繼器要計數</li>
   </ul>
 </ArticleLayout>

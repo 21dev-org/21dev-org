@@ -1,367 +1,220 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import NsB3Thread from '@/components/doc/NsB3Thread.astro';
+import { eventId, getPublicKey, nip19Encode, DEMO_SECRET, DEMO_SECRET_B } from '@/lib/nostr';
+
+const relay = 'wss://relay.example.com';
+const alice = getPublicKey(DEMO_SECRET);
+const bob = getPublicKey(DEMO_SECRET_B);
+// 第三個人：借用 NIP-06 原文測試向量 #1 的公鑰（06.md:24）；這裡只算 id，不簽章
+const carol = '17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917';
+const names = { [alice]: 'Alice', [bob]: 'Bob', [carol]: 'Carol' };
+
+const aBody = {
+  pubkey: bob,
+  created_at: 1767225000,
+  kind: 1,
+  tags: [] as string[][],
+  content: '週末有人要去爬山嗎？',
+};
+const aId = eventId(aBody);
+const bBody = {
+  pubkey: carol,
+  created_at: 1767225300,
+  kind: 1,
+  tags: [
+    ['e', aId, relay, 'root', bob],
+    ['p', bob],
+  ],
+  content: '我要！去哪座？',
+};
+const bId = eventId(bBody);
+const cTags = [
+  ['e', aId, relay, 'root', bob],
+  ['e', bId, relay, 'reply', carol],
+  ['p', bob],
+  ['p', carol],
+];
+const cContent = '我也想去，算我一個。';
+const cId = eventId({
+  pubkey: alice,
+  created_at: 1767225600,
+  kind: 1,
+  tags: cTags,
+  content: cContent,
+});
+const nev = (id: string, author: string) =>
+  nip19Encode({ type: 'nevent', id, relays: [relay], author, kind: 1 });
+const thread = [
+  {
+    key: 'A',
+    name: 'Bob',
+    content: aBody.content,
+    id: aId,
+    pubkey: bob,
+    p: [],
+    nevent: nev(aId, bob),
+  },
+  {
+    key: 'B',
+    name: 'Carol',
+    content: bBody.content,
+    id: bId,
+    pubkey: carol,
+    p: [bob],
+    parent: 'A',
+    nevent: nev(bId, carol),
+  },
+  {
+    key: 'C',
+    name: 'Alice',
+    content: cContent,
+    id: cId,
+    pubkey: alice,
+    p: [bob, carol],
+    parent: 'B',
+    nevent: nev(cId, alice),
+  },
+];
 ---
 
 <ArticleLayout
-  title="NIP-10 回覆與標記"
-  description="深入了解 Nostr 的對話串結構，回覆、標記和事件引用機制。"
+  title="NIP-10 文字短文與討論串"
+  description="kind 1 短文怎麼用標記為 root 與 reply 的 e 標籤組成討論串、p 標籤要通知誰、引用為什麼用 q 標籤，以及已棄用的位置式 e 標籤怎麼讀。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-10 回覆與標記' },
+    { label: 'NIP-10 文字短文與討論串' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['NIP-10']}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 NIP-10？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    NIP-10 定義了 Nostr 中對話串（threading）的結構，規範如何在事件中標記回覆、
-    引用和提及。這讓客戶端可以正確顯示對話脈絡和通知相關用戶。
+  <TLDR>
+    <p>
+      ① kind 1 是純文字短文；回覆用 <code
+        >["e", &lt;id&gt;, &lt;中繼器&gt;, &lt;標記&gt;, &lt;作者&gt;]</code
+      >，標記只有 <code>root</code> 與 <code>reply</code> 兩種。
+    </p>
+    <p>
+      ② 直接回覆根的只帶一個 <code>root</code>；更深的回覆依序帶 <code>root</code> 再帶 <code
+        >reply</code
+      >，<code>p</code> 標籤 = 上一則的 <code>p</code> 加上它的作者。
+    </p>
+    <p>③ 引用不是回覆：用 <code>q</code> 標籤。沒有標記的位置式 <code>e</code> 已棄用。</p>
+  </TLDR>
+
+  <h2>kind 1：純文字短文</h2>
+  <ul>
+    <li>
+      <code>content</code> 是給人讀的文字，<strong>不應</strong>使用 Markdown、HTML 這類標記語言。
+    </li>
+    <li>
+      帶 <code>e</code> 標籤的 kind 1 就是對其他 kind 1 的回覆。kind 1 <strong>不得</strong
+      >拿來回覆其他 kind；那種情況用 <a href="/tech/nostr/nip-22">NIP-22</a> 評論。
+    </li>
+    <li>
+      <code>e</code> 標籤<strong>應</strong>依回覆鏈排序：從根到直接的上一則。
+    </li>
+  </ul>
+
+  <h2>標記式 e 標籤</h2>
+  <p>下面是討論串第三則（Alice 回覆 Carol，Carol 回覆的是 Bob 的根貼文）。點標籤看每一格的意思：</p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="回覆的回覆：root、reply 與 p"
+    kind={1}
+    content={cContent}
+    tags={[
+      {
+        tag: cTags[0],
+        note: '<code>root</code>：整個討論串的根（Bob 的貼文 A）。格式 <code>["e", &lt;事件 id&gt;, &lt;中繼器&gt;, &lt;標記&gt;, &lt;作者公鑰&gt;]</code>：中繼器<strong>應</strong>填有效網址，也可以是 <code>""</code>；作者公鑰可選，但<strong>應</strong>填，供 outbox 模型在中繼器提示找不到時到作者的寫入中繼器去找。',
+      },
+      {
+        tag: cTags[1],
+        note: '<code>reply</code>：直接回覆的那一則（Carol 的 B）。排在 <code>root</code> 之後，符合「從根到直接上一則」的順序。',
+      },
+      {
+        tag: cTags[2],
+        note: '<code>p</code>：B 原本的 <code>p</code> 標籤（Bob）。',
+      },
+      {
+        tag: cTags[3],
+        note: '<code>p</code>：B 的作者（Carol）。回覆 E 時，<code>p</code> 應包含 E 所有的 <code>p</code> 再加上 E 的 <code>pubkey</code>，順序不拘。',
+      },
+    ]}
+    caption="Alice 用公開測試金鑰（BIP-340 向量 #1）在建置時簽出；Bob 是向量 #2；Carol 借用 NIP-06 原文測試向量的公鑰，只用來算 id。A、B 的 id 都是真的雜湊值。"
+  />
+  <Callout type="info" title="直接回覆根：只要一個 root">
+    <p>
+      回覆根貼文時，只放<strong>一個</strong>標記為 <code>root</code> 的 <code>e</code>，不要再加
+      <code>reply</code>。這種標記式寫法比較好，因為事件可以提到別的事件，而不會和根或回覆對象搞混。
+    </p>
+  </Callout>
+
+  <h2>動手：回覆、引用、舊寫法</h2>
+  <p>
+    選討論串中的一則，再選動作，看新的 kind 1 要帶哪些標籤。回覆 A 與回覆 B 的差別，就是 NIP-10
+    需要分清楚的地方：
+  </p>
+  <NsB3Thread
+    label="Fig. 2"
+    notes={thread}
+    relay={relay}
+    names={names}
+    caption="id 在建置時算出；引用時的 nevent 由 @/lib/nostr 編碼（含中繼器、作者與 kind）。中繼器網址是保留網域的範例。"
+  />
+
+  <h3>p 標籤：通知誰</h3>
+  <p>
+    kind 1 的 <code>p</code> 標籤記錄誰參與了這個回覆串。原文的例子：作者 <code>a1</code> 的事件帶
+    <code>p</code> 標籤 <code>p1</code>、<code>p2</code>、<code>p3</code>，回覆它的事件
+    <code>p</code> 就應是 <code>a1</code>、<code>p1</code>、<code>p2</code>、<code>p3</code
+    >，順序不拘。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-purple-500/10 border border-purple-500/30">
-    <p class="text-sm text-purple-700 dark:text-purple-400">
-      <strong>核心概念：</strong>
-      NIP-10 使用 "e" 標籤引用事件、"p" 標籤標記用戶，並通過 marker 區分 根事件（root）、回覆對象（reply）和一般引用（mention）。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">標籤類型</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >標籤</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >用途</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >格式</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-blue-500">"e"</td>
-          <td class="py-3 px-4">引用事件</td>
-          <td class="py-3 px-4 font-mono text-xs"
-            >["e", "&lt;event-id&gt;", "&lt;relay&gt;", "&lt;marker&gt;"]</td
-          >
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-purple-500">"p"</td>
-          <td class="py-3 px-4">標記用戶</td>
-          <td class="py-3 px-4 font-mono text-xs">["p", "&lt;pubkey&gt;", "&lt;relay&gt;"]</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件引用 Marker</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >Marker</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >說明</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >數量</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-green-500">"root"</td>
-          <td class="py-3 px-4">對話串的起始事件（原始貼文）</td>
-          <td class="py-3 px-4">最多 1 個</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-blue-500">"reply"</td>
-          <td class="py-3 px-4">直接回覆的目標事件</td>
-          <td class="py-3 px-4">最多 1 個</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-yellow-500">"mention"</td>
-          <td class="py-3 px-4">一般引用（不是回覆）</td>
-          <td class="py-3 px-4">任意數量</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">對話串結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`# 對話串範例
-
-原始貼文 (A)
-├── 回覆 (B) - reply: A, root: A
-│   ├── 回覆 (C) - reply: B, root: A
-│   └── 回覆 (D) - reply: B, root: A
-└── 回覆 (E) - reply: A, root: A
-    └── 回覆 (F) - reply: E, root: A
-
-# 所有回覆都保留 root 指向原始貼文
-# reply 指向直接回覆的對象`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">原始貼文</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "id": "aaa...",
-  "kind": 1,
-  "content": "這是一篇原始貼文",
-  "tags": []  // 原始貼文沒有 e 標籤
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">直接回覆</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "id": "bbb...",
-  "kind": 1,
-  "content": "這是對原始貼文的回覆",
-  "tags": [
-    ["e", "aaa...", "wss://relay.com", "root"],
-    ["e", "aaa...", "wss://relay.com", "reply"],
-    ["p", "<原作者pubkey>", "wss://relay.com"]
-  ]
-}
-
-// 當 root 和 reply 相同時，表示直接回覆原始貼文`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">巢狀回覆</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "id": "ccc...",
-  "kind": 1,
-  "content": "這是對回覆的回覆",
-  "tags": [
-    ["e", "aaa...", "wss://relay.com", "root"],   // 原始貼文
-    ["e", "bbb...", "wss://relay.com", "reply"],  // 回覆對象
-    ["p", "<原作者pubkey>"],
-    ["p", "<回覆者pubkey>"]
-  ]
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">引用（不是回覆）</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "id": "ddd...",
-  "kind": 1,
-  "content": "看看這篇有趣的貼文：nostr:nevent1...",
-  "tags": [
-    ["e", "aaa...", "wss://relay.com", "mention"]
-  ]
-}
-
-// mention 表示引用但不是回覆
-// 不會出現在原貼文的回覆串中`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">用戶標記</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "kind": 1,
-  "content": "嗨 nostr:npub1abc... 你好嗎？",
-  "tags": [
-    ["p", "abc...", "wss://relay.com"]
-  ]
-}
-
-// "p" 標籤用於：
-// 1. 回覆時標記原作者
-// 2. 在內容中 @ 提及用戶
-// 3. 讓被標記的用戶收到通知`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">程式碼範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">建立回覆事件</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`function createReply(originalEvent, replyContent, relay) {
-  // 找出 root 事件
-  const rootTag = originalEvent.tags.find(
-    t => t[0] === 'e' && t[3] === 'root'
-  )
-  const rootId = rootTag ? rootTag[1] : originalEvent.id
-
-  // 建立回覆事件
-  const reply = {
-    kind: 1,
-    created_at: Math.floor(Date.now() / 1000),
-    content: replyContent,
-    tags: [
-      ['e', rootId, relay, 'root'],
-      ['e', originalEvent.id, relay, 'reply'],
-      ['p', originalEvent.pubkey, relay]
-    ]
-  }
-
-  // 加入原對話串中提及的用戶
-  originalEvent.tags
-    .filter(t => t[0] === 'p')
-    .forEach(t => {
-      if (!reply.tags.some(rt => rt[1] === t[1])) {
-        reply.tags.push(['p', t[1], t[2] || ''])
-      }
-    })
-
-  return reply
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">解析對話串</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`function parseThread(event) {
-  const eTags = event.tags.filter(t => t[0] === 'e')
-  const pTags = event.tags.filter(t => t[0] === 'p')
-
-  // 使用 marker 解析
-  const root = eTags.find(t => t[3] === 'root')
-  const reply = eTags.find(t => t[3] === 'reply')
-  const mentions = eTags.filter(t => t[3] === 'mention')
-
-  return {
-    rootId: root?.[1] || null,
-    replyToId: reply?.[1] || null,
-    mentionedEvents: mentions.map(t => t[1]),
-    mentionedUsers: pTags.map(t => t[1]),
-    isReply: !!(root || reply),
-    isTopLevel: !root && !reply
-  }
-}
-
-// 使用
-const thread = parseThread(event)
-if (thread.isReply) {
-  console.log('回覆至:', thread.replyToId)
-  console.log('對話串根:', thread.rootId)
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">查詢對話串</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 查詢特定貼文的所有回覆
-["REQ", "replies", {
-  "kinds": [1],
-  "#e": ["<event-id>"]
-}]
-
-// 查詢整個對話串（所有引用 root 的事件）
-["REQ", "thread", {
-  "kinds": [1],
-  "#e": ["<root-event-id>"]
-}]
-
-// 查詢標記我的事件（通知）
-["REQ", "mentions", {
-  "kinds": [1],
-  "#p": ["<my-pubkey>"]
-}]`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">舊版格式（位置型）</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    舊版 NIP-10 使用位置來區分 root 和 reply，現已不推薦：
+  <h2>引用：q 標籤</h2>
+  <p>
+    在 <code>content</code> 裡用 <a href="/tech/nostr/nip-21">NIP-21</a> 提到另一則事件時，<strong
+      >可以</strong
+    >加 <code>q</code> 標籤：
+  </p>
+  <pre><code>["q", "&lt;事件 id 或事件位址&gt;", "&lt;中繼器&gt;", "&lt;一般事件的作者公鑰&gt;"]</code></pre>
+  <p>
+    <code>e</code> 與 <code>q</code> 標籤所指事件的作者都<strong>應</strong>加成 <code>p</code> 標籤，讓他們收到新回覆或被引用的通知。轉發與引用轉發見
+    <a href="/tech/nostr/nip-18">NIP-18</a>。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 舊版格式（不推薦）
-{
-  "tags": [
-    ["e", "root-id"],   // 第一個 = root
-    ["e", "reply-id"]   // 最後一個 = reply
-  ]
-}
+  <h2>已棄用：位置式 e 標籤</h2>
+  <p>
+    舊事件用沒有標記的 <code>["e", &lt;id&gt;, &lt;中繼器&gt;]</code>（NIP-01
+    形式），靠位置表達意思；這種寫法已很少使用，留著只為了相容網路上的舊事件：
+  </p>
+  <table>
+    <thead>
+      <tr><th>e 標籤數</th><th>意思</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0</td><td>不是回覆，也沒引用任何事件</td></tr>
+      <tr><td>1</td><td>回覆這一則</td></tr>
+      <tr><td>2</td><td>第一個是根，第二個是回覆對象</td></tr>
+      <tr
+        ><td>更多</td><td
+          >第一個是根、最後一個是回覆對象，中間都是「提及」，可能在也可能不在回覆鏈上</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>它被棄用的原因：當事件只是提到另一則、並不是回覆時，位置很難甚至無法判斷真正的意思。</p>
 
-// 新版格式（推薦）
-{
-  "tags": [
-    ["e", "root-id", "", "root"],
-    ["e", "reply-id", "", "reply"]
-  ]
-}`}</code></pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>相容性：</strong>
-      客戶端應該能解析兩種格式。發送時使用新版 marker 格式， 接收時先檢查 marker，沒有則回退到位置型解析。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">最佳實踐</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">應該做</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>使用 marker 明確標記類型</li>
-        <li>回覆時包含 root 和 reply</li>
-        <li>標記被回覆的用戶</li>
-        <li>提供中繼器提示</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">避免</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>只用位置型格式</li>
-        <li>省略 root 標籤</li>
-        <li>混淆 reply 和 mention</li>
-        <li>忘記標記用戶</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>提示：</strong>
-      正確使用 NIP-10 可以讓你的貼文在所有客戶端正確顯示對話脈絡， 並確保相關用戶收到通知。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：e、p 標籤的通用形式</li>
+    <li><a href="/tech/nostr/nip-18">NIP-18 轉發</a>：kind 6 轉發與 q 標籤引用轉發</li>
+    <li><a href="/tech/nostr/nip-22">NIP-22 評論</a>：回覆 kind 1 以外的事件</li>
+    <li><a href="/tech/nostr/nip-21">NIP-21 nostr: URI</a>：內容裡引用事件的寫法</li>
+  </ul>
 </ArticleLayout>

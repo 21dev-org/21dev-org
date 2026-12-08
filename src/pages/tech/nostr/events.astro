@@ -1,481 +1,157 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Steps from '@/components/doc/Steps.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+
+const profile = JSON.stringify({
+  name: 'alice',
+  about: '示範用的個人資料',
+  picture: 'https://example.com/alice.png',
+});
+const kinds: [string, string, string][] = [
+  ['0', '使用者資料', '01'],
+  ['1', '短文', '10'],
+  ['3', '追蹤清單', '02'],
+  ['5', '刪除請求', '09'],
+  ['6', '轉發', '18'],
+  ['7', '反應', '25'],
+  ['1111', '留言', '22'],
+  ['9735', 'Zap', '57'],
+  ['10002', '中繼器清單', '65'],
+  ['22242', '客戶端認證', '42'],
+  ['30023', '長文', '23'],
+];
 ---
 
 <ArticleLayout
-  title="事件系統詳解"
-  description="深入了解 Nostr 事件的結構、類型和生命週期，掌握協議的核心資料模型。"
+  title="事件"
+  description="Nostr 裡的一切都是事件：七個欄位、用 kind 區分種類、簽了就不能改。拆開一則個人資料事件，看常見的 kind 與事件從建立到被儲存的過程。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: '事件系統' },
+    { label: '事件' },
   ]}
-  difficulty="intermediate"
-  readingTime="20 分鐘"
+  difficulty="beginner"
+  readingTime="8 分鐘"
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件是什麼？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    在 Nostr 中，所有資料都是「事件」（Event）。無論是貼文、個人資料、反應還是私訊，
-    都是以事件的形式存在。事件是不可變的，一旦創建並簽名，就不能被修改。
+  <TLDR>
+    <p>① 協議裡只有一種物件：事件，由七個欄位組成，id 是內容的雜湊、sig 是作者的簽章。</p>
+    <p>② <code>kind</code> 決定事件的意思，它落在哪個數字範圍則決定中繼器怎麼保存。</p>
+    <p>③ 簽好的事件改一個字就失效，所以「修改」靠發新版取代，「刪除」只能發請求。</p>
+  </TLDR>
+
+  <h2>七個欄位</h2>
+  <p>
+    貼文、個人資料、按讚、追蹤清單……在 Nostr 裡全都是<strong>事件</strong>。下面是一則 kind 0
+    使用者資料事件：<code>content</code> 本身是一段 JSON 字串。點各欄位看說明，改改內容看 id 與簽章怎麼失效：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="一則 kind 0 使用者資料"
+    kind={0}
+    content={profile}
+    notes={{
+      content:
+        '內容：kind 0 的 <code>content</code> 是一個「字串化」的 JSON 物件，NIP-01 列出 <code>name</code>、<code>about</code>、<code>picture</code> 三個欄位，NIP-24 再補充 <code>display_name</code>、<code>website</code>、<code>banner</code> 等。這裡的圖片網址只是文字，不會被載入。',
+    }}
+    caption="示範事件用公開的測試金鑰在建置時簽出，id 與簽章都是真的。kind 0 是可取代事件：同一個公鑰發新的 kind 0，舊的就可以被丟棄。"
+  />
+  <p>
+    id 是把 <code>[0, pubkey, created_at, kind, tags, content]</code> 依固定規則序列化成 JSON 字串後的
+    SHA-256；sig 是作者私鑰對這個 id 的 Schnorr 簽章。序列化規則（例如只跳脫七種字元）見
+    <a href="/tech/nostr/nip-01">NIP-01</a>；金鑰從哪來見 <a href="/tech/nostr/keys">金鑰與身分</a
+    >。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-purple-500/10 border border-purple-500/30">
-    <p class="text-sm text-purple-700 dark:text-purple-400">
-      <strong>設計哲學：</strong>
-      事件的不可變性確保了資料完整性。要「修改」內容，需要發布新事件來替代舊事件。 這與比特幣的 UTXO 模型有異曲同工之妙。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件結構</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`{
-  "id": "32字節十六進制，事件的唯一標識符",
-  "pubkey": "32字節十六進制，創建者的公鑰",
-  "created_at": 1234567890,  // Unix 時間戳（秒）
-  "kind": 1,                 // 事件類型
-  "tags": [                  // 標籤陣列
-    ["e", "引用的事件ID", "中繼器URL"],
-    ["p", "提及的公鑰"],
-    ["t", "hashtag"],
-    ...
-  ],
-  "content": "事件的主要內容",
-  "sig": "64字節十六進制 Schnorr 簽名"
-}`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">欄位說明</h3>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">id</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        事件的唯一標識符，由事件內容的 SHA256 雜湊計算得出。 這確保了事件的完整性，任何修改都會改變
-        ID。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">pubkey</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        創建者的 secp256k1 公鑰（x-only 格式）。這是用戶的身份標識， 對應 bech32 編碼的 npub 格式。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">created_at</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        事件創建的 Unix 時間戳（秒）。用於排序事件和判斷可替換事件的新舊。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">kind</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        事件類型，決定如何解釋 content 和 tags。不同 kind 有不同的語義和處理規則。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">tags</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        標籤陣列，每個標籤是一個字串陣列。第一個元素是標籤名稱，
-        後續元素是值。用於引用、分類和建立關係。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">content</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        事件的主要內容，格式取決於 kind。可以是純文字、JSON 或空字串。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">sig</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        對事件 ID 的 Schnorr 簽名（BIP-340），證明事件由 pubkey 擁有者創建。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件 ID 計算</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`// 事件 ID 計算步驟
-
-1. 序列化事件（不包含 id 和 sig）:
-   [
-     0,              // 固定值
-     pubkey,         // 十六進制公鑰
-     created_at,     // 整數時間戳
-     kind,           // 整數類型
-     tags,           // 標籤陣列
-     content         // 內容字串
-   ]
-
-2. 計算 SHA256:
-   id = sha256(JSON.stringify(serialized))
-
-JavaScript 範例:
-const serialized = JSON.stringify([
-  0,
-  event.pubkey,
-  event.created_at,
-  event.kind,
-  event.tags,
-  event.content
-]);
-const id = sha256(serialized);`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件類型分類</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    事件類型（kind）決定事件的行為和語義。根據 NIP-01，kind 數字範圍有特殊含義：
+  <h2>kind：事件的種類</h2>
+  <p>
+    <code>kind</code> 是 0 到 65535 的整數，告訴客戶端怎麼解讀這個事件與它的其他欄位；同一個標籤在不同
+    kind 裡可以有完全不同的意思。每個 NIP 都可以定義新的 kind。常見的幾個（取自官方 README 的 kind 表）：
   </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`Kind 範圍分類：
-
-0-9999:     常規事件（Regular Events）
-10000-19999: 可替換事件（Replaceable Events）
-20000-29999: 臨時事件（Ephemeral Events）
-30000-39999: 參數化可替換事件（Addressable Events）
-
-行為差異：
-- 常規事件：每個都是獨立的，永久保存
-- 可替換事件：同 pubkey+kind 只保留最新
-- 臨時事件：不儲存，僅轉發
-- 參數化可替換：同 pubkey+kind+d標籤 只保留最新`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">常規事件 (Regular)</h3>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Nostr 常規事件類型列表"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">Kind</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">名稱</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">用途</th>
-        </tr>
+  <div class="overflow-x-auto">
+    <table>
+      <thead>
+        <tr><th>kind</th><th>是什麼</th><th>定義在</th></tr>
       </thead>
       <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">1</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Short Text Note</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">短文本貼文，類似推文</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">4</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Encrypted DM</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">加密私訊（NIP-04，已不推薦）</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">5</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Deletion</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">刪除請求</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">6</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Repost</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">轉發</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">7</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Reaction</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">反應（點讚、表情）</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">1984</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Report</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">檢舉</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">9735</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Zap Receipt</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">Zap 收據</td>
-        </tr>
+        {
+          kinds.map(([k, name, nip]) => (
+            <tr>
+              <td>
+                <code>{k}</code>
+              </td>
+              <td>{name}</td>
+              <td>
+                <a href={`/tech/nostr/nip-${nip}`}>NIP-{nip}</a>
+              </td>
+            </tr>
+          ))
+        }
       </tbody>
     </table>
   </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    可替換事件 (Replaceable)
-  </h3>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Nostr 可替換事件類型列表"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">Kind</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">名稱</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">用途</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">0</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Metadata</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">用戶個人資料</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">3</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Contacts</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">關注列表</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">10002</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Relay List</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">中繼器列表（NIP-65）</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    參數化可替換事件 (Addressable)
-  </h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`參數化可替換事件使用 "d" 標籤作為標識符：
-
-Kind 30023: 長篇文章
-{
-  "kind": 30023,
-  "tags": [
-    ["d", "my-article-slug"],  // 文章標識符
-    ["title", "文章標題"],
-    ["published_at", "1234567890"]
-  ],
-  "content": "文章的 Markdown 內容..."
-}
-
-同一用戶的 kind:30023 + d:"my-article-slug" 只會保留最新版本
-這樣可以實現文章的更新功能
-
-常見參數化可替換事件：
-- Kind 30000: 自訂列表
-- Kind 30023: 長篇文章
-- Kind 30078: 應用特定資料`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">標籤系統</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    標籤是 Nostr 協議的強大功能，用於建立事件之間的關係：
+  <p>
+    README
+    說明這張表並不完整。數字範圍另有一套儲存慣例：一般事件全部保存、可取代事件（0、3、10000–19999）每人每種只留最新、短暫事件（20000–29999）不預期保存、可定址事件（30000–39999）每個
+    <code>d</code> 標籤只留最新。輸入任何 kind 看它屬於哪一類，請用 NIP-01 頁的<a
+      href="/tech/nostr/nip-01">kind 分類器</a
+    >。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`常用標籤類型：
+  <h2>一個事件的一生</h2>
+  <Steps
+    steps={[
+      {
+        title: '組出內容',
+        actor: '客戶端',
+        body: '填好 <code>pubkey</code>、<code>created_at</code>（Unix 秒數）、<code>kind</code>、<code>tags</code>、<code>content</code>。',
+      },
+      {
+        title: '算出 id',
+        actor: '客戶端',
+        body: '依 NIP-01 的規則序列化，取 SHA-256。不同實作只要照規則做，就會算出同一個 id。',
+      },
+      {
+        title: '簽章',
+        actor: '私鑰持有者',
+        body: '用私鑰對 id 做 BIP-340 Schnorr 簽章。私鑰可以在 App 裡，也可以在擴充功能或遠端簽署器裡。',
+      },
+      {
+        title: '送到中繼器',
+        actor: '客戶端',
+        body: '<code>["EVENT", &lt;事件&gt;]</code>，可以同時送到好幾個中繼器（見 <a href="/tech/nostr/nip-65">NIP-65</a>）。',
+      },
+      {
+        title: '回覆 OK、保存、轉送',
+        actor: '中繼器',
+        body: '每個 <code>EVENT</code> 都必須得到 <code>OK</code>：接受為 <code>true</code>；拒絕時附上像 <code>invalid:</code>、<code>blocked:</code> 這樣的前綴與原因。接受的事件依 kind 範圍決定怎麼存，並推給訂閱條件相符的客戶端；NIP-01 沒規定這幾件事的先後。誰收到都能用 <code>pubkey</code> 驗證簽章。',
+      },
+    ]}
+  />
 
-["e", "<event_id>", "<relay_url>", "<marker>"]
-  引用事件，marker 可以是 "reply", "root", "mention"
-
-["p", "<pubkey>", "<relay_url>"]
-  提及用戶
-
-["a", "<kind>:<pubkey>:<d-tag>", "<relay_url>"]
-  引用參數化可替換事件
-
-["t", "hashtag"]
-  話題標籤
-
-["d", "identifier"]
-  參數化可替換事件的標識符
-
-["r", "url"]
-  引用外部 URL
-
-["nonce", "<nonce>", "<difficulty>"]
-  工作量證明（NIP-13）
-
-範例：回覆貼文
-{
-  "kind": 1,
-  "tags": [
-    ["e", "原始貼文ID", "wss://relay.example", "root"],
-    ["e", "直接回覆的貼文ID", "wss://relay.example", "reply"],
-    ["p", "原作者公鑰"]
-  ],
-  "content": "我的回覆..."
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件生命週期</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`事件生命週期：
-
-1. 創建 (Creation)
-   ┌─────────────────────────────┐
-   │ 客戶端構建事件              │
-   │ - 設定 kind, content, tags │
-   │ - 計算 created_at          │
-   └─────────────────────────────┘
-              ↓
-2. 簽名 (Signing)
-   ┌─────────────────────────────┐
-   │ 計算事件 ID (SHA256)        │
-   │ 使用私鑰簽名 ID             │
-   │ 填入 id 和 sig 欄位         │
-   └─────────────────────────────┘
-              ↓
-3. 發布 (Publishing)
-   ┌─────────────────────────────┐
-   │ 發送 ["EVENT", event]      │
-   │ 到多個中繼器                │
-   └─────────────────────────────┘
-              ↓
-4. 驗證 (Validation)
-   ┌─────────────────────────────┐
-   │ 中繼器驗證：                │
-   │ - ID 計算正確？             │
-   │ - 簽名有效？                │
-   │ - 符合中繼器政策？          │
-   └─────────────────────────────┘
-              ↓
-5. 儲存/轉發 (Storage/Relay)
-   ┌─────────────────────────────┐
-   │ 回覆 ["OK", id, true, ""]  │
-   │ 儲存事件                    │
-   │ 轉發給訂閱者                │
-   └─────────────────────────────┘`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">刪除事件</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    雖然事件是不可變的，但可以發布 kind 5 事件來請求刪除：
+  <h2>改不了，只能取代或請求刪除</h2>
+  <p>
+    任何欄位改一個字，id 就變了，原來的簽章也就對不上。所以 Nostr
+    裡沒有「編輯」：個人資料、追蹤清單這類<strong>可取代</strong
+    >事件，直接發一則更新的新版本；中繼器對同一個公鑰與 kind 只<strong>必須</strong>保存最新一筆。
   </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`刪除請求（Kind 5）：
-
-{
-  "kind": 5,
-  "tags": [
-    ["e", "要刪除的事件ID1"],
-    ["e", "要刪除的事件ID2"],
-    ["a", "30023:pubkey:article-id"]  // 刪除參數化事件
-  ],
-  "content": "刪除原因（可選）"
-}
-
-重要注意事項：
-- 只能刪除自己的事件
-- 中繼器可以選擇是否遵守刪除請求
-- 已被其他用戶快取的事件無法真正刪除
-- 這是「請求刪除」而非「強制刪除」`}</pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>隱私警告：</strong>
-      一旦事件被發布，就無法保證完全刪除。發布前請仔細考慮內容。 Nostr 的設計是公開和永久的。
+  <Callout type="warning" title="刪除只是請求">
+    <p>
+      要撤回事件，作者發一則 kind 5 <a href="/tech/nostr/nip-09">刪除請求</a>，用 <code>e</code> 或
+      <code>a</code> 標籤指向要刪的事件。中繼器<strong>應</strong
+      >刪除或停止送出同一個公鑰的那些事件，客戶端<strong>應</strong>隱藏或標示它們；中繼器也<strong
+        >應</strong
+      >無限期繼續送出刪除請求本身，因為客戶端可能早已存了原本的事件。
     </p>
-  </div>
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">驗證事件</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`驗證步驟：
-
-1. 驗證 ID
-   - 重新計算 SHA256
-   - 比對 id 欄位
-
-2. 驗證簽名
-   - 使用 pubkey 驗證 Schnorr 簽名
-   - 簽名必須對應事件 ID
-
-3. 驗證格式
-   - kind 是非負整數
-   - created_at 是合理的時間戳
-   - tags 格式正確
-
-JavaScript 範例（使用 nostr-tools）：
-import { verifySignature, getEventHash } from 'nostr-tools'
-
-function validateEvent(event) {
-  // 驗證 ID
-  const expectedId = getEventHash(event);
-  if (event.id !== expectedId) {
-    return false;
-  }
-
-  // 驗證簽名
-  return verifySignature(event);
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">最佳實踐</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">內容規範</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>使用 UTF-8 編碼</li>
-        <li>避免過大的內容</li>
-        <li>正確使用 kind</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">標籤使用</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>正確標記回覆關係</li>
-        <li>使用標準標籤名稱</li>
-        <li>包含中繼器 URL 提示</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">時間戳</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>使用準確的時間</li>
-        <li>不要設定未來時間</li>
-        <li>考慮時區問題</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">安全性</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>始終驗證收到的事件</li>
-        <li>不信任未驗證的資料</li>
-        <li>注意 content 中的 XSS</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a href="/tech/nostr/keys" class="text-purple-600 dark:text-purple-400 hover:underline"
-        >密鑰與身份</a
-      >
-      如何管理你的 Nostr 身份。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：序列化規則、標籤與 kind 分類器</li>
+    <li><a href="/tech/nostr/keys">金鑰與身分</a>：簽章與驗證</li>
+    <li><a href="/tech/nostr/nip-33">NIP-33 可定址事件</a>：用 <code>d</code> 標籤定址的事件</li>
+    <li><a href="/tech/nostr/nip-09">NIP-09 刪除請求</a>：kind 5 的完整規則</li>
+  </ul>
 </ArticleLayout>

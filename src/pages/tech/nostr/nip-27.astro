@@ -1,355 +1,169 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import { signEvent, nip19Encode, DEMO_SECRET_B } from '@/lib/nostr';
+
+const relay = 'wss://relay.example.com';
+// 被提到的人與被引用的短文，都來自第二把測試金鑰（B）
+const quoted = signEvent(
+  { pubkey: '', created_at: 1767225000, kind: 1, tags: [], content: 'gm' },
+  DEMO_SECRET_B
+);
+const pubB = quoted.pubkey;
+const nprofile = nip19Encode({ type: 'nprofile', pubkey: pubB, relays: [relay] });
+const nevent = nip19Encode({
+  type: 'nevent',
+  id: quoted.id,
+  relays: [relay],
+  author: pubB,
+  kind: 1,
+});
+const short = (s: string) => `${s.slice(0, 14)}…${s.slice(-6)}`;
 ---
 
 <ArticleLayout
-  title="NIP-27: 文字引用"
-  description="在 Nostr 文字內容中引用其他事件和用戶的標準方法"
+  title="NIP-27 文字引用"
+  description="在 content 中間用 nostr: 連結提到人或事件：寫的一方把 @名字 換成 nprofile，讀的一方解碼後換回名字或預覽；要不要加 p／q 標籤由客戶端決定。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-27' },
+    { label: 'NIP-27 文字引用' },
   ]}
+  difficulty="beginner"
+  readingTime="5 分鐘"
+  tags={['NIP-27']}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR>
+    <p>
+      ① 在 content 中間提到人或事件，用 NIP-21 的 <code>nostr:</code> 連結，例如 <code
+        >nostr:nprofile1…</code
+      >。
+    </p>
+    <p>② 想讓對方收到通知、或讓被引用的事件把它算成回覆時，再加對應的標籤；這是選用的。</p>
+    <p>③ 讀的客戶端解碼連結，自行決定顯示成名字、連結、預覽，或什麼都不做。</p>
+  </TLDR>
+
+  <h2>寫進 content 的是什麼</h2>
   <p>
-    NIP-27 標準化了客戶端如何在可讀文字內容（如 kind 1 短文和 kind 30023 長文）中
-    處理對用戶和事件的內嵌引用。透過使用 <code>nostr:</code> URI 前綴， 客戶端可以將引用轉換為可點擊的連結、預覽卡片或其他豐富的呈現方式。
+    適用於任何 content 是可讀文字的事件，例如 kind 1 短文與 kind 30023
+    長文。下面這則短文提到了一個人、引用了一則短文；兩個連結都由
+    <code>@/lib/nostr</code> 在建置時編出：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="一則 kind 1：提到一個人、引用一則短文"
+    kind={1}
+    content={`hello nostr:${nprofile} 看看這則 nostr:${nevent}`}
+    tags={[
+      {
+        tag: ['p', pubB],
+        note: `<code>p</code>：被提到的人（<code>nostr:${short(nprofile)}</code> 解開後的公鑰）。加上它，對方的客戶端才會把這次提及當成通知。不想通知對方，可以不加，連結照樣能點。`,
+      },
+      {
+        tag: ['q', quoted.id, relay, pubB],
+        note: `<code>q</code>：被引用的事件，格式 <code>["q", &lt;事件 id 或座標&gt;, &lt;中繼器&gt;, &lt;一般事件才放的作者公鑰&gt;]</code>，取自 <a href="/tech/nostr/nip-18">NIP-18</a>。NIP-27 說加不加都可以，想讓對方收到通知、或想讓被引用的事件把這次提及認作回覆時再加；但 NIP-18 的寫法更嚴：<code>nevent</code>、<code>note</code>、<code>naddr</code> 的提及<strong>必須</strong>轉成 <code>q</code> 標籤。`,
+      },
+    ]}
+    caption="content 裡的 nprofile 與 nevent 是真的 NIP-19 編碼（第二把公開測試金鑰的公鑰、它簽出的一則短文），中繼器提示是 example.com。"
+  />
+  <p>
+    也可以直接用 <code>nostr:npub1…</code>。沒有自動完成功能的客戶端，可以讓使用者貼上 NIP-19
+    字串，發布前再補上
+    <code>nostr:</code> 前綴。
   </p>
 
-  <h2 id="mention-format">提及格式</h2>
+  <h2>從輸入 @ 到顯示名字</h2>
   <p>
-    提及使用 NIP-21 的 <code>nostr:</code> URI 格式：
+    NIP-27 用一個例子說明流程：作者打 <code>@</code> 叫出自動完成，讀者的客戶端再把連結換回名字。
   </p>
+  <SeqFlow
+    label="Fig. 2"
+    title="一次提及：作者的客戶端、中繼器、讀者的客戶端"
+    tone="quantum"
+    actors={['作者的客戶端', '中繼器', '讀者的客戶端']}
+    messages={[
+      {
+        from: '作者的客戶端',
+        to: '作者的客戶端',
+        label: '輸入 @ → 自動完成',
+        note: '作者輸入 <code>hello @mat</code>，客戶端列出符合的個人檔案（圖片與名字）。選定後畫面上顯示高亮的 <code>@名字</code>。',
+      },
+      {
+        from: '作者的客戶端',
+        to: '作者的客戶端',
+        label: '換成 nostr:nprofile…',
+        note: '事件內部的 content 其實是 <code>hello nostr:nprofile1…</code>；客戶端同時可以加一個 <code>p</code> 標籤（見 Fig. 1）。',
+      },
+      {
+        from: '作者的客戶端',
+        to: '中繼器',
+        label: 'EVENT',
+        note: '發布這則事件。',
+      },
+      {
+        from: '中繼器',
+        to: '讀者的客戶端',
+        label: 'EVENT',
+        note: '讀者的訂閱收到它。一開始客戶端照原樣顯示 content。',
+      },
+      {
+        from: '讀者的客戶端',
+        to: '讀者的客戶端',
+        label: '解析並解碼 nostr: 連結',
+        note: '在 content 裡找到 <code>nostr:</code> 連結，用 <a href="/tech/nostr/nip-19">NIP-19</a> 解碼，取出公鑰與可能有的中繼器提示。',
+      },
+      {
+        from: '讀者的客戶端',
+        to: '中繼器',
+        label: 'REQ kind 0',
+        note: '去抓被提到的人的個人檔案（kind 0）。客戶端也可以直接用自己資料庫裡已有的。',
+      },
+      {
+        from: '中繼器',
+        to: '讀者的客戶端',
+        label: 'EVENT kind 0',
+        note: '個人檔案事件，裡面有名字。',
+      },
+      {
+        from: '讀者的客戶端',
+        to: '讀者的客戶端',
+        label: '換成 @名字 連結',
+        note: '把整段連結換成 <code>@名字</code>，連到客戶端內部的個人檔案頁。',
+      },
+    ]}
+    caption="NIP-27 說這只是一個例子，不是每個客戶端都得照做。"
+  />
 
-  <h3>用戶提及</h3>
-  <pre><code class="language-text" is:raw>nostr:npub1xxx...
-nostr:nprofile1qqsw3dy8cpu...</code></pre>
-
-  <h3>事件引用</h3>
-  <pre><code class="language-text" is:raw>nostr:note1xxx...
-nostr:nevent1qqsxxx...
-nostr:naddr1qqsxxx...</code></pre>
-
-  <h2 id="examples">範例</h2>
-
-  <h3>提及用戶</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1,
-  "content": "剛看到 nostr:npub1qqqqqq... 發的精彩文章！",
-  "tags": [
-    ["p", "&lt;mentioned-pubkey&gt;"]
-  ]
-}</code></pre>
-
-  <h3>引用事件</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1,
-  "content": "這個討論很有意思：nostr:nevent1qqsxxx...",
-  "tags": [
-    ["q", "&lt;event-id&gt;", "wss://relay.example.com", "&lt;author-pubkey&gt;"]
-  ]
-}</code></pre>
-
-  <h3>引用長文</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1,
-  "content": "推薦這篇教學：nostr:naddr1qqxnzd3exsmxxxx...",
-  "tags": [
-    ["q", "30023:&lt;author-pubkey&gt;:article-slug", "wss://relay.example.com"]
-  ]
-}</code></pre>
-
-  <h2 id="tag-requirements">標籤要求</h2>
-  <p>
-    包含標籤是<strong>可選的</strong>，但在以下情況建議添加：
-  </p>
-
-  <ul>
-    <li>希望通知被提及的用戶</li>
-    <li>希望被引用的事件能識別此提及為回覆</li>
-  </ul>
-
-  <h3>用戶提及標籤</h3>
-  <pre><code class="language-json" is:raw>["p", "&lt;pubkey&gt;", "&lt;relay-url&gt;"]</code></pre>
-
-  <h3>事件引用標籤 (q 標籤)</h3>
-  <pre><code class="language-json" is:raw>// 引用一般事件
-["q", "&lt;event-id&gt;", "&lt;relay-url&gt;", "&lt;author-pubkey&gt;"]
-
-// 引用可定址事件
-["q", "&lt;kind&gt;:&lt;pubkey&gt;:&lt;d-tag&gt;", "&lt;relay-url&gt;"]</code></pre>
-
-  <h2 id="client-behavior">客戶端行為</h2>
-
-  <h3>建立事件時</h3>
-  <ul>
-    <li>將提及直接插入 <code>.content</code> 中，使用 NIP-21 格式</li>
-    <li>可以提供自動完成功能幫助用戶插入提及</li>
-    <li>根據需要決定是否添加通知標籤</li>
-  </ul>
-
-  <h3>讀取事件時</h3>
-  <ul>
-    <li>解析內容中的 <code>nostr:</code> URI</li>
-    <li>將用戶提及轉換為可點擊的個人資料連結</li>
-    <li>將事件引用轉換為預覽卡片或嵌入內容</li>
-    <li>連結到內部頁面或外部 Web 客戶端</li>
-  </ul>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>建立帶引用的事件</h3>
-  <pre><code class="language-typescript" is:raw>import { finalizeEvent, generateSecretKey, nip19 } from 'nostr-tools';
-
-interface MentionedUser {
-  pubkey: string;
-  relay?: string;
-}
-
-interface QuotedEvent {
-  eventId?: string;
-  kind?: number;
-  pubkey?: string;
-  identifier?: string;
-  relay?: string;
-}
-
-function createNoteWithReferences(
-  content: string,
-  mentions: MentionedUser[] = [],
-  quotes: QuotedEvent[] = [],
-  secretKey: Uint8Array
-) {
-  const tags: string[][] = [];
-
-  // 添加用戶提及標籤
-  mentions.forEach((mention) => {
-    const pTag = ['p', mention.pubkey];
-    if (mention.relay) pTag.push(mention.relay);
-    tags.push(pTag);
-  });
-
-  // 添加事件引用標籤
-  quotes.forEach((quote) => {
-    if (quote.eventId) {
-      // 一般事件
-      const qTag = ['q', quote.eventId];
-      if (quote.relay) qTag.push(quote.relay);
-      if (quote.pubkey) qTag.push(quote.pubkey);
-      tags.push(qTag);
-    } else if (quote.kind && quote.pubkey && quote.identifier) {
-      // 可定址事件
-      const address = `${quote.kind}:${quote.pubkey}:${quote.identifier}`;
-      const qTag = ['q', address];
-      if (quote.relay) qTag.push(quote.relay);
-      tags.push(qTag);
-    }
-  });
-
-  const event = {
-    kind: 1,
-    content,
-    tags,
-    created_at: Math.floor(Date.now() / 1000),
-  };
-
-  return finalizeEvent(event, secretKey);
-}
-
-// 使用範例
-const sk = generateSecretKey();
-
-// 建立 nostr: URI
-const userNpub = nip19.npubEncode('pubkey-hex...');
-const eventNevent = nip19.neventEncode({
-  id: 'event-id-hex...',
-  relays: ['wss://relay.example.com'],
-  author: 'author-pubkey...',
-});
-
-const content = `
-剛看到 nostr:${userNpub} 的精彩分享！
-
-這篇文章值得一讀：nostr:${eventNevent}
-`;
-
-const event = createNoteWithReferences(
-  content,
-  [{ pubkey: 'pubkey-hex...', relay: 'wss://relay.example.com' }],
-  [{ eventId: 'event-id-hex...', relay: 'wss://relay.example.com', pubkey: 'author-pubkey...' }],
-  sk
-);</code></pre>
-
-  <h3>解析內容中的引用</h3>
-  <pre><code class="language-typescript" is:raw>import { nip19 } from 'nostr-tools';
-
-interface ParsedReference {
-  type: 'npub' | 'nprofile' | 'note' | 'nevent' | 'naddr';
-  data: any;
-  raw: string;
-  start: number;
-  end: number;
-}
-
-function parseReferences(content: string): ParsedReference[] {
-  const regex = /nostr:(n(?:pub|profile|ote|event|addr)1[a-z0-9]+)/gi;
-  const references: ParsedReference[] = [];
-
-  let match;
-  while ((match = regex.exec(content)) !== null) {
-    const raw = match[1];
-    try {
-      const decoded = nip19.decode(raw);
-      references.push({
-        type: decoded.type as ParsedReference['type'],
-        data: decoded.data,
-        raw: match[0],
-        start: match.index,
-        end: match.index + match[0].length,
-      });
-    } catch {
-      // 無效的 bech32，忽略
-    }
-  }
-
-  return references;
-}
-
-// 使用範例
-const refs = parseReferences(content);
-refs.forEach((ref) => {
-  console.log(`類型: ${ref.type}`);
-  console.log(`資料:`, ref.data);
-});</code></pre>
-
-  <h3>渲染豐富內容</h3>
-  <pre><code class="language-typescript" is:raw>interface RenderOptions {
-  onProfileClick?: (pubkey: string) => void;
-  onEventClick?: (eventId: string) => void;
-}
-
-function renderRichContent(
-  content: string,
-  options: RenderOptions = {}
-): string {
-  const references = parseReferences(content);
-
-  // 從後往前替換，避免位置偏移
-  let result = content;
-  for (let i = references.length - 1; i >= 0; i--) {
-    const ref = references[i];
-    let replacement = '';
-
-    switch (ref.type) {
-      case 'npub':
-        replacement = `<a href="/profile/${ref.data}" class="mention">@${ref.data.slice(0, 8)}...</a>`;
-        break;
-      case 'nprofile':
-        replacement = `<a href="/profile/${ref.data.pubkey}" class="mention">@${ref.data.pubkey.slice(0, 8)}...</a>`;
-        break;
-      case 'note':
-        replacement = `<div class="quote-card" data-event="${ref.data}">載入中...</div>`;
-        break;
-      case 'nevent':
-        replacement = `<div class="quote-card" data-event="${ref.data.id}">載入中...</div>`;
-        break;
-      case 'naddr':
-        replacement = `<div class="quote-card" data-addr="${ref.data.kind}:${ref.data.pubkey}:${ref.data.identifier}">載入中...</div>`;
-        break;
-    }
-
-    result = result.slice(0, ref.start) + replacement + result.slice(ref.end);
-  }
-
-  return result;
-}
-
-// React 元件範例
-function RichTextContent({ content }: { content: string }) {
-  const references = parseReferences(content);
-  const parts: JSX.Element[] = [];
-  let lastIndex = 0;
-
-  references.forEach((ref, i) => {
-    // 添加引用前的普通文字
-    if (ref.start > lastIndex) {
-      parts.push(
-        <span key={`text-${i}`}>
-          {content.slice(lastIndex, ref.start)}
-        </span>
-      );
-    }
-
-    // 添加引用元件
-    switch (ref.type) {
-      case 'npub':
-      case 'nprofile':
-        const pubkey = ref.type === 'npub' ? ref.data : ref.data.pubkey;
-        parts.push(
-          <ProfileMention key={`ref-${i}`} pubkey={pubkey} />
-        );
-        break;
-      case 'note':
-      case 'nevent':
-        const eventId = ref.type === 'note' ? ref.data : ref.data.id;
-        parts.push(
-          <QuotedEvent key={`ref-${i}`} eventId={eventId} />
-        );
-        break;
-      case 'naddr':
-        parts.push(
-          <QuotedArticle
-            key={`ref-${i}`}
-            kind={ref.data.kind}
-            pubkey={ref.data.pubkey}
-            identifier={ref.data.identifier}
-          />
-        );
-        break;
-    }
-
-    lastIndex = ref.end;
-  });
-
-  // 添加剩餘文字
-  if (lastIndex < content.length) {
-    parts.push(<span key="text-end">{content.slice(lastIndex)}</span>);
-  }
-
-  return <>{parts}</>;
-}</code></pre>
-
-  <h2 id="best-practices">最佳實踐</h2>
-  <ul>
-    <li><strong>使用 nprofile/nevent</strong>：包含中繼器提示，提高可發現性</li>
-    <li><strong>添加通知標籤</strong>：讓被提及的用戶收到通知</li>
-    <li><strong>提供自動完成</strong>：幫助用戶輕鬆插入提及</li>
-    <li><strong>優雅降級</strong>：無法解析時顯示原始 URI</li>
-    <li><strong>快取引用內容</strong>：避免重複抓取同一事件</li>
-  </ul>
-
-  <h2 id="related-nips">相關 NIPs</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-21">NIP-21</a>：nostr: URI - URI 格式定義</li>
-    <li><a href="/tech/nostr/nip-19">NIP-19</a>：bech32 編碼 - npub、nevent 等格式</li>
-    <li><a href="/tech/nostr/nip-10">NIP-10</a>：回覆與標記 - 回覆機制</li>
-    <li><a href="/tech/nostr/nip-18">NIP-18</a>：轉發 - 引用轉發</li>
-  </ul>
-
-  <h2 id="references">參考資源</h2>
+  <h2>讀的一方怎麼處理</h2>
   <ul>
     <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/27.md"
-        target="_blank"
-        rel="noopener noreferrer">NIP-27 規範</a
-      >
+      <strong>怎麼顯示都可以</strong
+      >：連到個人檔案、顯示被引用事件的預覽，或什麼都不做。變成連結時，可以是客戶端內部的連結、NIP-21
+      連結，或連到能處理它的網頁客戶端。
     </li>
     <li>
-      <a href="https://github.com/nbd-wtf/nostr-tools" target="_blank" rel="noopener noreferrer"
-        >nostr-tools</a
-      >
+      <strong>看不懂的 kind</strong>：只處理 kind 1 的客戶端遇到 kind 30023 的 <code
+        >nostr:naddr1…</code
+      >，可以改成連到某個能顯示長文的網頁應用。
     </li>
+  </ul>
+  <Callout type="tip" title="不想通知、不想出現在回覆裡">
+    <p>
+      想提到某人又不通知他，就不要替這次提及加 <code>p</code>
+      標籤；想引用某則事件又不讓它出現在那則事件的回覆裡，就不要替那個 <code>nostr:nevent1…</code>
+      加標籤。Fig. 1 用的是 NIP-18 的 <code>q</code> 標籤；NIP-27 原文在這一段寫的是 <code>e</code>
+      標籤。客戶端可以把這些選項開放給使用者，也可以自己決定。
+    </p>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-21">NIP-21 nostr: URI</a>：<code>nostr:</code> 連結的格式</li>
+    <li><a href="/tech/nostr/nip-19">NIP-19 bech32 編碼</a>：nprofile、nevent、naddr 的內容</li>
+    <li><a href="/tech/nostr/nip-18">NIP-18 轉發</a>：<code>q</code> 標籤與引用轉發</li>
+    <li><a href="/tech/nostr/nip-10">NIP-10 回覆與標記</a>：kind 1 的回覆標籤</li>
   </ul>
 </ArticleLayout>

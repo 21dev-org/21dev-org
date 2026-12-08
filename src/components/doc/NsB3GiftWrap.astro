@@ -1,0 +1,380 @@
+---
+/**
+ * Rumor → seal → gift wrap, drawn as three nested layers (NIP-59; used by
+ * NIP-17). Switch the viewpoint to see what each party can read:
+ *   relay     — only the outer kind 1059 is readable; inner layers are ciphertext
+ *   recipient — after two NIP-44 decryptions every layer is open
+ *   leak      — someone got the rumor alone: readable, but unsigned
+ * Click a field to read its note. Values are passed in by the page (computed or
+ * copied from a NIP example); this component does no encryption.
+ * Rules: 59.md:18-30, 40-42, 56, 60-61, 111; 17.md:23, 55-59 (nips@7b2b4633).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+type Ev = {
+  id: string;
+  pubkey: string;
+  created_at: number | string;
+  kind: number;
+  tags: string[][];
+  content: string;
+  sig?: string;
+};
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  rumor: Ev;
+  seal: Ev;
+  wrap: Ev;
+  /** extra notes keyed by `layer.field`, e.g. `wrap.pubkey` */
+  notes?: Record<string, string>;
+}
+const {
+  label = '互動圖',
+  title = '三層包裝：誰看得到什麼',
+  caption,
+  rumor,
+  seal,
+  wrap,
+  notes = {},
+} = Astro.props;
+
+type Vis = 'public' | 'open' | 'cipher' | 'plain' | 'none';
+const short = (s: string, n = 28) =>
+  s.length > n ? `${s.slice(0, n)}…（共 ${s.length} 字元）` : s;
+const q = (v: string | number) => (typeof v === 'number' ? String(v) : JSON.stringify(v));
+
+const base: Record<string, string> = {
+  'wrap.id': '外層事件的 id，照 NIP-01 一般算法。',
+  'wrap.pubkey':
+    '一次性的隨機公鑰：每則訊息都重新產生一把金鑰來簽 gift wrap，所以它不透露真正的寄件者。',
+  'wrap.created_at':
+    '應往過去隨機調整（NIP-17 建議最多兩天內），避免用時間把事件串在一起；不要用未來時間，有些中繼器不收。',
+  'wrap.kind': 'kind 1059：gift wrap。kind 21059 是同結構的短暫版本，中繼器不得保存。',
+  'wrap.tags':
+    '路由資訊放這裡，通常是收件者的 <code>p</code> 標籤（也可以是 NIP-13 工作量證明）。<strong>中繼器看得到收件者是誰</strong>，所以規格要求中繼器只把 kind 1059 交給被標記的收件者，並以 NIP-42 AUTH 把關。',
+  'wrap.content':
+    '用一次性私鑰與收件者公鑰算出的 NIP-44 conversation key 加密：裡面是整個 seal 的 JSON。',
+  'wrap.sig': '用一次性私鑰簽的，中繼器可以照常驗證，但驗出來的只是那把隨機金鑰。',
+  'seal.id': 'seal 的 id。',
+  'seal.pubkey': '真正作者的公鑰。seal 是作者用自己的金鑰簽的，所以收件者解開後能確認是誰寄的。',
+  'seal.created_at': '同樣應往過去隨機調整。',
+  'seal.kind': 'kind 13：seal。',
+  'seal.tags':
+    'kind 13 的 tags <strong>必須</strong>是空陣列：seal 上沒有指向收件者的 <code>p</code>。',
+  'seal.content':
+    '用作者私鑰與收件者公鑰算出的 NIP-44 conversation key 加密：裡面是 rumor 的 JSON。',
+  'seal.sig': '作者的簽章，認證這個 seal（以及裡面的 rumor）出自作者。',
+  'rumor.id':
+    'rumor 也有 id（同樣的雜湊算法），但沒有簽章，所以 id 只能證明內容沒被改，不能證明是誰寫的。',
+  'rumor.pubkey':
+    '作者公鑰。收件者<strong>必須</strong>確認它和 seal 的 <code>pubkey</code> 相同（NIP-17），否則任何人都能冒充別人。',
+  'rumor.created_at': '真正的時間只在這裡：外面兩層的時間都可以是調整過的。',
+  'rumor.kind': '被包裝的事件，任何 kind 都可以。',
+  'rumor.tags': '原本事件的標籤，在外面完全看不到。',
+  'rumor.content': '明文內容。',
+  'rumor.sig': 'rumor 沒有 sig：它是未簽章的事件。外洩了也無法被驗證，中繼器與客戶端會拒收。',
+  ...notes,
+};
+
+const rows = (layer: 'wrap' | 'seal' | 'rumor', ev: Ev) => {
+  const out: { key: string; label: string; val: string; vis: Record<string, Vis> }[] = [];
+  const open = (relay: Vis, leak: Vis) => ({
+    relay,
+    recipient: (layer === 'wrap' ? 'public' : 'open') as Vis,
+    leak,
+  });
+  const L = layer;
+  const rel = (v: Vis): Vis => (L === 'wrap' ? v : 'none');
+  const lk = (v: Vis): Vis => (L === 'rumor' ? (v === 'public' ? 'open' : v) : 'none');
+  out.push({ key: `${L}.id`, label: 'id', val: q(ev.id), vis: open(rel('public'), lk('public')) });
+  out.push({
+    key: `${L}.pubkey`,
+    label: 'pubkey',
+    val: q(ev.pubkey),
+    vis: open(rel('public'), lk('public')),
+  });
+  out.push({
+    key: `${L}.created_at`,
+    label: 'created_at',
+    val: q(ev.created_at),
+    vis: open(rel('public'), lk('public')),
+  });
+  out.push({
+    key: `${L}.kind`,
+    label: 'kind',
+    val: String(ev.kind),
+    vis: open(rel('public'), lk('public')),
+  });
+  out.push({
+    key: `${L}.tags`,
+    label: 'tags',
+    val: JSON.stringify(ev.tags),
+    vis: open(rel('public'), lk('public')),
+  });
+  out.push({
+    key: `${L}.content`,
+    label: 'content',
+    val: L === 'rumor' ? q(ev.content) : q(short(ev.content)),
+    vis:
+      L === 'rumor'
+        ? { relay: 'none', recipient: 'plain', leak: 'plain' }
+        : { relay: rel('cipher'), recipient: 'cipher', leak: 'none' },
+  });
+  out.push({
+    key: `${L}.sig`,
+    label: 'sig',
+    val: ev.sig ? q(ev.sig) : '（沒有）',
+    vis: ev.sig
+      ? open(rel('public'), lk('public'))
+      : { relay: 'none', recipient: 'none', leak: 'none' },
+  });
+  return out;
+};
+
+const layers = [
+  { key: 'wrap', name: 'gift wrap', sub: `kind ${wrap.kind}`, rows: rows('wrap', wrap) },
+  { key: 'seal', name: 'seal', sub: `kind ${seal.kind}`, rows: rows('seal', seal) },
+  { key: 'rumor', name: 'rumor', sub: `kind ${rumor.kind}，未簽章`, rows: rows('rumor', rumor) },
+];
+const views = [
+  { key: 'relay', label: '中繼器看到的' },
+  { key: 'recipient', label: '收件者解開後' },
+  { key: 'leak', label: '只外洩了 rumor' },
+];
+const summary: Record<string, string> = {
+  relay:
+    '中繼器只讀得到最外層：一把隨機公鑰、調整過的時間、kind 1059、收件者的 <code>p</code> 標籤，以及一段密文的長度。真正的作者、真正的時間、kind 與內容都在密文裡。',
+  recipient:
+    '收件者用自己的私鑰解開 gift wrap 得到 seal，再解開 seal 得到 rumor。seal 的簽章證明作者是誰；rumor 的 <code>pubkey</code> 必須和 seal 相同。',
+  leak: '如果 rumor 單獨外洩，內容看得到，但它沒有簽章，無法證明是誰寫的：這就是 NIP-59 說的「某種程度的否認性」。',
+};
+const chip: Record<Vis, string> = {
+  public: '公開',
+  open: '可讀，非公開',
+  cipher: '密文',
+  plain: '明文',
+  none: '',
+};
+---
+
+<VizFrame label={label} title={title} hint="切換視角、點欄位" caption={caption} tone="quantum">
+  <div data-ns-b3-gw>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="視角">
+      {
+        views.map((v, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-gw-view={v.key}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {v.label}
+          </button>
+        ))
+      }
+    </div>
+    <p
+      class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-gw-summary
+      aria-live="polite"
+      set:html={summary.relay}
+    />
+    {Object.entries(summary).map(([k, v]) => <p data-gw-sum={k} hidden set:html={v} />)}
+
+    <div class="gw-stack mt-4" data-gw-stack>
+      {
+        layers.map((layer, depth) => (
+          <section class="gw-layer" data-gw-layer={layer.key} style={`--depth:${depth}`}>
+            <header class="gw-head">
+              <strong>{layer.name}</strong>
+              <span class="font-mono text-[12px] text-[var(--text-secondary)]">{layer.sub}</span>
+            </header>
+            <div class="gw-locked" data-gw-locked hidden>
+              已加密：沒有收件者（或作者）的私鑰就讀不到這一層
+            </div>
+            <div class="gw-rows" data-gw-rows>
+              {layer.rows.map((r) => (
+                <div class="gw-row" data-gw-row={r.key} data-vis={JSON.stringify(r.vis)}>
+                  <button type="button" class="gw-key" data-gw-key={r.key} aria-pressed="false">
+                    {r.label}
+                  </button>
+                  <code class="gw-val">{r.val}</code>
+                  <span class="gw-chip" data-gw-chip />
+                </div>
+              ))}
+            </div>
+          </section>
+        ))
+      }
+    </div>
+
+    <div
+      class="mt-3 min-h-[3.5rem] rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]"
+      aria-live="polite"
+    >
+      <p data-gw-note="">點任何欄位名稱，看它在這一層的作用。</p>
+      {
+        layers
+          .flatMap((l) => l.rows)
+          .map((r) => <p data-gw-note={r.key} hidden set:html={base[r.key] ?? ''} />)
+      }
+    </div>
+    <span hidden data-gw-chips={JSON.stringify(chip)}></span>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b3-gw] .gw-layer {
+    margin-top: 0.75rem;
+    margin-left: calc(var(--depth) * 0.75rem);
+    border: 1px solid var(--border-default);
+    border-left: 3px solid var(--quantum);
+    border-radius: 12px;
+    background: var(--bg-secondary);
+    padding: 0.75rem;
+    min-width: 0;
+  }
+  [data-ns-b3-gw] .gw-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    color: var(--text-primary);
+    font-size: 0.875rem;
+  }
+  [data-ns-b3-gw] .gw-locked {
+    margin-top: 0.5rem;
+    border-radius: 8px;
+    border: 1px dashed var(--border-strong);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+  }
+  [data-ns-b3-gw] .gw-row {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+  }
+  [data-ns-b3-gw] .gw-key {
+    min-height: 2.5rem;
+    border-radius: 6px;
+    padding: 0 0.375rem;
+    text-align: left;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+  [data-ns-b3-gw] .gw-key:hover {
+    background: color-mix(in srgb, var(--quantum) 12%, transparent);
+  }
+  [data-ns-b3-gw] .gw-key[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--quantum) 25%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--quantum) 70%, transparent);
+  }
+  [data-ns-b3-gw] .gw-key:focus-visible {
+    outline: 2px solid var(--quantum);
+  }
+  [data-ns-b3-gw] .gw-val {
+    overflow-x: auto;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: none;
+    padding: 0.25rem 0;
+  }
+  [data-ns-b3-gw] .gw-chip {
+    font-size: 11px;
+    border-radius: 999px;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  [data-ns-b3-gw] .gw-chip:empty {
+    display: none;
+  }
+  [data-ns-b3-gw] .gw-row[data-now='plain'] .gw-chip {
+    border-color: var(--quantum);
+    color: var(--quantum-ink);
+  }
+  [data-ns-b3-gw] .gw-row[data-now='plain'] .gw-val {
+    color: var(--quantum-ink);
+  }
+  [data-ns-b3-gw] .gw-row[data-now='cipher'] .gw-val {
+    color: var(--text-secondary);
+  }
+  @media (max-width: 639px) {
+    [data-ns-b3-gw] .gw-layer {
+      margin-left: calc(var(--depth) * 0.375rem);
+      padding: 0.5rem;
+    }
+    [data-ns-b3-gw] .gw-row {
+      grid-template-columns: 6rem minmax(0, 1fr);
+    }
+    [data-ns-b3-gw] .gw-chip {
+      grid-column: 2;
+      justify-self: start;
+    }
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Vis = 'public' | 'open' | 'cipher' | 'plain' | 'none';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const viewBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-gw-view]')];
+    const layers = [...root.querySelectorAll<HTMLElement>('[data-gw-layer]')];
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-gw-row]')];
+    const keys = [...root.querySelectorAll<HTMLButtonElement>('[data-gw-key]')];
+    const notes = [...root.querySelectorAll<HTMLElement>('[data-gw-note]')];
+    const summary = root.querySelector<HTMLElement>('[data-gw-summary]')!;
+    const chips = JSON.parse(
+      root.querySelector<HTMLElement>('[data-gw-chips]')!.dataset.gwChips || '{}'
+    ) as Record<Vis, string>;
+    const sum = (k: string) => root.querySelector<HTMLElement>(`[data-gw-sum="${k}"]`)!.innerHTML;
+
+    const select = (key: string) => {
+      keys.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gwKey === key)));
+      notes.forEach((n) => (n.hidden = n.dataset.gwNote !== key));
+    };
+    const setView = (view: string) => {
+      viewBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gwView === view)));
+      summary.innerHTML = sum(view);
+      for (const layer of layers) {
+        const k = layer.dataset.gwLayer!;
+        const locked = (view === 'relay' && k !== 'wrap') || (view === 'leak' && k !== 'rumor');
+        // in the leak view the outer layers are simply absent
+        layer.hidden = view === 'leak' && k !== 'rumor';
+        layer.querySelector<HTMLElement>('[data-gw-locked]')!.hidden = !locked || layer.hidden;
+        layer.querySelector<HTMLElement>('[data-gw-rows]')!.hidden = locked;
+      }
+      for (const row of rows) {
+        const vis = (JSON.parse(row.dataset.vis || '{}') as Record<string, Vis>)[view] ?? 'none';
+        row.dataset.now = vis;
+        row.querySelector<HTMLElement>('[data-gw-chip]')!.textContent = chips[vis] ?? '';
+      }
+      select('');
+    };
+    const onView = (e: Event) => setView((e.currentTarget as HTMLElement).dataset.gwView!);
+    const onKey = (e: Event) => select((e.currentTarget as HTMLElement).dataset.gwKey!);
+    viewBtns.forEach((b) => b.addEventListener('click', onView));
+    keys.forEach((b) => b.addEventListener('click', onKey));
+    onTeardown(() => {
+      viewBtns.forEach((b) => b.removeEventListener('click', onView));
+      keys.forEach((b) => b.removeEventListener('click', onKey));
+    });
+    setView('relay');
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b3-gw]').forEach(mount)
+  );
+</script>

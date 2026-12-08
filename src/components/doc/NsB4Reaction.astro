@@ -1,0 +1,135 @@
+---
+/**
+ * NIP-25 reaction interpreter: type a kind 7 `content` and see how a client
+ * must / should read it. Rules follow 25.md (nips@7b2b4633) lines 10–18 and
+ * 82–100; the shortcode charset is from 30.md line 17.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '這個 content 代表什麼？',
+  caption = '只解讀 <code>content</code> 字串；實際客戶端還要看標籤確認反應的對象。',
+} = Astro.props;
+const presets = [
+  { v: '+', t: '+' },
+  { v: '', t: '（空字串）' },
+  { v: '-', t: '-' },
+  { v: '🤙', t: '🤙' },
+  { v: ':soapbox:', t: ':soapbox:' },
+  { v: ':soap box:', t: ':soap box:' },
+];
+---
+
+<VizFrame label={label} title={title} hint="輸入 content" caption={caption} tone="quantum">
+  <div data-ns-b4-react>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">kind 7 的 content</span>
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="200"
+        value="+"
+        data-r-in
+        class="mt-1.5 h-10 w-full max-w-[20rem] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none"
+      />
+    </label>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例 content">
+      {
+        presets.map((p) => (
+          <button type="button" class="v-btn font-mono" data-r-preset={p.v} aria-pressed="false">
+            {p.t}
+          </button>
+        ))
+      }
+    </div>
+    <div
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+      aria-live="polite"
+    >
+      <p class="text-sm font-semibold text-[var(--text-primary)]" data-r-head>—</p>
+      <p class="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]" data-r-body></p>
+    </div>
+  </div>
+</VizFrame>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const SHORTCODE = /^:([A-Za-z0-9_-]+):$/;
+  const LOOKS_SHORTCODE = /^:.+:$/;
+  const EMOJI =
+    /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|\u200d|\ufe0f)+$/u;
+
+  type Out = { head: string; body: string };
+  function interpret(c: string): Out {
+    if (c === '+' || c === '')
+      return {
+        head: '讚（like／upvote）',
+        body: `content 是 ${c === '' ? '空字串' : '<code>+</code>'}：<strong>必須</strong>解讀為讚。`,
+      };
+    if (c === '-')
+      return {
+        head: '倒讚（dislike／downvote）',
+        body: 'content 是 <code>-</code>：<strong>必須</strong>解讀為倒讚。',
+      };
+    const m = SHORTCODE.exec(c);
+    if (m)
+      return {
+        head: `自訂表情 :${m[1]}:`,
+        body: `NIP-30 自訂表情：事件裡還要有一個 <code>["emoji", "${m[1]}", &lt;圖片網址&gt;]</code> 標籤，客戶端照它把短碼顯示成圖片。content 只能放一個短碼，emoji 標籤也應只有一個。<strong>不應</strong>把它當成讚或倒讚；客戶端<strong>可以</strong>把這個表情直接顯示在貼文上。`,
+      };
+    if (LOOKS_SHORTCODE.test(c))
+      return {
+        head: '不是合法的短碼',
+        body: '看起來像 <code>:短碼:</code>，但短碼只能由英數字、連字號與底線組成（NIP-30），所以這不是自訂表情。',
+      };
+    if (EMOJI.test(c))
+      return {
+        head: `表情反應 ${c}`,
+        body: '內容是 emoji：<strong>不應</strong>把它當成讚或倒讚；客戶端<strong>可以</strong>把這個表情直接顯示在貼文上。',
+      };
+    return {
+      head: '其他文字',
+      body: 'NIP-25 只要求 content 帶有表示反應的使用者內容，慣例是 <code>+</code>、<code>-</code> 或 emoji；這段文字的意思它沒有定義。',
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLInputElement>('[data-r-in]')!;
+    const head = root.querySelector<HTMLElement>('[data-r-head]')!;
+    const body = root.querySelector<HTMLElement>('[data-r-body]')!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-r-preset]')];
+    const render = () => {
+      const c = input.value;
+      const o = interpret(c);
+      head.textContent = o.head;
+      // body strings are fixed text; the only interpolation is a shortcode matched by SHORTCODE
+      body.innerHTML = o.body;
+      presets.forEach((p) => p.setAttribute('aria-pressed', String(p.dataset.rPreset === c)));
+    };
+    const preset = (e: Event) => {
+      input.value = (e.currentTarget as HTMLElement).dataset.rPreset!;
+      render();
+    };
+    input.addEventListener('input', render);
+    presets.forEach((p) => p.addEventListener('click', preset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presets.forEach((p) => p.removeEventListener('click', preset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b4-react]').forEach(mount)
+  );
+</script>

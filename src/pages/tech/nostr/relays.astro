@@ -1,462 +1,177 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
 ---
 
 <ArticleLayout
-  title="中繼器運作"
-  description="深入了解 Nostr 中繼器的角色、通訊協議、政策設定和選擇策略。"
+  title="中繼器"
+  description="中繼器是接收、保存並轉送事件的 WebSocket 伺服器，各自訂規則；客戶端用 NIP-65 的讀寫清單決定把事件送到哪裡、從哪裡讀。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: '中繼器運作' },
+    { label: '中繼器' },
   ]}
-  difficulty="intermediate"
-  readingTime="18 分鐘"
+  difficulty="beginner"
+  readingTime="8 分鐘"
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">中繼器是什麼？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    中繼器（Relay）是 Nostr 網路的基礎設施。它們是 WebSocket 伺服器，
-    負責接收、儲存和轉發事件。與傳統社交網路不同， Nostr 中繼器彼此獨立運作，沒有中央協調。
+  <TLDR>
+    <p>① 中繼器是一個 WebSocket 端點：收下事件、依 kind 保存、把符合訂閱條件的事件送給客戶端。</p>
+    <p>② 每個中繼器自訂規則，可以拒收、限流、要求認證或付費，並用 NIP-11 公開這些限制。</p>
+    <p>③ 使用者用 kind 10002 公告自己的讀寫中繼器，客戶端照著它決定往哪送、從哪讀。</p>
+  </TLDR>
+
+  <h2>中繼器做什麼</h2>
+  <p>
+    依 <a href="/tech/nostr/nip-01">NIP-01</a>，中繼器提供一個 WebSocket 端點。客戶端<strong
+      >應</strong
+    >對每個中繼器只開一條連線，所有訂閱共用；中繼器<strong>可以</strong>限制來自特定 IP
+    或客戶端的連線數。它做三件事：
+  </p>
+  <ul>
+    <li>
+      <strong>收事件</strong>：客戶端送 <code>EVENT</code>，中繼器必須回 <code>OK</code
+      >，說明接受或拒絕。
+    </li>
+    <li>
+      <strong>保存</strong>：依 kind
+      範圍的慣例，一般事件全部保存、可取代與可定址事件只留最新、短暫事件不預期保存。NIP-01
+      也說明這只是慣例，實作可能不同。
+    </li>
+    <li>
+      <strong>回應訂閱</strong>：客戶端送 <code>REQ</code> 與過濾條件，中繼器送回已存的相符事件、送
+      <code>EOSE</code>，之後新進的相符事件即時推送，直到客戶端 <code>CLOSE</code> 或斷線。
+    </li>
+  </ul>
+  <p>
+    中繼器改不了別人的事件：事件 id 是內容的雜湊、sig 是作者對 id
+    的簽章，任何改動都會讓驗證失敗。它能做的是決定收不收、存不存、送不送。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-purple-500/10 border border-purple-500/30">
-    <p class="text-sm text-purple-700 dark:text-purple-400">
-      <strong>設計哲學：</strong>
-      中繼器是「愚蠢的」，它們只儲存和轉發事件， 不驗證內容的真實性（只驗證簽名）。 智能邏輯由客戶端處理。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">通訊協議</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">WebSocket 連接</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`連接中繼器：
-
-URL 格式:
-wss://relay.example.com  (加密，推薦)
-ws://relay.example.com   (未加密)
-
-JavaScript 範例:
-const ws = new WebSocket('wss://relay.damus.io')
-
-ws.onopen = () => {
-  console.log('Connected to relay')
-}
-
-ws.onmessage = (event) => {
-  const message = JSON.parse(event.data)
-  console.log('Received:', message)
-}
-
-ws.onerror = (error) => {
-  console.error('WebSocket error:', error)
-}`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">訊息類型</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`客戶端 → 中繼器：
-
-["EVENT", <event>]
-  發布事件
-
-["REQ", <subscription_id>, <filter1>, <filter2>, ...]
-  訂閱事件
-
-["CLOSE", <subscription_id>]
-  關閉訂閱
-
-["COUNT", <subscription_id>, <filter1>, ...]
-  請求符合條件的事件數量（NIP-45）
-
-["AUTH", <signed_event>]
-  認證（NIP-42）
-
-中繼器 → 客戶端：
-
-["EVENT", <subscription_id>, <event>]
-  推送符合訂閱條件的事件
-
-["OK", <event_id>, <success>, <message>]
-  事件發布結果
-
-["EOSE", <subscription_id>]
-  End Of Stored Events - 歷史事件發送完畢
-
-["CLOSED", <subscription_id>, <message>]
-  訂閱被關閉（通常附帶原因）
-
-["NOTICE", <message>]
-  通知訊息（錯誤、警告等）
-
-["AUTH", <challenge>]
-  認證挑戰（NIP-42）
-
-["COUNT", <subscription_id>, {"count": <n>}]
-  事件計數結果（NIP-45）`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">過濾器</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`過濾器結構：
-
-{
-  "ids": ["<event_id>", ...],        // 精確匹配事件 ID
-  "authors": ["<pubkey>", ...],      // 精確匹配作者
-  "kinds": [1, 7, ...],              // 事件類型
-  "#e": ["<event_id>", ...],         // 包含 e 標籤
-  "#p": ["<pubkey>", ...],           // 包含 p 標籤
-  "#<tag>": ["value", ...],          // 任意標籤過濾
-  "since": 1234567890,               // 時間下限（包含）
-  "until": 1234567899,               // 時間上限（包含）
-  "limit": 100                       // 最多返回數量
-}
-
-查詢邏輯：
-- 同一過濾器內的條件是 AND 關係
-- 多個過濾器之間是 OR 關係
-- 陣列內的值是 OR 關係
-
-範例：
-
-// 取得某用戶最近 20 則貼文
-["REQ", "sub1", {
-  "authors": ["pubkey123..."],
-  "kinds": [1],
-  "limit": 20
-}]
-
-// 取得某貼文的所有回覆和反應
-["REQ", "sub2",
-  {"#e": ["event123..."], "kinds": [1]},  // 回覆
-  {"#e": ["event123..."], "kinds": [7]}   // 反應
-]
-
-// 取得多人的個人資料
-["REQ", "sub3", {
-  "authors": ["pk1...", "pk2...", "pk3..."],
-  "kinds": [0]
-}]`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">中繼器政策</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    每個中繼器可以設定自己的政策，決定接受哪些事件：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`常見政策類型：
-
-1. 開放中繼器
-   - 接受所有有效事件
-   - 可能有垃圾訊息問題
-   - 適合一般用途
-
-2. 付費中繼器
-   - 需要支付費用才能發布
-   - 減少垃圾訊息
-   - 可能有更好的服務品質
-
-3. 白名單中繼器
-   - 只接受特定用戶的事件
-   - 私人或社群使用
-   - 最嚴格的控制
-
-4. 內容審核中繼器
-   - 過濾特定類型的內容
-   - 可能有人工審核
-   - 符合特定社群標準
-
-5. 專用中繼器
-   - 只處理特定 kind 的事件
-   - 例如：只處理長篇文章
-   - 最佳化特定用例
-
-NIP-11 中繼器資訊：
-GET https://relay.example.com
-Accept: application/nostr+json
-
-{
-  "name": "My Relay",
-  "description": "A Nostr relay",
-  "pubkey": "operator_pubkey",
-  "contact": "email@example.com",
-  "supported_nips": [1, 11, 42, ...],
-  "software": "nostr-relay",
-  "version": "1.0.0",
-  "limitation": {
-    "max_message_length": 65536,
-    "max_event_tags": 100,
-    "payment_required": false,
-    "auth_required": false
-  }
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">NIP-42 認證</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`認證流程（NIP-42）：
-
-1. 中繼器發送挑戰
-   ["AUTH", "<challenge_string>"]
-
-2. 客戶端簽署認證事件
-   {
-     "kind": 22242,
-     "tags": [
-       ["relay", "wss://relay.example.com"],
-       ["challenge", "<challenge_string>"]
-     ],
-     "content": ""
-   }
-
-3. 客戶端發送認證
-   ["AUTH", <signed_event>]
-
-4. 中繼器驗證並授權
-
-使用場景：
-- 付費中繼器驗證訂閱
-- 限制寫入權限
-- 讀取私人內容
-- 獲取特殊功能
-
-範例回應：
-["OK", "<event_id>", false, "auth-required: need AUTH"]
-["CLOSED", "sub1", "auth-required: need AUTH"]`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">選擇中繼器</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">選擇考量</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>地理位置（延遲）</li>
-        <li>正常運行時間</li>
-        <li>速度和響應時間</li>
-        <li>支援的 NIP</li>
-        <li>政策和限制</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">建議策略</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>使用多個中繼器（冗餘）</li>
-        <li>至少一個大型公共中繼器</li>
-        <li>考慮地區性中繼器</li>
-        <li>定期檢查連接狀態</li>
-        <li>備份到個人中繼器</li>
-      </ul>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">NIP-65 中繼器列表</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`NIP-65 用戶中繼器列表：
-
-發布 kind:10002 事件：
-{
-  "kind": 10002,
-  "tags": [
-    ["r", "wss://relay1.com", "read"],
-    ["r", "wss://relay2.com", "write"],
-    ["r", "wss://relay3.com"]  // 讀寫皆可
-  ],
-  "content": ""
-}
-
-標籤含義：
-- "read": 客戶端應從此中繼器讀取用戶內容
-- "write": 客戶端應向此中繼器寫入與用戶相關的事件
-- 無標記: 讀寫皆可
-
-客戶端行為：
-1. 查詢用戶的 kind:10002 事件
-2. 根據列表決定連接哪些中繼器
-3. 最佳化連接數量和效率`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見中繼器</h2>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="常見 Nostr 中繼器列表"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">中繼器</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">類型</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">說明</th>
-        </tr>
+  <h2>每個中繼器自訂規則</h2>
+  <p>中繼器拒絕事件或訂閱時，用帶前綴的訊息說明原因。常見的情況與對應的規格：</p>
+  <div class="overflow-x-auto">
+    <table>
+      <thead>
+        <tr><th>情況</th><th>中繼器怎麼表示</th><th>出處</th></tr>
       </thead>
       <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500 text-xs">relay.damus.io</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">公開</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">Damus 運營的主要中繼器</td>
+        <tr>
+          <td>被封鎖、要先註冊</td><td><code>blocked:</code></td>
+          <td><a href="/tech/nostr/nip-01">NIP-01</a></td>
         </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500 text-xs">relay.nostr.band</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">公開</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">搜尋和索引服務</td>
+        <tr>
+          <td>送太快</td><td><code>rate-limited:</code>，可附建議等待的毫秒數</td>
+          <td><a href="/tech/nostr/nip-01">NIP-01</a></td>
         </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500 text-xs">nos.lol</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">公開</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">高效能公共中繼器</td>
+        <tr>
+          <td>工作量證明不夠</td><td><code>pow:</code>；門檻寫在 <code>min_pow_difficulty</code></td
+          >
+          <td><a href="/tech/nostr/nip-13">NIP-13</a>、<a href="/tech/nostr/nip-11">NIP-11</a></td>
         </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500 text-xs">relay.primal.net</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">公開</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">Primal 運營</td>
+        <tr>
+          <td>需要先認證</td><td
+            ><code>auth-required:</code>；認證了但不被允許用 <code>restricted:</code></td
+          >
+          <td><a href="/tech/nostr/nip-42">NIP-42</a></td>
         </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500 text-xs">nostr.wine</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">付費</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">付費中繼器，較少垃圾訊息</td>
+        <tr>
+          <td>需要付費</td><td><code>payment_required</code>、<code>fees</code></td>
+          <td><a href="/tech/nostr/nip-11">NIP-11</a></td>
         </tr>
       </tbody>
     </table>
   </div>
+  <p>
+    客戶端連線前，可以對中繼器的網址發 HTTP 請求取得 <a href="/tech/nostr/nip-11">NIP-11</a> 資訊文件，事先知道它支援哪些
+    NIP、單一訊息多大、訂閱數上限、要不要認證或付費。
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">中繼器軟體</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`常見中繼器實現：
-
-strfry (C++)
-├── 高效能
-├── 支持大多數 NIP
-└── github.com/hoytech/strfry
-
-nostr-rs-relay (Rust)
-├── 穩定可靠
-├── SQLite 儲存
-└── github.com/scsibug/nostr-rs-relay
-
-relay (Go)
-├── 易於部署
-├── 可嵌入其他應用
-└── github.com/fiatjaf/relay
-
-khatru (Go)
-├── 模組化設計
-├── 易於擴展
-└── github.com/fiatjaf/khatru
-
-選擇考量：
-- 效能需求
-- 儲存需求
-- 功能需求
-- 維護能力`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">連接策略</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`客戶端連接策略：
-
-1. 初始連接
-   - 連接用戶設定的中繼器
-   - 連接一些預設中繼器
-   - 總數通常 5-10 個
-
-2. 動態發現
-   - 從 kind:10002 發現用戶偏好的中繼器
-   - 從事件的中繼器提示發現相關中繼器
-   - 從 NIP-05 發現推薦中繼器
-
-3. 連接管理
-   - 監控連接狀態
-   - 自動重連斷開的連接
-   - 限制總連接數
-
-4. 負載分配
-   - 優先使用快速響應的中繼器
-   - 分散查詢到多個中繼器
-   - 避免單點依賴
-
-範例代碼：
-const pool = new SimplePool()
-
-// 發布到多個中繼器
-await pool.publish(relays, signedEvent)
-
-// 查詢並合併結果
-const events = await pool.querySync(
-  relays,
-  { kinds: [1], limit: 20 }
-)`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">問題排解</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">連接失敗</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        檢查 URL 格式、網路連接、防火牆設定。 嘗試其他中繼器確認是否為特定中繼器問題。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">事件發布失敗</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        檢查 OK 訊息的錯誤原因。可能是認證問題、 事件格式錯誤、或違反中繼器政策。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">訂閱無結果</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        確認過濾器條件正確。檢查是否收到 EOSE。 嘗試放寬過濾條件測試。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">認證要求</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        收到 auth-required 錯誤時，需要實現 NIP-42 認證流程。 檢查中繼器是否需要付費或白名單。
-      </p>
-    </div>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      了解 <a
-        href="/tech/nostr/nips-overview"
-        class="text-purple-600 dark:text-purple-400 hover:underline">NIP 規範概覽</a
-      >
-      探索協議的各種擴展功能。
+  <h2>該把事件送到哪裡</h2>
+  <p>
+    中繼器很多，一個人不可能連上全部。<a href="/tech/nostr/nip-65">NIP-65</a> 讓每位使用者用可取代的 kind
+    10002 事件公告自己的中繼器：<code>r</code> 標籤列出網址，可標 <code>read</code> 或
+    <code>write</code>，沒標就兩者都是。客戶端照著這份清單決定送與讀。Alice 發了一則提到 Bob
+    的短文：
+  </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="依 NIP-65 發布一則提到別人的事件"
+    tone="quantum"
+    actors={['Alice', 'Alice 的寫入', 'Bob 的讀取', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '查 Bob 的 kind 10002',
+        note: '短文用 <code>p</code> 標籤提到 Bob。客戶端先取得 Bob 的 kind 10002，找出他標成 <code>read</code>（或沒標）的中繼器。',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice 的寫入',
+        label: 'EVENT',
+        note: '發布時客戶端<strong>應</strong>把事件送到作者自己的 <strong>write</strong> 中繼器。追蹤 Alice 的人，就是到這些中繼器下載她的事件。',
+      },
+      {
+        from: 'Alice 的寫入',
+        to: 'Alice',
+        label: 'OK true',
+        note: '<code>["OK", &lt;事件 id&gt;, true, ""]</code>。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob 的讀取',
+        label: 'EVENT',
+        note: '也<strong>應</strong>送到每一位被標記使用者的所有 <strong>read</strong> 中繼器，Bob 才會在那裡看到有人提到他。',
+      },
+      {
+        from: 'Bob 的讀取',
+        to: 'Alice',
+        label: 'OK true',
+        note: '這個中繼器接受了 Alice 的事件。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob 的讀取',
+        label: 'EVENT（kind 10002）',
+        note: '客戶端還<strong>應</strong>把作者自己的 kind 10002 送到這則事件發布過的所有中繼器，讓讀到它的人知道去哪找 Alice 的其他事件。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob 的讀取',
+        label: 'REQ {"#p": [Bob]}',
+        note: '要下載「關於」某人（他被標記）的事件時，客戶端<strong>應</strong>使用那個人的 <strong>read</strong> 中繼器。',
+      },
+      {
+        from: 'Bob 的讀取',
+        to: 'Bob',
+        label: 'EVENT',
+        note: 'Bob 收到 Alice 提到他的短文，用 Alice 的 <code>pubkey</code> 驗證簽章後顯示。',
+      },
+    ]}
+    caption="為了簡潔，每類只畫一個中繼器、省略 Alice 那則 kind 10002 的 OK 與 Bob 的 EOSE。NIP-65 建議每類維持 2–4 個中繼器。"
+  />
+  <Callout type="tip" title="讓清單被找到">
+    <p>
+      NIP-65 建議客戶端把作者的 kind 10002
+      散布到盡量多的中繼器，特別是那些大家常用來發布與取得中繼器清單、扮演公共索引角色的中繼器。
     </p>
-  </div>
+  </Callout>
+
+  <h2>自己架一個</h2>
+  <p>
+    中繼器只是遵守 NIP-01 的伺服器，任何人都能架。決定支援哪些 NIP、收不收費、只收哪些
+    kind，都是營運者的選擇；用 NIP-11 的 <code>restricted_writes</code> 等欄位把規則說清楚，客戶端就能事先判斷。實際架設請看<a
+      href="/tech/nostr/relay-setup">中繼器架設</a
+    >。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：客戶端與中繼器之間的全部訊息</li>
+    <li><a href="/tech/nostr/nip-65">NIP-65 中繼器清單</a>：kind 10002 的完整規則</li>
+    <li><a href="/tech/nostr/nip-11">NIP-11 中繼器資訊文件</a>：限制與收費</li>
+    <li><a href="/tech/nostr/nip-42">NIP-42 客戶端認證</a>：<code>AUTH</code> 流程</li>
+  </ul>
 </ArticleLayout>

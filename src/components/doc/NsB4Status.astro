@@ -1,0 +1,186 @@
+---
+/**
+ * NIP-38 status checker: pick a status type, type the content, set an
+ * optional expiry relative to now, and see what a client should show.
+ * Rules: 38.md (nips@7b2b4633) lines 16, 43–51, 55; expiry handling from
+ * 40.md line 41 (clients SHOULD ignore expired events).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '客戶端該顯示什麼狀態？',
+  caption = '過期時間以你的瀏覽器時鐘換算成 Unix 秒數。這張圖不會發布任何事件。',
+} = Astro.props;
+const inputCls =
+  'mt-1.5 h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="改類型、內容、過期" caption={caption} tone="quantum">
+  <div data-ns-b4-status>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="狀態類型（d 標籤）">
+      <button type="button" class="v-btn font-mono" data-s-type="general" aria-pressed="false"
+        >d = general</button
+      >
+      <button type="button" class="v-btn font-mono" data-s-type="music" aria-pressed="true"
+        >d = music</button
+      >
+    </div>
+    <div class="mt-3 grid gap-3 sm:grid-cols-2">
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">content（狀態文字，可留空）</span>
+        <input
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          maxlength="200"
+          value="Intergalactic - Beastie Boys"
+          data-s-content
+          class:list={['block w-full', inputCls]}
+        />
+      </label>
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]"
+          >幾分鐘後過期（負數＝已過期；留空＝不加 expiration）</span
+        >
+        <input
+          type="text"
+          inputmode="numeric"
+          spellcheck="false"
+          autocomplete="off"
+          maxlength="8"
+          value="4"
+          data-s-exp
+          class:list={['block w-full max-w-[10rem]', inputCls]}
+        />
+      </label>
+    </div>
+    <p class="s-err mt-1.5 text-[12px]" data-s-err hidden></p>
+
+    <div
+      class="mt-4 overflow-x-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-[12.5px] leading-6 text-[var(--text-primary)]"
+      tabindex="0"
+      role="group"
+      aria-label="對應的事件"
+    >
+      <div class="whitespace-pre" data-s-json>—</div>
+    </div>
+    <div
+      class="mt-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+      aria-live="polite"
+    >
+      <p class="text-sm font-semibold" data-s-head>—</p>
+      <p class="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]" data-s-body></p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b4-status] .s-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b4-status] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b4-status] [data-s-head] {
+    color: var(--text-primary);
+  }
+  [data-ns-b4-status] [data-s-head][data-tone='ok'] {
+    color: var(--ok-ink);
+  }
+  [data-ns-b4-status] [data-s-head][data-tone='off'] {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, reflect, DASH } from '@/lib/validate';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const types = [...root.querySelectorAll<HTMLButtonElement>('[data-s-type]')];
+    const content = root.querySelector<HTMLInputElement>('[data-s-content]')!;
+    const exp = root.querySelector<HTMLInputElement>('[data-s-exp]')!;
+    const err = root.querySelector<HTMLElement>('[data-s-err]');
+    const json = root.querySelector<HTMLElement>('[data-s-json]')!;
+    const head = root.querySelector<HTMLElement>('[data-s-head]')!;
+    const body = root.querySelector<HTMLElement>('[data-s-body]')!;
+    let type = 'music';
+
+    const render = () => {
+      types.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sType === type)));
+      const raw = exp.value.trim();
+      let expAt: number | null = null;
+      const now = Math.floor(Date.now() / 1000);
+      if (raw !== '') {
+        const r = parseIntStrict(raw, { min: -10080, max: 10080, label: '「分鐘數」' });
+        reflect(exp, err, r);
+        if (!r.ok) {
+          json.textContent = DASH;
+          head.textContent = DASH;
+          head.dataset.tone = '';
+          body.textContent = '';
+          return;
+        }
+        expAt = now + r.value * 60;
+      } else {
+        reflect(exp, err, { ok: true, value: 0 });
+      }
+      const tags: string[][] = [['d', type]];
+      if (expAt !== null) tags.push(['expiration', String(expAt)]);
+      json.textContent = `{\n  "kind": 30315,\n  "tags": [\n${tags
+        .map((t) => `    ${JSON.stringify(t)}`)
+        .join(',\n')}\n  ],\n  "content": ${JSON.stringify(content.value)}\n}`;
+
+      const notes: string[] = [];
+      if (expAt !== null && expAt <= now) {
+        head.textContent = '已過期：不顯示';
+        head.dataset.tone = 'off';
+        notes.push('依 NIP-40，客戶端應忽略已過期的事件；支援 NIP-40 的中繼器也不應再送出它。');
+      } else if (content.value === '') {
+        head.textContent = `清除 ${type} 狀態`;
+        head.dataset.tone = 'off';
+        notes.push(
+          'content 是空字串：客戶端應清除這個類型的狀態。因為是可定址事件，它也會取代同一個 d 的舊狀態。'
+        );
+      } else {
+        head.textContent = `${type === 'music' ? '♫ ' : ''}${content.value}`;
+        head.dataset.tone = 'ok';
+        notes.push(
+          '客戶端可以把它顯示在貼文或個人檔案的使用者名稱旁。新的狀態會取代同一個 d 的舊狀態。'
+        );
+        if (expAt !== null) {
+          const mins = Math.round((expAt - now) / 60);
+          notes.push(`約 ${mins} 分鐘後過期，之後客戶端應忽略它。`);
+        }
+      }
+      if (type === 'music' && expAt === null)
+        notes.push('music 狀態的過期時間應設在這首曲子播完的時候；這裡沒有設。');
+      body.textContent = notes.join(' ');
+    };
+    const onType = (e: Event) => {
+      type = (e.currentTarget as HTMLElement).dataset.sType!;
+      render();
+    };
+    types.forEach((b) => b.addEventListener('click', onType));
+    content.addEventListener('input', render);
+    exp.addEventListener('input', render);
+    onTeardown(() => {
+      types.forEach((b) => b.removeEventListener('click', onType));
+      content.removeEventListener('input', render);
+      exp.removeEventListener('input', render);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b4-status]').forEach(mount)
+  );
+</script>

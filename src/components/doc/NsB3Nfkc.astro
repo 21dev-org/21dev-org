@@ -1,0 +1,147 @@
+---
+/**
+ * NIP-49 password normalisation: type a password and see its code points and
+ * UTF-8 bytes before and after Unicode NFKC (49.md:15, 81-89). Uses the
+ * browser's String.prototype.normalize; nothing leaves the page.
+ * Default input is the NIP's test string U+212B U+2126 U+1E9B U+0323.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '密碼先做 NFKC 正規化',
+  caption = '用瀏覽器內建的 <code>normalize("NFKC")</code> 計算，輸入不會離開這個頁面；即使如此，也不要在這裡輸入你真正的密碼。預設值是 NIP-49 原文的測試字串。',
+} = Astro.props;
+// NIP-49 test input, written as escapes so no tool can normalise the source text
+const DEFAULT = 'ÅΩẛ̣';
+---
+
+<VizFrame label={label} title={title} hint="輸入密碼" caption={caption} tone="quantum">
+  <div data-ns-b3-nfkc data-default={DEFAULT}>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">密碼（示範用）</span>
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="64"
+        data-nf-in
+        class="mt-1.5 h-10 w-full max-w-[20rem] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none"
+      />
+    </label>
+    <p class="nf-err mt-1.5 text-[12px]" data-nf-err hidden></p>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例">
+      <button type="button" class="v-btn" data-nf-preset="nip">原文測試字串</button>
+      <button type="button" class="v-btn" data-nf-preset="ascii">nostr</button>
+      <button type="button" class="v-btn" data-nf-preset="full">全形 ｎｏｓｔｒ</button>
+    </div>
+    <div class="mt-4 grid gap-3 sm:grid-cols-2">
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <strong class="text-sm text-[var(--text-primary)]">輸入的樣子</strong>
+        <p class="nf-cp mt-1 font-mono text-[12px] text-[var(--text-secondary)]" data-nf-cp-in></p>
+        <p class="nf-cp mt-1 font-mono text-[12px] text-[var(--text-secondary)]" data-nf-b-in></p>
+      </div>
+      <div class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3">
+        <strong class="text-sm text-[var(--text-primary)]">NFKC 之後（送進 scrypt）</strong>
+        <p class="nf-cp mt-1 font-mono text-[12px] text-[var(--text-secondary)]" data-nf-cp-out></p>
+        <p class="nf-cp mt-1 font-mono text-[12px] text-[var(--text-secondary)]" data-nf-b-out></p>
+      </div>
+    </div>
+    <p class="mt-3 text-sm" data-nf-verdict aria-live="polite"></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b3-nfkc] .nf-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b3-nfkc] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b3-nfkc] .nf-cp {
+    overflow-wrap: anywhere;
+  }
+  [data-ns-b3-nfkc] [data-nf-verdict][data-changed='true'] {
+    color: var(--quantum-ink);
+  }
+  [data-ns-b3-nfkc] [data-nf-verdict][data-changed='false'] {
+    color: var(--text-secondary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, DASH } from '@/lib/validate';
+
+  const cps = (s: string) =>
+    [...s]
+      .map((c) => 'U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0'))
+      .join(' ');
+  const bytes = (s: string) =>
+    [...new TextEncoder().encode(s)].map((b) => b.toString(16).padStart(2, '0')).join(' ');
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLInputElement>('[data-nf-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-nf-err]');
+    const verdict = root.querySelector<HTMLElement>('[data-nf-verdict]')!;
+    const set = (k: string, v: string) =>
+      (root.querySelector<HTMLElement>(`[data-nf-${k}]`)!.textContent = v);
+    const presetBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-nf-preset]')];
+    const PRESETS: Record<string, string> = {
+      nip: root.dataset.default ?? '',
+      ascii: 'nostr',
+      full: 'ｎｏｓｔｒ',
+    };
+    input.value = PRESETS.nip;
+
+    const render = () => {
+      const s = input.value;
+      const r =
+        s === ''
+          ? { ok: false as const, error: '請輸入一段文字。' }
+          : { ok: true as const, value: s };
+      reflect(input, err, r);
+      presetBtns.forEach((b) =>
+        b.setAttribute('aria-pressed', String(PRESETS[b.dataset.nfPreset!] === s))
+      );
+      if (!r.ok) {
+        ['cp-in', 'b-in', 'cp-out', 'b-out'].forEach((k) => set(k, DASH));
+        verdict.textContent = DASH;
+        delete verdict.dataset.changed;
+        return;
+      }
+      const n = s.normalize('NFKC');
+      set('cp-in', cps(s));
+      set('b-in', `UTF-8：${bytes(s)}（${new TextEncoder().encode(s).length} bytes）`);
+      set('cp-out', cps(n));
+      set('b-out', `UTF-8：${bytes(n)}（${new TextEncoder().encode(n).length} bytes）`);
+      const changed = n !== s;
+      verdict.dataset.changed = String(changed);
+      verdict.textContent = changed
+        ? '正規化改變了位元組：不先做 NFKC，在另一台裝置或輸入法打出「看起來一樣」的密碼，會推出不同的金鑰而解不開。'
+        : '這段文字本來就是 NFKC 形式，正規化前後相同。';
+    };
+    const onPreset = (e: Event) => {
+      input.value = PRESETS[(e.currentTarget as HTMLElement).dataset.nfPreset!];
+      render();
+    };
+    input.addEventListener('input', render);
+    presetBtns.forEach((b) => b.addEventListener('click', onPreset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presetBtns.forEach((b) => b.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b3-nfkc]').forEach(mount)
+  );
+</script>

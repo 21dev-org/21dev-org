@@ -1,0 +1,263 @@
+---
+/**
+ * NIP-26 delegation checker. The delegation token is a BIP-340 signature by
+ * the delegator over sha256("nostr:delegation:<delegatee>:<conditions>")
+ * (26.md:28-34). Edit the conditions to watch the token stop verifying; edit
+ * the event's kind / created_at to test the conditions (26.md:38-49, 103).
+ * Presets come from the page (each with a real token).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Preset {
+  label: string;
+  delegator: string;
+  delegatee: string;
+  cond: string;
+  token: string;
+  kind: number;
+  createdAt: number;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: Preset[];
+}
+const { label = '互動圖', title = '這個委託有效嗎？', caption, presets } = Astro.props;
+const inputCls =
+  'mt-1.5 h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="改條件或事件" caption={caption} tone="quantum">
+  <div data-ns-b3-dlg data-presets={JSON.stringify(presets)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-dg-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.label}
+          </button>
+        ))
+      }
+    </div>
+
+    <dl class="mt-4 grid gap-x-3 gap-y-1 text-[12.5px] sm:grid-cols-[8rem_minmax(0,1fr)]">
+      <dt class="text-[var(--text-secondary)]">委託者</dt>
+      <dd class="dg-hex font-mono text-[var(--text-primary)]" data-dg-delegator></dd>
+      <dt class="text-[var(--text-secondary)]">受託者</dt>
+      <dd class="dg-hex font-mono text-[var(--text-primary)]" data-dg-delegatee></dd>
+      <dt class="text-[var(--text-secondary)]">token</dt>
+      <dd class="dg-hex font-mono text-[var(--text-primary)]" data-dg-token></dd>
+    </dl>
+
+    <label class="mt-4 block">
+      <span class="text-[12px] text-[var(--text-secondary)]">條件字串（conditions）</span>
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="300"
+        data-dg-cond
+        class={inputCls}
+      />
+    </label>
+    <p class="dg-err mt-1.5 text-[12px]" data-dg-cond-err hidden></p>
+
+    <div class="mt-3 grid gap-3 sm:grid-cols-2">
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">受託者簽的事件：kind</span>
+        <input
+          type="text"
+          inputmode="numeric"
+          spellcheck="false"
+          autocomplete="off"
+          maxlength="12"
+          data-dg-kind
+          class={inputCls}
+        />
+      </label>
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">事件的 created_at（Unix 秒）</span>
+        <input
+          type="text"
+          inputmode="numeric"
+          spellcheck="false"
+          autocomplete="off"
+          maxlength="16"
+          data-dg-time
+          class={inputCls}
+        />
+      </label>
+    </div>
+    <p class="dg-err mt-1.5 text-[12px]" data-dg-ev-err hidden></p>
+
+    <div
+      class="mt-4 rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12px] leading-6 text-[var(--code-text)]"
+    >
+      <div class="dg-hex" data-dg-string></div>
+      <div class="dg-hex mt-1 opacity-80" data-dg-hash></div>
+    </div>
+
+    <ul class="mt-3 space-y-1.5 text-sm" data-dg-out aria-live="polite"></ul>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b3-dlg] .dg-hex {
+    overflow-wrap: anywhere;
+  }
+  [data-ns-b3-dlg] .dg-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b3-dlg] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b3-dlg] .dg-ok {
+    color: var(--ok-ink);
+  }
+  [data-ns-b3-dlg] .dg-bad {
+    color: var(--danger-ink);
+  }
+  [data-ns-b3-dlg] .dg-info {
+    color: var(--text-secondary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { schnorrVerify } from '@/lib/nostr';
+  import { sha256Sync, utf8, bytesToHex } from '@/lib/sha256';
+  import { parseIntStrict, reflect } from '@/lib/validate';
+
+  type Preset = {
+    label: string;
+    delegator: string;
+    delegatee: string;
+    cond: string;
+    token: string;
+    kind: number;
+    createdAt: number;
+  };
+  type Cond = { field: 'kind' | 'created_at'; op: '=' | '<' | '>'; n: number };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  function parseConds(s: string): { ok: true; value: Cond[] } | { ok: false; error: string } {
+    if (s.trim() === '')
+      return { ok: false, error: '請輸入條件字串，例如 kind=1&created_at<1769817600。' };
+    if (s !== s.trim()) return { ok: false, error: '條件字串前後不能有空白。' };
+    const out: Cond[] = [];
+    for (const part of s.split('&')) {
+      if (part === '') return { ok: false, error: '有空的條件（連續的 & 或開頭、結尾多了 &）。' };
+      let m = /^kind=(\d+)$/.exec(part);
+      if (m) {
+        out.push({ field: 'kind', op: '=', n: Number(m[1]) });
+        continue;
+      }
+      m = /^created_at([<>])(\d+)$/.exec(part);
+      if (m) {
+        out.push({ field: 'created_at', op: m[1] as '<' | '>', n: Number(m[2]) });
+        continue;
+      }
+      return {
+        ok: false,
+        error: `「${part}」不是支援的條件：只有 kind=數字、created_at<數字、created_at>數字。`,
+      };
+    }
+    return { ok: true, value: out };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets || '[]') as Preset[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const cond = q<HTMLInputElement>('[data-dg-cond]');
+    const kind = q<HTMLInputElement>('[data-dg-kind]');
+    const time = q<HTMLInputElement>('[data-dg-time]');
+    const condErr = q<HTMLElement>('[data-dg-cond-err]');
+    const evErr = q<HTMLElement>('[data-dg-ev-err]');
+    const out = q<HTMLElement>('[data-dg-out]');
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-dg-preset]')];
+    let cur = presets[0];
+
+    const load = (i: number) => {
+      cur = presets[i];
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dgPreset === String(i))));
+      q<HTMLElement>('[data-dg-delegator]').textContent = cur.delegator;
+      q<HTMLElement>('[data-dg-delegatee]').textContent = cur.delegatee;
+      q<HTMLElement>('[data-dg-token]').textContent = cur.token;
+      cond.value = cur.cond;
+      kind.value = String(cur.kind);
+      time.value = String(cur.createdAt);
+      render();
+    };
+
+    const render = () => {
+      const str = `nostr:delegation:${cur.delegatee}:${cond.value}`;
+      const hash = sha256Sync(utf8(str));
+      q<HTMLElement>('[data-dg-string]').textContent = str;
+      q<HTMLElement>('[data-dg-hash]').textContent = `sha256 = ${bytesToHex(hash)}`;
+      const sigOk = schnorrVerify(hash, cur.delegator, cur.token);
+      const lines: string[] = [];
+      lines.push(
+        sigOk
+          ? '<li class="dg-ok">✓ token 是委託者對這個字串雜湊的有效簽章</li>'
+          : '<li class="dg-bad">✗ token 對不上：條件字串只要改一個字元，雜湊就不同，委託者原本的簽章就失效</li>'
+      );
+      const pc = parseConds(cond.value);
+      reflect(cond, condErr, pc);
+      const k = parseIntStrict(kind.value, { min: 0, max: 65535, label: '「kind」' });
+      const t = parseIntStrict(time.value, { min: 0, label: '「created_at」' });
+      const evOk = reflect(kind, evErr, k) && reflect(time, evErr, t);
+      if (!k.ok) time.setAttribute('aria-invalid', String(!t.ok));
+      if (!pc.ok || !k.ok || !t.ok || !evOk) {
+        lines.push('<li class="dg-info">—（先修正上面的輸入）</li>');
+        out.innerHTML = lines.join('');
+        return;
+      }
+      const kinds = pc.value.filter((c) => c.field === 'kind');
+      let condOk = true;
+      if (kinds.length) {
+        const hit = kinds.some((c) => c.n === k.value);
+        condOk &&= hit;
+        lines.push(
+          `<li class="${hit ? 'dg-ok' : 'dg-bad'}">${hit ? '✓' : '✗'} kind ${k.value} ${hit ? '符合' : '不符合'} ${kinds.map((c) => `kind=${c.n}`).join('、')}</li>`
+        );
+        if (kinds.length > 1)
+          lines.push(
+            '<li class="dg-info">註：NIP-26 沒有說明多個 kind 條件怎麼組合；這裡當作「符合任一個」，因為一個事件不可能同時是兩種 kind。</li>'
+          );
+      }
+      for (const c of pc.value.filter((x) => x.field === 'created_at')) {
+        const ok = c.op === '<' ? t.value < c.n : t.value > c.n;
+        condOk &&= ok;
+        lines.push(
+          `<li class="${ok ? 'dg-ok' : 'dg-bad'}">${ok ? '✓' : '✗'} created_at ${t.value} ${c.op === '<' ? '早於' : '晚於'} ${c.n}？${ok ? '是' : '否'}</li>`
+        );
+      }
+      lines.push(
+        sigOk && condOk
+          ? '<li class="dg-ok"><strong>有效的委託</strong>：客戶端應把這則事件顯示成委託者發的。</li>'
+          : `<li class="dg-bad"><strong>無效的委託</strong>：${esc(!sigOk ? 'token 驗證失敗' : '事件不符合條件')}。</li>`
+      );
+      out.innerHTML = lines.join('');
+    };
+    const onPreset = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.dgPreset));
+    btns.forEach((b) => b.addEventListener('click', onPreset));
+    [cond, kind, time].forEach((el) => el.addEventListener('input', render));
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onPreset));
+      [cond, kind, time].forEach((el) => el.removeEventListener('input', render));
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b3-dlg]').forEach(mount)
+  );
+</script>

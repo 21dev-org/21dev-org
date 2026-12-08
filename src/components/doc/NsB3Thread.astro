@@ -1,0 +1,244 @@
+---
+/**
+ * NIP-10 reply builder. A small kind 1 thread is given by the page (ids are
+ * computed at build time); pick a note and an action to see the tags a new
+ * kind 1 must carry:
+ *   reply  — marked e tags: a reply to the root has one "root" tag; deeper
+ *            replies carry "root" then "reply" (10.md:15, 31-42); p tags are
+ *            the parent's p tags plus the parent's author (10.md:51-54)
+ *   quote  — q tag + nostr: mention, author added as p (10.md:17-23)
+ *   legacy — deprecated positional e tags, for reading old events (10.md:56-84)
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Note {
+  key: string;
+  name: string;
+  content: string;
+  id: string;
+  pubkey: string;
+  /** pubkeys in this note's p tags */
+  p: string[];
+  /** key of the note this one replies to */
+  parent?: string;
+  /** nevent for quoting this note */
+  nevent: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  notes: Note[];
+  relay: string;
+  /** display names by pubkey */
+  names: Record<string, string>;
+}
+const {
+  label = '互動圖',
+  title = '回覆或引用討論串裡的一則',
+  caption,
+  notes,
+  relay,
+  names,
+} = Astro.props;
+const depth = (n: Note): number => {
+  const p = notes.find((x) => x.key === n.parent);
+  return p ? depth(p) + 1 : 0;
+};
+const modes = [
+  { key: 'reply', label: '回覆（標記式）' },
+  { key: 'quote', label: '引用（q 標籤）' },
+  { key: 'legacy', label: '舊式位置標記' },
+];
+---
+
+<VizFrame label={label} title={title} hint="選一則、選動作" caption={caption} tone="quantum">
+  <div
+    data-ns-b3-thread
+    data-notes={JSON.stringify(notes)}
+    data-relay={relay}
+    data-names={JSON.stringify(names)}
+  >
+    <ol class="list-none space-y-2 !pl-0" role="group" aria-label="討論串">
+      {
+        notes.map((n, i) => (
+          <li style={`margin-left:${depth(n) * 1}rem`}>
+            <button
+              type="button"
+              class="th-note w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 text-left"
+              data-th-pick={n.key}
+              aria-pressed={i === notes.length - 1 ? 'true' : 'false'}
+            >
+              <span class="flex flex-wrap items-baseline justify-between gap-x-3">
+                <strong class="text-sm text-[var(--text-primary)]">
+                  {n.key}・{n.name}
+                </strong>
+                <span class="font-mono text-[11px] text-[var(--text-secondary)]">
+                  id {n.id.slice(0, 8)}…
+                </span>
+              </span>
+              <span class="mt-1 block text-sm text-[var(--text-secondary)]">{n.content}</span>
+            </button>
+          </li>
+        ))
+      }
+    </ol>
+
+    <div class="mt-4 flex flex-wrap gap-2" role="group" aria-label="動作">
+      {
+        modes.map((m, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-th-mode={m.key}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {m.label}
+          </button>
+        ))
+      }
+    </div>
+
+    <p class="mt-3 text-sm text-[var(--text-secondary)]" data-th-head aria-live="polite"></p>
+    <pre
+      class="mt-2 overflow-x-auto rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12px] leading-6 text-[var(--code-text)]"><code data-th-out /></pre>
+    <ul
+      class="mt-3 space-y-1.5 text-sm leading-relaxed text-[var(--text-secondary)]"
+      data-th-why
+      aria-live="polite"
+    >
+    </ul>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b3-thread] .th-note {
+    min-height: 2.75rem;
+    transition:
+      border-color var(--transition-fast),
+      background-color var(--transition-fast);
+  }
+  [data-ns-b3-thread] .th-note[aria-pressed='true'] {
+    border-color: var(--quantum);
+    background: color-mix(in srgb, var(--quantum) 10%, var(--bg-secondary));
+  }
+  [data-ns-b3-thread] .th-note:focus-visible {
+    outline: 2px solid var(--quantum);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Note = {
+    key: string;
+    name: string;
+    content: string;
+    id: string;
+    pubkey: string;
+    p: string[];
+    parent?: string;
+    nevent: string;
+  };
+  const short = (h: string) => `${h.slice(0, 8)}…`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const notes = JSON.parse(root.dataset.notes || '[]') as Note[];
+    const names = JSON.parse(root.dataset.names || '{}') as Record<string, string>;
+    const relay = root.dataset.relay || '';
+    const byKey = (k?: string) => notes.find((n) => n.key === k);
+    const picks = [...root.querySelectorAll<HTMLButtonElement>('[data-th-pick]')];
+    const modes = [...root.querySelectorAll<HTMLButtonElement>('[data-th-mode]')];
+    const head = root.querySelector<HTMLElement>('[data-th-head]')!;
+    const out = root.querySelector<HTMLElement>('[data-th-out]')!;
+    const why = root.querySelector<HTMLElement>('[data-th-why]')!;
+    let target = notes[notes.length - 1].key;
+    let mode = 'reply';
+
+    const rootOf = (n: Note): Note => {
+      const p = byKey(n.parent);
+      return p ? rootOf(p) : n;
+    };
+    const who = (pk: string) => names[pk] ?? short(pk);
+
+    const render = () => {
+      picks.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.thPick === target)));
+      modes.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.thMode === mode)));
+      const t = byKey(target)!;
+      const r = rootOf(t);
+      const isRoot = r.key === t.key;
+      let tags: string[][] = [];
+      let content = '……';
+      const lines: string[] = [];
+      if (mode === 'reply') {
+        tags.push(['e', r.id, relay, 'root', r.pubkey]);
+        if (!isRoot) tags.push(['e', t.id, relay, 'reply', t.pubkey]);
+        const ps = [...new Set([...t.p, t.pubkey])];
+        ps.forEach((pk) => tags.push(['p', pk]));
+        head.textContent = `回覆 ${t.key}（${t.name}）的新 kind 1 要帶的標籤：`;
+        lines.push(
+          isRoot
+            ? `${t.key} 就是討論串的根，所以只放<strong>一個</strong>標記為 <code>root</code> 的 <code>e</code>，不加 <code>reply</code>。`
+            : `先放標記 <code>root</code> 的 ${r.key}，再放標記 <code>reply</code> 的直接上一則 ${t.key}：依回覆鏈從根到直接上一則排序。`,
+          '第 5 格是被引用事件的作者公鑰（<strong>應</strong>填），讓客戶端在中繼器提示找不到時，到作者的寫入中繼器去找。第 3 格中繼器<strong>應</strong>填有效網址，也可以留空字串 <code>""</code>。',
+          `<code>p</code> 標籤 = ${t.key} 的所有 <code>p</code>（${t.p.length ? t.p.map(who).join('、') : '無'}）加上 ${t.key} 的作者（${who(t.pubkey)}），順序不拘。`
+        );
+      } else if (mode === 'quote') {
+        content = `nostr:${t.nevent}`;
+        tags = [
+          ['q', t.id, relay, t.pubkey],
+          ['p', t.pubkey],
+        ];
+        head.textContent = `在新短文裡引用 ${t.key}（不是回覆）：`;
+        lines.push(
+          '內容用 NIP-21 的 <code>nostr:</code> URI 提到它，並加 <code>q</code> 標籤：<code>["q", &lt;事件 id 或位址&gt;, &lt;中繼器&gt;, &lt;一般事件的作者公鑰&gt;]</code>。',
+          '沒有任何 <code>e</code> 標籤：這則不是回覆，不會被當成討論串的一部分。',
+          `被引用的作者<strong>應</strong>加成 <code>p</code>，讓 ${who(t.pubkey)} 收到通知。`
+        );
+      } else {
+        tags.push(['e', r.id, relay]);
+        if (!isRoot) tags.push(['e', t.id, relay]);
+        head.textContent = `同一個回覆，用已棄用的位置式 e 標籤寫（只為了讀舊事件）：`;
+        lines.push(
+          isRoot
+            ? '只有一個 <code>e</code>：代表回覆它。'
+            : '兩個 <code>e</code>：第一個是根，最後一個是直接回覆的對象；中間若有其他 <code>e</code>，都算「提及」。',
+          '問題在於：沒有標記，就分不清一個 <code>e</code> 是在回覆還是只是提到某則事件。所以這種寫法已棄用，新事件請用標記式。',
+          '<code>p</code> 標籤的規則不變，這裡省略。'
+        );
+      }
+      const body = [
+        '{',
+        '  "kind": 1,',
+        '  "tags": [',
+        ...tags.map((tg, i) => `    ${JSON.stringify(tg)}${i < tags.length - 1 ? ',' : ''}`),
+        '  ],',
+        `  "content": ${JSON.stringify(content)}`,
+        '}',
+      ];
+      out.textContent = body.join('\n');
+      why.innerHTML = lines.map((l) => `<li>${l}</li>`).join('');
+    };
+    const onPick = (e: Event) => {
+      target = (e.currentTarget as HTMLElement).dataset.thPick!;
+      render();
+    };
+    const onMode = (e: Event) => {
+      mode = (e.currentTarget as HTMLElement).dataset.thMode!;
+      render();
+    };
+    picks.forEach((b) => b.addEventListener('click', onPick));
+    modes.forEach((b) => b.addEventListener('click', onMode));
+    onTeardown(() => {
+      picks.forEach((b) => b.removeEventListener('click', onPick));
+      modes.forEach((b) => b.removeEventListener('click', onMode));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b3-thread]').forEach(mount)
+  );
+</script>

@@ -1,352 +1,145 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import NsB3Delegation from '@/components/doc/NsB3Delegation.astro';
+import { getPublicKey, schnorrSign, schnorrVerify, DEMO_SECRET, DEMO_SECRET_B } from '@/lib/nostr';
+import { sha256Sync, utf8 } from '@/lib/sha256';
+
+// 委託者 Bob（第二把測試金鑰）授權受託者 Alice（第一把，NsEventAnatomy 用它簽事件）
+const delegator = getPublicKey(DEMO_SECRET_B);
+const delegatee = getPublicKey(DEMO_SECRET);
+const from = 1767225000; // 2025-12-31T23:50:00Z
+const until = 1769817600; // 2026-01-31T00:00:00Z
+const cond = `kind=1&created_at>${from}&created_at<${until}`;
+const token = schnorrSign(sha256Sync(utf8(`nostr:delegation:${delegatee}:${cond}`)), DEMO_SECRET_B);
+
+// NIP-26 原文範例（26.md:63-81）：建置時確認它的 token 有效
+const nip = {
+  delegator: '8e0d3d3eb2881ec137a11debe736a9086715a8c8beeeda615780064d68bc25dd',
+  delegatee: '477318cfb5427b9cfc66a9fa376150c1ddbc62115ae27cef72417eb959691396',
+  cond: 'kind=1&created_at>1674834236&created_at<1677426236',
+  token:
+    '6f44d7fe4f1c09f3954640fb58bd12bae8bb8ff4120853c4693106c82e920e2b898f1f9ba9bd65449a987c39c0423426ab7b53910c0c6abfb41b30bc16e5f524',
+};
+if (
+  !schnorrVerify(
+    sha256Sync(utf8(`nostr:delegation:${nip.delegatee}:${nip.cond}`)),
+    nip.delegator,
+    nip.token
+  )
+)
+  throw new Error('NIP-26 example token failed verification');
+const presets = [
+  {
+    label: '本頁範例',
+    delegator,
+    delegatee,
+    cond,
+    token,
+    kind: 1,
+    createdAt: 1767225600,
+  },
+  { label: '原文範例', ...nip, kind: 1, createdAt: 1677426298 },
+];
 ---
 
 <ArticleLayout
-  title="NIP-26: Delegated Event Signing"
-  description="允許其他密鑰代表你簽署事件的委託機制"
+  title="NIP-26 委託簽署（已不建議使用）"
+  description="delegation 標籤讓另一把金鑰代替你簽事件：委託 token 是對條件字串的 Schnorr 簽章，條件限制 kind 與時間。官方已不建議使用；這頁說明格式並附驗證器。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-26' },
+    { label: 'NIP-26 委託簽署' },
   ]}
+  difficulty="advanced"
+  readingTime="7 分鐘"
+  tags={['NIP-26']}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR>
+    <p>① 官方已不建議使用 NIP-26，理由是「增加不必要的負擔，好處很少」；官方沒有指定替代方案。</p>
+    <p>
+      ② 受託者用自己的金鑰簽事件，再附上 <code>delegation</code> 標籤：委託者公鑰、條件字串，以及委託者對條件的簽章（token）。
+    </p>
+    <p>③ 條件只能限制 kind 與 created_at；沒有時間上限的委託，風險和直接交出主金鑰差不多。</p>
+  </TLDR>
+
+  <h2>它想解決什麼</h2>
   <p>
-    NIP-26 定義了一種委託簽名機制，允許一個密鑰（委託者）授權另一個密鑰（被委託者）
-    代表其簽署事件。這對於需要多設備使用、團隊管理或自動化發布等場景非常有用。
+    NIP-26
+    定義怎麼把簽事件的權限委託給另一對金鑰。另一個用途是不必在各個客戶端用主金鑰：替每個客戶端產生新的金鑰對，授權它們代表主公鑰發事件，主金鑰則放在冷儲存。
   </p>
 
-  <h2 id="delegation-token">委託令牌</h2>
-  <p>
-    委託通過一個特殊的 <code>delegation</code> 標籤實現，包含委託者公鑰、 條件字串和簽名。
-  </p>
+  <h2>delegation 標籤</h2>
+  <p>Alice（受託者）代 Bob（委託者）發一則短文。點 <code>delegation</code> 標籤看四個元素：</p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="受託者簽、委託者授權的 kind 1"
+    kind={1}
+    content="這則由 Alice 的金鑰簽章，代表 Bob 發布。"
+    tags={[
+      {
+        tag: ['delegation', delegator, cond, token],
+        note: `<code>["delegation", &lt;委託者公鑰&gt;, &lt;條件字串&gt;, &lt;委託 token&gt;]</code>。token 是 Bob 對 <code>nostr:delegation:&lt;受託者公鑰&gt;:&lt;條件字串&gt;</code> 的 SHA-256 雜湊做的 64 bytes Schnorr 簽章。這裡的條件：只能簽 kind 1，而且 <code>created_at</code> 要晚於 ${from}、早於 ${until}（約一個月）。`,
+      },
+    ]}
+    notes={{
+      pubkey:
+        '受託者 Alice 的公鑰：事件本身照常由她簽。客戶端驗證委託有效後，<strong>應</strong>把這則顯示成像是委託者 Bob 直接發的。',
+    }}
+    caption="Alice 用公開測試金鑰（向量 #1）簽事件；token 由 Bob（向量 #2）在建置時對條件字串簽出，是真的簽章。"
+  />
 
-  <h3>標籤格式</h3>
-  <pre><code class="language-json" is:raw>["delegation", "&lt;委託者公鑰&gt;", "&lt;條件字串&gt;", "&lt;簽名&gt;"]</code></pre>
-
+  <h2>條件字串</h2>
   <table>
     <thead>
-      <tr>
-        <th>欄位</th>
-        <th>說明</th>
-      </tr>
+      <tr><th>條件</th><th>意思</th></tr>
     </thead>
     <tbody>
-      <tr>
-        <td>委託者公鑰</td>
-        <td>授權委託的原始公鑰（hex 格式）</td>
-      </tr>
-      <tr>
-        <td>條件字串</td>
-        <td>定義委託的限制條件</td>
-      </tr>
-      <tr>
-        <td>簽名</td>
-        <td>委託者對條件的 Schnorr 簽名</td>
-      </tr>
+      <tr><td><code>kind=N</code></td><td>受託者只能簽這個 kind 的事件</td></tr>
+      <tr><td><code>created_at&lt;T</code></td><td>只能簽 T 之前建立的事件</td></tr>
+      <tr><td><code>created_at&gt;T</code></td><td>只能簽 T 之後建立的事件</td></tr>
     </tbody>
   </table>
-
-  <h2 id="conditions">條件字串</h2>
   <p>
-    條件字串定義了委託的限制，使用 <code>&amp;</code> 連接多個條件：
+    多個條件用 <code>&amp;</code> 串接，同一個欄位也可以出現多次，例如原文的
+    <code>kind=0&amp;kind=1&amp;created_at&gt;1675721813</code>。
   </p>
+  <Callout type="warning" title="一定要設時間範圍">
+    <p>
+      大多數情況下，條件字串<strong>應</strong>包含一個「晚於現在」的 <code>created_at&gt;</code
+      >，避免受託者替你補發過去日期的貼文；也<strong>應</strong>包含一個不是極遠未來的 <code
+        >created_at&lt;</code
+      >。沒有時間限制的委託，安全風險和直接用主金鑰差不多。
+    </p>
+  </Callout>
 
-  <table>
-    <thead>
-      <tr>
-        <th>條件</th>
-        <th>說明</th>
-        <th>範例</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>kind=&lt;n&gt;</code></td>
-        <td>限制為特定事件類型</td>
-        <td><code>kind=1</code></td>
-      </tr>
-      <tr>
-        <td><code>created_at&lt;&lt;n&gt;</code></td>
-        <td>事件時間戳必須小於 n</td>
-        <td><code>created_at&lt;1700000000</code></td>
-      </tr>
-      <tr>
-        <td><code>created_at&gt;&lt;n&gt;</code></td>
-        <td>事件時間戳必須大於 n</td>
-        <td><code>created_at&gt;1600000000</code></td>
-      </tr>
-    </tbody>
-  </table>
+  <h2>驗證一個委託</h2>
+  <p>
+    委託有效的條件：事件符合條件，而且 token
+    驗證通過，證明條件字串和委託者當初簽的一字不差。改改條件或事件，看哪一關失敗：
+  </p>
+  <NsB3Delegation
+    label="Fig. 2"
+    presets={presets}
+    caption="「本頁範例」對應 Fig. 1。「原文範例」用 NIP-26 原文的委託者、受託者與 token（建置時驗證過是有效簽章）；原文範例事件的 created_at 是 1677426298，晚於它自己的條件上限 1677426236，所以照規則不算有效委託。"
+  />
 
-  <h3>條件範例</h3>
-  <pre><code class="language-text" is:raw># 只允許發布 kind 1（短文）
-kind=1
-
-# 只允許在特定時間範圍內發布
-created_at&gt;1640000000&amp;created_at&lt;1700000000
-
-# 只允許發布 kind 1，且有時間限制
-kind=1&amp;created_at&gt;1640000000&amp;created_at&lt;1700000000</code></pre>
-
-  <h2 id="signature">簽名生成</h2>
-  <p>委託簽名是對以下字串的 Schnorr 簽名：</p>
-
-  <pre><code class="language-text" is:raw>nostr:delegation:&lt;被委託者公鑰&gt;:&lt;條件字串&gt;</code></pre>
-
-  <h2 id="examples">範例</h2>
-
-  <h3>委託事件</h3>
-  <pre><code class="language-json" is:raw>{
-  "id": "...",
-  "pubkey": "&lt;被委託者公鑰&gt;",
-  "created_at": 1650000000,
-  "kind": 1,
-  "tags": [
-    [
-      "delegation",
-      "&lt;委託者公鑰&gt;",
-      "kind=1&amp;created_at&gt;1640000000&amp;created_at&lt;1700000000",
-      "&lt;委託簽名&gt;"
-    ]
-  ],
-  "content": "這是一條由被委託者代發的訊息",
-  "sig": "&lt;被委託者簽名&gt;"
-}</code></pre>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>建立委託令牌</h3>
-  <pre><code class="language-typescript" is:raw>import { schnorr } from '@noble/curves/secp256k1';
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { sha256 } from '@noble/hashes/sha256';
-
-interface DelegationToken {
-  delegatorPubkey: string;
-  conditions: string;
-  signature: string;
-}
-
-interface DelegationConditions {
-  kind?: number;
-  since?: number;
-  until?: number;
-}
-
-function buildConditionsString(conditions: DelegationConditions): string {
-  const parts: string[] = [];
-
-  if (conditions.kind !== undefined) {
-    parts.push(`kind=${conditions.kind}`);
-  }
-  if (conditions.since !== undefined) {
-    parts.push(`created_at&gt;${conditions.since}`);
-  }
-  if (conditions.until !== undefined) {
-    parts.push(`created_at&lt;${conditions.until}`);
-  }
-
-  return parts.join('&');
-}
-
-function createDelegationToken(
-  delegatorSecretKey: Uint8Array,
-  delegateePubkey: string,
-  conditions: DelegationConditions
-): DelegationToken {
-  const delegatorPubkey = bytesToHex(
-    schnorr.getPublicKey(delegatorSecretKey)
-  );
-
-  const conditionsString = buildConditionsString(conditions);
-
-  // 建立要簽名的字串
-  const message = `nostr:delegation:${delegateePubkey}:${conditionsString}`;
-  const messageHash = sha256(new TextEncoder().encode(message));
-
-  // 簽名
-  const signature = bytesToHex(
-    schnorr.sign(messageHash, delegatorSecretKey)
-  );
-
-  return {
-    delegatorPubkey,
-    conditions: conditionsString,
-    signature,
-  };
-}
-
-// 使用範例
-const token = createDelegationToken(
-  delegatorSecretKey,
-  '被委託者公鑰hex',
-  {
-    kind: 1,
-    since: Math.floor(Date.now() / 1000),
-    until: Math.floor(Date.now() / 1000) + 86400 * 30, // 30 天
-  }
-);</code></pre>
-
-  <h3>驗證委託</h3>
-  <pre><code class="language-typescript" is:raw>function verifyDelegation(
-  event: any,
-  delegationTag: string[]
-): boolean {
-  if (delegationTag[0] !== 'delegation' || delegationTag.length !== 4) {
-    return false;
-  }
-
-  const [, delegatorPubkey, conditions, signature] = delegationTag;
-
-  // 1. 驗證條件
-  if (!validateConditions(event, conditions)) {
-    return false;
-  }
-
-  // 2. 驗證簽名
-  const message = `nostr:delegation:${event.pubkey}:${conditions}`;
-  const messageHash = sha256(new TextEncoder().encode(message));
-
-  try {
-    return schnorr.verify(
-      hexToBytes(signature),
-      messageHash,
-      hexToBytes(delegatorPubkey)
-    );
-  } catch {
-    return false;
-  }
-}
-
-function validateConditions(event: any, conditions: string): boolean {
-  const parts = conditions.split('&');
-
-  for (const part of parts) {
-    if (part.startsWith('kind=')) {
-      const kind = parseInt(part.slice(5));
-      if (event.kind !== kind) return false;
-    } else if (part.startsWith('created_at&gt;')) {
-      const since = parseInt(part.slice(11));
-      if (event.created_at &lt;= since) return false;
-    } else if (part.startsWith('created_at&lt;')) {
-      const until = parseInt(part.slice(11));
-      if (event.created_at &gt;= until) return false;
-    }
-  }
-
-  return true;
-}
-
-// 使用範例
-const delegationTag = event.tags.find((t: string[]) => t[0] === 'delegation');
-if (delegationTag && verifyDelegation(event, delegationTag)) {
-  console.log('委託有效，事件代表:', delegationTag[1]);
-}</code></pre>
-
-  <h3>使用委託發布事件</h3>
-  <pre><code class="language-typescript" is:raw>import { finalizeEvent } from 'nostr-tools';
-
-function createDelegatedEvent(
-  content: string,
-  delegateeSecretKey: Uint8Array,
-  delegationToken: DelegationToken
-) {
-  const event = {
-    kind: 1,
-    content,
-    tags: [
-      [
-        'delegation',
-        delegationToken.delegatorPubkey,
-        delegationToken.conditions,
-        delegationToken.signature,
-      ],
-    ],
-    created_at: Math.floor(Date.now() / 1000),
-  };
-
-  return finalizeEvent(event, delegateeSecretKey);
-}
-
-// 使用範例
-const delegatedEvent = createDelegatedEvent(
-  '這是委託發布的訊息',
-  delegateeSecretKey,
-  token
-);</code></pre>
-
-  <h2 id="use-cases">使用場景</h2>
-
-  <h3>多設備管理</h3>
-  <ul>
-    <li>主密鑰保存在冷錢包</li>
-    <li>為每個設備創建獨立的委託密鑰</li>
-    <li>設定時間限制和類型限制</li>
-  </ul>
-
-  <h3>團隊發布</h3>
-  <ul>
-    <li>品牌帳號由主密鑰控制</li>
-    <li>團隊成員獲得有限委託權限</li>
-    <li>可隨時撤銷（通過時間條件過期）</li>
-  </ul>
-
-  <h3>自動化發布</h3>
-  <ul>
-    <li>機器人使用委託密鑰</li>
-    <li>限制只能發布特定類型的事件</li>
-    <li>降低主密鑰洩露風險</li>
-  </ul>
-
-  <h2 id="security">安全考量</h2>
-  <ul>
-    <li><strong>時間限制</strong>：始終設定 <code>until</code> 條件，避免永久委託</li>
-    <li><strong>類型限制</strong>：限制可發布的事件類型</li>
-    <li><strong>密鑰隔離</strong>：委託密鑰應獨立於主密鑰</li>
-    <li><strong>監控審計</strong>：定期檢查委託發布的內容</li>
-  </ul>
-
-  <h2 id="relay-support">中繼器支援</h2>
-  <p>支援 NIP-26 的中繼器應該：</p>
-  <ul>
-    <li>驗證委託簽名的有效性</li>
-    <li>驗證事件是否符合條件限制</li>
-    <li>在查詢時，將委託事件關聯到委託者</li>
-  </ul>
-
-  <h2 id="limitations">限制與注意事項</h2>
-  <ul>
-    <li>委託無法撤銷，只能等待過期</li>
-    <li>不是所有客戶端都支援顯示委託資訊</li>
-    <li>某些中繼器可能不驗證委託</li>
-  </ul>
-
-  <h2 id="related-nips">相關 NIPs</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-01">NIP-01</a>：基本協議 - 事件簽名</li>
-    <li><a href="/tech/nostr/nip-46">NIP-46</a>：遠端簽名 - 另一種密鑰管理方式</li>
-    <li><a href="/tech/nostr/nip-07">NIP-07</a>：瀏覽器擴充 - 簽名介面</li>
-  </ul>
-
-  <h2 id="references">參考資源</h2>
+  <h2>中繼器與客戶端</h2>
   <ul>
     <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/26.md"
-        target="_blank"
-        rel="noopener noreferrer">NIP-26 規範</a
-      >
+      <strong>查詢</strong>：中繼器收到 <code>{'["REQ", "", {"authors": ["A"]}]'}</code> 這類請求時，應同時比對事件的
+      <code>pubkey</code> 與 <code>delegation</code> 標籤的第 2 個元素（委託者）。
     </li>
-    <li>
-      <a href="https://github.com/nbd-wtf/nostr-tools" target="_blank" rel="noopener noreferrer"
-        >nostr-tools</a
-      >
-    </li>
-    <li>
-      <a href="https://github.com/paulmillr/noble-curves" target="_blank" rel="noopener noreferrer"
-        >noble-curves</a
-      >
-    </li>
+    <li><strong>刪除</strong>：中繼器<strong>應</strong>允許委託者刪除受託者代發的事件。</li>
+    <li><strong>顯示</strong>：客戶端應把有效委託的事件顯示成委託者直接發的。</li>
+  </ul>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-46">NIP-46 遠端簽署</a>：私鑰留在簽署器裡，客戶端遠端請求簽章</li>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：事件簽章與 Schnorr</li>
+    <li><a href="/tech/nostr/nip-09">NIP-09 刪除請求</a>：Nostr 的刪除請求格式</li>
   </ul>
 </ArticleLayout>

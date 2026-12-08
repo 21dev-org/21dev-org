@@ -1,495 +1,194 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+
+const relay = 'wss://relay.example.com/';
+const challenge = 'challengestringhere';
 ---
 
 <ArticleLayout
-  title="NIP-42 中繼器認證"
-  description="深入了解 Nostr 中繼器的客戶端認證機制，使用簽名事件驗證用戶身份。"
+  title="NIP-42 客戶端向中繼器認證"
+  description="中繼器送出挑戰字串，客戶端簽一個 kind 22242 的短暫事件回應；認證後即可讀取或寫入受限制的內容。附完整的 auth-required 流程。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-42 中繼器認證' },
+    { label: 'NIP-42 客戶端認證' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="7 分鐘"
+  tags={['NIP-42']}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 NIP-42？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    NIP-42 定義了客戶端向中繼器證明身份的認證機制。中繼器可以要求客戶端
-    簽署一個包含挑戰字串的事件來驗證其 Nostr 身份。這讓中繼器可以實現
-    存取控制、付費訂閱、白名單等功能。
+  <TLDR>
+    <p>
+      ① 中繼器送 <code>["AUTH", &lt;挑戰&gt;]</code>，客戶端回 <code
+        >["AUTH", &lt;簽好的事件&gt;]</code
+      >。
+    </p>
+    <p>
+      ② 這個事件是 kind 22242，帶 <code>relay</code> 與 <code>challenge</code> 兩個標籤，不會被轉發給任何人。
+    </p>
+    <p>
+      ③ 還沒認證就被擋，中繼器回 <code>auth-required:</code>；認證了但權限不夠，回 <code
+        >restricted:</code
+      >。
+    </p>
+  </TLDR>
+
+  <h2>為什麼要認證</h2>
+  <p>中繼器可能想把某些資源只開放給特定的人，NIP-42 舉的例子：</p>
+  <ul>
+    <li>只讓付費或白名單使用者發布；有了認證，可以接受任何人的事件，只要是已認證使用者送來的。</li>
+    <li>kind 4 私訊只讓對話雙方查詢，查詢前先要求認證。</li>
+    <li>任何訂閱都只開放給付費或其他方式列入白名單的使用者。</li>
+  </ul>
+
+  <h2>認證事件</h2>
+  <p>
+    客戶端送出的是一個簽過名的<strong>短暫事件</strong>：kind 必須是
+    22242，不是用來發布或查詢的，中繼器<strong>必須</strong>不把它轉發給任何客戶端。它<strong
+      >應</strong
+    >至少有兩個標籤，<code>created_at</code>
+    <strong>應</strong>是當下時間。點標籤看說明：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="kind 22242 認證事件"
+    kind={22242}
+    tags={[
+      {
+        tag: ['relay', relay],
+        note: '<code>relay</code>：要認證的中繼器網址。中繼器驗證時檢查它和自己的網址相符；可以先做網址正規化，多數情況只檢查網域就夠了。',
+      },
+      {
+        tag: ['challenge', challenge],
+        note: '<code>challenge</code>：中繼器送來的挑戰字串，原樣放回。中繼器檢查它和自己先前送出的挑戰相同。',
+      },
+    ]}
+    caption="示範事件用公開的測試金鑰在建置時簽出，id 與簽章都是真的；挑戰字串與網址取自 NIP-42 的範例。NIP-42 沒規定 content，這裡留空。"
+  />
+  <p>中繼器收到後要確認四件事：</p>
+  <ul>
+    <li><code>kind</code> 是 <code>22242</code>。</li>
+    <li><code>created_at</code> 接近現在時間（規格舉例：大約 10 分鐘以內）。</li>
+    <li><code>challenge</code> 標籤和先前送出的挑戰相同。</li>
+    <li><code>relay</code> 標籤和中繼器的網址相符。</li>
+  </ul>
+
+  <h2>訊息與流程</h2>
+  <p>
+    中繼器支援認證時<strong>可以</strong
+    >隨時送出挑戰；挑戰在整條連線期間有效，直到中繼器送出下一個挑戰為止。客戶端<strong>可以</strong
+    >在任何時間送出認證事件，之後整條連線都算已認證；也可以連續送好幾個不同公鑰的
+    <code>AUTH</code>，中繼器<strong>必須</strong>把它們全部視為已認證。客戶端送的
+    <code>AUTH</code> 和 <code>EVENT</code> 一樣，<strong>必須</strong>得到 <code>OK</code> 回覆。下面是規格裡讀取私訊的例子：
+  </p>
+  <SeqFlow
+    label="Fig. 2"
+    title="查詢被擋、認證、再查一次"
+    tone="quantum"
+    actors={['客戶端', '中繼器']}
+    messages={[
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'AUTH "<挑戰>"',
+        note: '<code>["AUTH", "&lt;challenge&gt;"]</code>：可能在連線時就送，也可能在下一步的 <code>CLOSED</code> 前才送。客戶端必須把每個中繼器的挑戰存下來，收到 <code>auth-required</code> 時才有東西可簽。',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'REQ "sub_1"',
+        note: '<code>["REQ", "sub_1", {"kinds": [4]}]</code>：查詢 kind 4 私訊。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'CLOSED auth-required',
+        note: '<code>["CLOSED", "sub_1", "auth-required: we can\'t serve DMs to unauthenticated users"]</code>：還沒認證，訂閱被拒。',
+        kind: 'fail',
+      },
+      {
+        from: '客戶端',
+        to: '客戶端',
+        label: '簽 kind 22242',
+        note: '用自己的私鑰簽一個帶 <code>relay</code> 與 <code>challenge</code> 標籤的事件（Fig. 1）。規格的例子用兩把公鑰各簽一個。',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'AUTH {事件}',
+        note: '<code>["AUTH", {"id": "abcdef…", …}]</code>。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'OK true',
+        note: '<code>["OK", "abcdef…", true, ""]</code>：驗證通過。從此這條連線對這把公鑰而言都已認證。',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'REQ "sub_1"',
+        note: '用同一個訂閱 id 再查一次。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'EVENT "sub_1" …',
+        note: '<code>["EVENT", "sub_1", {…}]</code>：送出這位使用者有權看的私訊。',
+      },
+    ]}
+    legend={{ normal: '一般訊息', fail: '中繼器以 auth-required 拒絕' }}
+    caption='寫入也是同樣的流程，只是第三步換成 <code>["OK", <事件 id>, false, "auth-required: …"]</code>，認證後再送一次 <code>EVENT</code>。'
+  />
+
+  <h3>新增的兩個前綴</h3>
+  <table>
+    <thead>
+      <tr><th>前綴</th><th>何時用</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>auth-required:</code></td>
+        <td>客戶端還沒做 <code>AUTH</code>，而中繼器需要認證才能回應查詢或接受事件</td>
+      </tr>
+      <tr>
+        <td><code>restricted:</code></td>
+        <td>客戶端已經認證，但用的公鑰仍不被允許，或超出它的權限</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    兩者都用在 <code>OK</code>（回應寫入）與 <code>CLOSED</code>（回應被拒的訂閱）。<code
+      >auth-required</code
+    > 不在 NIP-01 的八個標準前綴裡，是 NIP-42 新增的。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>使用場景：</strong>
-      付費中繼器、私人中繼器、需要身份驗證的進階功能、 防止濫用的存取控制等。
+  <h2>要求一連線就認證</h2>
+  <Callout type="info" title="auth_required 為 true 的中繼器">
+    <p>
+      中繼器在 <a href="/tech/nostr/nip-11">NIP-11</a> 資訊文件宣告
+      <code>auth_required: true</code> 時，<strong>必須</strong
+      >在連線建立後、客戶端被預期送出其他訊息之前就送出挑戰；客戶端<strong>應</strong>等收到挑戰再送 <code
+        >REQ</code
+      > 或 <code>EVENT</code>。
     </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">認證流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`客戶端                                      中繼器
-   │                                           │
-   │  1. 建立 WebSocket 連線                   │
-   │  ─────────────────────────────────────>   │
-   │                                           │
-   │  2. 發送認證挑戰                           │
-   │  <─────────────────────────────────────   │
-   │     ["AUTH", "<challenge-string>"]        │
-   │                                           │
-   │  3. 簽署認證事件                           │
-   │     kind: 22242                           │
-   │     tags: [["relay", "wss://..."],        │
-   │            ["challenge", "<challenge>"]]  │
-   │                                           │
-   │  4. 發送認證事件                           │
-   │  ─────────────────────────────────────>   │
-   │     ["AUTH", <signed-event>]              │
-   │                                           │
-   │  5. 驗證並回應                             │
-   │  <─────────────────────────────────────   │
-   │     ["OK", "<event-id>", true, ""]        │
-   │                                           │`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">訊息格式</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    AUTH 挑戰（中繼器發送）
-  </h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 中繼器在需要認證時發送
-["AUTH", "<challenge-string>"]
-
-// challenge-string 是中繼器產生的隨機字串
-// 用於防止重放攻擊
-// 範例
-["AUTH", "a1b2c3d4e5f6g7h8i9j0"]`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">認證事件（客戶端發送）</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 認證事件 (kind 22242)
-{
-  "kind": 22242,
-  "content": "",
-  "tags": [
-    ["relay", "wss://relay.example.com/"],
-    ["challenge", "a1b2c3d4e5f6g7h8i9j0"]
-  ],
-  "pubkey": "<客戶端公鑰>",
-  "created_at": 1704067200,
-  "id": "...",
-  "sig": "..."
-}
-
-// 發送格式
-["AUTH", <signed-event-json>]`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">認證結果</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 成功
-["OK", "<event-id>", true, ""]
-
-// 失敗
-["OK", "<event-id>", false, "auth-required: 需要認證"]
-["OK", "<event-id>", false, "restricted: 沒有存取權限"]
-
-// 常見的 CLOSED 訊息（請求被拒絕）
-["CLOSED", "<subscription-id>", "auth-required: 需要認證才能訂閱"]
-["CLOSED", "<subscription-id>", "restricted: 此內容需要付費訂閱"]`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">程式碼範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">客戶端認證處理</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { finalizeEvent } from 'nostr-tools'
-
-class AuthenticatedRelay {
-  constructor(url, signer = window.nostr) {
-    this.url = url
-    this.signer = signer
-    this.ws = null
-    this.authenticated = false
-  }
-
-  connect() {
-    return new Promise((resolve, reject) => {
-      this.ws = new WebSocket(this.url)
-
-      this.ws.onopen = () => {
-        console.log('已連線到', this.url)
-      }
-
-      this.ws.onmessage = async (e) => {
-        const message = JSON.parse(e.data)
-        await this.handleMessage(message, resolve)
-      }
-
-      this.ws.onerror = reject
-    })
-  }
-
-  async handleMessage(message, onReady) {
-    const [type, ...rest] = message
-
-    switch (type) {
-      case 'AUTH':
-        // 收到認證挑戰
-        const challenge = rest[0]
-        await this.authenticate(challenge)
-        break
-
-      case 'OK':
-        const [eventId, success, msg] = rest
-        if (success && !this.authenticated) {
-          this.authenticated = true
-          console.log('認證成功')
-          onReady?.(this)
-        } else if (!success) {
-          console.error('操作失敗:', msg)
-        }
-        break
-
-      case 'CLOSED':
-        const [subId, reason] = rest
-        if (reason.startsWith('auth-required:')) {
-          console.log('需要認證，等待 AUTH 挑戰...')
-        }
-        break
-    }
-  }
-
-  async authenticate(challenge) {
-    console.log('收到認證挑戰:', challenge)
-
-    // 建立認證事件
-    const authEvent = {
-      kind: 22242,
-      content: '',
-      created_at: Math.floor(Date.now() / 1000),
-      tags: [
-        ['relay', this.url],
-        ['challenge', challenge]
-      ]
-    }
-
-    // 簽名
-    const signedEvent = await this.signer.signEvent(authEvent)
-
-    // 發送認證
-    this.ws.send(JSON.stringify(['AUTH', signedEvent]))
-    console.log('已發送認證事件')
-  }
-
-  // 其他方法...
-  publish(event) {
-    this.ws.send(JSON.stringify(['EVENT', event]))
-  }
-
-  subscribe(filters, handlers) {
-    const subId = Math.random().toString(36).slice(2)
-    this.ws.send(JSON.stringify(['REQ', subId, ...filters]))
-    return subId
-  }
-}
-
-// 使用
-const relay = new AuthenticatedRelay('wss://paid-relay.example.com')
-await relay.connect()
-// 自動處理認證挑戰`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">中繼器端驗證</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { verifyEvent } from 'nostr-tools'
-
-class RelayAuthenticator {
-  constructor(relayUrl) {
-    this.relayUrl = relayUrl
-    this.challenges = new Map()  // challenge -> { created, clientId }
-    this.authenticated = new Map()  // clientId -> pubkey
-  }
-
-  // 產生挑戰
-  createChallenge(clientId) {
-    const challenge = crypto.randomUUID()
-    this.challenges.set(challenge, {
-      created: Date.now(),
-      clientId
-    })
-
-    // 60 秒後過期
-    setTimeout(() => {
-      this.challenges.delete(challenge)
-    }, 60000)
-
-    return challenge
-  }
-
-  // 驗證認證事件
-  validateAuth(clientId, event) {
-    // 1. 驗證事件類型
-    if (event.kind !== 22242) {
-      return { valid: false, error: '錯誤的事件類型' }
-    }
-
-    // 2. 驗證簽名
-    if (!verifyEvent(event)) {
-      return { valid: false, error: '簽名驗證失敗' }
-    }
-
-    // 3. 驗證時間戳（10 分鐘內）
-    const now = Math.floor(Date.now() / 1000)
-    if (Math.abs(now - event.created_at) > 600) {
-      return { valid: false, error: '事件已過期' }
-    }
-
-    // 4. 驗證 relay 標籤
-    const relayTag = event.tags.find(t => t[0] === 'relay')
-    if (!relayTag || relayTag[1] !== this.relayUrl) {
-      return { valid: false, error: 'relay 標籤不匹配' }
-    }
-
-    // 5. 驗證 challenge 標籤
-    const challengeTag = event.tags.find(t => t[0] === 'challenge')
-    if (!challengeTag) {
-      return { valid: false, error: '缺少 challenge 標籤' }
-    }
-
-    const challengeData = this.challenges.get(challengeTag[1])
-    if (!challengeData) {
-      return { valid: false, error: '無效的 challenge' }
-    }
-
-    if (challengeData.clientId !== clientId) {
-      return { valid: false, error: 'challenge 不屬於此連線' }
-    }
-
-    // 6. 驗證通過
-    this.challenges.delete(challengeTag[1])
-    this.authenticated.set(clientId, event.pubkey)
-
-    return { valid: true, pubkey: event.pubkey }
-  }
-
-  // 檢查是否已認證
-  isAuthenticated(clientId) {
-    return this.authenticated.has(clientId)
-  }
-
-  // 取得已認證的公鑰
-  getPubkey(clientId) {
-    return this.authenticated.get(clientId)
-  }
-}
-
-// 使用範例（WebSocket 伺服器）
-wss.on('connection', (ws, req) => {
-  const clientId = req.headers['sec-websocket-key']
-
-  // 發送認證挑戰
-  const challenge = authenticator.createChallenge(clientId)
-  ws.send(JSON.stringify(['AUTH', challenge]))
-
-  ws.on('message', (data) => {
-    const message = JSON.parse(data)
-    const [type, ...rest] = message
-
-    if (type === 'AUTH') {
-      const event = rest[0]
-      const result = authenticator.validateAuth(clientId, event)
-
-      if (result.valid) {
-        ws.send(JSON.stringify(['OK', event.id, true, '']))
-      } else {
-        ws.send(JSON.stringify(['OK', event.id, false, result.error]))
-      }
-    }
-  })
-})`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">何時需要認證</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">連線時</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>私人中繼器</li>
-        <li>付費中繼器</li>
-        <li>企業內部中繼器</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">特定操作時</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>發布事件</li>
-        <li>訂閱私人內容</li>
-        <li>存取進階功能</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 NIP-11 整合</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    中繼器可以在 NIP-11 資訊中宣告認證需求：
+  </Callout>
+  <p>
+    中繼器也<strong>可以</strong>在 <code>EOSE</code> 裡加上 <code>"auth"</code> 提示（定義在 NIP-67），告訴客戶端認證後可能還有更多結果；這時它<strong
+      >必須</strong
+    >在 <code>EOSE</code> 之前先送出挑戰。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// NIP-11 relay information
-{
-  "name": "私人中繼器",
-  "description": "僅限成員使用",
-  "supported_nips": [1, 11, 42],
-  "limitation": {
-    "auth_required": true,           // 需要認證
-    "payment_required": false,
-    "restricted_writes": true        // 只有認證用戶可以發布
-  }
-}
-
-// 客戶端可以先查詢 NIP-11 資訊
-// 了解中繼器是否需要認證
-async function checkAuthRequired(relayUrl) {
-  const httpUrl = relayUrl
-    .replace('wss://', 'https://')
-    .replace('ws://', 'http://')
-
-  const response = await fetch(httpUrl, {
-    headers: { 'Accept': 'application/nostr+json' }
-  })
-
-  const info = await response.json()
-  return info.limitation?.auth_required === true
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">安全特性</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>挑戰字串防止重放攻擊</li>
-        <li>relay 標籤防止跨站認證</li>
-        <li>時間戳限制事件有效期</li>
-        <li>簽名驗證確保身份真實</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">實作建議</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>使用足夠長的隨機挑戰</li>
-        <li>設定挑戰過期時間</li>
-        <li>每個連線使用唯一挑戰</li>
-        <li>記錄認證失敗嘗試</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見錯誤處理</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 處理認證相關錯誤
-function handleAuthError(message) {
-  const [type, id, success, reason] = message
-
-  if (!success && reason) {
-    if (reason.startsWith('auth-required:')) {
-      // 需要認證，等待 AUTH 挑戰
-      console.log('等待認證挑戰...')
-      return 'wait_auth'
-    }
-
-    if (reason.startsWith('restricted:')) {
-      // 沒有權限
-      console.error('存取被拒絕:', reason)
-      return 'no_permission'
-    }
-
-    if (reason.includes('invalid') || reason.includes('expired')) {
-      // 認證失敗
-      console.error('認證失敗:', reason)
-      return 'auth_failed'
-    }
-  }
-
-  return success ? 'success' : 'unknown_error'
-}
-
-// 自動重試認證
-async function connectWithAuth(relayUrl, maxRetries = 3) {
-  for (let i = 0; i < maxRetries; i++) {
-    try {
-      const relay = new AuthenticatedRelay(relayUrl)
-      await relay.connect()
-
-      if (relay.authenticated) {
-        return relay
-      }
-    } catch (e) {
-      console.error(\`連線嘗試 \${i + 1} 失敗:\`, e)
-      await new Promise(r => setTimeout(r, 1000 * (i + 1)))
-    }
-  }
-
-  throw new Error('無法連線到中繼器')
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">需要認證的中繼器</h2>
-
-  <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
-    {
-      [
-        { name: '付費中繼器', desc: '需要訂閱才能使用', example: 'relay.nostr.wine' },
-        { name: '私人中繼器', desc: '僅限邀請成員', example: '企業/社群中繼器' },
-        { name: '垃圾訊息防護', desc: '認證後才能發布', example: '防濫用中繼器' },
-      ].map((type) => (
-        <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-1">{type.name}</h4>
-          <p class="text-sm text-[var(--text-secondary)] mb-2">{type.desc}</p>
-          <span class="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-600 dark:text-purple-400">
-            {type.example}
-          </span>
-        </div>
-      ))
-    }
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>提示：</strong>
-      大多數 Nostr 客戶端會自動處理 NIP-42 認證流程。 用戶通常只需要在連接需要認證的中繼器時確認簽名請求。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：<code>OK</code>、<code>CLOSED</code> 與標準前綴
+    </li>
+    <li><a href="/tech/nostr/nip-11">NIP-11 中繼器資訊文件</a>：<code>auth_required</code> 欄位</li>
+    <li><a href="/tech/nostr/nip-17">NIP-17 私訊</a>：取代 kind 4 的私訊規格</li>
+  </ul>
 </ArticleLayout>

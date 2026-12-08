@@ -1,490 +1,274 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import NsB4Variants from '@/components/doc/NsB4Variants.astro';
+import { signEvent, getPublicKey, DEMO_SECRET, DEMO_SECRET_B } from '@/lib/nostr';
+
+// 文章由 A（DEMO_SECRET）發表，B 留頂層評論，A 再回覆 B。id 都在建置時算出。
+const relay = 'wss://relay.example.com';
+const pubA = getPublicKey(DEMO_SECRET);
+const article = signEvent(
+  {
+    pubkey: '',
+    created_at: 1767225000,
+    kind: 30023,
+    tags: [
+      ['d', 'nostr-comments'],
+      ['title', '評論怎麼掛在文章底下'],
+    ],
+    content: '# 評論怎麼掛在文章底下',
+  },
+  DEMO_SECRET
+);
+const addr = `30023:${pubA}:nostr-comments`;
+const topTags = [
+  ['A', addr, relay],
+  ['K', '30023'],
+  ['P', pubA, relay],
+  ['a', addr, relay],
+  ['e', article.id, relay],
+  ['k', '30023'],
+  ['p', pubA, relay],
+];
+const comment = signEvent(
+  { pubkey: '', created_at: 1767225300, kind: 1111, tags: topTags, content: '寫得好！' },
+  DEMO_SECRET_B
+);
+const pubB = comment.pubkey;
+
+// NIP-94 檔案事件（kind 1063），由 B 發表
+const file = signEvent(
+  {
+    pubkey: '',
+    created_at: 1767225000,
+    kind: 1063,
+    tags: [['url', 'https://example.com/photo.jpg']],
+    content: '',
+  },
+  DEMO_SECRET_B
+);
+const url = 'https://example.com/articles/1';
+const urlTop = signEvent(
+  {
+    pubkey: '',
+    created_at: 1767225300,
+    kind: 1111,
+    tags: [
+      ['I', url],
+      ['K', 'web'],
+      ['i', url],
+      ['k', 'web'],
+    ],
+    content: '好文章！',
+  },
+  DEMO_SECRET_B
+);
 ---
 
 <ArticleLayout
-  title="NIP-22: 評論"
-  description="Nostr 結構化評論系統，支援對各類內容進行層級討論"
+  title="NIP-22 評論"
+  description="kind 1111 評論：用大寫標籤指向根（文章、檔案、網址），小寫標籤指向直接回覆的對象，K／k 標出兩者的 kind。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-22' },
+    { label: 'NIP-22 評論' },
   ]}
+  difficulty="intermediate"
+  readingTime="7 分鐘"
+  tags={['NIP-22']}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR>
+    <p>
+      ① 評論是 kind 1111，content 是純文字，一定掛在某個根底下：一個事件，或一個外部識別碼（I
+      標籤）。
+    </p>
+    <p>② 大寫標籤（E／A／I、K、P）指向根，小寫標籤（e／a／i、k、p）指向直接回覆的對象。</p>
+    <p>③ K 與 k 一定要有；頂層評論的根與父是同一個東西，所以大小寫兩組的值相同。</p>
+  </TLDR>
+
+  <h2>一則評論長什麼樣</h2>
   <p>
-    NIP-22 定義了 kind 1111 評論事件，用於對各種內容類型進行結構化的層級討論。 與 NIP-10 的 kind 1
-    回覆不同，NIP-22 評論專門設計用於對部落格文章、檔案、
-    網站、播客等多種內容類型進行評論，並維護清晰的歸因鏈。
+    kind 1111 的 <code>content</code> 是純文字，不能放 HTML、Markdown 或其他格式。標籤分成兩組：
+  </p>
+  <table>
+    <thead>
+      <tr><th>指向</th><th>位置</th><th>種類</th><th>作者</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>根（root scope）</td><td><code>E</code>、<code>A</code> 或 <code>I</code></td>
+        <td><code>K</code></td><td><code>P</code></td>
+      </tr>
+      <tr>
+        <td>父（直接回覆的對象）</td><td><code>e</code>、<code>a</code> 或 <code>i</code></td>
+        <td><code>k</code></td><td><code>p</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    位置標籤的格式是 <code>["E", &lt;id&gt;, &lt;中繼器或網頁提示&gt;, &lt;作者公鑰&gt;]</code>：第
+    4 格的公鑰只在 <code>E</code>／<code>e</code> 時放；<code>P</code>／<code>p</code> 寫成
+    <code>["P", &lt;公鑰&gt;, &lt;中繼器提示&gt;]</code>。下面是 B 在 A 的長文底下留的頂層評論：
+  </p>
+  <NsB4Variants
+    label="Fig. 1"
+    title="同一套標籤，五種情境"
+    legend={{
+      q: { badge: '根', text: '大寫：指向根' },
+      a: { badge: '父', text: '小寫：指向直接回覆的對象' },
+    }}
+    variants={[
+      {
+        key: 'article',
+        label: '長文的頂層評論',
+        kind: 1111,
+        content: comment.content,
+        tags: topTags.map((t) => ({ tag: t, mark: t[0] === t[0].toUpperCase() ? 'q' : 'a' })),
+        note: '根是 A 的可定址長文（kind 30023），所以用 <code>A</code> 放 <code>kind:公鑰:d</code> 座標。頂層評論的父就是根，<code>a</code>、<code>k</code>、<code>p</code> 和大寫那組同值。父是可取代或可定址事件時，還要多放一個 <code>e</code> 指向它當下版本的 id。',
+      },
+      {
+        key: 'reply',
+        label: '回覆一則評論',
+        kind: 1111,
+        content: '謝謝！',
+        tags: [
+          { tag: ['A', addr, relay], mark: 'q' },
+          { tag: ['K', '30023'], mark: 'q' },
+          { tag: ['P', pubA, relay], mark: 'q' },
+          { tag: ['e', comment.id, relay, pubB], mark: 'a' },
+          { tag: ['k', '1111'], mark: 'a' },
+          { tag: ['p', pubB], mark: 'a' },
+        ],
+        note: 'A 回覆 B 的評論：大寫那組<strong>不變</strong>，仍指向長文；小寫那組改指向 B 的評論，<code>k</code> 變成 <code>1111</code>，<code>p</code> 是 B。這時大小寫兩組終於分開（見 Fig. 2）。',
+      },
+      {
+        key: 'file',
+        label: 'NIP-94 檔案',
+        kind: 1111,
+        content: '好檔案！',
+        tags: [
+          { tag: ['E', file.id, relay, pubB], mark: 'q' },
+          { tag: ['K', '1063'], mark: 'q' },
+          { tag: ['P', pubB], mark: 'q' },
+          { tag: ['e', file.id, relay, pubB], mark: 'a' },
+          { tag: ['k', '1063'], mark: 'a' },
+          { tag: ['p', pubB], mark: 'a' },
+        ],
+        note: '根是一般事件（kind 1063 檔案中繼資料），所以用 <code>E</code> 放事件 id，第 4 格放作者公鑰。頂層評論的 <code>e</code> 與 <code>E</code> 相同。',
+      },
+      {
+        key: 'url',
+        label: '網址的頂層評論',
+        kind: 1111,
+        content: urlTop.content,
+        tags: [
+          { tag: ['I', url], mark: 'q' },
+          { tag: ['K', 'web'], mark: 'q' },
+          { tag: ['i', url], mark: 'a' },
+          { tag: ['k', 'web'], mark: 'a' },
+        ],
+        note: '根不是 Nostr 事件，而是一個網址。<code>I</code>／<code>i</code> 放外部識別碼，<code>K</code>／<code>k</code> 放它的類型（網址是 <code>web</code>），可用的值列在 <a href="/tech/nostr/nip-73">NIP-73</a>。沒有 Nostr 作者，所以沒有 <code>P</code>／<code>p</code>。',
+      },
+      {
+        key: 'url-reply',
+        label: '網址底下的回覆',
+        kind: 1111,
+        content: '同意。',
+        tags: [
+          { tag: ['I', url], mark: 'q' },
+          { tag: ['K', 'web'], mark: 'q' },
+          { tag: ['e', urlTop.id, relay, pubB], mark: 'a' },
+          { tag: ['k', '1111'], mark: 'a' },
+          { tag: ['p', pubB], mark: 'a' },
+        ],
+        note: '回覆網址底下的某則評論：根還是那個網址，父改成那則評論的 <code>e</code>、<code>k</code> 為 <code>1111</code>，並以 <code>p</code> 指向它的作者。NIP-22 原文用 podcast 識別碼示範同樣的結構。',
+      },
+    ]}
+    caption="範例中的事件 id 由兩把公開測試金鑰在建置時簽出，都是真的；中繼器與網址是保留網域 example.com。"
+  />
+
+  <h2>大小寫分開時</h2>
+  <p>
+    只看頂層評論，大寫與小寫兩組的值一樣，看不出差別。回覆一則評論時才分開：根仍是 A 的長文，父變成
+    B 的評論。點標籤看說明：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 2"
+    title="A 回覆 B 在長文底下的評論"
+    kind={1111}
+    createdAt={1767225600}
+    content="謝謝！"
+    tags={[
+      {
+        tag: ['A', addr, relay],
+        note: '<code>A</code>：根是 A 自己的可定址長文，值是 <code>30023:&lt;A 的公鑰&gt;:nostr-comments</code>，第 3 格是中繼器提示。整串討論都帶同一個根。',
+      },
+      {
+        tag: ['K', '30023'],
+        note: '<code>K</code>：根的 kind，字串 <code>"30023"</code>。<code>K</code> 與 <code>k</code> <strong>必須</strong>出現。',
+      },
+      {
+        tag: ['P', pubA, relay],
+        note: '<code>P</code>：根事件的作者。這裡碰巧就是發這則回覆的 A 自己。',
+      },
+      {
+        tag: ['e', comment.id, relay, pubB],
+        note: `<code>e</code>：父是 B 的頂層評論，id <code>${comment.id.slice(0, 12)}…</code>（由第二把測試金鑰簽出，是真的）。第 4 格是父事件作者的公鑰。`,
+      },
+      {
+        tag: ['k', '1111'],
+        note: '<code>k</code>：父的 kind。父是評論，所以是 <code>"1111"</code>，和根的 <code>K</code> 不同。',
+      },
+      {
+        tag: ['p', pubB],
+        note: '<code>p</code>：父事件的作者 B。評論指向 Nostr 事件時，<strong>必須</strong>標出作者：根用 <code>P</code>、父用 <code>p</code>。',
+      },
+    ]}
+  />
+
+  <h2>規則整理</h2>
+  <ul>
+    <li><strong>根用大寫，父用小寫</strong>：兩者都是 <strong>必須</strong>。</li>
+    <li>
+      <strong>K／k 一定要有</strong>：標出根與父的 kind；外部識別碼時，<code>k</code> 與
+      <code>K</code> 的值也列在 NIP-73。
+    </li>
+    <li>
+      <strong>有作者就要標</strong>：指向 Nostr 事件時，根的作者放 <code>P</code>，父的作者放
+      <code>p</code>。
+    </li>
+    <li>
+      <strong>I／i 開出外部的根</strong
+      >：主題標籤、地理雜湊、網址等外部識別碼；大寫版本用同一種值，只是指向根。
+    </li>
+    <li>
+      <strong>在 content 裡引用</strong>：用 <a href="/tech/nostr/nip-21">NIP-21</a> 的
+      <code>nostr:</code> 連結引用事件時<strong>可以</strong>加 <code>q</code> 標籤；提到某個人時<strong
+        >應</strong
+      >加 <code>p</code> 標籤。
+    </li>
+  </ul>
+  <Callout type="info" title="q 標籤的格式">
+    <p>
+      <code>["q", &lt;事件 id 或事件座標&gt;, &lt;中繼器&gt;, &lt;一般事件才放的作者公鑰&gt;]</code>
+    </p>
+  </Callout>
+
+  <h2>誰在用 kind 1111</h2>
+  <p>
+    <a href="/tech/nostr/nip-23">NIP-23</a> 長文的回覆與評論<strong>必須</strong>用 NIP-22 的 kind
+    1111。NIP-22 的範例也涵蓋 <a href="/tech/nostr/nip-94">NIP-94</a> 檔案、網址與 podcast 集數。
   </p>
 
-  <div
-    class="not-prose my-6 p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg border border-yellow-200 dark:border-yellow-800"
-  >
-    <p class="text-sm text-yellow-800 dark:text-yellow-200">
-      <strong>重要：</strong>NIP-22 評論<strong>不能</strong>用於回覆 kind 1 短文。 回覆 kind 1
-      應使用 NIP-10 的標準回覆機制。
-    </p>
-  </div>
-
-  <h2 id="event-structure">事件結構</h2>
-  <p>Kind 1111 評論使用大小寫標籤慣例來區分根範圍和父項目：</p>
-
-  <table>
-    <thead>
-      <tr>
-        <th>標籤類型</th>
-        <th>大寫（根範圍）</th>
-        <th>小寫（父項目）</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>事件類型</td>
-        <td><code>K</code></td>
-        <td><code>k</code></td>
-      </tr>
-      <tr>
-        <td>事件 ID</td>
-        <td><code>E</code></td>
-        <td><code>e</code></td>
-      </tr>
-      <tr>
-        <td>可定址事件</td>
-        <td><code>A</code></td>
-        <td><code>a</code></td>
-      </tr>
-      <tr>
-        <td>外部識別符</td>
-        <td><code>I</code></td>
-        <td><code>i</code></td>
-      </tr>
-      <tr>
-        <td>作者公鑰</td>
-        <td><code>P</code></td>
-        <td><code>p</code></td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h2 id="basic-example">基本範例</h2>
-
-  <h3>對部落格文章的評論（根評論）</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1111,
-  "content": "這篇文章寫得很好！對 Nostr 的解釋非常清楚。",
-  "tags": [
-    ["K", "30023"],
-    ["A", "30023:&lt;author-pubkey&gt;:my-blog-post", "wss://relay.example.com"],
-    ["P", "&lt;author-pubkey&gt;"],
-    ["k", "30023"],
-    ["a", "30023:&lt;author-pubkey&gt;:my-blog-post", "wss://relay.example.com"],
-    ["p", "&lt;author-pubkey&gt;"]
-  ]
-}</code></pre>
-
-  <h3>對評論的回覆（嵌套評論）</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1111,
-  "content": "同意！我也覺得寫得很清楚。",
-  "tags": [
-    ["K", "30023"],
-    ["A", "30023:&lt;author-pubkey&gt;:my-blog-post", "wss://relay.example.com"],
-    ["P", "&lt;author-pubkey&gt;"],
-    ["k", "1111"],
-    ["e", "&lt;parent-comment-id&gt;", "wss://relay.example.com"],
-    ["p", "&lt;parent-comment-author&gt;"]
-  ]
-}</code></pre>
-
-  <h2 id="tag-requirements">標籤要求</h2>
-
-  <h3>必要標籤</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>標籤</th>
-        <th>說明</th>
-        <th>必要性</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>K</code></td>
-        <td>根項目的事件 kind</td>
-        <td>必要</td>
-      </tr>
-      <tr>
-        <td><code>E</code> 或 <code>A</code> 或 <code>I</code></td>
-        <td>根項目的識別符</td>
-        <td>必要（其中之一）</td>
-      </tr>
-      <tr>
-        <td><code>P</code></td>
-        <td>根項目作者的公鑰</td>
-        <td>必要</td>
-      </tr>
-      <tr>
-        <td><code>k</code></td>
-        <td>父項目的事件 kind</td>
-        <td>必要</td>
-      </tr>
-      <tr>
-        <td><code>e</code> 或 <code>a</code> 或 <code>i</code></td>
-        <td>父項目的識別符</td>
-        <td>必要（其中之一）</td>
-      </tr>
-      <tr>
-        <td><code>p</code></td>
-        <td>父項目作者的公鑰</td>
-        <td>必要</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h2 id="use-cases">使用場景</h2>
-
-  <h3>對部落格文章評論 (kind 30023)</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1111,
-  "content": "很棒的教學！",
-  "tags": [
-    ["K", "30023"],
-    ["A", "30023:&lt;pubkey&gt;:article-slug", "wss://relay.example.com"],
-    ["P", "&lt;pubkey&gt;"],
-    ["k", "30023"],
-    ["a", "30023:&lt;pubkey&gt;:article-slug", "wss://relay.example.com"],
-    ["p", "&lt;pubkey&gt;"]
-  ]
-}</code></pre>
-
-  <h3>對檔案評論 (NIP-94)</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1111,
-  "content": "這張照片拍得很美！",
-  "tags": [
-    ["K", "1063"],
-    ["E", "&lt;file-event-id&gt;", "wss://relay.example.com"],
-    ["P", "&lt;uploader-pubkey&gt;"],
-    ["k", "1063"],
-    ["e", "&lt;file-event-id&gt;", "wss://relay.example.com"],
-    ["p", "&lt;uploader-pubkey&gt;"]
-  ]
-}</code></pre>
-
-  <h3>對外部網站評論</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1111,
-  "content": "這個網站設計得很好！",
-  "tags": [
-    ["K", "0"],
-    ["I", "https://example.com/article"],
-    ["k", "0"],
-    ["i", "https://example.com/article"]
-  ]
-}</code></pre>
-
-  <h3>對播客評論</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1111,
-  "content": "這集播客內容很精彩！",
-  "tags": [
-    ["K", "0"],
-    ["I", "podcast:guid:abc123"],
-    ["k", "0"],
-    ["i", "podcast:guid:abc123"]
-  ]
-}</code></pre>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>建立評論</h3>
-  <pre><code class="language-typescript" is:raw>import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
-
-type CommentTarget =
-  | { type: 'event'; eventId: string; kind: number; pubkey: string; relay?: string }
-  | { type: 'addressable'; kind: number; pubkey: string; identifier: string; relay?: string }
-  | { type: 'external'; identifier: string };
-
-interface CommentOptions {
-  root: CommentTarget;
-  parent?: CommentTarget;  // 如果是回覆評論
-  content: string;
-}
-
-function createComment(options: CommentOptions, secretKey: Uint8Array) {
-  const tags: string[][] = [];
-  const { root, parent, content } = options;
-
-  // 添加根範圍標籤（大寫）
-  if (root.type === 'event') {
-    tags.push(['K', root.kind.toString()]);
-    tags.push(['E', root.eventId, root.relay || '']);
-    tags.push(['P', root.pubkey]);
-  } else if (root.type === 'addressable') {
-    const aTag = `${root.kind}:${root.pubkey}:${root.identifier}`;
-    tags.push(['K', root.kind.toString()]);
-    tags.push(['A', aTag, root.relay || '']);
-    tags.push(['P', root.pubkey]);
-  } else {
-    tags.push(['K', '0']);
-    tags.push(['I', root.identifier]);
-  }
-
-  // 添加父項目標籤（小寫）
-  const actualParent = parent || root;
-
-  if (actualParent.type === 'event') {
-    tags.push(['k', actualParent.kind.toString()]);
-    tags.push(['e', actualParent.eventId, actualParent.relay || '']);
-    tags.push(['p', actualParent.pubkey]);
-  } else if (actualParent.type === 'addressable') {
-    const aTag = `${actualParent.kind}:${actualParent.pubkey}:${actualParent.identifier}`;
-    tags.push(['k', actualParent.kind.toString()]);
-    tags.push(['a', aTag, actualParent.relay || '']);
-    tags.push(['p', actualParent.pubkey]);
-  } else {
-    tags.push(['k', '0']);
-    tags.push(['i', actualParent.identifier]);
-  }
-
-  const event = {
-    kind: 1111,
-    content,
-    tags,
-    created_at: Math.floor(Date.now() / 1000),
-  };
-
-  return finalizeEvent(event, secretKey);
-}
-
-// 使用範例：對部落格文章評論
-const sk = generateSecretKey();
-
-const blogComment = createComment(
-  {
-    root: {
-      type: 'addressable',
-      kind: 30023,
-      pubkey: '&lt;blog-author-pubkey&gt;',
-      identifier: 'my-blog-post',
-      relay: 'wss://relay.example.com',
-    },
-    content: '這篇文章寫得很好！',
-  },
-  sk
-);
-
-console.log(blogComment);</code></pre>
-
-  <h3>回覆評論</h3>
-  <pre><code class="language-typescript" is:raw>// 回覆現有評論
-const replyComment = createComment(
-  {
-    root: {
-      type: 'addressable',
-      kind: 30023,
-      pubkey: '&lt;blog-author-pubkey&gt;',
-      identifier: 'my-blog-post',
-      relay: 'wss://relay.example.com',
-    },
-    parent: {
-      type: 'event',
-      eventId: '&lt;parent-comment-id&gt;',
-      kind: 1111,
-      pubkey: '&lt;parent-comment-author&gt;',
-      relay: 'wss://relay.example.com',
-    },
-    content: '同意你的觀點！',
-  },
-  sk
-);</code></pre>
-
-  <h3>對外部內容評論</h3>
-  <pre><code class="language-typescript" is:raw>// 對網站評論
-const websiteComment = createComment(
-  {
-    root: {
-      type: 'external',
-      identifier: 'https://example.com/article',
-    },
-    content: '這個網站的資源很有用！',
-  },
-  sk
-);
-
-// 對 YouTube 影片評論
-const youtubeComment = createComment(
-  {
-    root: {
-      type: 'external',
-      identifier: 'youtube:dQw4w9WgXcQ',
-    },
-    content: '經典影片！',
-  },
-  sk
-);</code></pre>
-
-  <h3>查詢評論</h3>
-  <pre><code class="language-typescript" is:raw>import { SimplePool } from 'nostr-tools';
-
-const pool = new SimplePool();
-const relays = ['wss://relay.damus.io', 'wss://nos.lol'];
-
-// 查詢特定內容的所有評論
-async function getCommentsForContent(
-  targetKind: number,
-  targetIdentifier: string,
-  isAddressable: boolean = false
-) {
-  const filter: any = {
-    kinds: [1111],
-  };
-
-  if (isAddressable) {
-    filter['#A'] = [targetIdentifier];
-  } else {
-    filter['#E'] = [targetIdentifier];
-  }
-  filter['#K'] = [targetKind.toString()];
-
-  const comments = await pool.querySync(relays, filter);
-
-  return comments.sort((a, b) => a.created_at - b.created_at);
-}
-
-// 使用範例：獲取部落格文章的評論
-const articleComments = await getCommentsForContent(
-  30023,
-  '30023:&lt;pubkey&gt;:article-slug',
-  true
-);
-
-console.log(`找到 ${articleComments.length} 則評論`);</code></pre>
-
-  <h3>建立評論樹</h3>
-  <pre><code class="language-typescript" is:raw>interface CommentNode {
-  event: any;
-  replies: CommentNode[];
-}
-
-function buildCommentTree(comments: any[]): CommentNode[] {
-  const commentMap = new Map&lt;string, CommentNode&gt;();
-  const rootComments: CommentNode[] = [];
-
-  // 建立所有評論節點
-  comments.forEach((comment) => {
-    commentMap.set(comment.id, { event: comment, replies: [] });
-  });
-
-  // 建立樹結構
-  comments.forEach((comment) => {
-    const node = commentMap.get(comment.id)!;
-
-    // 檢查是否是回覆其他評論
-    const parentTag = comment.tags.find(
-      (t: string[]) => t[0] === 'e' && comment.tags.some(
-        (k: string[]) => k[0] === 'k' && k[1] === '1111'
-      )
-    );
-
-    if (parentTag) {
-      const parentNode = commentMap.get(parentTag[1]);
-      if (parentNode) {
-        parentNode.replies.push(node);
-      } else {
-        rootComments.push(node);
-      }
-    } else {
-      rootComments.push(node);
-    }
-  });
-
-  return rootComments;
-}
-
-// 使用範例
-const tree = buildCommentTree(articleComments);
-
-function printTree(nodes: CommentNode[], indent: number = 0) {
-  nodes.forEach((node) => {
-    console.log(' '.repeat(indent) + '- ' + node.event.content.slice(0, 50));
-    printTree(node.replies, indent + 2);
-  });
-}
-
-printTree(tree);</code></pre>
-
-  <h2 id="content-guidelines">內容規範</h2>
+  <h2>延伸閱讀</h2>
   <ul>
-    <li>評論內容必須是純文字，不支援 Markdown 或其他格式</li>
-    <li>應該簡潔相關，針對被評論的內容</li>
-    <li>大寫標籤（K、E、A、I、P）始終指向根內容</li>
-    <li>小寫標籤（k、e、a、i、p）指向直接父項目</li>
-  </ul>
-
-  <h2 id="vs-nip10">與 NIP-10 的區別</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>特性</th>
-        <th>NIP-22 (Kind 1111)</th>
-        <th>NIP-10 (Kind 1)</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>用途</td>
-        <td>對各類內容評論</td>
-        <td>短文回覆</td>
-      </tr>
-      <tr>
-        <td>根/父區分</td>
-        <td>大小寫標籤</td>
-        <td>reply/root marker</td>
-      </tr>
-      <tr>
-        <td>外部內容</td>
-        <td>支援 (I 標籤)</td>
-        <td>不支援</td>
-      </tr>
-      <tr>
-        <td>回覆 Kind 1</td>
-        <td>不允許</td>
-        <td>標準用法</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h2 id="best-practices">最佳實踐</h2>
-  <ul>
-    <li><strong>始終包含中繼器提示</strong>：幫助客戶端找到相關內容</li>
-    <li><strong>正確區分大小寫</strong>：大寫指根，小寫指父</li>
-    <li><strong>不要用於 Kind 1</strong>：回覆短文請使用 NIP-10</li>
-    <li><strong>保持內容純文字</strong>：不要使用 Markdown 格式</li>
-  </ul>
-
-  <h2 id="related-nips">相關 NIPs</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-10">NIP-10</a>：回覆與標記 - Kind 1 回覆機制</li>
-    <li><a href="/tech/nostr/nip-23">NIP-23</a>：長文內容 - 可被評論的文章</li>
-    <li><a href="/tech/nostr/nip-72">NIP-72</a>：審核社群 - 使用 Kind 1111</li>
-    <li><a href="/tech/nostr/nip-94">NIP-94</a>：檔案中繼資料 - 可被評論的檔案</li>
-  </ul>
-
-  <h2 id="references">參考資源</h2>
-  <ul>
+    <li><a href="/tech/nostr/nip-10">NIP-10 回覆與標記</a>：kind 1 自己的回覆標籤慣例</li>
     <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/22.md"
-        target="_blank"
-        rel="noopener noreferrer">NIP-22 規範</a
-      >
+      <a href="/tech/nostr/nip-73">NIP-73 外部內容 ID</a>：<code>I</code>／<code>K</code> 可以放的值
     </li>
-    <li>
-      <a href="https://github.com/nbd-wtf/nostr-tools" target="_blank" rel="noopener noreferrer"
-        >nostr-tools</a
-      >
-    </li>
+    <li><a href="/tech/nostr/nip-23">NIP-23 長文內容</a>：最常被評論的可定址事件</li>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：<code>a</code> 標籤座標與可定址事件</li>
   </ul>
 </ArticleLayout>
