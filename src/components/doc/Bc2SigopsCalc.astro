@@ -6,6 +6,10 @@
  *  - witness v0 sigops (accurate) × 1
  *  - tapscript: not counted here; it has its own per-input validation budget
  * Compared against MAX_STANDARD_TX_SIGOPS_COST (16,000) and MAX_BLOCK_SIGOPS_COST (80,000).
+ * Second count (policy, 30.0+): CheckSigopsBIP54 in policy.cpp counts, per input,
+ * scriptSig.GetSigOpCount(true) + the spent scriptPubKey's GetSigOpCount(scriptSig)
+ * (accurate; for P2SH the redeemScript), against MAX_TX_LEGACY_SIGOPS (2,500).
+ * Witness scripts and this tx's own outputs are not part of that count.
  */
 import VizFrame from '@/components/viz/VizFrame.astro';
 
@@ -17,21 +21,47 @@ interface Props {
 const {
   title = 'sigop cost 計算器',
   label = '互動圖',
-  caption = '計算方式依 BIP-141 與 Bitcoin Core 的 <code>GetTransactionSigOpCost</code>。注意輸出端：建立一個 P2PKH 輸出就會在<strong>這筆</strong>交易被記 4 點，因為傳統計數會掃描 scriptPubKey；花費它時反而不再計算。',
+  caption = 'sigop cost 依 BIP-141 與 Bitcoin Core 的 <code>GetTransactionSigOpCost</code>：建立 P2PKH 輸出時就在<strong>這筆</strong>交易記 4 點，花費時 sigop cost 不再計。傳統 sigops 依 30.0 起的政策檢查 <code>CheckSigopsBIP54</code>：反過來在<strong>花費</strong>時數被花費的 scriptPubKey（P2SH 數 redeemScript），不乘 4。',
 } = Astro.props;
 
 const rows = [
-  { k: 'in-p2pkh', lab: '輸入：P2PKH', cost: 0, why: 'scriptSig 只有 push，計 0' },
-  { k: 'in-p2sh-ms', lab: '輸入：P2SH 2-of-3 多簽', cost: 12, why: 'redeemScript 精確計 3 × 4' },
-  { k: 'in-p2wpkh', lab: '輸入：P2WPKH', cost: 1, why: '見證計 1 × 1' },
-  { k: 'in-p2wsh-ms', lab: '輸入：P2WSH 2-of-3 多簽', cost: 3, why: 'witnessScript 精確計 3 × 1' },
-  { k: 'in-p2tr', lab: '輸入：P2TR（任一路徑）', cost: 0, why: '改用每個輸入的驗證預算' },
-  { k: 'out-p2pkh', lab: '輸出：P2PKH', cost: 4, why: 'OP_CHECKSIG 計 1 × 4' },
-  { k: 'out-bare-ms', lab: '輸出：裸多簽', cost: 80, why: 'CHECKMULTISIG 粗估為 20 × 4' },
+  {
+    k: 'in-p2pkh',
+    lab: '輸入：P2PKH',
+    cost: 0,
+    leg: 1,
+    why: 'scriptSig 只有 push；被花費的 OP_CHECKSIG 算 1',
+  },
+  {
+    k: 'in-p2sh-ms',
+    lab: '輸入：P2SH 2-of-3 多簽',
+    cost: 12,
+    leg: 3,
+    why: 'redeemScript 精確計 3',
+  },
+  {
+    k: 'in-bare-ms',
+    lab: '輸入：裸多簽 1-of-20',
+    cost: 0,
+    leg: 20,
+    why: '被花費的 CHECKMULTISIG 前不是 OP_1–OP_16，算 20',
+  },
+  { k: 'in-p2wpkh', lab: '輸入：P2WPKH', cost: 1, leg: 0, why: '見證計 1 × 1' },
+  {
+    k: 'in-p2wsh-ms',
+    lab: '輸入：P2WSH 2-of-3 多簽',
+    cost: 3,
+    leg: 0,
+    why: 'witnessScript 精確計 3 × 1',
+  },
+  { k: 'in-p2tr', lab: '輸入：P2TR（任一路徑）', cost: 0, leg: 0, why: '改用每個輸入的驗證預算' },
+  { k: 'out-p2pkh', lab: '輸出：P2PKH', cost: 4, leg: 0, why: 'OP_CHECKSIG 計 1 × 4' },
+  { k: 'out-bare-ms', lab: '輸出：裸多簽', cost: 80, leg: 0, why: 'CHECKMULTISIG 粗估為 20 × 4' },
   {
     k: 'out-modern',
     lab: '輸出：P2SH / P2WPKH / P2WSH / P2TR',
     cost: 0,
+    leg: 0,
     why: '沒有簽名操作碼，計 0',
   },
 ];
@@ -47,11 +77,12 @@ const start: Record<string, number> = { 'in-p2wpkh': 2, 'out-p2pkh': 1, 'out-mod
             class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 py-2"
             data-row
             data-cost={r.cost}
+            data-leg={r.leg}
           >
             <span class="min-w-0">
               <span class="block text-[13px] text-[var(--text-primary)]">{r.lab}</span>
               <span class="block text-[12px] text-[var(--text-secondary)]">
-                每個 {r.cost} 點・{r.why}
+                每個 cost {r.cost}・傳統 {r.leg}・{r.why}
               </span>
             </span>
             <input
@@ -74,10 +105,16 @@ const start: Record<string, number> = { 'in-p2wpkh': 2, 'out-p2pkh': 1, 'out-mod
         <span class="text-[12px] text-[var(--text-secondary)]">這筆交易的 sigop cost</span>
         <span class="v-stat text-xl font-semibold text-[var(--text-primary)]" data-o-total>0</span>
       </p>
+      <p class="mt-1 flex flex-wrap items-baseline justify-between gap-2">
+        <span class="text-[12px] text-[var(--text-secondary)]">傳統 sigops（花費時計，不乘 4）</span
+        >
+        <span class="v-stat text-base font-semibold text-[var(--text-primary)]" data-o-leg>0</span>
+      </p>
       {
         [
-          { k: 'tx', lab: '單筆交易標準上限 16,000', max: 16000 },
-          { k: 'block', lab: '區塊共識上限 80,000', max: 80000 },
+          { k: 'tx', lab: '單筆交易標準上限 16,000', max: 16000, src: 'cost' },
+          { k: 'block', lab: '區塊共識上限 80,000', max: 80000, src: 'cost' },
+          { k: 'legacy', lab: '傳統 sigops 標準上限 2,500（30.0 起）', max: 2500, src: 'leg' },
         ].map((b) => (
           <div class="mt-3">
             <p class="flex justify-between text-[12px] text-[var(--text-secondary)]">
@@ -87,7 +124,13 @@ const start: Record<string, number> = { 'in-p2wpkh': 2, 'out-p2pkh': 1, 'out-mod
               </span>
             </p>
             <div class="mt-1 h-2.5 overflow-hidden rounded-full bg-[var(--bg-tertiary)]">
-              <span class="sg-bar block h-full" data-bar={b.k} data-max={b.max} style="width:0%" />
+              <span
+                class="sg-bar block h-full"
+                data-bar={b.k}
+                data-max={b.max}
+                data-src={b.src}
+                style="width:0%"
+              />
             </div>
           </div>
         ))
@@ -129,14 +172,19 @@ const start: Record<string, number> = { 'in-p2wpkh': 2, 'out-p2pkh': 1, 'out-mod
     const inputs = rows.map((r) => r.querySelector<HTMLInputElement>('input')!);
     const render = () => {
       let total = 0;
+      let leg = 0;
       let bad = false;
       rows.forEach((r, i) => {
         const res = parseIntStrict(inputs[i].value, { min: 0, max: 5000, label: '數量' });
         if (!reflect(inputs[i], r.querySelector<HTMLElement>('[data-err]'), res)) bad = true;
-        else total += res.value * Number(r.dataset.cost);
+        else {
+          total += res.value * Number(r.dataset.cost);
+          leg += res.value * Number(r.dataset.leg);
+        }
       });
       if (bad) {
         root.querySelector('[data-o-total]')!.textContent = DASH;
+        root.querySelector('[data-o-leg]')!.textContent = DASH;
         root.querySelectorAll<HTMLElement>('[data-bar]').forEach((bar) => {
           bar.style.width = '0%';
           bar.classList.remove('is-over');
@@ -146,19 +194,21 @@ const start: Record<string, number> = { 'in-p2wpkh': 2, 'out-p2pkh': 1, 'out-mod
         return;
       }
       root.querySelector('[data-o-total]')!.textContent = total.toLocaleString('en-US');
+      root.querySelector('[data-o-leg]')!.textContent = leg.toLocaleString('en-US');
       root.querySelectorAll<HTMLElement>('[data-bar]').forEach((bar) => {
         const max = Number(bar.dataset.max);
-        const pct = (total / max) * 100;
+        const v = bar.dataset.src === 'leg' ? leg : total;
+        const pct = (v / max) * 100;
         bar.style.width = `${Math.min(100, pct)}%`;
-        bar.classList.toggle('is-over', total > max);
+        bar.classList.toggle('is-over', v > max);
         root.querySelector(`[data-o-pct="${bar.dataset.bar}"]`)!.textContent =
           `${pct.toFixed(pct < 10 ? 2 : 1)}%`;
       });
       // policy: vsize is max(weight, sigop cost × 20) / 4
       const sigVsize = Math.ceil((total * 20) / 4);
       root.querySelector('[data-o-note]')!.textContent =
-        total > 16000
-          ? '超過 16,000：Bitcoin Core 預設不會中繼這筆交易（不過它仍可能是共識有效的）。'
+        total > 16000 || leg > 2500
+          ? `超過${total > 16000 ? ' 16,000 sigop cost' : ''}${total > 16000 && leg > 2500 ? '、' : ''}${leg > 2500 ? ' 2,500 傳統 sigops' : ''}：Bitcoin Core 預設不會中繼這筆交易（不過它仍可能是共識有效的）。`
           : `中繼政策會把 vsize 取 max(weight, sigop cost × 20) ÷ 4：這筆交易的「sigop 等效大小」是 ${sigVsize.toLocaleString('en-US')} vB，只有超過真實 vsize 時才會影響費率計算。`;
     };
     inputs.forEach((el) => el.addEventListener('input', render));
