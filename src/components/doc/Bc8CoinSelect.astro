@@ -1,8 +1,9 @@
 ---
 /**
  * Coin-selection playground.
- *  mode="auto":   slide target / feerate, compare BnB, Knapsack and SRD results
- *                 and their waste; "Core" picks the lowest-waste one.
+ *  mode="auto":   slide target / feerate, compare BnB, Knapsack, CoinGrinder (only
+ *                 above 3× the long-term feerate, as in v32.1 spend.cpp) and SRD
+ *                 results and their waste; "Core" picks the lowest-waste one.
  *  mode="manual": click UTXOs yourself (coin control) and see fee, change and
  *                 privacy warnings.
  * Sizes assume P2WPKH everywhere (input 68 vB, output 31 vB, overhead 10.5 vB).
@@ -17,10 +18,10 @@ interface Props {
 }
 const {
   mode = 'auto',
-  title = mode === 'auto' ? '同一包 UTXO，三種演算法各挑一次' : '自己挑輸入（Coin Control）',
+  title = mode === 'auto' ? '同一包 UTXO，各演算法各挑一次' : '自己挑輸入（Coin Control）',
   label = '互動圖',
   caption = mode === 'auto'
-    ? '簡化模型：全部為 P2WPKH，長期費率取 10 sat/vB（<code>-consolidatefeerate</code> 的預設值），Knapsack 與 SRD 以至少 50,000 sat 的找零為目標、並以固定亂數種子示意。Bitcoin Core 對每個結果算 waste，選最低者。'
+    ? '簡化模型：全部為 P2WPKH，長期費率取 10 sat/vB（<code>-consolidatefeerate</code> 的預設值）；Knapsack、CoinGrinder 與 SRD 以至少 50,000 sat 的找零為目標，Knapsack 與 SRD 的亂數只隨「重抽亂數」改變。CoinGrinder 只在費率高於長期費率 3 倍（30 sat/vB）時執行。Bitcoin Core 對每個結果算 waste，選最低者，同分時取輸入較多的。'
     : '簡化模型：全部為 P2WPKH，找零低於 294 sat（P2WPKH 的 dust 門檻）時併入手續費。標籤是錢包裡的 label，鏈上看不到，但同一筆交易的輸入在鏈上會被視為同一人所有。',
 } = Astro.props;
 
@@ -63,7 +64,7 @@ const coins = [
         <span class="v-label"
           >費率 <span class="v-stat text-[var(--text-primary)]" data-fv></span></span
         >
-        <input type="range" min="1" max="80" step="1" value="12" class="mt-3" data-fee />
+        <input type="range" min="1" max="150" step="1" value="12" class="mt-3" data-fee />
       </label>
     </div>
 
@@ -78,6 +79,9 @@ const coins = [
           </button>
           <button type="button" class="v-btn" data-algo="knap" aria-pressed="false">
             Knapsack
+          </button>
+          <button type="button" class="v-btn" data-algo="cg" aria-pressed="false">
+            CoinGrinder
           </button>
           <button type="button" class="v-btn" data-algo="srd" aria-pressed="false">
             SRD
@@ -159,6 +163,9 @@ const coins = [
     text-align: right;
     white-space: nowrap;
     color: var(--text-secondary);
+  }
+  [data-bc8-cs] :global(td.na) {
+    text-align: left;
   }
   [data-bc8-cs] :global(th:first-child),
   [data-bc8-cs] :global(td:first-child) {
@@ -269,8 +276,9 @@ const coins = [
       for (let it = 0; it < 1000; it++) {
         const set: number[] = [];
         let s = 0;
-        for (const i of usable) {
-          if (r1() < 0.5) {
+        for (let i = 0; i < n; i++) {
+          // one draw per coin, usable or not, so the random stream never depends on the sliders
+          if (r1() < 0.5 && eff[i] > 0) {
             set.push(i);
             s += eff[i];
           }
@@ -280,14 +288,40 @@ const coins = [
           knap = set;
         }
       }
-      // SRD: shuffle, add until the change can be paid for
+      // CoinGrinder (v32.1 spend.cpp: only when feerate > 3 × long-term feerate): the
+      // lowest-weight input set that funds target + change; ties go to the smaller amount.
+      let cg: number[] | null = null;
+      const cgOn = fr > 3 * LT;
+      if (cgOn) {
+        let bestW = Infinity;
+        let bestAmt = Infinity;
+        for (let m = 1; m < 1 << n; m++) {
+          const set = usable.filter((i) => m & (1 << i));
+          if (set.length !== [...Array(n).keys()].filter((i) => m & (1 << i)).length) continue;
+          const s = set.reduce((a, i) => a + eff[i], 0);
+          const w = set.length * IN;
+          if (s >= need && (w < bestW || (w === bestW && s < bestAmt))) {
+            bestW = w;
+            bestAmt = s;
+            cg = set;
+          }
+        }
+      }
+      // SRD: Fisher–Yates shuffle of every coin with the seeded PRNG (depends only on the
+      // seed, not on the sliders), skip coins that are not worth spending, add until the
+      // change can be paid for.
       const r2 = rng(seed * 31 + 3);
-      const order = [...usable].sort(() => r2() - 0.5);
+      const order = [...Array(n).keys()];
+      for (let j = n - 1; j > 0; j--) {
+        const k = Math.floor(r2() * (j + 1));
+        [order[j], order[k]] = [order[k], order[j]];
+      }
       let srd: number[] | null = null;
       {
         const set: number[] = [];
         let s = 0;
         for (const i of order) {
+          if (eff[i] <= 0) continue;
           set.push(i);
           s += eff[i];
           if (s >= need) {
@@ -299,17 +333,29 @@ const coins = [
       const res: Record<string, Pick | null> = {
         bnb,
         knap: knap ? settle(knap, target, fr) : null,
+        cg: cg ? settle(cg, target, fr) : null,
         srd: srd ? settle(srd, target, fr) : null,
       };
-      const ok = (['bnb', 'knap', 'srd'] as const).filter((k) => res[k]);
-      const coreKey = ok.sort((a, b) => res[a]!.waste - res[b]!.waste)[0] ?? null;
-      return { res, coreKey };
+      // Same order Core pushes results; lowest waste wins, a tie goes to more inputs
+      // (coinselection.cpp SelectionResult::operator<), then to the earlier result.
+      const ok = KEYS.filter((k) => res[k]);
+      const coreKey =
+        ok.sort(
+          (a, b) => res[a]!.waste - res[b]!.waste || res[b]!.set.length - res[a]!.set.length
+        )[0] ?? null;
+      return { res, coreKey, cgOn };
     }
 
-    const names: Record<string, string> = { bnb: 'BnB', knap: 'Knapsack', srd: 'SRD' };
+    const KEYS = ['bnb', 'knap', 'cg', 'srd'] as const;
+    const names: Record<string, string> = {
+      bnb: 'BnB',
+      knap: 'Knapsack',
+      cg: 'CoinGrinder',
+      srd: 'SRD',
+    };
 
     function renderAuto(target: number, fr: number) {
-      const { res, coreKey } = solve(target, fr);
+      const { res, coreKey, cgOn } = solve(target, fr);
       const key = algo === 'core' ? coreKey : algo;
       const p = key ? res[key] : null;
       coinEls.forEach((el, i) => {
@@ -322,7 +368,9 @@ const coins = [
         sum.innerHTML = `<strong class="text-[var(--text-primary)]">${label}</strong>：${
           algo === 'bnb'
             ? '找不到落在「不需找零」區間內的組合——BnB 失敗很常見，這時就靠其他演算法。'
-            : '餘額不足以支付這筆金額與手續費。'
+            : algo === 'cg' && !cgOn
+              ? `費率 ${fr} sat/vB 沒有高於長期費率的 3 倍（${3 * LT} sat/vB），Bitcoin Core 不會執行 CoinGrinder。`
+              : '餘額不足以支付這筆金額與手續費。'
         }`;
       } else {
         sum.innerHTML = `<strong class="text-[var(--text-primary)]">${label}</strong>：用 ${p.set.length} 個輸入，手續費 <span class="v-stat text-[var(--text-primary)]">${fmt(p.fee)}</span> sat，${
@@ -332,18 +380,16 @@ const coins = [
         }，waste <span class="v-stat text-[var(--text-primary)]">${fmt(p.waste)}</span>。`;
       }
       if (table) {
-        table.innerHTML = `<table><thead><tr><th>演算法</th><th>輸入數</th><th>手續費</th><th>找零</th><th>waste</th></tr></thead><tbody>${(
-          ['bnb', 'knap', 'srd'] as const
-        )
-          .map((k) => {
+        table.innerHTML = `<table><thead><tr><th>演算法</th><th>輸入數</th><th>手續費</th><th>找零</th><th>waste</th></tr></thead><tbody>${KEYS.map(
+          (k) => {
             const q = res[k];
             return `<tr class="${k === coreKey ? 'best' : ''}"><td>${names[k]}${k === coreKey ? ' ✓' : ''}</td>${
               q
                 ? `<td>${q.set.length}</td><td>${fmt(q.fee)}</td><td>${q.change ? fmt(q.change) : '—'}</td><td>${fmt(q.waste)}</td>`
-                : '<td colspan="4">無解</td>'
+                : `<td colspan="4" class="na">${k === 'cg' && !cgOn ? `未執行（費率 ≤ ${3 * LT} sat/vB）` : '無解'}</td>`
             }</tr>`;
-          })
-          .join('')}</tbody></table>`;
+          }
+        ).join('')}</tbody></table>`;
       }
     }
 

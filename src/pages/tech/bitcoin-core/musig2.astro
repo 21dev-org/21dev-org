@@ -18,8 +18,6 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   difficulty="advanced"
   readingTime="12 分鐘"
   tags={['BIP 327', 'BIP 390']}
-  prevPage={{ title: 'Schnorr Signatures', href: '/tech/bitcoin-core/schnorr' }}
-  nextPage={{ title: 'Taproot', href: '/tech/bitcoin-core/taproot' }}
 >
   <TLDR tone="bitcoin">
     <p>① n 把公鑰加權聚合成一把 Q；最後的簽名是對 Q 有效的普通 BIP-340 簽名。</p>
@@ -53,49 +51,77 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   <SeqFlow
     label="Fig. 1"
     title="三人 MuSig2：金鑰聚合 → 兩輪簽名"
-    legend={{ secret: '交換公開 nonce' }}
-    actors={['Alice', 'Bob', 'Carol']}
+    legend={{ secret: '用到秘密 nonce 或私鑰' }}
+    actors={['Alice', 'Bob', 'Carol', '協調者']}
     messages={[
       {
         from: 'Alice',
         to: 'Alice',
         label: 'KeyAgg',
-        note: '每個人都用同一份公鑰列表（33 bytes 壓縮公鑰，順序必須一致；可先用 <code>KeySort</code> 排序）計算 <code>L = hash<sub>KeyAgg list</sub>(pk₁‖…‖pkₙ)</code>、係數 <code>aᵢ = hash<sub>KeyAgg coefficient</sub>(L ‖ pkᵢ)</code>，得到 <code>Q = Σ aᵢ·Pᵢ</code>。列表中第二把不同的公鑰係數固定為 1，省一次計算。',
-      },
-      {
-        from: 'Alice',
-        to: 'Bob',
-        label: 'pubnonce (R₁, R₂)',
-        note: '第一輪：每人產生兩個秘密 nonce k₁、k₂，公開 <code>R₁ = k₁·G</code>、<code>R₂ = k₂·G</code>（共 66 bytes）。可以在還不知道要簽什麼的時候就先交換。',
-        kind: 'secret',
-      },
-      {
-        from: 'Bob',
-        to: 'Carol',
-        label: 'pubnonce (R₁, R₂)',
-        note: '每個參與者都要收齊所有人的 pubnonce。實務上常由一個協調者轉發，協調者不需要被信任。',
-        kind: 'secret',
-      },
-      {
-        from: 'Carol',
-        to: 'Carol',
-        label: 'NonceAgg + 係數 b',
-        note: '加總得到 aggnonce <code>(ΣR₁, ΣR₂)</code>；<code>b = hash<sub>MuSig/noncecoef</sub>(aggnonce ‖ x(Q) ‖ m)</code>，最終 nonce <code>R = ΣR₁ + b·ΣR₂</code>，挑戰值 <code>e = hash<sub>BIP0340/challenge</sub>(x(R) ‖ x(Q) ‖ m)</code>。',
-      },
-      {
-        from: 'Carol',
-        to: 'Alice',
-        label: 'partial sig sᵢ',
-        note: '第二輪：<code>sᵢ = k₁ + b·k₂ + e·aᵢ·dᵢ</code>（再依 R、Q 的奇偶性與 tweak 做必要的取反，細節見 BIP-327 的 Sign 演算法），32 bytes。送出後立刻刪除秘密 nonce。',
+        note: '每個人都用同一份公鑰列表（33 bytes 壓縮公鑰，順序必須一致；可先用 <code>KeySort</code> 排序）計算 <code>L = hash<sub>KeyAgg list</sub>(pk₁‖…‖pkₙ)</code>、係數 <code>aᵢ = hash<sub>KeyAgg coefficient</sub>(L ‖ pkᵢ)</code>，得到 <code>Q = Σ aᵢ·Pᵢ</code>。列表中第二把不同的公鑰係數固定為 1，省一次計算。Bob、Carol 各自算出同一個 Q。',
       },
       {
         from: 'Alice',
         to: 'Alice',
+        label: 'NonceGen',
+        note: '第一輪：每人產生兩個秘密 nonce k₁、k₂（secnonce，只留在本機），公開 <code>R₁ = k₁·G</code>、<code>R₂ = k₂·G</code>（pubnonce，共 66 bytes）。可以在還不知道要簽什麼的時候就先做。Bob、Carol 同時做同樣的事。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: '協調者',
+        label: 'pubnonce',
+        note: 'pubnonce 是公開資料。協調者（BIP-327 稱 aggregator）不需要被信任：作惡只能讓這次簽名失敗，無法偽造簽名。',
+      },
+      { from: 'Bob', to: '協調者', label: 'pubnonce', note: 'Bob 的 pubnonce。' },
+      {
+        from: 'Carol',
+        to: '協調者',
+        label: 'pubnonce',
+        note: 'Carol 的 pubnonce；協調者收齊三份才往下。',
+      },
+      {
+        from: '協調者',
+        to: '協調者',
+        label: 'NonceAgg',
+        note: '加總得到 aggnonce <code>(ΣR₁, ΣR₂)</code>，66 bytes。',
+      },
+      {
+        from: '協調者',
+        to: 'Alice',
+        label: 'aggnonce',
+        note: '同一份 aggnonce 發給每個簽名者。',
+      },
+      { from: '協調者', to: 'Bob', label: 'aggnonce', note: '發給 Bob。' },
+      { from: '協調者', to: 'Carol', label: 'aggnonce', note: '發給 Carol。' },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: 'Sign',
+        note: '第二輪：<code>b = hash<sub>MuSig/noncecoef</sub>(aggnonce ‖ x(Q) ‖ m)</code>，最終 nonce <code>R = ΣR₁ + b·ΣR₂</code>，<code>e = hash<sub>BIP0340/challenge</sub>(x(R) ‖ x(Q) ‖ m)</code>，部分簽名 <code>sᵢ = k₁ + b·k₂ + e·aᵢ·dᵢ</code>（再依 R、Q 的奇偶性與 tweak 做必要的取反，細節見 BIP-327 的 Sign 演算法），32 bytes。算完立刻刪除 secnonce。Bob、Carol 同時做同樣的事。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: '協調者',
+        label: 'partial sig s₁',
+        note: '部分簽名是公開資料，32 bytes。',
+      },
+      { from: 'Bob', to: '協調者', label: 'partial sig s₂', note: 'Bob 的部分簽名。' },
+      {
+        from: 'Carol',
+        to: '協調者',
+        label: 'partial sig s₃',
+        note: 'Carol 的部分簽名；協調者收齊三份才聚合。',
+      },
+      {
+        from: '協調者',
+        to: '協調者',
         label: 'PartialSigAgg',
-        note: '<code>s = Σ sᵢ</code>（加上 tweak 的修正項），得到 <code>(x(R), s)</code>——一個對 Q 有效的普通 64 bytes BIP-340 簽名。收到部分簽名時可用 <code>PartialSigVerify</code> 找出作怪的參與者。',
+        note: '<code>s = s₁ + s₂ + s₃</code>（加上 tweak 的修正項），得到 <code>(x(R), s)</code>——一個對 Q 有效的普通 64 bytes BIP-340 簽名。收到部分簽名時可用 <code>PartialSigVerify</code> 找出作怪的參與者。',
       },
     ]}
-    caption="紫色：與 nonce 有關的步驟。KeyAgg 只需在建立錢包時做一次；之後每簽一次都要跑兩輪。"
+    caption="紫色步驟用到秘密 nonce 或私鑰；傳給協調者的 pubnonce 與部分簽名都是公開資料。KeyAgg 只需在建立錢包時做一次，之後每簽一次都要跑兩輪。"
   />
   <KeyFacts
     facts={[
@@ -161,8 +187,9 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   <p>
     真正的 t-of-n 門檻簽名需要 FROST
     之類的方案，它用秘密分享產生同一把公鑰，但金鑰生成與簽名流程都更複雜。描述符方面，BIP-390 定義了
-    <code>musig()</code> 金鑰表達式，例如 <code>tr(musig(A,B,C))</code>；各錢包（包括 Bitcoin
-    Core）的支援程度請以各自的版本說明為準。
+    <code>musig()</code> 金鑰表達式，例如 <code>tr(musig(A,B,C))</code>。Bitcoin Core 30.0 起能解析 <code
+      >musig()</code
+    > 描述符，31.0 起錢包能在 PSBT 裡產生 MuSig2 nonce 與部分簽名。
   </p>
 
   <h2>用 libsecp256k1 實作</h2>

@@ -18,8 +18,6 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   difficulty="advanced"
   readingTime="8 分鐘"
   tags={['nLockTime', 'BIP 326']}
-  prevPage={{ title: 'Transaction Fees', href: '/tech/bitcoin-core/fees' }}
-  nextPage={{ title: 'Timelock', href: '/tech/bitcoin-core/timelock' }}
 >
   <TLDR tone="bitcoin">
     <p>
@@ -75,7 +73,7 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   <SeqFlow
     label="Fig. 1"
     title="狙擊者重挖區塊 N，卻拿不到新交易"
-    legend={{ fail: '狙擊受阻' }}
+    legend={{ fail: '狙擊受阻', onchain: '區塊上鏈' }}
     actors={['錢包', '誠實礦工', '狙擊礦工']}
     messages={[
       {
@@ -118,24 +116,23 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
         kind: 'onchain',
       },
     ]}
-    caption="橘色：一般訊息；紅色：狙擊失敗的步驟；虛線：上鏈事件。這個機制保護的是「鏈頂之後才產生的交易」，區塊 N 原本那批交易仍可能被重新收錄。"
+    caption="這個機制保護的是「鏈頂之後才產生的交易」，區塊 N 原本那批交易仍可能被重新收錄。"
   />
 
   <h2>Bitcoin Core 錢包實際怎麼設</h2>
   <p>
-    錢包在建立交易時呼叫 <code>DiscourageFeeSniping()</code>（簡化自 <code
+    錢包在建立交易時呼叫 <code>DiscourageFeeSniping()</code>（Bitcoin Core 32.1 的 <code
       >src/wallet/spend.cpp</code
     >，註解為本站所加）：
   </p>
   <pre><code>{`if (IsCurrentForAntiFeeSniping(chain, block_hash)) {
-    tx.nLockTime = block_height;                    // 目前鏈頂高度
-    // 10% 機率再往回退一段隨機距離（最多 99 個區塊）
-    if (rng.randrange(10) == 0 && tx.nLockTime > minimum_height) {
-        int range = std::min(100, block_height - minimum_height + 1);
-        tx.nLockTime -= rng.randrange(range);
+    tx.nLockTime = block_height;    // 目前鏈頂高度
+    // 10% 機率再往回退 0–99 個區塊
+    if (rng_fast.randrange(10) == 0) {
+        tx.nLockTime = std::max(0, int(tx.nLockTime) - int(rng_fast.randrange(100)));
     }
 } else {
-    tx.nLockTime = minimum_height;                  // 鏈還沒跟上：不設高度
+    tx.nLockTime = 0;               // IBD 中或鏈頂舊於 8 小時：固定設 0
 }`}</code></pre>
   <KeyFacts
     facts={[
@@ -144,7 +141,7 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
       {
         label: '不設定的情況',
         value: '鏈頂舊於 8 小時',
-        note: 'IBD 中或節點落後時，避免洩漏過時的高度',
+        note: 'IBD 中或節點落後時固定設 0，避免留下獨特的 nLockTime 指紋',
       },
     ]}
   />
@@ -157,7 +154,7 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   <p>可以用 <code>decoderawtransaction</code> 檢查錢包有沒有這樣做：</p>
   <pre><code>{`$ bitcoin-cli decoderawtransaction <hex>
 {
-  "locktime": 948211,          # 接近建立當下的鏈頂高度
+  "locktime": 948211,          # 範例值：建立當下的鏈頂高度
   "vin": [
     { ..., "sequence": 4294967293 }   # 0xfffffffd
   ],

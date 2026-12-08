@@ -62,7 +62,7 @@ const presets = [
     >
       <li><span class="bk bk-hrp">bc</span> HRP</li>
       <li><span class="bk bk-sep">1</span> 分隔符</li>
-      <li><span class="bk bk-ver">q</span> 見證版本</li>
+      <li><span class="bk bk-ver" data-leg-ver>q</span> 見證版本</li>
       <li><span class="bk bk-prog">…</span> 見證程式</li>
       <li><span class="bk bk-ck">……</span> 校驗碼（6 字元）</li>
     </ul>
@@ -162,6 +162,55 @@ const presets = [
     return { out, padOk };
   }
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const NET: Record<string, string> = { bc: '主網', tb: '測試網 / signet', bcrt: 'regtest' };
+
+  // <bech32-decode> pure analysis, exercised against the BIP-350 address vectors
+  function decode(raw: string) {
+    const s = raw.toLowerCase();
+    const p = s.lastIndexOf('1');
+    const mixed = raw !== s && raw !== raw.toUpperCase();
+    if (p < 1 || s.length - p - 1 < 7)
+      return { stage: 'split', p, err: '找不到分隔符 <code>1</code>，或資料部分太短' } as const;
+    const hrp = s.slice(0, p);
+    const data = s.slice(p + 1);
+    const vals = [...data].map((c) => C.indexOf(c));
+    const badChar = vals.findIndex((v) => v < 0);
+    if (badChar >= 0) return { stage: 'charset', p, vals, badChar, data } as const;
+    const pm = polymod([...hrpExp(hrp), ...vals]);
+    const enc = pm === 1 ? 'Bech32' : pm === M ? 'Bech32m' : null;
+    const ver = vals[0];
+    const want = ver === 0 ? 'Bech32' : 'Bech32m';
+    const { out: prog, padOk } = toBytes(vals.slice(1, -6));
+    const okLen =
+      prog.length >= 2 &&
+      prog.length <= 40 &&
+      (ver !== 0 || prog.length === 20 || prog.length === 32);
+    const knownHrp = hrp in NET;
+    const tooLong = s.length > 90;
+    const okEnc = enc === want;
+    const valid = !!enc && okEnc && okLen && padOk && !mixed && !tooLong && knownHrp && ver <= 16;
+    return {
+      stage: 'full',
+      p,
+      vals,
+      badChar,
+      data,
+      hrp,
+      pm,
+      enc,
+      ver,
+      want,
+      prog,
+      padOk,
+      okLen,
+      okEnc,
+      knownHrp,
+      tooLong,
+      mixed,
+      valid,
+    } as const;
+  }
+  // </bech32-decode>
 
   function mount(root: HTMLElement) {
     if (root.dataset.ready) return;
@@ -169,6 +218,7 @@ const presets = [
     const input = root.querySelector<HTMLTextAreaElement>('[data-bech-in]')!;
     const split = root.querySelector<HTMLElement>('[data-bech-split]')!;
     const out = root.querySelector<HTMLElement>('[data-bech-out]')!;
+    const legVer = root.querySelector<HTMLElement>('[data-leg-ver]')!;
     const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-preset]')];
     const typo = root.querySelector<HTMLButtonElement>('[data-typo]')!;
     let badPos = -1;
@@ -178,24 +228,20 @@ const presets = [
 
     const run = () => {
       const raw = input.value.trim();
-      const s = raw.toLowerCase();
-      const p = s.lastIndexOf('1');
-      const mixed = raw !== raw.toLowerCase() && raw !== raw.toUpperCase();
       input.setAttribute('aria-invalid', 'true');
       if (!raw) {
         split.innerHTML = '&nbsp;';
         out.innerHTML = row('結果', '請輸入地址，或按上方的範例。', 'bad');
         return;
       }
-      if (p < 1 || s.length - p - 1 < 7) {
-        split.innerHTML = esc(raw) || '&nbsp;';
-        out.innerHTML = row('結果', '找不到分隔符 <code>1</code>，或資料部分太短', 'bad');
+      const d = decode(raw);
+      if (d.stage === 'split') {
+        split.innerHTML = esc(raw);
+        out.innerHTML = row('結果', d.err, 'bad');
         return;
       }
-      const hrp = s.slice(0, p);
-      const data = s.slice(p + 1);
-      const vals = [...data].map((c) => C.indexOf(c));
-      const badChar = vals.findIndex((v) => v < 0);
+      const { p, vals, data } = d;
+      legVer.textContent = raw[p + 1] ?? 'q';
       const chars = [...raw.slice(p + 1)].map((c, i) => {
         const cls =
           i === badPos || vals[i] < 0
@@ -208,24 +254,18 @@ const presets = [
         return `<span class="bk ${cls}">${esc(c)}</span>`;
       });
       split.innerHTML = `<span class="bk bk-hrp">${esc(raw.slice(0, p))}</span><span class="bk bk-sep">1</span>${chars.join('')}`;
-      if (badChar >= 0) {
+      if (d.stage === 'charset') {
         out.innerHTML = row(
           '結果',
-          `字元 <code>${esc(data[badChar])}</code> 不在 Bech32 字元集裡`,
+          `字元 <code>${esc(data[d.badChar])}</code> 不在 Bech32 字元集裡`,
           'bad'
         );
         return;
       }
-      const pm = polymod([...hrpExp(hrp), ...vals]);
-      const enc = pm === 1 ? 'Bech32' : pm === M ? 'Bech32m' : null;
-      const ver = vals[0];
-      const { out: prog, padOk } = toBytes(vals.slice(1, -6));
+      const { hrp, pm, enc, ver, want, prog, padOk, okLen, okEnc, valid } = d;
       const rows: string[] = [];
       rows.push(
-        row(
-          'HRP',
-          `${esc(hrp)}（${hrp === 'bc' ? '主網' : hrp === 'tb' ? '測試網 / signet' : hrp === 'bcrt' ? 'regtest' : '未知網路'}）`
-        )
+        row('HRP', `${esc(hrp)}（${NET[hrp] ?? '不是 Bitcoin 的 HRP'}）`, d.knownHrp ? '' : 'bad')
       );
       rows.push(
         row(
@@ -235,39 +275,38 @@ const presets = [
         )
       );
       if (enc) {
-        const want = ver === 0 ? 'Bech32' : 'Bech32m';
-        const okEnc = enc === want;
         let type = '未定義的見證類型';
         if (ver === 0 && prog.length === 20) type = 'P2WPKH';
         else if (ver === 0 && prog.length === 32) type = 'P2WSH';
         else if (ver === 1 && prog.length === 32) type = 'P2TR';
-        const okLen =
-          prog.length >= 2 &&
-          prog.length <= 40 &&
-          (ver !== 0 || prog.length === 20 || prog.length === 32);
         rows.push(
           row(
             '見證版本',
-            `${ver}（<code>${C[ver] ?? '?'}</code>）· 須用 ${want}`,
-            okEnc ? 'good' : 'bad'
+            ver <= 16 ? `${ver}（<code>${C[ver]}</code>）· 須用 ${want}` : `${ver}：超過 16，無效`,
+            okEnc && ver <= 16 ? 'good' : 'bad'
           )
         );
         rows.push(row('見證程式', `${prog.length} bytes · ${type}`, okLen && padOk ? '' : 'bad'));
         rows.push(
           row('程式內容（hex）', prog.map((b) => b.toString(16).padStart(2, '0')).join(''))
         );
-        const valid = okEnc && okLen && padOk && !mixed && ver <= 16;
         input.setAttribute('aria-invalid', String(!valid));
         rows.push(
           row(
             '結論',
             valid
               ? '有效的 SegWit 地址'
-              : mixed
+              : d.mixed
                 ? '大小寫混用，無效'
-                : !okEnc
-                  ? `校驗碼是 ${enc}，但版本 ${ver} 必須用 ${want}：無效`
-                  : '格式不符規則：無效',
+                : d.tooLong
+                  ? '超過 90 字元，無效'
+                  : !d.knownHrp
+                    ? 'HRP 不是 bc / tb / bcrt：無效'
+                    : !okEnc
+                      ? `校驗碼是 ${enc}，但版本 ${ver} 必須用 ${want}：無效`
+                      : ver > 16
+                        ? '見證版本超過 16：無效'
+                        : '見證程式長度或填充位元不符規則：無效',
             valid ? 'good' : 'bad'
           )
         );
@@ -290,6 +329,7 @@ const presets = [
       const cur = s[p + 1 + i].toLowerCase();
       let ch = cur;
       while (ch === cur) ch = C[Math.floor(Math.random() * 32)];
+      if (s === s.toUpperCase()) ch = ch.toUpperCase();
       input.value = s.slice(0, p + 1 + i) + ch + s.slice(p + 2 + i);
       badPos = i;
       presets.forEach((x) => x.setAttribute('aria-pressed', 'false'));

@@ -17,8 +17,6 @@ import ByteLayout from '@/components/doc/ByteLayout.astro';
   ]}
   difficulty="beginner"
   readingTime="8 分鐘"
-  prevPage={{ title: 'CPFP', href: '/tech/bitcoin-core/cpfp' }}
-  nextPage={{ title: 'SigOps', href: '/tech/bitcoin-core/sigops' }}
 >
   <TLDR tone="bitcoin">
     <p>
@@ -68,14 +66,40 @@ bitcoin-cli getrawtransaction <txid> 1 <blockhash>    # 沒開也可以：指定
 
   <h2>一筆索引紀錄</h2>
   <p>
-    txindex 是 <code>indexes/txindex/</code> 下的 LevelDB。每筆交易一筆紀錄，值不存區塊雜湊或高度，只存「去哪裡讀」：
+    txindex 是 <code>indexes/txindex/</code> 下的 LevelDB。32.1 起每筆交易一個鍵、值是空的：位置全編在鍵裡。
   </p>
   <ByteLayout
-    label="Fig. 1"
-    title="txindex 的鍵值（CDiskTxPos）"
+    label="Fig. 1a"
+    title="32.1 的 txindex 鍵（值為空）"
+    fields={[
+      { name: "鍵 'x'", bytes: 1, desc: '前綴。', hex: '78' },
+      {
+        name: 'txid 前綴',
+        bytes: 5,
+        desc: '以每個節點自己的隨機鹽做 SipHash，取前 5 bytes（big-endian）。不同交易可能撞號，所以查詢時要讀出交易再核對 txid。範例值。',
+        hex: '3f a2 91 0c 7e',
+      },
+      {
+        name: '區塊序號',
+        bytes: 'var',
+        desc: "索引替每個區塊依處理順序配的編號（不是高度：創世區塊不編號，接上後又被重組掉的區塊仍保留號碼），VARINT。另有 <code>'s'</code> + 序號 → 區塊雜湊的對照。範例：876,543。",
+        hex: 'b4 be 7f',
+      },
+      {
+        name: '區塊內位移',
+        bytes: 3,
+        desc: '從區塊開頭（含 80 bytes 區塊頭）算起的位移，3 bytes big-endian。區塊第一筆交易的位移是 80 加交易數 CompactSize 的長度。範例：1234。',
+        hex: '00 04 d2',
+      },
+    ]}
+    total="鍵 12 bytes（序號佔 3 bytes 時）；值 0 bytes"
+  />
+  <ByteLayout
+    label="Fig. 1b"
+    title="舊格式（31.x 以前）：鍵 't' + txid，值 CDiskTxPos"
     fields={[
       { name: "鍵 't'", bytes: 1, desc: '前綴。', hex: '74' },
-      { name: '鍵 txid', bytes: 32, desc: '交易 ID（不含見證資料的雜湊）。' },
+      { name: '鍵 txid', bytes: 32, desc: '完整的交易 ID（不含見證資料的雜湊）。' },
       {
         name: 'nFile',
         bytes: 'var',
@@ -91,23 +115,23 @@ bitcoin-cli getrawtransaction <txid> 1 <blockhash>    # 沒開也可以：指定
       {
         name: 'nTxOffset',
         bytes: 'var',
-        desc: '從 80 bytes 區塊頭之後算起，這筆交易的位移，VARINT。區塊第一筆交易的位移就是交易數 CompactSize 的長度。範例：1234。',
+        desc: '從 80 bytes 區塊頭之後算起，這筆交易的位移，VARINT。範例：1234。',
         hex: '88 52',
       },
     ]}
     total="鍵 33 bytes；值通常不到 10 bytes"
   />
   <p>
-    這是 31.x 以前的格式，32.1 仍讀得懂。32.1 起新寫入的紀錄改把位置放進鍵裡：<code>'x'</code> + 加鹽
-    SipHash 算出的 5 bytes txid 前綴 + 區塊序號（VARINT）+ 區塊內位移（3 bytes），值為空。前綴可能撞號，所以查詢時掃描同一前綴、讀出交易再核對
-    txid。重建後不到原本一半大，但舊版讀不了；既有的舊索引不會自動轉換，要刪掉
-    <code>indexes/txindex/</code> 重建。
+    新格式重建後不到原本一半大。既有的舊索引升級後照常可用、不會自動轉換：舊紀錄維持 <code>'t'</code
+    >，之後新接上的區塊寫成
+    <code>'x'</code>。要拿到省下的空間，停機、刪掉 <code>indexes/txindex/</code> 再啟動重建（依硬體最多數小時，用
+    <code>getindexinfo</code> 看進度）。重建後舊版讀不了，降版會用舊格式再重建一次；永久降版前先刪掉這個目錄，舊版不會回收新格式紀錄占的空間。
   </p>
 
   <h2>查詢時發生什麼事</h2>
   <SeqFlow
     label="Fig. 2"
-    title="getrawtransaction 透過 txindex 找交易"
+    title="getrawtransaction 透過 txindex 找交易（32.1）"
     actors={['RPC 呼叫者', 'bitcoind', 'txindex', 'blk 檔']}
     messages={[
       {
@@ -119,20 +143,26 @@ bitcoin-cli getrawtransaction <txid> 1 <blockhash>    # 沒開也可以：指定
       {
         from: 'bitcoind',
         to: 'txindex',
-        label: "Read('t'+txid)",
-        note: '舊格式（31.x 以前）的查法：一次 LevelDB 查詢，拿到 (nFile, nPos, nTxOffset)。查不到就回 <code>-5</code>。32.1 的新紀錄改用前綴掃描。',
+        label: "Seek('x'+前綴)",
+        note: '算出 txid 的 5 bytes 前綴，掃過所有同前綴的鍵，得到候選的（區塊序號, 位移）。',
+      },
+      {
+        from: 'bitcoind',
+        to: 'txindex',
+        label: "Read('s'+序號)",
+        note: '每個候選的序號換回區塊雜湊，再從區塊索引查出它在哪個 blk 檔、哪個位置；本機沒有區塊資料的候選跳過。',
       },
       {
         from: 'bitcoind',
         to: 'blk 檔',
-        label: '讀區塊頭 + 跳到 nTxOffset',
-        note: '開啟 <code>blk&lt;nFile&gt;.dat</code>，在 nPos 讀出 80 bytes 區塊頭（得到區塊雜湊），再往後跳 nTxOffset 讀出交易。',
+        label: '讀區塊位置 + 位移',
+        note: '主鏈上的候選先試，其次是較晚處理的區塊。在 <code>blk*.dat</code> 的區塊位置加上位移，直接讀出交易。',
       },
       {
         from: 'bitcoind',
         to: 'bitcoind',
         label: '核對 txid',
-        note: '重新計算讀出交易的雜湊，必須等於要查的 txid，避免索引與檔案不一致時回傳錯的資料。',
+        note: "重新計算讀出交易的雜湊，必須等於要查的 txid（前綴可能撞號），不符就試下一個候選。全部不符而索引裡還有舊紀錄時，改查 <code>'t'</code> + txid；仍查不到就回 <code>-5</code>。",
       },
       {
         from: 'bitcoind',
@@ -181,7 +211,7 @@ bitcoin-cli getrawtransaction <txid> 1 <blockhash>    # 沒開也可以：指定
 
   <h2>延伸閱讀</h2>
   <ul>
-    <li><a href="/tech/bitcoin-core/block-files">Block Files</a>：nFile 與 nPos 指向的地方</li>
+    <li><a href="/tech/bitcoin-core/block-files">Block Files</a>：索引位置最後指向的 blk 檔</li>
     <li><a href="/tech/bitcoin-core/rpc-blockchain">區塊鏈 RPC</a>：哪些查詢需要索引</li>
     <li><a href="/tech/bitcoin-core/pruning">Pruning</a></li>
     <li><a href="/tech/bitcoin-core/leveldb">LevelDB</a></li>

@@ -18,8 +18,6 @@ import Bc9Picker from '@/components/doc/Bc9Picker.astro';
   difficulty="intermediate"
   readingTime="12 分鐘"
   tags={['JSON-RPC']}
-  prevPage={{ title: '區塊鏈 RPC', href: '/tech/bitcoin-core/rpc-blockchain' }}
-  nextPage={{ title: 'P2P 協議', href: '/tech/bitcoin-core/p2p-protocol' }}
 >
   <TLDR tone="bitcoin">
     <p>① <code>getnetworkinfo</code> 看節點自己，<code>getpeerinfo</code> 看每一條連線。</p>
@@ -125,6 +123,15 @@ bitcoin-cli getaddednodeinfo`,
           ['存活時間', '很短'],
         ],
       },
+      {
+        key: 'private-broadcast',
+        title: '私密廣播連線',
+        body: '31.0 起，開啟 <code>-privatebroadcast=1</code> 後，<code>sendrawtransaction</code> 送出的自己的交易只經 Tor 或 I2P 廣播：每筆交易另開一條短暫連線，送完就斷，收到方看不到你的 IP，兩筆交易也連不起來。',
+        rows: [
+          ['方向', '對外（只走 Tor／I2P）'],
+          ['存活時間', '很短'],
+        ],
+      },
     ]}
     caption="新版本可能增加其他類型；以你所用版本的 <code>bitcoin-cli help getpeerinfo</code> 為準。"
   />
@@ -167,27 +174,33 @@ bitcoin-cli getmempoolancestors <txid>
 bitcoin-cli getmempooldescendants <txid>`}</code></pre>
   <p>交易送出前，可以先用 <code>testmempoolaccept</code> 試算，不會廣播：</p>
   <pre><code>{`bitcoin-cli testmempoolaccept '["<hex>"]'
-[ { "txid": "…", "wtxid": "…", "allowed": true, "vsize": 141, "fees": { "base": 0.00001410, … } } ]
+[ { "txid": "…", "wtxid": "…", "allowed": true, "vsize": 141, "vsize_adjusted": 141, "vsize_bip141": 141, "fees": { "base": 0.00001410, … } } ]
 
 bitcoin-cli sendrawtransaction <hex>       # 真的送進 mempool 並廣播`}</code></pre>
   <p>
-    被拒絕時 <code>allowed</code> 為 <code>false</code>，並附上 <code>reject-reason</code>；詳見 <a
-      href="/tech/bitcoin-core/testmempoolaccept">testmempoolaccept</a
-    >。
+    32.1 起 <code>vsize</code> 仍會回傳但標為棄用，改看 <code>vsize_adjusted</code>（含 sigop
+    調整，政策用的值）或
+    <code>vsize_bip141</code>。被拒絕時 <code>allowed</code> 為 <code>false</code>，並附上 <code
+      >reject-reason</code
+    >；詳見 <a href="/tech/bitcoin-core/testmempoolaccept">testmempoolaccept</a>。
   </p>
 
   <h2>手續費估算</h2>
   <pre><code>{`bitcoin-cli estimatesmartfee 6
-{ "feerate": 0.00012345, "blocks": 6 }   # 單位 BTC/kvB；1 BTC/kvB = 100,000 sat/vB
+{ "feerate": 0.00012345, "estimator": "block_policy", "blocks": 6 }
+# 單位 BTC/kvB；1 BTC/kvB = 100,000 sat/vB
 
-bitcoin-cli estimatesmartfee 6 economical
-bitcoin-cli estimatesmartfee 6 conservative`}</code></pre>
+bitcoin-cli estimatesmartfee 6 economical   # 預設模式
+bitcoin-cli estimatesmartfee 6 conservative
+
+# 32.1 以前的行為：只用 block policy 估算器
+bitcoin-cli estimatesmartfee 6 economical '{"fee_rate_estimator":"block_policy"}'`}</code></pre>
   <Compare
     options={[
       {
         title: 'economical',
         points: [
-          '較快反應近期 mempool 變化',
+          '不要求估算在較長的歷史範圍也成立',
           '通常給出較低的費率',
           '適合不急、可再用 RBF 加價的交易',
         ],
@@ -195,13 +208,20 @@ bitcoin-cli estimatesmartfee 6 conservative`}</code></pre>
       {
         title: 'conservative',
         points: [
-          '考慮較長的歷史，較不受短期波動影響',
+          '估算也要在較長的歷史範圍內成立，較不受短期波動影響',
           '通常給出較高的費率',
           '適合不能被卡住、無法加價的交易',
         ],
       },
     ]}
   />
+  <p>
+    32.1 起 <code>estimatesmartfee</code> 同時跑兩個估算器：原本依區塊確認紀錄的
+    <code>block_policy</code>，與看目前 mempool 內容的 <code>mempool_policy</code
+    >，回傳兩者中較低的費率，並用
+    <code>estimator</code> 欄位標明來源。mempool 估算器只能把結果往下調；它無法估算時就用 block policy
+    的值。
+  </p>
   <p>
     <code>blocks</code> 是實際使用的目標區塊數，可能與你要求的不同；剛啟動、資料不足時會回 <code
       >errors</code

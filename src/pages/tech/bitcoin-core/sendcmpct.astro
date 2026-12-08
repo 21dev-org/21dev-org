@@ -19,8 +19,6 @@ import Steps from '@/components/doc/Steps.astro';
   difficulty="intermediate"
   readingTime="8 分鐘"
   tags={['BIP 152', 'P2P']}
-  prevPage={{ title: 'Feefilter', href: '/tech/bitcoin-core/feefilter' }}
-  nextPage={{ title: 'Compact Blocks', href: '/tech/bitcoin-core/compact-blocks' }}
 >
   <TLDR tone="bitcoin">
     <p>
@@ -102,7 +100,6 @@ import Steps from '@/components/doc/Steps.astro';
   <SeqFlow
     label="Fig. 2"
     title="從低頻寬到高頻寬"
-    legend={{ fail: '降級' }}
     actors={['我的節點', 'Peer B', 'Peer E']}
     messages={[
       { from: '我的節點', to: 'Peer B', label: 'version / verack', note: '一般的版本握手。' },
@@ -121,21 +118,32 @@ import Steps from '@/components/doc/Steps.astro';
       {
         from: 'Peer B',
         to: '我的節點',
-        label: 'cmpctblock',
-        note: '某次新區塊最先由 B 送到，而且驗證通過、不在 IBD 中，B 就成為高頻寬候選。',
+        label: 'headers',
+        note: '低頻寬模式下，B 先用區塊頭公告新區塊。',
       },
       {
         from: '我的節點',
-        to: 'Peer E',
-        label: 'sendcmpct(0, 2)',
-        note: '高頻寬名單已滿 3 個，把最早加入的 E 降回低頻寬（但會避免把最後一個 outbound 高頻寬節點擠掉）。',
-        kind: 'fail',
+        to: 'Peer B',
+        label: 'getdata(MSG_CMPCT_BLOCK)',
+        note: '我們向 B 要這個區塊的緊湊版本。',
+      },
+      {
+        from: 'Peer B',
+        to: '我的節點',
+        label: 'cmpctblock',
+        note: '這個新區塊最先由 B 送到，而且驗證通過、不在 IBD 中、是當時唯一在下載的區塊，B 就被升級成高頻寬。',
       },
       {
         from: '我的節點',
         to: 'Peer B',
         label: 'sendcmpct(1, 2)',
-        note: '請 B 之後一有新區塊就直接推 <code>cmpctblock</code>。<code>getpeerinfo</code> 裡 B 的 <code>bip152_hb_to</code> 變成 <code>true</code>。',
+        note: '先請 B 之後一有新區塊就直接推 <code>cmpctblock</code>，並把 B 放到名單隊尾。<code>getpeerinfo</code> 裡 B 的 <code>bip152_hb_to</code> 變成 <code>true</code>。',
+      },
+      {
+        from: '我的節點',
+        to: 'Peer E',
+        label: 'sendcmpct(0, 2)',
+        note: '加入 B 後名單超過 3 個，再把隊首最早加入的 E 降回低頻寬（若 B 是 inbound，會先避免把最後一個 outbound 高頻寬節點排在隊首）。',
       },
     ]}
     caption="同一連線可以多次收到 <code>sendcmpct</code>，最新一則覆蓋先前的 <code>announce</code> 設定。"
@@ -153,8 +161,8 @@ import Steps from '@/components/doc/Steps.astro';
         body: '名單像一個最多 3 格的佇列；已經是高頻寬的節點只會被移到隊尾，不另外送訊息。',
       },
       {
-        title: '滿了就踢掉最舊的',
-        body: '新節點加入前，對隊首的節點送 <code>sendcmpct(0, 2)</code> 降級。若新加入的是 inbound 節點，Core 會確保至少保留一個 outbound 高頻寬節點，降低被 inbound 攻擊者占滿名單的風險。',
+        title: '超過 3 個就降級最舊的',
+        body: '先對新節點送 <code>sendcmpct(1, 2)</code> 並加到隊尾；名單超過 3 個時，再對隊首送 <code>sendcmpct(0, 2)</code> 降級。若新加入的是 inbound 節點，Core 會確保至少保留一個 outbound 高頻寬節點，降低被 inbound 攻擊者占滿名單的風險。',
       },
       {
         title: '-blocksonly 時完全不要求高頻寬',
@@ -167,7 +175,7 @@ import Steps from '@/components/doc/Steps.astro';
   <p><code>getpeerinfo</code> 有兩個欄位，方向容易搞反：</p>
   <table>
     <thead>
-      <tr><th>欄位</th><th>意思（RPC 說明）</th></tr>
+      <tr><th scope="col">欄位</th><th scope="col">意思（RPC 說明）</th></tr>
     </thead>
     <tbody>
       <tr>

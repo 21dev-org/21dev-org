@@ -5,6 +5,11 @@
  * recomputed, a pasted #checksum is compared against it, and malformed input
  * (unbalanced brackets, unknown functions, empty, wrong arity, or a function in a
  * context BIP-380..386 forbids, e.g. sh(tr(…)) or a top-level multi_a) shows a parse error.
+ * Rules mirrored from Bitcoin Core v32.1 script/descriptor.cpp and script/miniscript.h:
+ * musig() is a key expression allowed only in a P2TR key context (anywhere inside tr()/
+ * rawtr(), never nested in musig() or after a key origin); older()/after() take one
+ * integer 1 ≤ n < 2^31; raw() needs non-empty even-length hex; nothing may follow the
+ * top-level expression (Parse() requires the whole string to be consumed).
  * Placeholder keys are not validated as real keys.
  */
 import VizFrame from '@/components/viz/VizFrame.astro';
@@ -41,6 +46,8 @@ const fnD: Record<string, string> = {
   rawtr: '<code>rawtr(KEY)</code>：以這把 x-only 金鑰直接當輸出金鑰的 P2TR（不做 tweak）。',
   older: '<code>older(n)</code>：相對時間鎖（nSequence），n 個區塊或時間單位之後才能花費。',
   after: '<code>after(n)</code>：絕對時間鎖（nLockTime）。',
+  musig:
+    '<code>musig(KEY, …)</code>：MuSig2 聚合金鑰（BIP 390），本身是一個金鑰表達式，只能用在 <code>tr()</code>／<code>rawtr()</code> 裡。',
   and_v: '<code>and_v(X, Y)</code>：Miniscript 片段：X 與 Y 都要滿足。',
 };
 const PH = '校驗碼是對畫面上的佔位字串即時算出的，換成真正的 xpub 後會不一樣。';
@@ -225,7 +232,12 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
   const OPEN: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
   type Tok = { t: string; k: 'fn' | 'origin' | 'key' | 'path' | 'arg' | 'punct'; d?: string };
   /** What one comma-separated argument of a function turned out to be. */
-  type Arg = { kind: 'empty' | 'key' | 'num' | 'fn' | 'tree' | 'mixed'; fn?: string; num?: number };
+  type Arg = {
+    kind: 'empty' | 'key' | 'num' | 'fn' | 'tree' | 'mixed';
+    fn?: string;
+    num?: number;
+    text?: string;
+  };
   type Frame = { ch: string; fn?: string; args: Arg[] };
   const ONE_KEY = new Set(['wpkh', 'pkh', 'pk', 'pk_k', 'pk_h', 'combo', 'rawtr']);
   const WRAP = new Set(['sh', 'wsh']);
@@ -238,8 +250,8 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
   const mark = (fr: Frame | undefined, kind: Arg['kind'], extra: Partial<Arg> = {}) => {
     if (!fr) return;
     const a = fr.args[fr.args.length - 1];
-    if (a.kind === 'empty' || (a.kind === 'key' && kind === 'key'))
-      Object.assign(a, { kind }, extra);
+    if (a.kind === 'empty') Object.assign(a, { kind }, extra);
+    else if (a.kind === 'key' && kind === 'key') a.text = undefined;
     else a.kind = 'mixed';
   };
   /** Argument-count / argument-kind check for a closed function; returns an error or undefined. */
@@ -260,6 +272,17 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
       if (args[0].kind !== 'key') return `${c} 的第一個參數必須是金鑰`;
       if (args[1] && args[1].kind !== 'fn' && args[1].kind !== 'tree')
         return `${c} 的第二個參數必須是腳本樹（例如 <code>pk(…)</code> 或 <code>{…,…}</code>）`;
+    } else if (fn === 'musig') {
+      if (!args.length) return `${c} 至少要有 1 把金鑰`;
+      if (args.some((a) => a.kind !== 'key')) return `${c} 裡只能放金鑰`;
+    } else if (fn === 'older' || fn === 'after') {
+      if (args.length !== 1 || args[0].kind !== 'num') return `${c} 只接受 1 個正整數`;
+      if (args[0].num! < 1 || args[0].num! >= 0x80000000)
+        return `${c} 的數值必須在 1 到 2147483647 之間`;
+    } else if (fn === 'raw') {
+      const t = args.length === 1 ? (args[0].text ?? '') : '';
+      if (args.length !== 1 || !/^(?:[0-9a-fA-F]{2})+$/.test(t))
+        return `${c} 裡必須是長度為偶數、非空的十六進位腳本`;
     } else if (fn in MULTI_MAX) {
       const [k, ...keys] = args;
       if (!k || k.kind !== 'num') return `${c} 的第一個參數必須是門檻 k`;
@@ -292,6 +315,12 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
     const inWsh = fns.includes('wsh');
     const c = `<code>${esc(name)}()</code>`;
     const where = parent ? `，不能放在 <code>${esc(parent)}()</code> 裡` : '';
+    if (name === 'musig') {
+      if (parent === 'musig') return `${c} 不能巢狀放在另一個 <code>musig()</code> 裡`;
+      if (!inTr && parent !== 'rawtr')
+        return `${c} 只能用在 <code>tr()</code> 或 <code>rawtr()</code> 裡${where}`;
+      return undefined;
+    }
     if (TOP_ONLY.has(name) && parent) return `${c} 只能出現在最外層${where}`;
     if (name === 'wsh' && parent && parent !== 'sh')
       return `${c} 只能在最外層或直接包在 <code>sh()</code> 裡${where}`;
@@ -317,10 +346,15 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
     while (i < body.length) {
       const rest = body.slice(i);
       let m: RegExpMatchArray | null;
+      // descriptor.cpp Parse(): the whole string must be one expression
+      if (!stack.length && toks.some((x) => x.k === 'fn') && !err)
+        err = `第 ${i + 1} 個字元起是多餘的內容：一個描述符只能有一個最外層函式`;
       if ((m = rest.match(/^((?:[a-z]+:)?)([a-z_][a-z0-9_]*)\(/))) {
         const name = m[2];
         if (!KNOWN.has(name) && !err) err = `不認得的函式 <code>${esc(name)}()</code>`;
         if (KNOWN.has(name) && !err) err = checkCtx(name, stack);
+        if (name === 'musig' && toks[toks.length - 1]?.k === 'origin' && !err)
+          err = '<code>musig()</code> 前面不能加金鑰來源 <code>[…]</code>';
         toks.push({
           t: m[1] + name,
           k: 'fn',
@@ -332,7 +366,9 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
                 : `<code>${esc(name)}</code> 不是描述符或 Miniscript 函式，Bitcoin Core 會拒絕。`)),
         });
         toks.push({ t: '(', k: 'punct' });
-        mark(top(), 'fn', { fn: name });
+        // musig() is a key expression, so its parent sees a key, not a script.
+        if (name === 'musig') mark(top(), 'key');
+        else mark(top(), 'fn', { fn: name });
         stack.push({ ch: '(', fn: name, args: [{ kind: 'empty' }] });
         i += m[0].length;
         continue;
@@ -358,7 +394,18 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
         i += m[0].length;
         continue;
       }
+      if ((m = rest.match(/^[A-Za-z_][A-Za-z0-9_]*\(/)) && !err) {
+        err = `函式名稱必須是小寫：<code>${esc(m[0].slice(0, -1))}()</code>`;
+      }
       const ch = body[i];
+      if (ch === '[' && !err) {
+        const fp = rest.slice(1).split(/[/\]]/)[0];
+        if (!/^[0-9a-fA-F]{8}$/.test(fp))
+          err = `金鑰來源的指紋必須是 8 個十六進位字元，這裡是 <code>${esc(fp) || '（空）'}</code>`;
+        else
+          err =
+            "金鑰來源的路徑只能是 <code>/數字</code>，可加 <code>h</code> 或 <code>'</code> 表示強化推導";
+      }
       if (ch in OPEN) {
         mark(top(), ch === '{' ? 'tree' : 'mixed');
         stack.push({ ch, args: [{ kind: 'empty' }] });
@@ -412,7 +459,7 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
       const t = m ? m[0] : ch;
       if (/^[0-9]+$/.test(t)) {
         const pf = parentFn();
-        mark(top(), 'num', { num: Number(t) });
+        mark(top(), 'num', { num: Number(t), text: t });
         toks.push({
           t,
           k: 'arg',
@@ -425,7 +472,7 @@ const CUSTOM_NOTE = '這是改過的描述符；校驗碼依畫面上的字串�
         });
       } else {
         if (!stack.length && !err) err = `<code>${esc(t)}</code> 必須包在某個函式裡`;
-        mark(top(), 'key');
+        mark(top(), 'key', { text: t });
         toks.push({
           t,
           k: 'key',
