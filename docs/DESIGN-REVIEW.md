@@ -76,6 +76,8 @@
 | BC13 | 舊審查頁隨機抽 12 頁重審（標為重審，非首評）：1 major／7 minor | softforks、witness-program 9.48 | 全部修正；major 為 sigops 頁漏掉單筆交易 2,500 個舊式 sigops 的政策上限。結論：舊頁面最常見的問題是版本更新造成的過時事實，改以版本比對處理 |
 | BC14 | 版本比對：30.0–32.1 共 11 份發布說明，另延伸查 29.1、29.2；4 處過時、11 處不完整，合併後修 13 處 | — | 不是評分輪。帳本與每條判定見 docs/version-audit-2026-12/ |
 
+| NS1 | Nostr 改版：75 頁依 nips@7b2b4633 重寫（試改 4 頁審查 1 major／7 minor 後才量產）；改寫前抽出的保留組 12 頁首評：**0 major／3 minor**／8 nit | keys、nip-57、nip-58、nip-72 9.51 | 審查者以獨立 Python 重算所有 id、簽章、zap 收據、參與證明，全部相符。3 個 minor 已修（relay-setup 漏列 EVENT／NOTICE、手機表格方法名斷字、參與證明檢查器默默去空白）。依規則仍未達標（保留組仍有 minor），但為各輪最佳首評 |
+
 **評分規則（BC11 起）**：不設預設分數，每項分數都要附證據；「達標」定義為：全新保留組的第一次審查沒有任何高於 nit 等級的問題。各輪新保留組的首評分數：BC7 9.37、BC8 9.20、BC9 9.45、BC10 ≈ 9.45、BC11 9.41、BC12 9.51。
 
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
