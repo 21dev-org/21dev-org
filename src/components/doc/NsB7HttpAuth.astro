@@ -1,0 +1,349 @@
+---
+/**
+ * NIP-98 server-side checker. A kind 27235 event is signed at build time with
+ * DEMO_SECRET for one POST request (u, method, payload tags). Readers change
+ * the request the server actually received, the server clock and window,
+ * or tamper with the event, and see the four MUST checks (98.md:41-44), the
+ * optional payload check (98.md:46) and the NIP-01 id/signature check.
+ * Nothing is sent over the network.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+import { signEvent, DEMO_SECRET } from '@/lib/nostr';
+import { sha256Sync, utf8, bytesToHex } from '@/lib/sha256';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '伺服器收到這個請求，會放行嗎？',
+  caption = '授權事件在建置時用公開的測試金鑰簽出，id 與簽章都是真的。整個檢查都在你的瀏覽器裡跑，沒有送出任何 HTTP 請求；網址用保留網域。',
+} = Astro.props;
+
+const createdAt = 1767225600;
+const url = 'https://api.example.com/v1/notes?draft=1';
+const body = '{"content":"hello"}';
+const ev = signEvent(
+  {
+    pubkey: '',
+    created_at: createdAt,
+    kind: 27235,
+    tags: [
+      ['u', url],
+      ['method', 'POST'],
+      ['payload', bytesToHex(sha256Sync(utf8(body)))],
+    ],
+    content: '',
+  },
+  DEMO_SECRET
+);
+const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+---
+
+<VizFrame
+  label={label}
+  title={title}
+  hint="改請求、時間或竄改事件"
+  caption={caption}
+  tone="quantum"
+>
+  <div data-ns-b7-auth data-ev={JSON.stringify(ev)} data-url={url} data-body={body}>
+    <p class="text-[12px] text-[var(--text-secondary)]">
+      客戶端送出的標頭（事件 JSON 經 base64 編碼）
+    </p>
+    <div
+      class="mt-1.5 rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12px] leading-5 text-[var(--code-text)]"
+    >
+      <p class="au-wrap m-0" data-au-header></p>
+    </div>
+    <label class="au-check mt-2">
+      <input type="checkbox" data-au-tamper />
+      <span
+        >攻擊者攔下標頭，把事件的 <code>method</code> 改成 <code>DELETE</code>（無法重新簽章）</span
+      >
+    </label>
+
+    <p class="mt-4 text-[12px] font-semibold text-[var(--text-primary)]">伺服器實際收到的請求</p>
+    <div class="mt-1.5 grid gap-3 sm:grid-cols-[8rem_minmax(0,1fr)]">
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">方法</span>
+        <select class="au-in mt-1 text-sm" data-au-method>
+          {
+            methods.map((m) => (
+              <option value={m} selected={m === 'POST'}>
+                {m}
+              </option>
+            ))
+          }
+        </select>
+      </label>
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">完整網址</span>
+        <input
+          type="text"
+          class="au-in mt-1 font-mono text-sm"
+          spellcheck="false"
+          autocomplete="off"
+          maxlength="500"
+          data-au-url
+        />
+      </label>
+    </div>
+    <label class="mt-3 block">
+      <span class="text-[12px] text-[var(--text-secondary)]">請求本文</span>
+      <input
+        type="text"
+        class="au-in mt-1 font-mono text-sm"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="500"
+        data-au-body
+      />
+    </label>
+    <div class="mt-3 grid gap-3 sm:grid-cols-2">
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]"
+          >收到時比 created_at 晚幾秒（負數＝早）</span
+        >
+        <input
+          type="text"
+          inputmode="numeric"
+          class="au-in mt-1 font-mono text-sm"
+          value="5"
+          data-au-age
+        />
+      </label>
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]"
+          >伺服器允許的時間窗（秒，規格建議 60）</span
+        >
+        <input
+          type="text"
+          inputmode="numeric"
+          class="au-in mt-1 font-mono text-sm"
+          value="60"
+          data-au-win
+        />
+      </label>
+    </div>
+    <p class="au-err mt-2 text-[12px]" data-au-err hidden></p>
+    <label class="au-check mt-2">
+      <input type="checkbox" data-au-payload checked />
+      <span>伺服器也檢查 <code>payload</code>（規格：可以檢查）</span>
+    </label>
+
+    <div class="mt-3 overflow-x-auto rounded-xl border border-[var(--border-default)]">
+      <table class="au-table">
+        <thead>
+          <tr><th>檢查</th><th>結果</th></tr>
+        </thead>
+        <tbody data-au-rows aria-live="polite"></tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-[14px] font-semibold" data-au-verdict></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b7-auth] .au-wrap {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-ns-b7-auth] .au-in {
+    width: 100%;
+    height: 2.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b7-auth] .au-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b7-auth] .au-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b7-auth] .au-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b7-auth] .au-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+  [data-ns-b7-auth] .au-check input {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+  }
+  [data-ns-b7-auth] .au-table {
+    width: 100%;
+    min-width: 30rem;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+  [data-ns-b7-auth] .au-table th,
+  [data-ns-b7-auth] .au-table :global(td) {
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  [data-ns-b7-auth] .au-table th {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  [data-ns-b7-auth] :global(.au-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-ns-b7-auth] :global(.au-no) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-ns-b7-auth] :global(.au-skip) {
+    color: var(--text-tertiary);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { verifyEvent, type NostrEvent } from '@/lib/nostr';
+  import { sha256Sync, utf8, bytesToHex } from '@/lib/sha256';
+  import { parseIntStrict, reflect } from '@/lib/validate';
+
+  type Ev = Required<NostrEvent>;
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const b64 = (s: string) => {
+    let bin = '';
+    for (const b of utf8(s)) bin += String.fromCharCode(b);
+    return btoa(bin);
+  };
+  const tag = (ev: Ev, name: string) => ev.tags.find((t) => t[0] === name)?.[1];
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const signed = JSON.parse(root.dataset.ev!) as Ev;
+    const q = <T extends Element>(s: string) => root.querySelector<T>(s)!;
+    const header = q<HTMLElement>('[data-au-header]');
+    const tamper = q<HTMLInputElement>('[data-au-tamper]');
+    const method = q<HTMLSelectElement>('[data-au-method]');
+    const url = q<HTMLInputElement>('[data-au-url]');
+    const body = q<HTMLInputElement>('[data-au-body]');
+    const age = q<HTMLInputElement>('[data-au-age]');
+    const win = q<HTMLInputElement>('[data-au-win]');
+    const err = q<HTMLElement>('[data-au-err]');
+    const payloadOn = q<HTMLInputElement>('[data-au-payload]');
+    const rows = q<HTMLElement>('[data-au-rows]');
+    const verdict = q<HTMLElement>('[data-au-verdict]');
+    url.value = root.dataset.url!;
+    body.value = root.dataset.body!;
+
+    const render = () => {
+      const ev: Ev = tamper.checked
+        ? {
+            ...signed,
+            tags: signed.tags.map((t) => (t[0] === 'method' ? ['method', 'DELETE'] : t)),
+          }
+        : signed;
+      header.textContent = `Authorization: Nostr ${b64(JSON.stringify(ev))}`;
+
+      const a = parseIntStrict(age.value, { min: -86400, max: 86400, label: '時間差' });
+      const w = parseIntStrict(win.value, { min: 0, max: 86400, label: '時間窗' });
+      reflect(age, null, a);
+      reflect(win, null, w);
+      const bad = !a.ok ? a : !w.ok ? w : null;
+      if (bad && !bad.ok) {
+        err.textContent = bad.error;
+        err.hidden = false;
+        rows.innerHTML = '';
+        verdict.textContent = '—';
+        return;
+      }
+      err.hidden = true;
+      const ageS = a.ok ? a.value : 0;
+      const winS = w.ok ? w.value : 0;
+
+      const out: string[] = [];
+      let pass = true;
+      const row = (name: string, ok: boolean | null, msg: string) => {
+        if (ok === false) pass = false;
+        const cls = ok === null ? 'au-skip' : ok ? 'au-ok' : 'au-no';
+        const word = ok === null ? '略過' : ok ? '通過' : '失敗';
+        out.push(`<tr><td>${name}</td><td><span class="${cls}">${word}</span>：${msg}</td></tr>`);
+      };
+
+      const v = verifyEvent(ev);
+      row(
+        'id 與簽章（NIP-01）',
+        v.sigOk,
+        v.sigOk
+          ? '事件 id 符合內容，簽章由 pubkey 驗證成功。'
+          : '事件內容和 id 對不上：有人改過事件，簽章不再有效。'
+      );
+      row('① kind 必須是 27235', ev.kind === 27235, `事件的 kind 是 <code>${ev.kind}</code>。`);
+      const okT = Math.abs(ageS) <= winS;
+      row('② created_at 在時間窗內', okT, `收到時相差 ${ageS} 秒，允許 ±${winS} 秒。`);
+      const u = tag(ev, 'u') ?? '';
+      row(
+        '③ u 與請求網址完全相同',
+        u === url.value,
+        u === url.value
+          ? '逐字相同，包括查詢參數。'
+          : `事件的 <code>${esc(u)}</code> 和請求的 <code>${esc(url.value)}</code> 不同；只要差一個字元就不行。`
+      );
+      const m = tag(ev, 'method') ?? '';
+      row(
+        '④ method 與請求方法相同',
+        m === method.value,
+        `事件是 <code>${esc(m)}</code>，請求是 <code>${esc(method.value)}</code>。`
+      );
+      const p = tag(ev, 'payload');
+      if (!payloadOn.checked) row('payload（可選）', null, '伺服器選擇不檢查本文雜湊。');
+      else if (!p) row('payload（可選）', null, '事件沒有 payload 標籤，無從比對。');
+      else {
+        const h = bytesToHex(sha256Sync(utf8(body.value)));
+        row(
+          'payload（可選）',
+          h === p,
+          h === p
+            ? '本文的 SHA-256 與 payload 標籤相同。'
+            : `本文的 SHA-256 是 <code>${h.slice(0, 16)}…</code>，事件裡是 <code>${p.slice(0, 16)}…</code>：本文被換過。`
+        );
+      }
+      rows.innerHTML = out.join('');
+      verdict.innerHTML = pass
+        ? '<span class="au-ok">放行</span>：所有檢查都通過。'
+        : '<span class="au-no">拒絕</span>：至少一項失敗，伺服器應回 <code>401 Unauthorized</code>。';
+    };
+
+    const inputs: Element[] = [tamper, method, url, body, age, win, payloadOn];
+    inputs.forEach((el) => {
+      el.addEventListener('input', render);
+      el.addEventListener('change', render);
+    });
+    onTeardown(() =>
+      inputs.forEach((el) => {
+        el.removeEventListener('input', render);
+        el.removeEventListener('change', render);
+      })
+    );
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b7-auth]').forEach(mount)
+  );
+</script>

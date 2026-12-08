@@ -1,0 +1,253 @@
+---
+/**
+ * NIP-73 i/k tag builder. Pick an external ID type, type the raw id and get
+ * the `i` and `k` tags (73.md:16-32). Only the casing / hyphen / fragment
+ * rules the NIP states are enforced (73.md:18-27, 54, 62, 71, 77, 98-99,
+ * 122-124); input is never silently rewritten, errors say what to fix.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '組出 i 與 k 標籤',
+  caption = '範例值大多取自 NIP-73 原文；DOI 與主題標籤的範例是本站自擬。這裡只檢查規格明文寫出的規則（大小寫、連字號、片段），不會自動改你的輸入；格式本身是否存在（例如 ISBN 校驗碼）不在 NIP-73 的範圍。',
+} = Astro.props;
+
+const types = [
+  { key: 'web', label: '網址', ex: 'https://myblog.example.com/post/2012-03-27/hello-world' },
+  { key: 'isbn', label: '書（ISBN）', ex: '9780765382030' },
+  { key: 'geo', label: 'Geohash', ex: 'ezs42e44yx96' },
+  { key: 'osm:node', label: 'OSM 節點', ex: '240949599' },
+  { key: 'osm:way', label: 'OSM 路徑', ex: '5013364' },
+  { key: 'osm:relation', label: 'OSM 關係', ex: '62422' },
+  { key: 'iso3166', label: '國家／行政區', ex: 'US-CA' },
+  { key: 'doi', label: '論文（DOI）', ex: '10.1000/xyz123' },
+  { key: '#', label: '主題標籤', ex: 'nostr' },
+  { key: 'podcast:guid', label: 'Podcast 節目', ex: 'c90e609a-df1e-596a-bd5e-57bcc8aad6cc' },
+  { key: 'podcast:item:guid', label: 'Podcast 單集', ex: 'd98d189b-dc7b-45b1-8720-d4b98690f31f' },
+  {
+    key: 'bitcoin:tx',
+    label: '比特幣交易',
+    ex: 'a1075db55d416d3ca199f55b6084e2115b9345e16c5cf302fc80e9d5fbf5d48d',
+  },
+  { key: 'bitcoin:address', label: '比特幣地址', ex: '1HQ3Go3ggs8pFnXuHVHRytPCq5fGG8Hbhx' },
+  {
+    key: 'ethereum:address',
+    label: '以太坊地址',
+    ex: '0xd8da6bf26964af9d7eed9e03e53415d37aa96045',
+  },
+];
+---
+
+<VizFrame label={label} title={title} hint="選類型、改 id" caption={caption} tone="quantum">
+  <div data-ns-b7-extid data-types={JSON.stringify(types)}>
+    <div class="grid gap-3 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">類型</span>
+        <select class="ei-in mt-1.5 text-sm" data-ei-type>
+          {types.map((t) => <option value={t.key}>{t.label}</option>)}
+        </select>
+      </label>
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]">原始 id</span>
+        <input
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          maxlength="400"
+          class="ei-in mt-1.5 font-mono text-sm"
+          data-ei-id
+        />
+      </label>
+    </div>
+    <label class="mt-3 block" data-ei-chainbox hidden>
+      <span class="text-[12px] text-[var(--text-secondary)]"
+        >chainId（整數，例如 1 是以太坊主網）</span
+      >
+      <input
+        type="text"
+        inputmode="numeric"
+        autocomplete="off"
+        maxlength="20"
+        class="ei-in mt-1.5 font-mono text-sm"
+        data-ei-chain
+      />
+    </label>
+    <p class="ei-err mt-2 text-[12px]" data-ei-err hidden></p>
+    <div
+      class="mt-3 overflow-x-auto rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12.5px] leading-6 text-[var(--code-text)]"
+      aria-live="polite"
+    >
+      <pre class="m-0 whitespace-pre" data-ei-out></pre>
+    </div>
+    <p class="mt-2 text-[12px] text-[var(--text-secondary)]" data-ei-rule></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b7-extid] .ei-in {
+    width: 100%;
+    height: 2.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b7-extid] .ei-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b7-extid] .ei-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b7-extid] .ei-err {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, type Parsed } from '@/lib/validate';
+
+  type T = { key: string; label: string; ex: string };
+  type Out = { i: string; k: string; rule: string };
+
+  const ok = (v: Out): Parsed<Out> => ({ ok: true, value: v });
+  const bad = (error: string): Parsed<Out> => ({ ok: false, error });
+
+  function build(type: string, raw: string, chain: string): Parsed<Out> {
+    if (raw === '') return bad('請輸入 id。');
+    if (raw.length > 300) return bad('id 太長了（這個示範上限 300 字元）。');
+    if (/\s/.test(raw)) return bad('id 含有空白字元。');
+    switch (type) {
+      case 'web': {
+        let u: URL;
+        try {
+          u = new URL(raw);
+        } catch {
+          return bad('不是完整的網址：需要 https://… 這樣的絕對網址。');
+        }
+        if (raw.includes('#'))
+          return bad('網址含有 # 片段：NIP-73 要求不含片段（fragment），請自己去掉 # 之後的部分。');
+        return ok({
+          i: raw,
+          k: 'web',
+          rule: `網址要正規化、不含片段；這裡不替你正規化（主機 ${u.host}）。`,
+        });
+      }
+      case 'isbn':
+        if (raw.includes('-')) return bad('ISBN 含有連字號：NIP-73 規定必須去掉連字號。');
+        return ok({
+          i: `isbn:${raw}`,
+          k: 'isbn',
+          rule: 'ISBN 必須不含連字號：去掉很容易，加回去卻需要函式庫。',
+        });
+      case 'geo':
+        if (raw !== raw.toLowerCase()) return bad('Geohash 必須全部小寫。');
+        return ok({ i: `geo:${raw}`, k: 'geo', rule: 'Geohash 必須小寫。' });
+      case 'osm:node':
+      case 'osm:way':
+      case 'osm:relation':
+        if (!/^[0-9]+$/.test(raw)) return bad('OSM 物件 id 是數字。');
+        return ok({
+          i: `${type}:${raw}`,
+          k: 'osm',
+          rule: '格式是小寫的 osm:<node|way|relation>:<數字 id>；三種的 k 都是 osm。',
+        });
+      case 'iso3166':
+        if (raw !== raw.toUpperCase()) return bad('ISO 3166 代碼必須全部大寫。');
+        return ok({
+          i: `iso3166:${raw}`,
+          k: 'iso3166',
+          rule: 'ISO 3166 代碼必須大寫；可以是國家（VE）或行政區（US-CA）。',
+        });
+      case 'doi':
+        if (raw !== raw.toLowerCase()) return bad('DOI 在 i 標籤裡要小寫。');
+        return ok({ i: `doi:${raw}`, k: 'doi', rule: 'DOI 用小寫。' });
+      case '#':
+        if (raw.startsWith('#')) return bad('只填主題文字，# 會自動成為前綴。');
+        if (raw !== raw.toLowerCase()) return bad('主題標籤要小寫。');
+        return ok({ i: `#${raw}`, k: '#', rule: '主題標籤用小寫，k 是 #。' });
+      case 'podcast:guid':
+      case 'podcast:item:guid':
+        return ok({ i: `${type}:${raw}`, k: type, rule: 'Podcast 用 RSS 裡的 guid。' });
+      case 'bitcoin:tx':
+        if (!/^[0-9a-fA-F]{64}$/.test(raw)) return bad('txid 應是 64 個十六進位字元。');
+        if (raw !== raw.toLowerCase()) return bad('txid 必須是小寫十六進位。');
+        return ok({ i: `bitcoin:tx:${raw}`, k: 'bitcoin:tx', rule: 'txid 用小寫十六進位。' });
+      case 'bitcoin:address':
+        if (/^bc1/i.test(raw) && raw !== raw.toLowerCase())
+          return bad('bech32 地址（bc1…）必須小寫。');
+        return ok({
+          i: `bitcoin:address:${raw}`,
+          k: 'bitcoin:address',
+          rule: 'bech32 地址小寫；base58 地址大小寫有意義，原樣保留。',
+        });
+      case 'ethereum:address': {
+        if (!/^[0-9]+$/.test(chain)) return bad('chainId 必須是整數。');
+        if (!/^0x[0-9a-fA-F]{40}$/.test(raw))
+          return bad('以太坊地址應是 0x 加 40 個十六進位字元。');
+        if (raw !== raw.toLowerCase()) return bad('地址必須是小寫十六進位。');
+        return ok({
+          i: `ethereum:${chain}:address:${raw}`,
+          k: 'ethereum:address',
+          rule: 'i 裡帶 chainId，k 不帶。地址用小寫十六進位。',
+        });
+      }
+    }
+    return bad('不支援的類型。');
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const types = JSON.parse(root.dataset.types!) as T[];
+    const sel = root.querySelector<HTMLSelectElement>('[data-ei-type]')!;
+    const id = root.querySelector<HTMLInputElement>('[data-ei-id]')!;
+    const chain = root.querySelector<HTMLInputElement>('[data-ei-chain]')!;
+    const chainBox = root.querySelector<HTMLElement>('[data-ei-chainbox]')!;
+    const err = root.querySelector<HTMLElement>('[data-ei-err]')!;
+    const out = root.querySelector<HTMLElement>('[data-ei-out]')!;
+    const rule = root.querySelector<HTMLElement>('[data-ei-rule]')!;
+
+    const render = () => {
+      const r = build(sel.value, id.value, chain.value.trim());
+      const chainErr = !r.ok && r.error.startsWith('chainId');
+      reflect(chainErr ? chain : id, err, r);
+      (chainErr ? id : chain).setAttribute('aria-invalid', 'false');
+      if (r.ok) {
+        out.textContent = `[\n  ${JSON.stringify(['i', r.value.i])},\n  ${JSON.stringify(['k', r.value.k])}\n]`;
+        rule.textContent = r.value.rule;
+      } else {
+        out.textContent = '—';
+        rule.textContent = '';
+      }
+    };
+    const onType = () => {
+      const t = types.find((x) => x.key === sel.value)!;
+      id.value = t.ex;
+      chainBox.hidden = sel.value !== 'ethereum:address';
+      chain.value = '1';
+      render();
+    };
+    sel.addEventListener('change', onType);
+    id.addEventListener('input', render);
+    chain.addEventListener('input', render);
+    onTeardown(() => {
+      sel.removeEventListener('change', onType);
+      id.removeEventListener('input', render);
+      chain.removeEventListener('input', render);
+    });
+    onType();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b7-extid]').forEach(mount)
+  );
+</script>

@@ -1,0 +1,178 @@
+---
+/**
+ * NIP-89 handler URL resolver. A kind 31990 lists `web` tags whose second
+ * value names the NIP-19 entity type they handle; a tag without it is the
+ * generic fallback (89.md:61-63, 77-81). Pick an entity and see which tag is
+ * used and the URL with <bech32> replaced. Entities are encoded at build time
+ * with @/lib/nostr from DEMO_SECRET_B's pubkey and a real signed event.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+import { signEvent, getPublicKey, nip19Encode, DEMO_SECRET_B } from '@/lib/nostr';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '點一個實體，會被帶到哪裡？',
+  caption = '實體由 <code>@/lib/nostr</code> 在建置時編碼：公鑰來自第二把公開測試金鑰，短文 id 是真的簽章事件。網址用保留網域，不會真的開啟。',
+} = Astro.props;
+
+const bob = getPublicKey(DEMO_SECRET_B);
+const relay = 'wss://relay.example.com';
+const note = signEvent(
+  { pubkey: '', created_at: 1767225600, kind: 1, tags: [], content: '新歌上架' },
+  DEMO_SECRET_B
+);
+const entities = [
+  {
+    key: 'naddr',
+    label: 'naddr：一首 kind 31337 的歌',
+    value: nip19Encode({
+      type: 'naddr',
+      identifier: 'summer-mix',
+      pubkey: bob,
+      kind: 31337,
+      relays: [relay],
+    }),
+  },
+  {
+    key: 'nprofile',
+    label: 'nprofile：作者的個人檔案',
+    value: nip19Encode({ type: 'nprofile', pubkey: bob, relays: [relay] }),
+  },
+  {
+    key: 'nevent',
+    label: 'nevent：一則短文',
+    value: nip19Encode({ type: 'nevent', id: note.id, relays: [relay], author: bob }),
+  },
+  { key: 'npub', label: 'npub：作者公鑰', value: nip19Encode({ type: 'npub', hex: bob }) },
+];
+const handlers = [
+  { key: 'naddr', url: 'https://tracks.example.com/a/<bech32>', type: 'naddr' },
+  { key: 'nprofile', url: 'https://tracks.example.com/p/<bech32>', type: 'nprofile' },
+  { key: 'generic', url: 'https://tracks.example.com/e/<bech32>', type: '' },
+];
+---
+
+<VizFrame label={label} title={title} hint="選實體、開關 web 標籤" caption={caption} tone="quantum">
+  <div data-ns-b7-handler data-cfg={JSON.stringify({ entities, handlers })}>
+    <fieldset>
+      <legend class="text-[12px] text-[var(--text-secondary)]">kind 31990 裡的 web 標籤</legend>
+      <div class="mt-1 grid gap-1">
+        {
+          handlers.map((h) => (
+            <label class="hd-check">
+              <input type="checkbox" data-hd-tag={h.key} checked />
+              <code>{JSON.stringify(h.type ? ['web', h.url, h.type] : ['web', h.url])}</code>
+            </label>
+          ))
+        }
+      </div>
+    </fieldset>
+    <div class="mt-3">
+      <span class="text-[12px] text-[var(--text-secondary)]">使用者點的實體</span>
+      <div class="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="選擇實體">
+        {
+          entities.map((e, i) => (
+            <button
+              type="button"
+              class="v-btn"
+              data-hd-ent={e.key}
+              aria-pressed={i === 0 ? 'true' : 'false'}
+            >
+              {e.label}
+            </button>
+          ))
+        }
+      </div>
+    </div>
+    <div aria-live="polite">
+      <p class="mt-3 text-[13px] leading-6 text-[var(--text-secondary)]" data-hd-why></p>
+      <p
+        class="hd-url mt-2 rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12.5px] leading-6 text-[var(--code-text)]"
+        data-hd-url
+      >
+      </p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b7-handler] .hd-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  [data-ns-b7-handler] .hd-check input {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+  }
+  [data-ns-b7-handler] .hd-url {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-ns-b7-handler] :global(.hd-no) {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Cfg = {
+    entities: { key: string; label: string; value: string }[];
+    handlers: { key: string; url: string; type: string }[];
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const cfg = JSON.parse(root.dataset.cfg!) as Cfg;
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('[data-hd-tag]')];
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-hd-ent]')];
+    const why = root.querySelector<HTMLElement>('[data-hd-why]')!;
+    const url = root.querySelector<HTMLElement>('[data-hd-url]')!;
+    let ent = cfg.entities[0].key;
+
+    const render = () => {
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.hdEnt === ent)));
+      const on = new Set(boxes.filter((b) => b.checked).map((b) => b.dataset.hdTag!));
+      const e = cfg.entities.find((x) => x.key === ent)!;
+      const specific = cfg.handlers.find((h) => on.has(h.key) && h.type === ent);
+      const generic = cfg.handlers.find((h) => on.has(h.key) && h.type === '');
+      const pick = specific ?? generic;
+      if (!pick) {
+        why.innerHTML = `<span class="hd-no">沒有可用的 web 標籤</span>：沒有標明 <code>${ent}</code> 的標籤，也沒有不標明實體類型（第三格）的通用標籤。客戶端得找別的應用。`;
+        url.textContent = '—';
+        return;
+      }
+      why.innerHTML = specific
+        ? `使用標明 <code>${ent}</code> 的標籤。`
+        : `沒有標明 <code>${ent}</code> 的標籤，改用不標明實體類型（第三格）的<strong>通用</strong>標籤：它處理其他標籤沒處理的任何 NIP-19 實體。`;
+      url.textContent = pick.url.replace('<bech32>', e.value);
+    };
+    const onEnt = (ev: Event) => {
+      ent = (ev.currentTarget as HTMLElement).dataset.hdEnt!;
+      render();
+    };
+    btns.forEach((b) => b.addEventListener('click', onEnt));
+    boxes.forEach((b) => b.addEventListener('change', render));
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onEnt));
+      boxes.forEach((b) => b.removeEventListener('change', render));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b7-handler]').forEach(mount)
+  );
+</script>

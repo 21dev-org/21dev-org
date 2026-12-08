@@ -1,0 +1,189 @@
+---
+/**
+ * NIP-65 relay picker ("outbox model"). Three users publish kind 10002 relay
+ * lists; pick a task and see which relays the client SHOULD use
+ * (65.md:11, 27-35). Relay URLs are reserved example domains; nothing connects.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '這件事該連哪些中繼器？',
+  caption = '三個人的 kind 10002 都是虛構的，中繼器網址用保留網域，不會真的連線。沒有標記的 r 標籤同時算讀與寫。',
+} = Astro.props;
+
+type R = [string, '' | 'read' | 'write'];
+const users: { key: string; name: string; relays: R[] }[] = [
+  {
+    key: 'me',
+    name: '我',
+    relays: [
+      ['wss://home.example.com', ''],
+      ['wss://inbox.example.org', 'read'],
+    ],
+  },
+  {
+    key: 'bob',
+    name: 'Bob',
+    relays: [
+      ['wss://bob-blog.example.net', 'write'],
+      ['wss://shared.example.com', ''],
+      ['wss://bob-inbox.example.net', 'read'],
+    ],
+  },
+  {
+    key: 'carol',
+    name: 'Carol',
+    relays: [
+      ['wss://shared.example.com', ''],
+      ['wss://carol.example.org', 'write'],
+    ],
+  },
+];
+const tasks = [
+  { key: 'from-bob', label: '讀 Bob 發的貼文' },
+  { key: 'about-me', label: '讀提到我的事件' },
+  { key: 'publish', label: '發一則提到 Bob 和 Carol 的貼文' },
+];
+---
+
+<VizFrame label={label} title={title} hint="選一件事" caption={caption} tone="quantum">
+  <div data-ns-b7-outbox data-users={JSON.stringify(users)}>
+    <div class="grid gap-2 sm:grid-cols-3">
+      {
+        users.map((u) => (
+          <div class="ob-card">
+            <p class="m-0 text-[13px] font-semibold text-[var(--text-primary)]">
+              {u.name}的 kind 10002
+            </p>
+            <ul class="mt-1.5 grid gap-1">
+              {u.relays.map(([url, m]) => (
+                <li class="ob-relay" data-ob-relay={`${u.key}|${url}`}>
+                  <code>{url.replace('wss://', '')}</code>
+                  <span class="ob-mark">{m === '' ? '讀＋寫' : m === 'read' ? '讀' : '寫'}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </div>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="選擇要做的事">
+      {
+        tasks.map((t, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-ob-task={t.key}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {t.label}
+          </button>
+        ))
+      }
+    </div>
+    <div
+      class="mt-3 rounded-xl border border-[var(--border-default)] p-3 text-[13px] leading-6 text-[var(--text-secondary)]"
+      aria-live="polite"
+    >
+      <p class="m-0" data-ob-why></p>
+      <ul class="mt-2 grid gap-1" data-ob-list></ul>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b7-outbox] .ob-card {
+    border: 1px solid var(--border-default);
+    border-radius: 0.75rem;
+    padding: 0.625rem 0.75rem;
+    min-width: 0;
+  }
+  [data-ns-b7-outbox] .ob-relay {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.125rem 0.375rem;
+    border-radius: 0.5rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  [data-ns-b7-outbox] .ob-relay.is-on {
+    background: var(--quantum-soft);
+    color: var(--text-primary);
+    outline: 1px solid var(--quantum);
+  }
+  [data-ns-b7-outbox] .ob-mark {
+    flex: none;
+    color: var(--text-tertiary);
+  }
+  [data-ns-b7-outbox] :global(.ob-item code) {
+    overflow-wrap: anywhere;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type U = { key: string; name: string; relays: [string, '' | 'read' | 'write'][] };
+  const reads = (u: U) => u.relays.filter(([, m]) => m !== 'write').map(([r]) => r);
+  const writes = (u: U) => u.relays.filter(([, m]) => m !== 'read').map(([r]) => r);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const users = JSON.parse(root.dataset.users!) as U[];
+    const by = (k: string) => users.find((u) => u.key === k)!;
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-ob-task]')];
+    const cells = [...root.querySelectorAll<HTMLElement>('[data-ob-relay]')];
+    const why = root.querySelector<HTMLElement>('[data-ob-why]')!;
+    const list = root.querySelector<HTMLElement>('[data-ob-list]')!;
+    let task = 'from-bob';
+
+    const render = () => {
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.obTask === task)));
+      const hits: { user: string; relay: string; reason: string }[] = [];
+      if (task === 'from-bob') {
+        why.textContent = '下載某人「發的」事件時，應使用他的寫入中繼器。';
+        for (const r of writes(by('bob')))
+          hits.push({ user: 'bob', relay: r, reason: 'Bob 的寫入中繼器' });
+      } else if (task === 'about-me') {
+        why.textContent = '下載「提到」某人的事件時，應使用他的讀取中繼器。';
+        for (const r of reads(by('me')))
+          hits.push({ user: 'me', relay: r, reason: '我的讀取中繼器' });
+      } else {
+        why.textContent =
+          '發布時應送到作者自己的寫入中繼器，以及每個被標記者的所有讀取中繼器；並把自己的 kind 10002 也送到這些中繼器。';
+        for (const r of writes(by('me')))
+          hits.push({ user: 'me', relay: r, reason: '我的寫入中繼器' });
+        for (const k of ['bob', 'carol'])
+          for (const r of reads(by(k)))
+            hits.push({ user: k, relay: r, reason: `${by(k).name} 的讀取中繼器（被標記）` });
+      }
+      const on = new Set(hits.map((h) => `${h.user}|${h.relay}`));
+      cells.forEach((c) => c.classList.toggle('is-on', on.has(c.dataset.obRelay!)));
+      const merged = new Map<string, string[]>();
+      for (const h of hits) merged.set(h.relay, [...(merged.get(h.relay) ?? []), h.reason]);
+      list.innerHTML = [...merged]
+        .map(([r, why]) => `<li class="ob-item"><code>${r}</code>：${why.join('；')}</li>`)
+        .join('');
+    };
+    const onTask = (e: Event) => {
+      task = (e.currentTarget as HTMLElement).dataset.obTask!;
+      render();
+    };
+    btns.forEach((b) => b.addEventListener('click', onTask));
+    onTeardown(() => btns.forEach((b) => b.removeEventListener('click', onTask)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b7-outbox]').forEach(mount)
+  );
+</script>

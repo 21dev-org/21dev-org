@@ -1,501 +1,228 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import NsB7RelayInfo from '@/components/doc/NsB7RelayInfo.astro';
 ---
 
 <ArticleLayout
   title="中繼器架設"
-  description="學習如何架設和運營自己的 Nostr 中繼器，包括軟體選擇、配置和維護。"
+  description="架一個 Nostr 中繼器要負責什麼：WebSocket 端點與 NIP-01 訊息、依 kind 範圍儲存、NIP-11 資訊文件、NIP-42 認證與 NIP-70 受保護事件、NIP-86 管理 API，以及怎麼挑實作。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
     { label: '中繼器架設' },
   ]}
   difficulty="advanced"
-  readingTime="25 分鐘"
+  readingTime="10 分鐘"
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼架設中繼器？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    架設自己的 Nostr 中繼器可以提供資料主權、增強隱私、
-    為社群提供服務，或作為備份。雖然使用公共中繼器足夠日常使用， 但自有中繼器給予你完全的控制權。
+  <TLDR>
+    <p>
+      ① 中繼器就是一個 WebSocket 端點：收 <code>EVENT</code>、<code>REQ</code>、<code>CLOSE</code
+      >，回
+      <code>OK</code>、<code>EOSE</code>、<code>CLOSED</code>，並依 kind 範圍決定怎麼存（NIP-01）。
+    </p>
+    <p>
+      ② 同一個網址對 <code>Accept: application/nostr+json</code> 的 HTTP 請求回傳資訊文件（NIP-11），宣告支援的
+      NIP 與限制。
+    </p>
+    <p>③ 寫入與讀取政策靠 NIP-42 認證、NIP-70 受保護事件等機制；管理可以用 NIP-86 的 HTTP API。</p>
+  </TLDR>
+
+  <h2>中繼器的基本責任</h2>
+  <ul>
+    <li>
+      <strong>一個端點</strong>：提供 WebSocket
+      端點；額外的路徑不影響行為時，只能接受單一端點的連線。中繼器<strong>可以</strong>限制來自特定
+      IP 或客戶端的連線數。
+    </li>
+    <li>
+      <strong>每個 EVENT 都回 OK</strong>：接受回 <code>true</code>；拒絕時回 <code>false</code> 與「前綴:
+      說明」，標準前綴如
+      <code>duplicate</code>、<code>pow</code>、<code>blocked</code>、<code>rate-limited</code
+      >、<code>invalid</code>、<code>restricted</code>、<code>mute</code>、<code>error</code>。拒絕 <code
+        >REQ</code
+      > 時<strong>必須</strong>回 <code>CLOSED</code>。
+    </li>
+    <li>
+      <strong>依 kind 存</strong>：可取代事件（0、3、10000–19999）每個作者與 kind
+      只須保留最新一筆；可定址事件（30000–39999）再加上
+      <code>d</code> 值；短暫事件（20000–29999）不預期儲存。
+    </li>
+    <li>
+      <strong>正確回答過濾條件</strong>：<code>limit</code> 只用於初次查詢，送完已存事件<strong
+        >必須</strong
+      >送
+      <code>EOSE</code> 並保持訂閱；訂閱 id 依連線分開管理。
+    </li>
+  </ul>
+
+  <h2>宣告自己：NIP-11</h2>
+  <p>
+    客戶端對中繼器的 WebSocket 網址發一個帶 <code>Accept: application/nostr+json</code> 的 HTTP 請求，中繼器<strong
+      >應</strong
+    >回傳一份 JSON 資訊文件，而且<strong>必須</strong>接受 CORS 請求（送出
+    <code>Access-Control-Allow-Origin</code>、<code>-Headers</code>、<code>-Methods</code
+    >）。所有欄位都可省略，客戶端<strong>必須</strong>忽略看不懂的欄位。動手寫一份：
+  </p>
+  <NsB7RelayInfo label="Fig. 1" />
+  <p>
+    <code>supported_nips</code> 只列中繼器實作的 NIP，客戶端那一側的 NIP <strong>不應</strong
+    >列出。<code>software</code> 若有，<strong>必須</strong>是專案首頁的網址；<code>version</code> 的格式由實作自訂。
   </p>
 
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">優點</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>資料完全控制</li>
-        <li>增強隱私保護</li>
-        <li>自訂政策規則</li>
-        <li>貢獻網路基礎設施</li>
-        <li>可能的營收來源</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">考量</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>需要伺服器資源</li>
-        <li>需要維護時間</li>
-        <li>儲存空間成本</li>
-        <li>頻寬使用</li>
-        <li>需要技術知識</li>
-      </ul>
-    </div>
-  </div>
+  <h2>寫入政策：認證與受保護事件</h2>
+  <p>
+    中繼器可以要求客戶端先用 <a href="/tech/nostr/nip-42">NIP-42</a> 認證，再允許讀或寫。<a
+      href="/tech/nostr/nip-70">NIP-70</a
+    > 的受保護事件（帶 <code>["-"]</code> 標籤）就是一個例子：預設<strong>必須</strong
+    >拒收；想接受的中繼器<strong>必須</strong>先要求認證，並確認認證的公鑰就是事件作者。
+  </p>
+  <SeqFlow
+    label="Fig. 2"
+    title="只讓作者本人發布受保護事件"
+    tone="quantum"
+    actors={['客戶端', '中繼器']}
+    messages={[
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'EVENT {tags: [["-"]]}',
+        note: '作者想把一則受保護事件發到這個中繼器。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'AUTH "<challenge>"',
+        note: '中繼器送出挑戰字串。它在連線結束或送出新挑戰前都有效。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'OK false "auth-required:"',
+        note: '還不知道對方是誰，以 <code>auth-required:</code> 拒絕。若對方已認證但公鑰不對，則用 <code>restricted:</code>。',
+        kind: 'fail',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'AUTH {kind 22242}',
+        note: '客戶端簽 kind 22242，帶 <code>relay</code> 與 <code>challenge</code> 標籤。中繼器要檢查 kind、時間（例如 10 分鐘內）、挑戰字串與中繼器網址；這個事件<strong>必須</strong>不被轉發給任何客戶端。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'OK true',
+        note: '客戶端的 <code>AUTH</code> 必須以 <code>OK</code> 回覆。',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'EVENT（重送）',
+        note: '同一個受保護事件再送一次。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'OK true',
+        note: '認證的公鑰等於事件的 pubkey，接受。',
+      },
+    ]}
+    legend={{ normal: '一般訊息', fail: '中繼器拒絕' }}
+  />
+  <p>其他 NIP 也替中繼器定了該做的事，接受前可以先讀一遍：</p>
+  <ul>
+    <li>
+      <a href="/tech/nostr/nip-09">NIP-09</a>：<strong>應</strong
+      >刪除或停止發布與刪除請求同一作者的被引用事件，並<strong>應</strong>無限期保留刪除請求本身。
+    </li>
+    <li>
+      <a href="/tech/nostr/nip-40">NIP-40</a>：<strong>不應</strong>把過期事件送給客戶端，<strong
+        >應</strong
+      >丟掉送來時已過期的事件。
+    </li>
+    <li>
+      <a href="/tech/nostr/nip-13">NIP-13</a>：可以要求最低工作量證明難度（id 的前導零位元數），在
+      NIP-11 用
+      <code>min_pow_difficulty</code> 宣告。
+    </li>
+  </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">中繼器軟體選擇</h2>
+  <h2>管理：NIP-86</h2>
+  <p>
+    中繼器<strong>可以</strong>在同一個網址提供管理 API：HTTP 請求帶 <code
+      >Content-Type: application/nostr+json+rpc</code
+    >，本文是
+    <code>{'{"method": "...", "params": [...]}'}</code>，回應是 <code
+      >{'{"result": ..., "error": ...}'}</code
+    >。方法包括
+    <code>supportedmethods</code>、<code>banpubkey</code>、<code>allowpubkey</code>、<code
+      >banevent</code
+    >、<code>allowkind</code>、<code>blockip</code>、<code>changerelayname</code> 等。
+  </p>
+  <Callout type="warning" title="管理請求要用 NIP-98 授權">
+    <p>
+      每個管理請求都<strong>必須</strong>帶有效的 <a href="/tech/nostr/nip-98">NIP-98</a>
+      <code>Authorization</code> 標頭，而且 <code>payload</code> 標籤是必須的、<code>u</code>
+      是中繼器網址；沒有或無效時應回 401。誰能呼叫哪些方法，由中繼器自己決定。
+    </p>
+  </Callout>
 
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Nostr 中繼器軟體比較"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">軟體</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">語言</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">特點</th>
-        </tr>
+  <h2>挑一個實作</h2>
+  <p>
+    以下專案在 2026 年 12
+    月查證過。本頁刻意不附安裝指令、版本與設定檔範例：它們變動快，也沒有一份能直接宣稱「可上線」；請照各專案自己的文件。
+  </p>
+  <div class="overflow-x-auto">
+    <table>
+      <thead>
+        <tr><th>專案</th><th>語言</th><th>性質</th></tr>
       </thead>
       <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">strfry</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">C++</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">高效能、低資源、LMDB 儲存</td>
+        <tr>
+          <td
+            ><a href="https://github.com/hoytech/strfry" target="_blank" rel="noopener">strfry</a
+            ></td
+          >
+          <td>C++</td>
+          <td>完整的中繼器，資料用 LMDB 存在本機磁碟，不需要外部資料庫</td>
         </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">nostr-rs-relay</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Rust</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">穩定可靠、SQLite/PostgreSQL</td>
+        <tr>
+          <td
+            ><a href="https://github.com/scsibug/nostr-rs-relay" target="_blank" rel="noopener"
+              >nostr-rs-relay</a
+            ></td
+          >
+          <td>Rust</td>
+          <td
+            >完整的中繼器，用 SQLite 儲存，PostgreSQL 支援屬實驗性質；GitHub 上是 SourceHut 的鏡像</td
+          >
         </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">nostream</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">TypeScript</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">功能豐富、PostgreSQL</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">khatru</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Go</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">模組化、易於擴展</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-purple-500">relay</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">Go</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">簡單、可嵌入</td>
+        <tr>
+          <td
+            ><a href="https://github.com/fiatjaf/khatru" target="_blank" rel="noopener">khatru</a
+            ></td
+          >
+          <td>Go</td>
+          <td>
+            用來<strong>自己寫</strong>中繼器的框架，不是現成的中繼器。原 GitHub 儲存庫已於
+            2026-01-24 封存、進入維護模式，README 指向新的模組位置
+          </td>
         </tr>
       </tbody>
     </table>
   </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">快速開始：strfry</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 安裝依賴 (Ubuntu/Debian)
-sudo apt update
-sudo apt install -y git build-essential liblmdb-dev libflatbuffers-dev \\
-  libsecp256k1-dev libzstd-dev libssl-dev zlib1g-dev
-
-# 克隆並編譯
-git clone https://github.com/hoytech/strfry.git
-cd strfry
-git submodule update --init
-make setup-golpe
-make -j4
-
-# 創建配置
-cp strfry.conf /etc/strfry.conf
-
-# 運行
-./strfry relay`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">strfry 配置</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# /etc/strfry.conf
-
-db = "./strfry-db/"
-
-relay {
-    bind = "127.0.0.1"
-    port = 7777
-
-    info {
-        name = "My Nostr Relay"
-        description = "A personal Nostr relay"
-        contact = "admin@example.com"
-        pubkey = "你的公鑰"
-    }
-
-    maxWebsocketPayloadSize = 131072
-    autoPingInterval = 55
-    enableTcpKeepalive = true
-}
-
-events {
-    maxEventSize = 65536
-    rejectEventsNewerThanSeconds = 900
-    rejectEventsOlderThanSeconds = 94608000
-}
-
-negentropy {
-    enabled = true
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">快速開始：nostr-rs-relay</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# 安裝 Rust
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-# 克隆並編譯
-git clone https://github.com/scsibug/nostr-rs-relay.git
-cd nostr-rs-relay
-cargo build --release
-
-# 創建配置
-cp config.toml.sample config.toml
-
-# 運行
-./target/release/nostr-rs-relay`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">nostr-rs-relay 配置</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# config.toml
-
-[info]
-relay_url = "wss://relay.example.com"
-name = "My Relay"
-description = "A Nostr relay"
-pubkey = "你的公鑰"
-contact = "admin@example.com"
-
-[database]
-data_directory = "./db"
-
-[network]
-port = 8080
-address = "127.0.0.1"
-
-[limits]
-messages_per_sec = 3
-max_event_bytes = 131072
-max_ws_message_bytes = 131072
-max_ws_frame_bytes = 131072
-
-[authorization]
-# 開放所有人或設定白名單
-pubkey_whitelist = []
-
-[verified_users]
-# 只接受有 NIP-05 驗證的用戶
-verify_expiration = 3600
-mode = "passive"`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">反向代理設定</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Nginx 配置</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# /etc/nginx/sites-available/nostr-relay
-
-map $http_upgrade $connection_upgrade {
-    default upgrade;
-    '' close;
-}
-
-upstream nostr_relay {
-    server 127.0.0.1:7777;
-}
-
-server {
-    listen 443 ssl http2;
-    server_name relay.example.com;
-
-    ssl_certificate /etc/letsencrypt/live/relay.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/relay.example.com/privkey.pem;
-
-    location / {
-        proxy_pass http://nostr_relay;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # WebSocket 超時
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
-    }
-
-    # NIP-11 中繼器資訊
-    location = / {
-        if ($http_accept ~* "application/nostr\\+json") {
-            proxy_pass http://nostr_relay;
-        }
-        proxy_pass http://nostr_relay;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-    }
-}`}</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Caddy 配置</h3>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# Caddyfile
-
-relay.example.com {
-    reverse_proxy localhost:7777
-}`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Systemd 服務</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# /etc/systemd/system/nostr-relay.service
-
-[Unit]
-Description=Nostr Relay
-After=network.target
-
-[Service]
-Type=simple
-User=nostr
-Group=nostr
-WorkingDirectory=/opt/strfry
-ExecStart=/opt/strfry/strfry relay
-Restart=always
-RestartSec=5
-
-# 安全設定
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/opt/strfry/strfry-db
-
-[Install]
-WantedBy=multi-user.target
-
-# 啟用服務
-sudo systemctl enable nostr-relay
-sudo systemctl start nostr-relay
-sudo systemctl status nostr-relay`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Docker 部署</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`# docker-compose.yml
-
-version: '3'
-services:
-  relay:
-    image: scsibug/nostr-rs-relay:latest
-    volumes:
-      - ./config.toml:/usr/src/app/config.toml
-      - ./data:/usr/src/app/db
-    ports:
-      - "8080:8080"
-    restart: unless-stopped
-
-  # 可選：添加 Caddy 作為反向代理
-  caddy:
-    image: caddy:latest
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile
-      - caddy_data:/data
-    ports:
-      - "80:80"
-      - "443:443"
-    restart: unless-stopped
-
-volumes:
-  caddy_data:`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">政策設定</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`常見政策類型：
-
-1. 開放中繼器（預設）
-   - 接受所有有效事件
-   - 可能需要處理垃圾訊息
-
-2. 白名單
-   # nostr-rs-relay
-   [authorization]
-   pubkey_whitelist = [
-     "公鑰1",
-     "公鑰2"
-   ]
-
-3. 付費中繼器
-   - 整合 NIP-42 認證
-   - 整合閃電網路支付
-   - 需要額外開發
-
-4. NIP-05 驗證要求
-   [verified_users]
-   mode = "passive"  # 或 "active"
-
-5. 工作量證明要求
-   # 要求事件包含 NIP-13 PoW
-   [limits]
-   min_pow_difficulty = 16
-
-strfry 寫入政策（插件）：
-# write-policy.lua
-function filter(event)
-    -- 只接受特定 kind
-    if event.kind ~= 1 then
-        return "blocked: only kind 1 allowed"
-    end
-    return nil  -- 接受
-end`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">監控與維護</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">{`監控項目：
-
-1. 日誌監控
-   journalctl -u nostr-relay -f
-
-2. 連接數
-   ss -tnp | grep <port> | wc -l
-
-3. 磁碟使用
-   du -sh /path/to/db
-
-4. 資源使用
-   htop / top
-
-5. 健康檢查
-   curl -I https://relay.example.com
-
-維護任務：
-
-1. 定期備份
-   - 資料庫檔案
-   - 配置檔案
-
-2. 事件清理
-   - 刪除舊的臨時事件
-   - 清理垃圾事件
-
-3. 更新軟體
-   git pull
-   make / cargo build --release
-
-4. 監控儲存空間
-   - 設定告警閾值
-   - 自動清理策略`}</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">資源需求</h2>
-
-  <div class="grid md:grid-cols-3 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">個人使用</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>CPU: 1 核心</li>
-        <li>RAM: 512MB+</li>
-        <li>儲存: 5GB+</li>
-        <li>費用: ~$5/月</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">小型社群</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>CPU: 2 核心</li>
-        <li>RAM: 2GB+</li>
-        <li>儲存: 50GB+</li>
-        <li>費用: ~$15/月</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">公共中繼器</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>CPU: 4+ 核心</li>
-        <li>RAM: 8GB+</li>
-        <li>儲存: 500GB+ SSD</li>
-        <li>費用: ~$50+/月</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見問題</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">WebSocket 連接被斷開？</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        檢查 Nginx/Caddy 的 WebSocket 超時設定。 確保 proxy_read_timeout 足夠長。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">NIP-11 資訊不顯示？</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        確保反向代理正確處理 Accept: application/nostr+json 請求。 測試: curl -H "Accept:
-        application/nostr+json" https://relay.example.com
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">儲存空間增長太快？</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        考慮限制事件保留時間、只接受特定 kind、 或要求 NIP-05 驗證來減少垃圾事件。
-      </p>
-    </div>
-  </div>
-
-  <div class="mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-    <p class="text-sm text-[var(--text-secondary)]">
-      <strong class="text-[var(--text-primary)]">下一步：</strong>
-      學習 <a
-        href="/tech/nostr/client-dev"
-        class="text-purple-600 dark:text-purple-400 hover:underline">客戶端開發</a
-      >
-      來創建你自己的 Nostr 應用。
-    </p>
-  </div>
+  <p>
+    選擇時的思路：只想替自己或小團體跑一個中繼器，挑完整的實作；需要特殊的寫入規則或與既有系統整合，用框架自己寫政策。無論哪一種，都先確認它的
+    NIP-11 文件寫了什麼。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/relays">中繼器</a>：中繼器在 Nostr 裡的角色</li>
+    <li><a href="/tech/nostr/nip-11">NIP-11 中繼器資訊文件</a>：每個欄位的完整說明</li>
+    <li><a href="/tech/nostr/nip-42">NIP-42 客戶端向中繼器認證</a>：認證流程與驗證規則</li>
+    <li><a href="/tech/nostr/client-dev">客戶端開發</a>：從另一端看同一套協議</li>
+  </ul>
 </ArticleLayout>
