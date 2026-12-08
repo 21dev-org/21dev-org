@@ -48,6 +48,16 @@ describe('NIP-01', () => {
     });
     expect(s).toBe('[0,"ab",1,1,[["t","x"]],"a\\n\\"b\\""]');
   });
+  it('escapes only the seven NIP-01 characters; other control chars stay verbatim', () => {
+    const s = serializeEvent({
+      pubkey: 'ab',
+      created_at: 1,
+      kind: 1,
+      tags: [['t', 'a\u0001b']],
+      content: 'x\u0001\u001fy\t\b\f\r\n\\"é',
+    });
+    expect(s).toBe('[0,"ab",1,1,[["t","a\u0001b"]],"x\u0001\u001fy\\t\\b\\f\\r\\n\\\\\\"é"]');
+  });
   it('signs and verifies an event; tampering breaks the id', () => {
     const ev = signEvent(
       { pubkey: '', created_at: 1700000000, kind: 1, tags: [], content: 'hello nostr' },
@@ -122,6 +132,7 @@ describe('NIP-19 vectors', () => {
       nip19Decode('Npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg')
     ).toThrow();
     expect(() => nip19Decode('hello')).toThrow();
+    expect(() => nip19Decode('lnbc1dpjkcmr0w0789w')).toThrow(/不支援的前綴/);
   });
   it('naddr / nevent round-trip', () => {
     const pk = getPublicKey(DEMO_SECRET);

@@ -21,9 +21,26 @@ export type NostrEvent = {
   sig?: string;
 };
 
+/**
+ * NIP-01 string escaping: only \n \" \\ \r \t \b \f are escaped; every other
+ * character (other control characters included) is written verbatim.
+ * JSON.stringify would write U+0001 as \u0001 and produce a different id.
+ */
+const ESC: Record<string, string> = {
+  '\n': '\\n',
+  '"': '\\"',
+  '\\': '\\\\',
+  '\r': '\\r',
+  '\t': '\\t',
+  '\b': '\\b',
+  '\f': '\\f',
+};
+const str = (s: string) => '"' + s.replace(/[\n"\\\r\t\b\f]/g, (c) => ESC[c]) + '"';
+
 /** The exact UTF-8 string whose SHA-256 is the event id. */
 export function serializeEvent(ev: NostrEvent): string {
-  return JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]);
+  const tags = '[' + ev.tags.map((t) => '[' + t.map(str).join(',') + ']').join(',') + ']';
+  return `[0,${str(ev.pubkey)},${ev.created_at},${ev.kind},${tags},${str(ev.content)}]`;
 }
 
 export function eventId(ev: NostrEvent): string {
@@ -224,6 +241,8 @@ const ascii = (b: Uint8Array) => new TextDecoder().decode(b);
 
 export function nip19Decode(str: string): Nip19 {
   const { hrp, bytes } = bech32Decode(str.trim());
+  if (!['npub', 'nsec', 'note', 'nprofile', 'nevent', 'naddr'].includes(hrp))
+    throw new Error(`不支援的前綴「${hrp}」`);
   if (hrp === 'npub' || hrp === 'nsec' || hrp === 'note') {
     if (bytes.length !== 32) throw new Error(`${hrp} 應為 32 bytes，實際 ${bytes.length}`);
     return { type: hrp, hex: bytesToHex(bytes) };
