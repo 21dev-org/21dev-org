@@ -1,0 +1,138 @@
+---
+/**
+ * NIP-53 live-status checker: pick the status a kind 30311 (or 30313)
+ * advertises and how long ago it was last updated; see what a client may show.
+ * Rules: 53.md (nips@7b2b4633) line 52 (status=live with no update for 1 h
+ * MAY be treated as ended) and 202 (same for kind 30313 meetings).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = '還在直播嗎？',
+  caption = '「一小時」是 NIP-53 寫的門檻；客戶端「可以」這樣判斷，不是「必須」。',
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="選狀態、改分鐘數" caption={caption} tone="quantum">
+  <div data-ns-b5-live>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="status 標籤的值">
+      <button type="button" class="v-btn font-mono" data-l-status="planned" aria-pressed="false"
+        >planned</button
+      >
+      <button type="button" class="v-btn font-mono" data-l-status="live" aria-pressed="true"
+        >live</button
+      >
+      <button type="button" class="v-btn font-mono" data-l-status="ended" aria-pressed="false"
+        >ended</button
+      >
+    </div>
+    <label class="mt-3 block">
+      <span class="text-[12px] text-[var(--text-secondary)]">距離這個事件最後一次更新幾分鐘</span>
+      <input
+        type="text"
+        inputmode="numeric"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="6"
+        value="75"
+        data-l-min
+        class="mt-1.5 block h-10 w-full max-w-[10rem] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none"
+      />
+    </label>
+    <p class="l-err mt-1.5 text-[12px]" data-l-err hidden></p>
+    <div
+      class="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+      aria-live="polite"
+    >
+      <p class="text-sm font-semibold" data-l-head>—</p>
+      <p class="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]" data-l-body></p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b5-live] .l-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b5-live] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b5-live] [data-l-head] {
+    color: var(--text-primary);
+  }
+  [data-ns-b5-live] [data-l-head][data-tone='ok'] {
+    color: var(--ok-ink);
+  }
+  [data-ns-b5-live] [data-l-head][data-tone='off'] {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, reflect, DASH } from '@/lib/validate';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-l-status]')];
+    const min = root.querySelector<HTMLInputElement>('[data-l-min]')!;
+    const err = root.querySelector<HTMLElement>('[data-l-err]');
+    const head = root.querySelector<HTMLElement>('[data-l-head]')!;
+    const body = root.querySelector<HTMLElement>('[data-l-body]')!;
+    let status = 'live';
+
+    const render = () => {
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lStatus === status)));
+      const r = parseIntStrict(min.value, { min: 0, max: 525600, label: '分鐘數' });
+      reflect(min, err, r);
+      if (!r.ok) {
+        head.textContent = DASH;
+        head.dataset.tone = '';
+        body.textContent = '';
+        return;
+      }
+      const m = r.value;
+      if (status === 'planned') {
+        head.textContent = '預定中';
+        head.dataset.tone = '';
+        body.textContent =
+          '還沒開始。狀態改成 live 時，starts 與 ends 時間戳應跟著更新。一小時規則只針對 status=live。';
+      } else if (status === 'ended') {
+        head.textContent = '已結束';
+        head.dataset.tone = 'off';
+        body.textContent =
+          '活動結束後，事件可以被刪除，或更新成活動摘要並附上錄影（recording 標籤）。';
+      } else if (m >= 60) {
+        head.textContent = '可以當作已結束';
+        head.dataset.tone = 'off';
+        body.textContent = `status 還是 live，但已經 ${m} 分鐘沒更新，滿一小時了：客戶端可以把它當成 ended。管理直播的客戶端本來應在活動期間持續更新這個事件。`;
+      } else {
+        head.textContent = '直播中';
+        head.dataset.tone = 'ok';
+        body.textContent = `${m} 分鐘前更新過，還在一小時之內，照 status=live 顯示。`;
+      }
+    };
+    const onClick = (e: Event) => {
+      status = (e.currentTarget as HTMLElement).dataset.lStatus!;
+      render();
+    };
+    btns.forEach((b) => b.addEventListener('click', onClick));
+    min.addEventListener('input', render);
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onClick));
+      min.removeEventListener('input', render);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b5-live]').forEach(mount)
+  );
+</script>

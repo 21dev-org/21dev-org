@@ -1,0 +1,143 @@
+---
+/**
+ * NIP-53 proof of agreement: the 5th value of a participant's p tag is the
+ * participant's signature over SHA-256 of the activity's `a` tag string
+ * (kind:pubkey:d). Edit the string and watch the build-time proof stop
+ * verifying. Rule: 53.md (nips@7b2b4633) lines 58 and 60. 53.md does not name
+ * the signature scheme; this figure uses BIP-340 Schnorr like event sigs.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  aTag: string;
+  participant: string;
+  proof: string;
+}
+const {
+  label = '互動圖',
+  title = '參與者的同意證明',
+  caption = '證明在建置時用第二把公開測試金鑰簽出；驗證在你的瀏覽器裡進行。',
+  aTag,
+  participant,
+  proof,
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="改 a 標籤字串" caption={caption} tone="quantum">
+  <div data-ns-b5-proof data-a={aTag} data-pub={participant} data-proof={proof}>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">活動的 a 標籤值（kind:公鑰:d）</span>
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="300"
+        data-p-a
+        class="mt-1.5 block h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-[12.5px] text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none"
+      />
+    </label>
+    <p class="p-err mt-1.5 text-[12px]" data-p-err hidden></p>
+    <div class="mt-2 flex flex-wrap gap-2">
+      <button type="button" class="v-btn" data-p-reset>還原</button>
+    </div>
+    <dl class="mt-4 grid gap-3 text-sm">
+      <div>
+        <dt class="text-[12px] text-[var(--text-tertiary)]">SHA-256(a 標籤字串)</dt>
+        <dd
+          class="mt-0.5 font-mono text-[12.5px] [overflow-wrap:anywhere] text-[var(--text-primary)]"
+          data-p-hash
+        >
+          —
+        </dd>
+      </div>
+      <div>
+        <dt class="text-[12px] text-[var(--text-tertiary)]">p 標籤第 5 格的證明（簽章）</dt>
+        <dd
+          class="mt-0.5 font-mono text-[12.5px] [overflow-wrap:anywhere] text-[var(--text-primary)]"
+        >
+          {proof}
+        </dd>
+      </div>
+    </dl>
+    <p class="mt-3 text-sm font-semibold" data-p-verdict aria-live="polite">—</p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b5-proof] .p-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b5-proof] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b5-proof] [data-p-verdict][data-tone='ok'] {
+    color: var(--ok-ink);
+  }
+  [data-ns-b5-proof] [data-p-verdict][data-tone='bad'] {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, DASH } from '@/lib/validate';
+  import { sha256Sync, bytesToHex, utf8 } from '@/lib/sha256';
+  import { schnorrVerify } from '@/lib/nostr';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLInputElement>('[data-p-a]')!;
+    const err = root.querySelector<HTMLElement>('[data-p-err]');
+    const reset = root.querySelector<HTMLButtonElement>('[data-p-reset]')!;
+    const hash = root.querySelector<HTMLElement>('[data-p-hash]')!;
+    const verdict = root.querySelector<HTMLElement>('[data-p-verdict]')!;
+    const original = root.dataset.a ?? '';
+    const pub = root.dataset.pub!;
+    const proof = root.dataset.proof!;
+    input.value = original;
+
+    const render = () => {
+      const s = input.value.trim();
+      let bad = '';
+      if (s === '') bad = '請輸入 a 標籤值。';
+      else if (!/^\d+:[0-9a-f]{64}:/.test(s))
+        bad = '格式應為「kind:64 字元小寫十六進位公鑰:d 值」。';
+      reflect(input, err, bad ? { ok: false, error: bad } : { ok: true, value: s });
+      if (bad) {
+        hash.textContent = DASH;
+        verdict.textContent = DASH;
+        verdict.dataset.tone = '';
+        return;
+      }
+      const h = sha256Sync(utf8(s));
+      hash.textContent = bytesToHex(h);
+      if (schnorrVerify(h, pub, proof)) {
+        verdict.textContent = '證明成立：參與者確實同意加入這個活動，可以照角色顯示。';
+        verdict.dataset.tone = 'ok';
+      } else {
+        verdict.textContent =
+          '證明不成立：這份簽章不是對這個 a 標籤簽的。客戶端可以不顯示這位參與者，或標成「受邀」。';
+        verdict.dataset.tone = 'bad';
+      }
+    };
+    const onReset = () => {
+      input.value = original;
+      render();
+    };
+    input.addEventListener('input', render);
+    reset.addEventListener('click', onReset);
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      reset.removeEventListener('click', onReset);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b5-proof]').forEach(mount)
+  );
+</script>

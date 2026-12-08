@@ -1,637 +1,332 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import NsB5GroupAccess from '@/components/doc/NsB5GroupAccess.astro';
+import { getPublicKey, nip19Encode, DEMO_SECRET } from '@/lib/nostr';
+
+// Fig. 1 的群組資訊事件由 DEMO_SECRET 簽出：在這頁扮演中繼器的 self 金鑰
+const relaySelf = getPublicKey(DEMO_SECRET);
+const groupId = 'x7f3kq9w';
+const relay = 'wss://groups.example.com';
+const naddr = nip19Encode({
+  type: 'naddr',
+  identifier: groupId,
+  pubkey: relaySelf,
+  kind: 39000,
+  relays: [relay],
+});
 ---
 
 <ArticleLayout
   title="NIP-29 中繼器群組"
-  description="Nostr 基於中繼器的群組標準，實現私密或封閉的群組聊天功能。"
+  description="由中繼器執行規則的群組：使用者的事件帶 h 標籤，中繼器用自己的金鑰簽出群組資訊，管理員用 kind 9000–9020 範圍的管理事件管理成員與內容；群組可以搬家，也可以分叉。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
     { label: 'NIP-29 中繼器群組' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="12 分鐘"
+  tags={['NIP-29']}
 >
-  <h2 id="overview">概述</h2>
-  <p>
-    NIP-29 定義了基於中繼器的群組標準，與 NIP-28 的公開頻道不同， NIP-29
-    群組可以限制寫入權限給特定成員，並可選擇性地設為私密（只有成員可讀）。
-    群組由中繼器管理，提供完整的成員管理和權限控制。
-  </p>
-
-  <div class="p-4 bg-purple-500/10 border border-purple-500/30 rounded-lg my-6">
-    <p class="text-purple-700 dark:text-purple-300 font-medium mb-2">中繼器託管</p>
-    <p class="text-[var(--text-secondary)] text-sm">
-      NIP-29 群組依賴特定中繼器來執行權限控制。中繼器負責驗證成員身份、
-      處理管理操作，並簽署群組中繼資料。
+  <TLDR>
+    <p>
+      ① 群組只是一個任意字串 id 加上「替它執行規則的中繼器」；送進群組的事件都要帶 <code
+        >["h", &lt;群組 id&gt;]</code
+      >。
     </p>
-  </div>
+    <p>
+      ② 群組名稱、管理員、成員、角色等資訊（kind 39000–39005）由中繼器用自己的金鑰簽出，<code
+        >d</code
+      >
+      標籤放群組 id。
+    </p>
+    <p>
+      ③ 管理動作是 kind 9000–9020 範圍內的事件（目前定義了八種）
+      的事件，中繼器依角色決定收不收；中繼器失聯時，群組可以搬到別的中繼器，或分叉成不同治理的群組。
+    </p>
+  </TLDR>
 
-  <h2 id="group-id">群組識別</h2>
+  <h2>群組是什麼</h2>
   <p>
-    群組使用 <code>&lt;host&gt;'&lt;group-id&gt;</code> 格式識別：
+    NIP-29 的群組只有一小群使用者能寫入，對外可以公開讀取，也可以不公開。群組用一個<strong
+      >任意長度的隨機字串</strong
+    >當 id；協議裡沒有「建立群組」這件事，而是中繼器（通常應使用者要求）針對某個 id
+    訂出規則，之後送到這個 id 的訊息就受這些規則約束。
+  </p>
+  <p>
+    群組通常一開始屬於某一個中繼器。要分享一個群組，用 <a href="/tech/nostr/nip-19">NIP-19</a> 的
+    <code>naddr</code> 指向它的 kind 39000 群組資訊事件：公鑰是中繼器的 <code>self</code> 公鑰（見 <a
+      href="/tech/nostr/nip-11">NIP-11</a
+    >），<code>d</code> 是群組 id，再加上託管中繼器的提示。後面可以接 <code
+      >?invite=&lt;邀請碼&gt;</code
+    >；bech32 字元集沒有 <code>?</code>，看不懂這段的客戶端直接忽略問號後面即可。
+  </p>
+  <pre><code>{`${naddr}?invite=pizza2026`}</code></pre>
+  <p>
+    上面這串在建置時以 <code>@/lib/nostr</code> 編出：群組 id <code>{groupId}</code>、kind
+    39000、中繼器 <code>{relay}</code>。
   </p>
 
-  <pre><code class="language-text" is:raw>{`groups.nostr.com'bitcoin-dev
-relay.example.com'my-group-123
-nos.lol'_`}</code></pre>
-
-  <ul>
-    <li><code>host</code> - 託管中繼器的域名</li>
-    <li><code>group-id</code> - 群組 ID，只能包含 <code>a-z0-9-_</code></li>
-    <li><code>_</code> - 特殊 ID，表示中繼器的預設討論區</li>
-  </ul>
-
-  <h2 id="event-kinds">事件類型</h2>
-
-  <h3>管理事件 (9000-9020)</h3>
-  <div class="overflow-x-auto my-6">
-    <table class="w-full border-collapse">
-      <thead>
-        <tr class="bg-[var(--bg-secondary)]">
-          <th class="border border-[var(--border-default)] p-3 text-left">Kind</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">動作</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">說明</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9000</td>
-          <td class="border border-[var(--border-default)] p-3">put-user</td>
-          <td class="border border-[var(--border-default)] p-3">添加用戶或更新角色</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9001</td>
-          <td class="border border-[var(--border-default)] p-3">remove-user</td>
-          <td class="border border-[var(--border-default)] p-3">移除用戶</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9002</td>
-          <td class="border border-[var(--border-default)] p-3">edit-metadata</td>
-          <td class="border border-[var(--border-default)] p-3">編輯群組資訊</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9005</td>
-          <td class="border border-[var(--border-default)] p-3">delete-event</td>
-          <td class="border border-[var(--border-default)] p-3">刪除事件</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9007</td>
-          <td class="border border-[var(--border-default)] p-3">create-group</td>
-          <td class="border border-[var(--border-default)] p-3">建立群組</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9008</td>
-          <td class="border border-[var(--border-default)] p-3">delete-group</td>
-          <td class="border border-[var(--border-default)] p-3">刪除群組</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9009</td>
-          <td class="border border-[var(--border-default)] p-3">create-invite</td>
-          <td class="border border-[var(--border-default)] p-3">建立邀請碼</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3>用戶事件 (9021-9022)</h3>
-  <div class="overflow-x-auto my-6">
-    <table class="w-full border-collapse">
-      <thead>
-        <tr class="bg-[var(--bg-secondary)]">
-          <th class="border border-[var(--border-default)] p-3 text-left">Kind</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">動作</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">說明</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9021</td>
-          <td class="border border-[var(--border-default)] p-3">join-request</td>
-          <td class="border border-[var(--border-default)] p-3">請求加入群組</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">9022</td>
-          <td class="border border-[var(--border-default)] p-3">leave-request</td>
-          <td class="border border-[var(--border-default)] p-3">請求離開群組</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3>群組中繼資料 (39000-39003)</h3>
-  <div class="overflow-x-auto my-6">
-    <table class="w-full border-collapse">
-      <thead>
-        <tr class="bg-[var(--bg-secondary)]">
-          <th class="border border-[var(--border-default)] p-3 text-left">Kind</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">內容</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">簽名者</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">39000</td>
-          <td class="border border-[var(--border-default)] p-3">群組資訊</td>
-          <td class="border border-[var(--border-default)] p-3">中繼器</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">39001</td>
-          <td class="border border-[var(--border-default)] p-3">管理員列表</td>
-          <td class="border border-[var(--border-default)] p-3">中繼器</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">39002</td>
-          <td class="border border-[var(--border-default)] p-3">成員列表</td>
-          <td class="border border-[var(--border-default)] p-3">中繼器</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">39003</td>
-          <td class="border border-[var(--border-default)] p-3">角色定義</td>
-          <td class="border border-[var(--border-default)] p-3">中繼器</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 id="access-control">存取控制</h2>
-  <p>群組可以設定不同的存取級別：</p>
-
-  <div class="overflow-x-auto my-6">
-    <table class="w-full border-collapse">
-      <thead>
-        <tr class="bg-[var(--bg-secondary)]">
-          <th class="border border-[var(--border-default)] p-3 text-left">標籤</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">效果</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">private</td>
-          <td class="border border-[var(--border-default)] p-3">只有成員可以讀取訊息</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">closed</td>
-          <td class="border border-[var(--border-default)] p-3">忽略加入請求（需要邀請碼）</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">restricted</td>
-          <td class="border border-[var(--border-default)] p-3">只有成員可以寫入</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">hidden</td>
-          <td class="border border-[var(--border-default)] p-3">非成員無法看到群組資訊</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 id="tagging">標籤要求</h2>
-  <p>所有群組內容都需要 <code>h</code> 標籤標識群組：</p>
-
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 9,
-  "content": "群組訊息內容",
-  "tags": [
-    ["h", "<group-id>"],
-    ["previous", "<prev-event-id-prefix>", "<prev-event-id-prefix>"]
-  ],
-  ...
-}`}</code></pre>
-
+  <h2>中繼器簽的群組資訊</h2>
   <p>
-    <code>previous</code> 標籤引用前 50 個事件中的事件 ID 前綴（最多 8 字元）， 用於建立時間線順序，防止延遲發布攻擊。
+    描述群組的事件是<strong>可定址事件</strong>，由中繼器的金鑰直接簽出，群組 id 放在 <code>d</code>
+    標籤（不是 <code>h</code>）。它們<strong>必須</strong>只由中繼器的主金鑰（NIP-11 的 <code
+      >self</code
+    >）產生，每個群組每種最多一份，用來反映管理事件累積出來的最新狀態：
+  </p>
+  <table>
+    <thead>
+      <tr><th>kind</th><th>內容</th><th>主要標籤</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>39000</code></td><td>群組資訊：怎麼顯示這個群組</td>
+        <td>
+          <code>name</code>、<code>picture</code>、<code>banner</code>、<code>about</code
+          >、旗標、<code>supported_kinds</code>
+        </td>
+      </tr>
+      <tr>
+        <td><code>39001</code></td><td>管理員</td><td
+          ><code>["p", &lt;公鑰&gt;, &lt;角色&gt;…]</code></td
+        >
+      </tr>
+      <tr>
+        <td><code>39002</code></td><td>成員；中繼器可以不公開或只列一部分</td><td><code>p</code></td
+        >
+      </tr>
+      <tr>
+        <td><code>39003</code></td><td>這個中繼器支援的角色</td>
+        <td><code>["role", &lt;名稱&gt;, &lt;說明?&gt;]</code></td>
+      </tr>
+      <tr>
+        <td><code>39004</code></td><td>正在影音房間裡的人</td><td><code>participant</code></td>
+      </tr>
+      <tr>
+        <td><code>39005</code></td><td>置頂事件，依顯示順序</td><td
+          ><code>e</code>、<code>a</code></td
+        >
+      </tr>
+    </tbody>
+  </table>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="kind 39000 群組資訊（由中繼器簽出）"
+    kind={39000}
+    content=""
+    tags={[
+      {
+        tag: ['d', groupId],
+        note: '<code>d</code> 是群組 id。群組資訊事件用 <code>d</code>，使用者送進群組的事件才用 <code>h</code>。',
+      },
+      { tag: ['name', 'Pizza Lovers'], note: '<code>name</code>：顯示用的群組名稱。' },
+      {
+        tag: ['about', 'a group for people who love pizza'],
+        note: '<code>about</code>：顯示用的介紹。<code>picture</code>、<code>banner</code> 也是顯示用欄位，這裡省略。',
+      },
+      {
+        tag: ['restricted'],
+        note: '<code>restricted</code>：只有成員能寫。沒有這個標籤，任何人都能發訊息到群組。四個旗標的效果見 Fig. 2。',
+      },
+      {
+        tag: ['closed'],
+        note: '<code>closed</code>：加入申請會被忽略，除非附上邀請碼。',
+      },
+      {
+        tag: ['supported_kinds', '9', '11'],
+        note: '<code>supported_kinds</code>：群組支援的 kind，寫成字串。沒有這個標籤代表全部支援；標籤存在但沒有任何值代表一個都不支援（例如只有影音的群組）。',
+      },
+    ]}
+    notes={{
+      pubkey:
+        '中繼器的 <code>self</code> 公鑰。群組資訊事件必須由中繼器簽出，中繼器不應接受別人簽的版本。這裡用公開測試金鑰扮演中繼器。',
+    }}
+    caption="示範事件用公開的測試金鑰在建置時簽出，id 與簽章都是真的。群組分叉到多個中繼器時，每個中繼器各有一份自己簽的 kind 39000。"
+  />
+  <NsB5GroupAccess label="Fig. 2" />
+  <p>
+    另一個旗標 <code>livekit</code> 表示群組支援 LiveKit 影音房間：客戶端帶 <a
+      href="/tech/nostr/nip-98">NIP-98</a
+    > 風格的 kind 27235 授權事件，向中繼器的 <code>/.well-known/nip29/livekit/&lt;群組 id&gt;</code> 換取
+    LiveKit 的 JWT 與伺服器網址。
   </p>
 
-  <h2 id="group-metadata">群組中繼資料 (Kind 39000)</h2>
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 39000,
-  "pubkey": "<relay-pubkey>",
-  "content": "",
-  "tags": [
-    ["d", "<group-id>"],
-    ["name", "Bitcoin 開發者"],
-    ["picture", "https://example.com/group.png"],
-    ["about", "討論比特幣開發相關話題"],
-    ["private"],
-    ["closed"]
-  ],
-  ...
-}`}</code></pre>
-
-  <h2 id="admin-list">管理員列表 (Kind 39001)</h2>
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 39001,
-  "pubkey": "<relay-pubkey>",
-  "content": "",
-  "tags": [
-    ["d", "<group-id>"],
-    ["p", "<admin1-pubkey>", "owner"],
-    ["p", "<admin2-pubkey>", "moderator"],
-    ["p", "<admin3-pubkey>", "moderator"]
-  ],
-  ...
-}`}</code></pre>
-
-  <h2 id="implementation">實作</h2>
-
-  <h3>請求加入群組</h3>
-  <pre><code class="language-typescript" is:raw>{`import { finalizeEvent } from 'nostr-tools';
-
-// 請求加入群組
-function requestJoinGroup(
-  privateKey: Uint8Array,
-  groupId: string,
-  reason?: string,
-  inviteCode?: string
-) {
-  const tags: string[][] = [['h', groupId]];
-
-  if (inviteCode) {
-    tags.push(['code', inviteCode]);
-  }
-
-  return finalizeEvent({
-    kind: 9021,
-    created_at: Math.floor(Date.now() / 1000),
-    tags,
-    content: reason || '',
-  }, privateKey);
-}
-
-// 請求離開群組
-function requestLeaveGroup(
-  privateKey: Uint8Array,
-  groupId: string
-) {
-  return finalizeEvent({
-    kind: 9022,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [['h', groupId]],
-    content: '',
-  }, privateKey);
-}`}</code></pre>
-
-  <h3>發送群組訊息</h3>
-  <pre><code class="language-typescript" is:raw>{`// 發送群組訊息
-function sendGroupMessage(
-  privateKey: Uint8Array,
-  groupId: string,
-  content: string,
-  previousEvents: string[] = []
-) {
-  const tags: string[][] = [['h', groupId]];
-
-  // 添加 previous 標籤（取前 8 字元）
-  if (previousEvents.length > 0) {
-    const prefixes = previousEvents
-      .slice(0, 5)
-      .map(id => id.slice(0, 8));
-    tags.push(['previous', ...prefixes]);
-  }
-
-  return finalizeEvent({
-    kind: 9, // 群組聊天訊息
-    created_at: Math.floor(Date.now() / 1000),
-    tags,
-    content,
-  }, privateKey);
-}`}</code></pre>
-
-  <h3>管理操作（需要管理員權限）</h3>
-  <pre><code class="language-typescript" is:raw>{`// 添加用戶到群組
-function addUserToGroup(
-  adminPrivateKey: Uint8Array,
-  groupId: string,
-  userPubkey: string,
-  roles: string[] = []
-) {
-  const tags: string[][] = [
-    ['h', groupId],
-    ['p', userPubkey, ...roles],
-  ];
-
-  return finalizeEvent({
-    kind: 9000, // put-user
-    created_at: Math.floor(Date.now() / 1000),
-    tags,
-    content: '',
-  }, adminPrivateKey);
-}
-
-// 移除用戶
-function removeUserFromGroup(
-  adminPrivateKey: Uint8Array,
-  groupId: string,
-  userPubkey: string
-) {
-  return finalizeEvent({
-    kind: 9001, // remove-user
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [
-      ['h', groupId],
-      ['p', userPubkey],
-    ],
-    content: '',
-  }, adminPrivateKey);
-}
-
-// 更新群組資訊
-function editGroupMetadata(
-  adminPrivateKey: Uint8Array,
-  groupId: string,
-  metadata: {
-    name?: string;
-    about?: string;
-    picture?: string;
-    private?: boolean;
-    closed?: boolean;
-  }
-) {
-  const tags: string[][] = [['h', groupId]];
-
-  if (metadata.name) tags.push(['name', metadata.name]);
-  if (metadata.about) tags.push(['about', metadata.about]);
-  if (metadata.picture) tags.push(['picture', metadata.picture]);
-  if (metadata.private) tags.push(['private']);
-  if (metadata.closed) tags.push(['closed']);
-
-  return finalizeEvent({
-    kind: 9002, // edit-metadata
-    created_at: Math.floor(Date.now() / 1000),
-    tags,
-    content: '',
-  }, adminPrivateKey);
-}
-
-// 刪除訊息
-function deleteGroupMessage(
-  adminPrivateKey: Uint8Array,
-  groupId: string,
-  eventId: string
-) {
-  return finalizeEvent({
-    kind: 9005, // delete-event
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [
-      ['h', groupId],
-      ['e', eventId],
-    ],
-    content: '',
-  }, adminPrivateKey);
-}
-
-// 建立邀請碼
-function createInvite(
-  adminPrivateKey: Uint8Array,
-  groupId: string
-) {
-  return finalizeEvent({
-    kind: 9009, // create-invite
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [['h', groupId]],
-    content: '',
-  }, adminPrivateKey);
-}`}</code></pre>
-
-  <h2 id="querying">查詢群組</h2>
-  <pre><code class="language-typescript" is:raw>{`import { SimplePool } from 'nostr-tools';
-
-// 取得群組資訊
-async function getGroupInfo(
-  pool: SimplePool,
-  relayUrl: string,
-  groupId: string
-) {
-  const [metadata, admins, members] = await Promise.all([
-    pool.get([relayUrl], {
-      kinds: [39000],
-      '#d': [groupId],
-    }),
-    pool.get([relayUrl], {
-      kinds: [39001],
-      '#d': [groupId],
-    }),
-    pool.get([relayUrl], {
-      kinds: [39002],
-      '#d': [groupId],
-    }),
-  ]);
-
-  if (!metadata) return null;
-
-  // 解析群組資訊
-  const getTag = (event: Event, name: string) =>
-    event.tags.find(t => t[0] === name)?.[1];
-
-  const hasTag = (event: Event, name: string) =>
-    event.tags.some(t => t[0] === name);
-
-  return {
-    id: groupId,
-    name: getTag(metadata, 'name'),
-    about: getTag(metadata, 'about'),
-    picture: getTag(metadata, 'picture'),
-    isPrivate: hasTag(metadata, 'private'),
-    isClosed: hasTag(metadata, 'closed'),
-    isRestricted: hasTag(metadata, 'restricted'),
-    isHidden: hasTag(metadata, 'hidden'),
-    admins: admins?.tags
-      .filter(t => t[0] === 'p')
-      .map(t => ({ pubkey: t[1], role: t[2] })) || [],
-    members: members?.tags
-      .filter(t => t[0] === 'p')
-      .map(t => t[1]) || [],
-  };
-}
-
-// 取得群組訊息
-async function getGroupMessages(
-  pool: SimplePool,
-  relayUrl: string,
-  groupId: string,
-  limit: number = 50
-) {
-  return await pool.querySync([relayUrl], {
-    kinds: [9], // 群組聊天訊息
-    '#h': [groupId],
-    limit,
-  });
-}
-
-// 訂閱群組即時訊息
-function subscribeToGroup(
-  pool: SimplePool,
-  relayUrl: string,
-  groupId: string,
-  onMessage: (event: Event) => void
-) {
-  return pool.subscribeMany(
-    [relayUrl],
-    [{ kinds: [9], '#h': [groupId] }],
-    { onevent: onMessage }
-  );
-}`}</code></pre>
-
-  <h2 id="membership-check">檢查成員身份</h2>
-  <pre><code class="language-typescript" is:raw>{`// 檢查用戶是否為群組成員
-async function checkMembership(
-  pool: SimplePool,
-  relayUrl: string,
-  groupId: string,
-  userPubkey: string
-): Promise<{ isMember: boolean; isAdmin: boolean; roles: string[] }> {
-  // 檢查管理員列表
-  const admins = await pool.get([relayUrl], {
-    kinds: [39001],
-    '#d': [groupId],
-  });
-
-  if (admins) {
-    const adminTag = admins.tags.find(
-      t => t[0] === 'p' && t[1] === userPubkey
-    );
-    if (adminTag) {
-      return {
-        isMember: true,
-        isAdmin: true,
-        roles: adminTag.slice(2),
-      };
-    }
-  }
-
-  // 檢查成員列表
-  const members = await pool.get([relayUrl], {
-    kinds: [39002],
-    '#d': [groupId],
-  });
-
-  if (members) {
-    const memberTag = members.tags.find(
-      t => t[0] === 'p' && t[1] === userPubkey
-    );
-    if (memberTag) {
-      return {
-        isMember: true,
-        isAdmin: false,
-        roles: [],
-      };
-    }
-  }
-
-  // 檢查最近的 put-user 事件
-  const putUserEvents = await pool.querySync([relayUrl], {
-    kinds: [9000],
-    '#h': [groupId],
-    '#p': [userPubkey],
-    limit: 1,
-  });
-
-  if (putUserEvents.length > 0) {
-    const roles = putUserEvents[0].tags
-      .find(t => t[0] === 'p' && t[1] === userPubkey)
-      ?.slice(2) || [];
-
-    return {
-      isMember: true,
-      isAdmin: roles.includes('admin') || roles.includes('owner'),
-      roles,
-    };
-  }
-
-  return { isMember: false, isAdmin: false, roles: [] };
-}`}</code></pre>
-
-  <h2 id="unmanaged-groups">非託管群組</h2>
+  <h2>加入、發言、管理</h2>
   <p>
-    非託管群組可以在任何支援 NIP-29 的中繼器上使用，不需要特殊設定。
-    所有用戶都被視為成員，依賴中繼器的一般審核機制。
+    使用者送進群組的事件（聊天、討論串、長文、行事曆…）照各自的 NIP 定義，只是都<strong>必須</strong
+    >多帶
+    <code>h</code> 標籤。管理事件（kind 9000–9020，選用）由中繼器主金鑰或管理員送出，中繼器要依送出者的角色與自己的政策決定能不能做。目前定義的八種：
   </p>
+  <table>
+    <thead>
+      <tr><th>kind</th><th>名稱</th><th>標籤</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td><code>9000</code></td><td><code>put-user</code></td><td
+          ><code>p</code> 公鑰，可附角色</td
+        ></tr
+      >
+      <tr
+        ><td><code>9001</code></td><td><code>remove-user</code></td><td><code>p</code> 公鑰</td></tr
+      >
+      <tr>
+        <td><code>9002</code></td><td><code>edit-metadata</code></td><td>群組資訊的所有欄位</td>
+      </tr>
+      <tr
+        ><td><code>9005</code></td><td><code>delete-event</code></td><td><code>e</code> 事件 id</td
+        ></tr
+      >
+      <tr><td><code>9007</code></td><td><code>create-group</code></td><td>—</td></tr>
+      <tr><td><code>9008</code></td><td><code>delete-group</code></td><td>—</td></tr>
+      <tr
+        ><td><code>9009</code></td><td><code>create-invite</code></td><td
+          >任意的 <code>code</code></td
+        ></tr
+      >
+      <tr>
+        <td><code>9010</code></td><td><code>update-pin-list</code></td>
+        <td>零或多個 <code>e</code>／<code>a</code>：完整的置頂清單</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    使用者自己能送的只有兩種：加入申請 kind <code>9021</code>（可帶 <code>code</code> 邀請碼）與離開申請
+    kind <code>9022</code
+    >。群組狀態（誰是成員、誰是管理員、名稱與圖片）應能從這些事件的正式順序完整重建出來。
+  </p>
+  <SeqFlow
+    label="Fig. 3"
+    title="邀請、加入、發言、越權、離開"
+    tone="quantum"
+    actors={['管理員', '中繼器', '使用者']}
+    messages={[
+      {
+        from: '管理員',
+        to: '中繼器',
+        label: 'EVENT kind 9009',
+        note: '<code>create-invite</code>：<code>["h", &lt;群組 id&gt;]</code>、<code>["code", "pizza2026"]</code>。中繼器確認送出者有這個權限才接受。',
+      },
+      {
+        from: '使用者',
+        to: '中繼器',
+        label: 'EVENT kind 9021',
+        note: '加入申請：<code>["h", &lt;群組 id&gt;]</code>、<code>["code", "pizza2026"]</code>，<code>content</code> 可寫理由。邀請碼可以讓中繼器預先核准。',
+      },
+      {
+        from: '中繼器',
+        to: '中繼器',
+        label: '簽出 kind 9000',
+        note: '中繼器決定接納，用自己的金鑰簽出 <code>put-user</code>（<code>p</code> = 使用者）。它也可以不立刻決定，交給管理員。',
+      },
+      {
+        from: '中繼器',
+        to: '使用者',
+        label: 'OK true',
+        note: '使用者已被加入，申請被接受。NIP-29 規定：尚未被加入的申請<strong>必須</strong>拒絕，錯誤訊息<strong>應</strong>說明是最終拒絕、等待審核，還是有其他條件（例如要付費）；已經是成員則以 <code>duplicate:</code> 前綴拒絕。這一步與上一步的先後是這張圖的安排。',
+      },
+      {
+        from: '使用者',
+        to: '中繼器',
+        label: 'EVENT kind 9',
+        note: '聊天訊息，帶 <code>h</code> 與 <code>previous</code> 標籤：引用最近看過的幾個事件 id 前 8 字元，見下一節。',
+      },
+      {
+        from: '使用者',
+        to: '中繼器',
+        label: 'EVENT kind 9005',
+        note: '一般成員想刪別人的訊息（<code>delete-event</code>）。',
+      },
+      {
+        from: '中繼器',
+        to: '使用者',
+        label: 'OK false',
+        note: '中繼器檢查角色，發現沒有這個權限，拒絕。拒絕訊息的前綴依 <a href="/tech/nostr/nip-01">NIP-01</a>，例如 <code>restricted:</code>。',
+        kind: 'fail',
+      },
+      {
+        from: '使用者',
+        to: '中繼器',
+        label: 'EVENT kind 9022',
+        note: '離開申請：任何人都能送，中繼器會自動把他移出。',
+      },
+      {
+        from: '中繼器',
+        to: '中繼器',
+        label: '簽出 kind 9001',
+        note: '中繼器自動簽出 <code>remove-user</code>。之後客戶端看 9000 與 9001 中最新的一筆，就知道自己還是不是成員。',
+      },
+    ]}
+    legend={{ normal: '一般訊息', fail: '中繼器拒絕' }}
+    caption="中繼器更新成員後也應重新產生 kind 39002（若它有公開成員名單）。"
+  />
+  <Callout type="info" title="我還在群組裡嗎？">
+    <p>
+      看群組裡和你有關的 kind 9000 與 9001，最新的那一筆說了算；兩種都沒有，就當作不是成員。<code
+        >closed</code
+      > 群組不處理沒有邀請碼的加入申請。
+    </p>
+  </Callout>
 
-  <pre><code class="language-typescript" is:raw>{`// 在任何中繼器上使用非託管群組
-const unmanagedGroupId = 'bitcoin-chat';
-
-// 直接發送訊息（無需加入）
-const message = sendGroupMessage(
-  privateKey,
-  unmanagedGroupId,
-  '大家好！'
-);
-
-// 發布到任何中繼器
-await pool.publish(relays, message);`}</code></pre>
-
-  <h2 id="relay-responsibilities">中繼器職責</h2>
+  <h2>時間軸參照與補發</h2>
+  <p>
+    為了不讓訊息被拿到別的中繼器斷章取義，群組事件可以帶 <code>previous</code> 標籤：引用你在這個中繼器最近
+    50 個事件裡看過的事件 id 前 8 字元（4 bytes），不含自己的事件。數量不限、可以是零，但<strong
+      >建議</strong
+    >至少 3 個，並建議中繼器強制執行。NIP-29 原文的範例：
+  </p>
+  <pre><code>["previous", "eb96c864", "2db75638", "b5d1065f"]</code></pre>
   <ul>
-    <li><strong>簽署中繼資料</strong>：群組資訊由中繼器簽名</li>
-    <li><strong>驗證權限</strong>：檢查管理操作的授權</li>
-    <li><strong>執行存取控制</strong>：根據群組設定限制讀寫</li>
-    <li><strong>驗證 previous 標籤</strong>：防止延遲發布攻擊</li>
-    <li><strong>處理加入/離開請求</strong>：管理成員資格</li>
+    <li>中繼器應拒收引用了自己資料庫裡找不到的事件；客戶端也應檢查，讓中繼器保持誠實。</li>
+    <li>
+      中繼器應防止<strong>補發</strong
+      >（現在才送、時間戳卻是幾小時或幾天前的訊息），除非它正要接收從別的中繼器搬來或分叉來的群組。
+    </li>
   </ul>
 
-  <h2 id="vs-nip28">NIP-29 vs NIP-28</h2>
-  <div class="overflow-x-auto my-6">
-    <table class="w-full border-collapse">
-      <thead>
-        <tr class="bg-[var(--bg-secondary)]">
-          <th class="border border-[var(--border-default)] p-3 text-left">特性</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">NIP-28</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">NIP-29</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3">存取控制</td>
-          <td class="border border-[var(--border-default)] p-3">完全公開</td>
-          <td class="border border-[var(--border-default)] p-3">可設定私密/封閉</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3">成員管理</td>
-          <td class="border border-[var(--border-default)] p-3">無</td>
-          <td class="border border-[var(--border-default)] p-3">完整成員/角色系統</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3">管理員</td>
-          <td class="border border-[var(--border-default)] p-3">僅創建者</td>
-          <td class="border border-[var(--border-default)] p-3">多層級角色</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3">中繼器依賴</td>
-          <td class="border border-[var(--border-default)] p-3">任意中繼器</td>
-          <td class="border border-[var(--border-default)] p-3">需支援 NIP-29</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3">邀請系統</td>
-          <td class="border border-[var(--border-default)] p-3">無</td>
-          <td class="border border-[var(--border-default)] p-3">有</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 id="related">相關 NIP</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-01/">NIP-01</a> - 基本協議與事件結構</li>
-    <li><a href="/tech/nostr/nip-28/">NIP-28</a> - 公開聊天（無權限控制）</li>
-    <li><a href="/tech/nostr/nip-17/">NIP-17</a> - 私密訊息</li>
-    <li><a href="/tech/nostr/nip-42/">NIP-42</a> - 中繼器認證</li>
-  </ul>
-
-  <h2 id="resources">參考資源</h2>
+  <h2>搬家、分叉與子群組</h2>
   <ul>
     <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/29.md"
-        target="_blank"
-        rel="noopener">NIP-29 規範原文</a
-      >
+      <strong>搬家</strong
+      >：原中繼器失聯或不可信時，把既有事件複製到另一個中繼器，只要新中繼器願意沿用同樣的規則與管理員。
     </li>
     <li>
-      <a href="https://github.com/nbd-wtf/nostr-tools" target="_blank" rel="noopener"
-        >nostr-tools 函式庫</a
-      >
+      <strong>分叉</strong>：成員意見不合時，一部分人可以把歷史帶到另一個中繼器，用同一個
+      id、不同的規則與管理員。同一個 id 可以同時代表多個治理不同的社群，各自有自己的 39000、39001
+      與訊息歷史。
     </li>
+    <li>
+      <strong>偵測</strong>：客戶端<strong>應</strong>定期查看群組管理員與信任朋友的 kind 10009（<a
+        href="/tech/nostr/nip-51">NIP-51</a
+      > 的群組清單），主要中繼器連不上時則<strong>必須</strong>查；發現指向別的中繼器，<strong
+        >應</strong
+      >通知使用者。
+    </li>
+    <li>
+      <strong>備援</strong>：不想失去歷史的群組<strong>應</strong
+      >在第二個中繼器即時複製所有事件；備援中繼器不必執行管理規則。
+    </li>
+    <li>
+      <strong>子群組</strong>：kind 39000 可以帶 <code>parent</code>（最多一個）與依序排列的 <code
+        >child</code
+      >
+      標籤組成樹；用 kind 9002 改 <code>parent</code>，中繼器<strong>必須</strong
+      >拒絕造成循環或父群組不存在的修改。成員與管理員都<strong>不會</strong
+      >沿著父子關係繼承。支援的中繼器應在 NIP-11 文件寫 <code
+        >{'"nip29": { "subgroups": true }'}</code
+      >。
+    </li>
+  </ul>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-28">NIP-28 公開聊天</a>：已不建議使用，官方建議改用 NIP-29</li>
+    <li><a href="/tech/nostr/nip-11">NIP-11 中繼器資訊文件</a>：<code>self</code> 公鑰從哪裡來</li>
+    <li><a href="/tech/nostr/nip-51">NIP-51 清單</a>：kind 10009 群組清單</li>
+    <li><a href="/tech/nostr/nip-19">NIP-19 bech32 編碼</a>：<code>naddr</code> 的格式</li>
   </ul>
 </ArticleLayout>

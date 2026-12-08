@@ -1,0 +1,224 @@
+---
+/**
+ * NIP-92 imeta checker: type the note content and one imeta entry per line
+ * ("key value"); see the resulting tag array and what the rules say.
+ * Rules: 92.md (nips@7b2b4633) lines 9 (SHOULD match a URL in content),
+ * 11 (space-delimited key/value), 12 (MUST url + one other field),
+ * 12–13 (MAY include NIP-94 fields), 45 (MAY ignore non-matching tags);
+ * NIP-94 field names from 94.md lines 15–29. Nothing is fetched or loaded.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  content?: string;
+  entries?: string[];
+}
+const {
+  label = '互動圖',
+  title = 'imeta 標籤檢查器',
+  caption = '只檢查文字格式，不會連到任何網址或載入圖片。',
+  content = '海邊的照片 https://media.example.com/coast.jpg',
+  entries = [
+    'url https://media.example.com/coast.jpg',
+    'm image/jpeg',
+    'dim 3024x4032',
+    'alt 俯瞰海岸的風景照',
+    'fallback https://mirror.example.com/coast.jpg',
+  ],
+} = Astro.props;
+const boxCls =
+  'mt-1.5 block w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[13px] leading-6 text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="改內容或欄位" caption={caption} tone="quantum">
+  <div data-ns-b5-imeta data-init-content={content} data-init-entries={entries.join('\n')}>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">事件的 content</span>
+      <textarea
+        rows="2"
+        maxlength="500"
+        spellcheck="false"
+        autocomplete="off"
+        data-i-content
+        class={boxCls}></textarea>
+    </label>
+    <label class="mt-3 block">
+      <span class="text-[12px] text-[var(--text-secondary)]"
+        >imeta 欄位：一行一個「鍵 空格 值」</span
+      >
+      <textarea
+        rows="6"
+        maxlength="2000"
+        spellcheck="false"
+        autocomplete="off"
+        data-i-entries
+        class={boxCls}></textarea>
+    </label>
+    <p class="i-err mt-1.5 text-[12px]" data-i-err hidden></p>
+
+    <div
+      class="mt-4 overflow-x-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-[12.5px] leading-6 text-[var(--text-primary)]"
+      tabindex="0"
+      role="group"
+      aria-label="產生的 imeta 標籤"
+    >
+      <div class="whitespace-pre" data-i-json>—</div>
+    </div>
+    <ul class="i-list mt-3 space-y-1.5 text-sm leading-relaxed" data-i-list aria-live="polite"></ul>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b5-imeta] .i-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b5-imeta] textarea[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b5-imeta] .i-list li {
+    color: var(--text-secondary);
+    padding-left: 1.25rem;
+    position: relative;
+  }
+  [data-ns-b5-imeta] .i-list li::before {
+    position: absolute;
+    left: 0;
+    font-weight: 700;
+  }
+  [data-ns-b5-imeta] .i-list li[data-tone='ok']::before {
+    content: '✓';
+    color: var(--ok-ink);
+  }
+  [data-ns-b5-imeta] .i-list li[data-tone='bad']::before {
+    content: '✗';
+    color: var(--danger-ink);
+  }
+  [data-ns-b5-imeta] .i-list li[data-tone='info']::before {
+    content: '•';
+    color: var(--quantum-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, DASH } from '@/lib/validate';
+
+  const NIP94 = new Set([
+    'url',
+    'm',
+    'x',
+    'ox',
+    'size',
+    'dim',
+    'magnet',
+    'i',
+    'blurhash',
+    'thumb',
+    'image',
+    'summary',
+    'alt',
+    'fallback',
+    'service',
+  ]);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const content = root.querySelector<HTMLTextAreaElement>('[data-i-content]')!;
+    const entries = root.querySelector<HTMLTextAreaElement>('[data-i-entries]')!;
+    const err = root.querySelector<HTMLElement>('[data-i-err]');
+    const json = root.querySelector<HTMLElement>('[data-i-json]')!;
+    const list = root.querySelector<HTMLElement>('[data-i-list]')!;
+    content.value = root.dataset.initContent ?? '';
+    entries.value = root.dataset.initEntries ?? '';
+
+    const item = (tone: 'ok' | 'bad' | 'info', html: string) => {
+      const li = document.createElement('li');
+      li.dataset.tone = tone;
+      li.innerHTML = html;
+      list.appendChild(li);
+    };
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const render = () => {
+      list.textContent = '';
+      const lines = entries.value.split('\n').map((l) => l.trim());
+      const nonEmpty = lines.filter((l) => l !== '');
+      let bad = '';
+      if (nonEmpty.length === 0) bad = '請至少輸入一個欄位，例如「url https://…」。';
+      const pairs: [string, string][] = [];
+      if (!bad)
+        for (const l of nonEmpty) {
+          const sp = l.indexOf(' ');
+          if (sp <= 0 || l.slice(sp + 1).trim() === '') {
+            bad = `「${l.slice(0, 40)}」不是「鍵 空格 值」的格式。`;
+            break;
+          }
+          const key = l.slice(0, sp);
+          if (!/^[a-z0-9_-]+$/i.test(key)) {
+            bad = `鍵「${key.slice(0, 20)}」：這個檢查器只接受英數字、- 與 _ 組成的鍵。`;
+            break;
+          }
+          pairs.push([key, l.slice(sp + 1).trim()]);
+        }
+      reflect(entries, err, bad ? { ok: false, error: bad } : { ok: true, value: 0 });
+      if (bad) {
+        json.textContent = DASH;
+        return;
+      }
+      const tag = ['imeta', ...pairs.map(([k, v]) => `${k} ${v}`)];
+      json.textContent = `[\n${tag.map((t) => `  ${JSON.stringify(t)}`).join(',\n')}\n]`;
+
+      const urls = pairs.filter(([k]) => k === 'url');
+      const others = pairs.filter(([k]) => k !== 'url');
+      if (urls.length === 0)
+        item('bad', '沒有 <code>url</code>：每個 imeta <strong>必須</strong>有。');
+      else item('ok', '有 <code>url</code>。');
+      if (urls.length > 1)
+        item(
+          'info',
+          `有 ${urls.length} 個 <code>url</code>：NIP-92 的範例每個 imeta 只有一個，這裡只拿第一個比對；同一個檔案的其他來源用 <code>fallback</code>。`
+        );
+      if (others.length === 0) item('bad', '除了 <code>url</code> 至少還要一個欄位。');
+      else item('ok', `另有 ${others.length} 個欄位。`);
+      if (urls.length >= 1) {
+        if (content.value.includes(urls[0][1]))
+          item('ok', '這個網址出現在 content 裡，客戶端可以把它換成預覽。');
+        else
+          item(
+            'bad',
+            '這個網址沒出現在 content 裡：imeta <strong>應</strong>對應 content 中的網址，客戶端<strong>可以</strong>忽略它。'
+          );
+      }
+      const unknown = [...new Set(others.map(([k]) => k).filter((k) => !NIP94.has(k)))];
+      if (unknown.length)
+        item(
+          'info',
+          `<code>${esc(unknown.join('、'))}</code> 不是 NIP-94 的欄位；別的 NIP 可能有定義（例如 NIP-71 的 <code>duration</code>），NIP-92 只說可以用 NIP-94 的欄位。`
+        );
+      const m = pairs.find(([k]) => k === 'm');
+      if (m && m[1] !== m[1].toLowerCase())
+        item('info', '<code>m</code> 是 MIME 類型，NIP-94 說應該用小寫。');
+      const dim = pairs.find(([k]) => k === 'dim');
+      if (dim && !/^\d+x\d+$/.test(dim[1]))
+        item(
+          'bad',
+          '<code>dim</code> 的格式是 <code>&lt;寬&gt;x&lt;高&gt;</code>（像素），例如 3024x4032。'
+        );
+    };
+    content.addEventListener('input', render);
+    entries.addEventListener('input', render);
+    onTeardown(() => {
+      content.removeEventListener('input', render);
+      entries.removeEventListener('input', render);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b5-imeta]').forEach(mount)
+  );
+</script>

@@ -1,523 +1,167 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import { signEvent, DEMO_SECRET_B } from '@/lib/nostr';
+
+const relay = 'wss://relay.example.com';
+// 頻道由第二把測試金鑰建立（kind 40），它也發了第一則訊息（kind 42）
+const channel = signEvent(
+  {
+    pubkey: '',
+    created_at: 1767225000,
+    kind: 40,
+    tags: [],
+    content: JSON.stringify({
+      name: 'Demo Channel',
+      about: 'A test channel.',
+      picture: 'https://example.com/channel.png',
+      relays: [relay],
+    }),
+  },
+  DEMO_SECRET_B
+);
+const firstMsg = signEvent(
+  {
+    pubkey: '',
+    created_at: 1767225300,
+    kind: 42,
+    tags: [['e', channel.id, relay, 'root']],
+    content: '大家好，這是第一則訊息。',
+  },
+  DEMO_SECRET_B
+);
 ---
 
 <ArticleLayout
   title="NIP-28 公開聊天"
-  description="Nostr 公開聊天頻道標準，實現去中心化的群組聊天室功能。"
+  description="用 kind 40–44 建立公開聊天頻道、發訊息，並在客戶端隱藏訊息或靜音使用者。官方已不建議使用，改用 NIP-29 中繼器群組。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
     { label: 'NIP-28 公開聊天' },
   ]}
   difficulty="intermediate"
-  readingTime="12 分鐘"
+  readingTime="6 分鐘"
+  tags={['NIP-28']}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR>
+    <p>
+      ① 官方已<strong>不建議使用</strong> NIP-28，建議改用 <a href="/tech/nostr/nip-29"
+        >NIP-29 中繼器群組</a
+      >。
+    </p>
+    <p>
+      ② kind 40 建立頻道、41 更新頻道資訊、42 發訊息；頻道就是 kind 40 事件的 id，訊息用 NIP-10 的
+      <code>root</code>／<code>reply</code> 標記指向它。
+    </p>
+    <p>③ kind 43 隱藏訊息、44 靜音使用者，都只在客戶端生效，對中繼器沒有額外要求。</p>
+  </TLDR>
+
+  <h2>五個 kind</h2>
+  <table>
+    <thead>
+      <tr><th>kind</th><th>用途</th><th>重點</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>40</code></td><td>建立頻道</td>
+        <td
+          ><code>content</code> 應放頻道資訊 JSON：<code>name</code>、<code>about</code>、<code
+            >picture</code
+          >、<code>relays</code></td
+        >
+      </tr>
+      <tr>
+        <td><code>41</code></td><td>更新頻道資訊</td>
+        <td
+          >用 <code>root</code> 標記的 <code>e</code> 指向 kind 40；可用 <code>t</code> 標籤設定分類</td
+        >
+      </tr>
+      <tr><td><code>42</code></td><td>頻道訊息</td><td>見 Fig. 1</td></tr>
+      <tr>
+        <td><code>43</code></td><td>隱藏訊息</td>
+        <td
+          ><code>["e", &lt;kind 42 id&gt;]</code>，<code>content</code> 可附 <code>reason</code></td
+        >
+      </tr>
+      <tr>
+        <td><code>44</code></td><td>靜音使用者</td>
+        <td><code>["p", &lt;公鑰&gt;]</code>，<code>content</code> 可附 <code>reason</code></td>
+      </tr>
+    </tbody>
+  </table>
   <p>
-    NIP-28 定義了 Nostr 的公開聊天頻道標準，類似於 IRC 頻道或 Discord 公開伺服器。
-    任何人都可以建立頻道、發送訊息、回覆討論。頻道是完全公開的， 所有訊息都儲存在中繼器上。
+    kind 41 讓頻道資訊可以更新，而頻道的 id（kind 40 的事件 id）不變。客戶端<strong>應</strong
+    >忽略不是 kind 40 作者發出的 kind 41；每個 <code>e</code> 標籤值可能只拿得到最新的一筆 kind 41。
   </p>
 
-  <div class="p-4 bg-blue-500/10 border border-blue-500/30 rounded-lg my-6">
-    <p class="text-blue-700 dark:text-blue-300 font-medium mb-2">去中心化聊天</p>
-    <p class="text-[var(--text-secondary)] text-sm">
-      與傳統聊天室不同，Nostr 頻道沒有中央伺服器。頻道由創建者的事件定義，
-      訊息分散在多個中繼器上，任何人都可以參與。
-    </p>
-  </div>
-
-  <h2 id="event-kinds">事件類型</h2>
-  <p>NIP-28 保留了 kind 40-44 用於公開聊天：</p>
-
-  <div class="overflow-x-auto my-6">
-    <table class="w-full border-collapse">
-      <thead>
-        <tr class="bg-[var(--bg-secondary)]">
-          <th class="border border-[var(--border-default)] p-3 text-left">Kind</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">名稱</th>
-          <th class="border border-[var(--border-default)] p-3 text-left">說明</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">40</td>
-          <td class="border border-[var(--border-default)] p-3">頻道建立</td>
-          <td class="border border-[var(--border-default)] p-3">建立新的聊天頻道</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">41</td>
-          <td class="border border-[var(--border-default)] p-3">頻道中繼資料</td>
-          <td class="border border-[var(--border-default)] p-3">更新頻道資訊</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">42</td>
-          <td class="border border-[var(--border-default)] p-3">頻道訊息</td>
-          <td class="border border-[var(--border-default)] p-3">在頻道中發送訊息</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">43</td>
-          <td class="border border-[var(--border-default)] p-3">隱藏訊息</td>
-          <td class="border border-[var(--border-default)] p-3">隱藏特定訊息（個人）</td>
-        </tr>
-        <tr>
-          <td class="border border-[var(--border-default)] p-3 font-mono">44</td>
-          <td class="border border-[var(--border-default)] p-3">靜音用戶</td>
-          <td class="border border-[var(--border-default)] p-3">靜音特定用戶（個人）</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 id="channel-creation">建立頻道 (Kind 40)</h2>
-  <p>Kind 40 事件用於建立新頻道。頻道 ID 就是這個事件的 ID。 內容是 JSON 格式的頻道中繼資料。</p>
-
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 40,
-  "content": "{\"name\":\"Nostr 開發者\",\"about\":\"討論 Nostr 開發相關話題\",\"picture\":\"https://example.com/channel.png\"}",
-  "tags": [
-    ["t", "nostr"],
-    ["t", "development"]
-  ],
-  ...
-}`}</code></pre>
-
-  <h3>中繼資料欄位</h3>
-  <ul>
-    <li><code>name</code> - 頻道名稱</li>
-    <li><code>about</code> - 頻道描述</li>
-    <li><code>picture</code> - 頻道圖片 URL</li>
-    <li><code>relays</code> - 建議的中繼器列表（選填）</li>
-  </ul>
-
-  <h2 id="channel-metadata">更新頻道資訊 (Kind 41)</h2>
+  <h2>頻道訊息</h2>
   <p>
-    頻道創建者可以發布 kind 41 事件來更新頻道資訊。 客戶端應該只接受來自頻道創建者的 kind 41 事件。
+    客戶端<strong>應</strong>用 <a href="/tech/nostr/nip-10">NIP-10</a> 帶標記的 <code>e</code> 標籤推薦中繼器、說明這是頂層訊息還是回覆；回覆時<strong
+      >應</strong
+    >附上 <code>p</code> 標籤。頂層訊息只有一個指向 kind 40 的 <code>root</code>；下面是一則回覆：
   </p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="kind 42：在頻道裡回覆別人"
+    kind={42}
+    content="歡迎！"
+    tags={[
+      {
+        tag: ['e', channel.id, relay, 'root'],
+        note: `<code>root</code> 指向頻道本身：kind 40 事件的 id。頻道由第二把公開測試金鑰建立，它的 <code>content</code> 是 <code>${channel.content.replace(/</g, '&lt;')}</code>。`,
+      },
+      {
+        tag: ['e', firstMsg.id, relay, 'reply'],
+        note: '<code>reply</code> 指向被回覆的那則 kind 42。這則也由第二把測試金鑰簽出，id 是真的。',
+      },
+      {
+        tag: ['p', firstMsg.pubkey, relay],
+        note: '回覆時附上被回覆者的 <code>p</code> 標籤。',
+      },
+    ]}
+    caption="三個事件都在建置時用公開測試金鑰簽出，id 與簽章都是真的。頻道圖片網址是保留網域，不會被載入。"
+  />
 
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 41,
-  "content": "{\"name\":\"Nostr 開發者（官方）\",\"about\":\"更新後的描述\"}",
-  "tags": [
-    ["e", "<頻道ID>", "<中繼器>"]
-  ],
-  ...
-}`}</code></pre>
-
-  <div class="p-4 bg-amber-500/10 border border-amber-500/30 rounded-lg my-6">
-    <p class="text-amber-700 dark:text-amber-300 font-medium mb-2">權限控制</p>
-    <p class="text-[var(--text-secondary)] text-sm">
-      客戶端應該忽略非頻道創建者發布的 kind 41 事件。 只有最新的 kind 41 事件會被使用。
-    </p>
-  </div>
-
-  <h2 id="channel-message">發送訊息 (Kind 42)</h2>
-  <p>
-    Kind 42 事件用於在頻道中發送訊息。使用 NIP-10 標記的 <code>e</code> 標籤 來標識頻道和回覆關係。
-  </p>
-
-  <h3>發送新訊息</h3>
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 42,
-  "content": "大家好！這是我的第一則頻道訊息",
-  "tags": [
-    ["e", "<頻道ID>", "<中繼器>", "root"]
-  ],
-  ...
-}`}</code></pre>
-
-  <h3>回覆訊息</h3>
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 42,
-  "content": "歡迎！有什麼問題都可以問",
-  "tags": [
-    ["e", "<頻道ID>", "<中繼器>", "root"],
-    ["e", "<回覆的訊息ID>", "<中繼器>", "reply"],
-    ["p", "<被回覆者公鑰>"]
-  ],
-  ...
-}`}</code></pre>
-
-  <h2 id="moderation">管理功能</h2>
-
-  <h3>隱藏訊息 (Kind 43)</h3>
-  <p>用戶可以發布 kind 43 事件來隱藏特定訊息。這是個人設定， 只影響發布者自己看到的內容。</p>
-
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 43,
-  "content": "{\"reason\":\"垃圾訊息\"}",
-  "tags": [
-    ["e", "<要隱藏的訊息ID>"]
-  ],
-  ...
-}`}</code></pre>
-
-  <h3>靜音用戶 (Kind 44)</h3>
-  <p>用戶可以發布 kind 44 事件來靜音特定用戶。 該用戶在頻道中的所有訊息都會被隱藏。</p>
-
-  <pre><code class="language-json" is:raw>{`{
-  "kind": 44,
-  "content": "{\"reason\":\"騷擾行為\"}",
-  "tags": [
-    ["p", "<要靜音的用戶公鑰>"]
-  ],
-  ...
-}`}</code></pre>
-
-  <h2 id="implementation">實作</h2>
-
-  <h3>建立頻道</h3>
-  <pre><code class="language-typescript" is:raw>{`import { finalizeEvent } from 'nostr-tools';
-
-interface ChannelMetadata {
-  name: string;
-  about?: string;
-  picture?: string;
-  relays?: string[];
-}
-
-// 建立新頻道
-function createChannel(
-  privateKey: Uint8Array,
-  metadata: ChannelMetadata,
-  tags?: string[]
-) {
-  const content = JSON.stringify({
-    name: metadata.name,
-    about: metadata.about || '',
-    picture: metadata.picture || '',
-    ...(metadata.relays && { relays: metadata.relays }),
-  });
-
-  const eventTags = tags || [];
-
-  return finalizeEvent({
-    kind: 40,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: eventTags,
-    content,
-  }, privateKey);
-}
-
-// 使用範例
-const channel = createChannel(
-  privateKey,
-  {
-    name: 'Bitcoin 討論區',
-    about: '討論比特幣技術和市場',
-    picture: 'https://example.com/btc.png',
-  },
-  [['t', 'bitcoin'], ['t', 'crypto']]
-);
-
-// channel.id 就是頻道 ID`}</code></pre>
-
-  <h3>更新頻道資訊</h3>
-  <pre><code class="language-typescript" is:raw>{`// 更新頻道中繼資料（只有創建者可以）
-function updateChannelMetadata(
-  privateKey: Uint8Array,
-  channelId: string,
-  relay: string,
-  metadata: Partial<ChannelMetadata>
-) {
-  return finalizeEvent({
-    kind: 41,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [['e', channelId, relay]],
-    content: JSON.stringify(metadata),
-  }, privateKey);
-}`}</code></pre>
-
-  <h3>發送頻道訊息</h3>
-  <pre><code class="language-typescript" is:raw>{`interface MessageOptions {
-  channelId: string;
-  relay: string;
-  content: string;
-  replyTo?: {
-    eventId: string;
-    pubkey: string;
-  };
-}
-
-// 發送頻道訊息
-function sendChannelMessage(
-  privateKey: Uint8Array,
-  options: MessageOptions
-) {
-  const tags: string[][] = [
-    ['e', options.channelId, options.relay, 'root'],
-  ];
-
-  // 如果是回覆
-  if (options.replyTo) {
-    tags.push(['e', options.replyTo.eventId, options.relay, 'reply']);
-    tags.push(['p', options.replyTo.pubkey]);
-  }
-
-  return finalizeEvent({
-    kind: 42,
-    created_at: Math.floor(Date.now() / 1000),
-    tags,
-    content: options.content,
-  }, privateKey);
-}
-
-// 發送新訊息
-const message = sendChannelMessage(privateKey, {
-  channelId: 'abc123...',
-  relay: 'wss://relay.example.com',
-  content: '大家好！',
-});
-
-// 回覆訊息
-const reply = sendChannelMessage(privateKey, {
-  channelId: 'abc123...',
-  relay: 'wss://relay.example.com',
-  content: '歡迎加入！',
-  replyTo: {
-    eventId: 'def456...',
-    pubkey: 'ghi789...',
-  },
-});`}</code></pre>
-
-  <h3>隱藏和靜音</h3>
-  <pre><code class="language-typescript" is:raw>{`// 隱藏特定訊息
-function hideMessage(
-  privateKey: Uint8Array,
-  messageId: string,
-  reason?: string
-) {
-  return finalizeEvent({
-    kind: 43,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [['e', messageId]],
-    content: reason ? JSON.stringify({ reason }) : '',
-  }, privateKey);
-}
-
-// 靜音用戶
-function muteUser(
-  privateKey: Uint8Array,
-  userPubkey: string,
-  reason?: string
-) {
-  return finalizeEvent({
-    kind: 44,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [['p', userPubkey]],
-    content: reason ? JSON.stringify({ reason }) : '',
-  }, privateKey);
-}`}</code></pre>
-
-  <h2 id="querying">查詢頻道</h2>
-  <pre><code class="language-typescript" is:raw>{`import { SimplePool } from 'nostr-tools';
-
-const pool = new SimplePool();
-const relays = ['wss://relay.damus.io', 'wss://nos.lol'];
-
-// 查詢所有頻道
-async function getAllChannels() {
-  return await pool.querySync(relays, {
-    kinds: [40],
-  });
-}
-
-// 查詢特定頻道的資訊
-async function getChannelInfo(channelId: string) {
-  // 取得頻道建立事件
-  const createEvent = await pool.get(relays, {
-    ids: [channelId],
-  });
-
-  if (!createEvent) return null;
-
-  // 取得最新的中繼資料更新
-  const metadataEvents = await pool.querySync(relays, {
-    kinds: [41],
-    '#e': [channelId],
-    authors: [createEvent.pubkey], // 只接受創建者的更新
-  });
-
-  // 使用最新的中繼資料
-  const latestMetadata = metadataEvents
-    .sort((a, b) => b.created_at - a.created_at)[0];
-
-  const metadata = latestMetadata
-    ? JSON.parse(latestMetadata.content)
-    : JSON.parse(createEvent.content);
-
-  return {
-    id: channelId,
-    creator: createEvent.pubkey,
-    createdAt: createEvent.created_at,
-    ...metadata,
-  };
-}
-
-// 查詢頻道訊息
-async function getChannelMessages(
-  channelId: string,
-  limit: number = 50,
-  since?: number
-) {
-  return await pool.querySync(relays, {
-    kinds: [42],
-    '#e': [channelId],
-    limit,
-    since,
-  });
-}
-
-// 訂閱頻道即時訊息
-function subscribeToChannel(
-  channelId: string,
-  onMessage: (event: Event) => void
-) {
-  return pool.subscribeMany(
-    relays,
-    [{ kinds: [42], '#e': [channelId] }],
-    {
-      onevent: onMessage,
-    }
-  );
-}`}</code></pre>
-
-  <h2 id="filtering">過濾隱藏內容</h2>
-  <pre><code class="language-typescript" is:raw>{`// 取得用戶的隱藏和靜音列表
-async function getUserFilters(userPubkey: string) {
-  const [hideEvents, muteEvents] = await Promise.all([
-    pool.querySync(relays, {
-      kinds: [43],
-      authors: [userPubkey],
-    }),
-    pool.querySync(relays, {
-      kinds: [44],
-      authors: [userPubkey],
-    }),
-  ]);
-
-  // 提取隱藏的訊息 ID
-  const hiddenMessages = new Set(
-    hideEvents.flatMap(e =>
-      e.tags.filter(t => t[0] === 'e').map(t => t[1])
-    )
-  );
-
-  // 提取靜音的用戶
-  const mutedUsers = new Set(
-    muteEvents.flatMap(e =>
-      e.tags.filter(t => t[0] === 'p').map(t => t[1])
-    )
-  );
-
-  return { hiddenMessages, mutedUsers };
-}
-
-// 過濾訊息
-function filterMessages(
-  messages: Event[],
-  filters: { hiddenMessages: Set<string>; mutedUsers: Set<string> }
-) {
-  return messages.filter(msg =>
-    !filters.hiddenMessages.has(msg.id) &&
-    !filters.mutedUsers.has(msg.pubkey)
-  );
-}`}</code></pre>
-
-  <h2 id="threading">訊息串結構</h2>
-  <pre><code class="language-typescript" is:raw>{`interface ThreadedMessage {
-  event: Event;
-  replies: ThreadedMessage[];
-}
-
-// 建構訊息串
-function buildMessageThreads(messages: Event[]): ThreadedMessage[] {
-  const messageMap = new Map<string, ThreadedMessage>();
-  const rootMessages: ThreadedMessage[] = [];
-
-  // 建立所有訊息的映射
-  for (const msg of messages) {
-    messageMap.set(msg.id, { event: msg, replies: [] });
-  }
-
-  // 建立父子關係
-  for (const msg of messages) {
-    const threaded = messageMap.get(msg.id)!;
-    const replyTag = msg.tags.find(t => t[0] === 'e' && t[3] === 'reply');
-
-    if (replyTag) {
-      const parentId = replyTag[1];
-      const parent = messageMap.get(parentId);
-      if (parent) {
-        parent.replies.push(threaded);
-      } else {
-        // 父訊息不存在，視為根訊息
-        rootMessages.push(threaded);
-      }
-    } else {
-      // 沒有 reply 標籤，是根訊息
-      rootMessages.push(threaded);
-    }
-  }
-
-  // 按時間排序
-  const sortByTime = (a: ThreadedMessage, b: ThreadedMessage) =>
-    a.event.created_at - b.event.created_at;
-
-  rootMessages.sort(sortByTime);
-  for (const msg of messageMap.values()) {
-    msg.replies.sort(sortByTime);
-  }
-
-  return rootMessages;
-}`}</code></pre>
-
-  <h2 id="best-practices">最佳實踐</h2>
-  <ul>
-    <li><strong>頻道發現</strong>：使用 <code>t</code> 標籤添加分類，方便搜尋</li>
-    <li><strong>中繼器選擇</strong>：在頻道中繼資料中建議特定中繼器</li>
-    <li><strong>訊息限制</strong>：載入訊息時設定合理的 limit</li>
-    <li><strong>本地快取</strong>：快取隱藏和靜音列表以提升效能</li>
-    <li><strong>驗證創建者</strong>：只接受頻道創建者的 kind 41 更新</li>
-  </ul>
-
-  <h2 id="considerations">注意事項</h2>
-  <ul>
-    <li><strong>完全公開</strong>：所有訊息都是公開的，沒有隱私保護</li>
-    <li><strong>無刪除</strong>：訊息一旦發布就無法真正刪除</li>
-    <li><strong>客戶端過濾</strong>：隱藏和靜音只在客戶端生效</li>
-    <li><strong>無權限系統</strong>：任何人都可以發言，沒有管理員概念</li>
-  </ul>
-
-  <div class="p-4 bg-purple-500/10 border border-purple-500/30 rounded-lg my-6">
-    <p class="text-purple-700 dark:text-purple-300 font-medium mb-2">私密群組</p>
-    <p class="text-[var(--text-secondary)] text-sm">
-      如果需要私密群組功能，請參考 NIP-29（基於中繼器的群組）或
-      NIP-17（私密訊息），它們提供更好的隱私保護。
-    </p>
-  </div>
-
-  <h2 id="related">相關 NIP</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-01/">NIP-01</a> - 基本協議與事件結構</li>
-    <li><a href="/tech/nostr/nip-10/">NIP-10</a> - 回覆與標記（訊息串結構）</li>
-    <li><a href="/tech/nostr/nip-17/">NIP-17</a> - 私密訊息</li>
-    <li><a href="/tech/nostr/nip-30/">NIP-30</a> - 自訂表情（可用於頻道訊息）</li>
-  </ul>
-
-  <h2 id="resources">參考資源</h2>
+  <h2>只在客戶端的管理</h2>
+  <p>NIP-28 讓客戶端開發者決定要顯示什麼，不要求中繼器做任何事：</p>
   <ul>
     <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/28.md"
-        target="_blank"
-        rel="noopener">NIP-28 規範原文</a
-      >
+      <strong>隱藏訊息（kind 43）</strong>：使用者發了指向某則 kind 42 的 kind 43，客戶端<strong
+        >應</strong
+      >對這位使用者隱藏那則訊息；也<strong>可以</strong>對其他使用者隱藏。
     </li>
     <li>
-      <a href="https://github.com/nbd-wtf/nostr-tools" target="_blank" rel="noopener"
-        >nostr-tools 函式庫</a
-      >
+      <strong>靜音使用者（kind 44）</strong>：使用者發了指向某個公鑰的 kind 44，客戶端<strong
+        >應</strong
+      >對這位使用者隱藏該公鑰的 kind 42；也<strong>可以</strong>對其他使用者隱藏。
     </li>
+  </ul>
+  <Callout type="info" title="「也可以替別人隱藏」是什麼意思">
+    <p>
+      NIP-28
+      舉的例子：如果有三位使用者以同一類理由隱藏了某則訊息，某個客戶端可以決定對它所有的使用者都隱藏這則訊息。
+    </p>
+  </Callout>
+
+  <h2>中繼器與為什麼被取代</h2>
+  <p>
+    客戶端<strong>應</strong>使用頻道資訊裡的中繼器，但<strong>可以</strong>用任何中繼器，例如原本存
+    kind 40 的中繼器下線時，改從備援或更信任的中繼器抓頻道資料。
+  </p>
+  <p>
+    官方狀態表只寫「改試 NIP-29」，沒有說明理由。兩者最大的差別是誰執行規則：NIP-28
+    的管理只發生在各個客戶端；<a href="/tech/nostr/nip-29">NIP-29</a> 由中繼器執行群組規則，可以限制誰能讀、誰能寫，並有管理員與成員名單。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-29">NIP-29 中繼器群組</a>：建議的替代方案</li>
+    <li>
+      <a href="/tech/nostr/nip-10">NIP-10 文字短文與串</a>：<code>root</code>／<code>reply</code> 標記
+    </li>
+    <li><a href="/tech/nostr/nip-72">NIP-72 審核社群</a>：另一個已不建議使用的社群方案</li>
   </ul>
 </ArticleLayout>
