@@ -17,3 +17,11 @@ A 與 B 都找到 package-relay，A 與 C 都找到 version-bits；合併後實�
 另外，被移除、改名、棄用的 RPC／設定／欄位以 grep 全面比對，頁面提到的都已正確標示（`-maxorphantx`、`-paytxfee`／`settxfee`、`-upnp`、legacy 錢包 RPC、`-mempoolfullrbf`、`bip125-replaceable`、`fullrbf` 等）。
 
 「未涵蓋」是沒有任何頁面談到的變更，依精簡原則不新增內容。
+
+## 覆蓋檢查
+
+以腳本列出各份發布說明 Notable changes 範圍內的所有條目（334 條），逐條比對帳本是否引用。未被直接引用的 21 條：11 條是章節標題或「見下方章節」的交叉引用；5 條是 30.0 一則條目下的 RPC 子清單；5 條是 32.1「自訂 HTTP 伺服器」下的子項目（該則已判為未涵蓋）。另外 31.0 的 cluster mempool 概述與 dbcache 預設值，屬於稽核前已處理的項目。沒有漏判的條目。
+
+## 延伸到 29.x
+
+修正中有兩條實際是 29.1 回補（2,500 sigops、日誌限流），所以另查 29.1、29.2：0.1 sat/vB 最低轉發費率、`-blockmintxfee`、`dumptxoutset` 必帶 `type`、`-logsourcelocations` 完整簽名，頁面都已正確；29.2 沒有與頁面衝突的變更。頁面上相關的「N 起」也以 tag 比對確認（例：`getmininginfo` 的 `blockmintxfee` 為 30.0 起、手續費估算最低桶 0.1 sat/vB 為 31.0 起）。

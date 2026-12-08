@@ -73,6 +73,9 @@
 | BC11 | 新保留組 12 頁首評 9.41（4 major／8 minor／0 blocker） | median-time-past 9.51 | 首次採「無預設分、逐項附證據」；之後修表格行內 code 撐破欄寬（全站）、閃電釘選攻擊方向、32.1 PSBT v2、reindex/chainparams/headers 事實 |
 | BC12 | 其餘 82 頁分 7 批審查（各批 8.70–9.25，71 個高於 nit）；最後保留組 12 頁首評 9.51（6 minor／0 major／0 blocker；此審查者對無問題項給 9.5–9.6，批次審查者給約 9.0，分數**不可與前幾輪直接比較**，可比的是問題數：BC11 保留組 4 major／8 minor → BC12 0 major／6 minor） | ping-pong 9.55 | 全部修正後才跑保留組。共用修正：上下頁改由單一閱讀順序產生（原 93 頁單向）、樞紐搜尋結果移出 sticky 工具列、Compare 內 code 換行、SeqFlow 標籤框自動寬度與圖例、ByteLayout 鍵盤分頁、麵包屑與難度標籤 AA。保留組 6 個 minor（4 個事實、2 個標題）已修。**未達標**：保留組仍有 minor；Core 已無從未審過的頁面可當下一個保留組；約 57 頁只有 BC11 之前的審查，修完的 82 頁也沒有修後重評 |
 
+| BC13 | 舊審查頁隨機抽 12 頁重審（標為重審，非首評）：1 major／7 minor | softforks、witness-program 9.48 | 全部修正；major 為 sigops 頁漏掉單筆交易 2,500 個舊式 sigops 的政策上限。結論：舊頁面最常見的問題是版本更新造成的過時事實，改以版本比對處理 |
+| BC14 | 版本比對：30.0–32.1 共 11 份發布說明，另延伸查 29.1、29.2；4 處過時、11 處不完整，合併後修 13 處 | — | 不是評分輪。帳本與每條判定見 docs/version-audit-2026-12/ |
+
 **評分規則（BC11 起）**：不設預設分數，每項分數都要附證據；「達標」定義為：全新保留組的第一次審查沒有任何高於 nit 等級的問題。各輪新保留組的首評分數：BC7 9.37、BC8 9.20、BC9 9.45、BC10 ≈ 9.45、BC11 9.41、BC12 9.51。
 
 Lighthouse（`astro preview`，2026-12-07）：首頁桌面、`/quantum/exposure` 行動版皆為 Accessibility 100 / Best Practices 100 / SEO 100。
