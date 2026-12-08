@@ -130,6 +130,9 @@ export function verifyEvent(ev: NostrEvent): { idOk: boolean; sigOk: boolean } {
  */
 export const DEMO_SECRET = 'b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef';
 
+/** A second published test key (BIP-340 vector #2) for figures with two people. */
+export const DEMO_SECRET_B = 'c90fdaa22168c234c4c6628b80dc1cd129024e088a67cc74020bbea63b14e5c9';
+
 /* ---------- bech32 (NIP-19 uses bech32, not bech32m, and no 90-char cap) ---------- */
 
 const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
@@ -263,30 +266,42 @@ export function nip19Decode(str: string): Nip19 {
 
 const tlvBytes = (items: [number, Uint8Array][]) =>
   cat(...items.map(([t, v]) => cat(Uint8Array.of(t, v.length), v)));
-const u32be = (n: number) =>
-  Uint8Array.of((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
+const u32be = (n: number) => {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff)
+    throw new Error('kind 必須是 0 到 4294967295 的整數');
+  return Uint8Array.of((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
+};
+
+const hex32 = (h: string, what: string) => {
+  if (!/^[0-9a-f]{64}$/.test(h)) throw new Error(`${what} 必須是 64 個小寫十六進位字元`);
+  return hexToBytes(h);
+};
+const tlvVal = (b: Uint8Array, what: string) => {
+  if (b.length > 255) throw new Error(`${what} 超過 255 bytes，無法放進一個 TLV`);
+  return b;
+};
 
 export function nip19Encode(e: Nip19): string {
   switch (e.type) {
     case 'npub':
     case 'nsec':
     case 'note':
-      return bech32Encode(e.type, hexToBytes(e.hex));
+      return bech32Encode(e.type, hex32(e.hex, e.type));
     case 'nprofile':
       return bech32Encode(
         'nprofile',
         tlvBytes([
-          [0, hexToBytes(e.pubkey)],
-          ...e.relays.map((r): [number, Uint8Array] => [1, utf8(r)]),
+          [0, hex32(e.pubkey, 'pubkey')],
+          ...e.relays.map((r): [number, Uint8Array] => [1, tlvVal(utf8(r), 'relay')]),
         ])
       );
     case 'nevent':
       return bech32Encode(
         'nevent',
         tlvBytes([
-          [0, hexToBytes(e.id)],
-          ...e.relays.map((r): [number, Uint8Array] => [1, utf8(r)]),
-          ...(e.author ? [[2, hexToBytes(e.author)] as [number, Uint8Array]] : []),
+          [0, hex32(e.id, 'id')],
+          ...e.relays.map((r): [number, Uint8Array] => [1, tlvVal(utf8(r), 'relay')]),
+          ...(e.author ? [[2, hex32(e.author, 'author')] as [number, Uint8Array]] : []),
           ...(e.kind !== undefined ? [[3, u32be(e.kind)] as [number, Uint8Array]] : []),
         ])
       );
@@ -294,9 +309,9 @@ export function nip19Encode(e: Nip19): string {
       return bech32Encode(
         'naddr',
         tlvBytes([
-          [0, utf8(e.identifier)],
-          ...e.relays.map((r): [number, Uint8Array] => [1, utf8(r)]),
-          [2, hexToBytes(e.pubkey)],
+          [0, tlvVal(utf8(e.identifier), 'identifier')],
+          ...e.relays.map((r): [number, Uint8Array] => [1, tlvVal(utf8(r), 'relay')]),
+          [2, hex32(e.pubkey, 'pubkey')],
           [3, u32be(e.kind)],
         ])
       );

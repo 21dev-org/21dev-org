@@ -20,16 +20,19 @@
 3. **至少一張互動圖**，優先使用共用元件：
    - `NsEventAnatomy`（`@/components/doc/NsEventAnatomy.astro`）：定義某個 kind／標籤的 NIP 幾乎都該用它。傳 `kind`、`content`、`tags=[{ tag: [...], note: '說明' }]`；id 與簽章會在建置時用公開測試金鑰真實算出。
    - `SeqFlow`：客戶端、中繼器、簽署器、錢包之間的訊息往來（REQ／EVENT／EOSE、AUTH、NIP-46、NWC、zap 流程…）。
-   - `ByteLayout`：二進位格式（NIP-44 payload、NIP-19 TLV、NIP-49 ncryptsec…）。
+   - `ByteLayout`：二進位格式（NIP-44 payload、NIP-19 TLV、NIP-49 ncryptsec…）。Nostr 頁面一律傳 `tone="quantum"`。
    - `Steps`、`Compare`、`KeyFacts`、`Callout`（info / warning / success / danger / tip）取代舊的手刻卡片與彩色方塊。
    - 真的需要專門互動時，新增元件 `src/components/doc/Ns<批次><名稱>.astro`（只能新增，不能改共用元件）。比照 `NsEventAnatomy`：`VizFrame tone="quantum"`、`astro:page-load` 初始化、`dataset.ready` 防重複、`onTeardown` 清理、尊重 `prefersReducedMotion()`。
-4. **密碼學、編碼一律用 `@/lib/nostr`**（`serializeEvent`、`eventId`、`kindClass`、`signEvent`、`verifyEvent`、`schnorrSign`/`schnorrVerify`、`nip19Encode`/`nip19Decode`、`parseTlv`、`bech32Encode`/`bech32Decode`、`DEMO_SECRET`）。不要自己再寫 bech32、SHA-256、Schnorr。需要的函式不在裡面，就在回報中說明，不要自行加到 lib。
-5. **範例值**：id、pubkey、sig、npub 等要嘛用 `@/lib/nostr` 以 `DEMO_SECRET` 算出，要嘛明確寫成佔位符（`<32-bytes-hex>`）。看起來很真的假 hex 算事實錯誤。任何讓使用者輸入金鑰的互動，預設值用 `DEMO_SECRET`，**絕不要求輸入真的 nsec**，並提示不要貼上自己的私鑰。
+4. **密碼學、編碼一律用 `@/lib/nostr`**（`DEMO_SECRET_B`、`serializeEvent`、`eventId`、`kindClass`、`signEvent`、`verifyEvent`、`schnorrSign`/`schnorrVerify`、`nip19Encode`/`nip19Decode`、`parseTlv`、`bech32Encode`/`bech32Decode`、`DEMO_SECRET`）。不要自己再寫 bech32、SHA-256、Schnorr。需要的函式不在裡面，就在回報中說明，不要自行加到 lib。
+5. **範例值**：需要第二個人（收件者、被引用的作者）時用 `DEMO_SECRET_B`（BIP-340 測試向量 #2），不要自己挑其他私鑰。id、pubkey、sig、npub 等要嘛用 `@/lib/nostr` 以 `DEMO_SECRET` 算出，要嘛明確寫成佔位符（`<32-bytes-hex>`）。看起來很真的假 hex 算事實錯誤。任何讓使用者輸入金鑰的互動，預設值用 `DEMO_SECRET`，**絕不要求輸入真的 nsec**，並提示不要貼上自己的私鑰。
 6. **不要對外連線**：互動圖不可在執行時連中繼器、抓圖片或 API（例如舊 nip-30 的範例圖 404）。範例 URL 用 `example.com` 這類保留網域，且不要讓瀏覽器真的去載入。
 7. 內文用乾淨的語意 HTML：`<h2>`、`<h3>`、`<p>`、`<ul>`、`<table>`，**不要**加 `class="text-2xl …"`。**禁止原始色票**（`text-purple-500`、`bg-green-500/10` 等），只用設計 token：`var(--text-*)`、`var(--accent-ink)`、`var(--quantum-ink)`、`var(--ok-ink)`、`var(--danger-ink)`、`var(--border-*)`。小字的成功／錯誤色用 `--ok-ink`／`--danger-ink`。
 8. 文字精簡，重點靠圖。每頁 4–6 個 `<h2>`。結尾「延伸閱讀」列 2–4 個站內相關頁（必須存在）。
 
 ## 互動圖的規則（Bitcoin Core 審查學到的）
+
+- 用 `hidden` 屬性隱藏元素即可（全站已讓 `hidden` 在互動圖內一律生效），不要再自己加 `display` 類別去對抗它。
+- `<textarea>` 的初始值不要依賴標籤內的文字（prettier 會加換行），在初始化時從 `data-*` 屬性設定 `value`。
 
 - `SeqFlow` 使用 `fail`／`secret`／`onchain` 任一 kind，**必須**傳 `legend` 說明這張圖裡顏色的意思，而且要誠實：`secret` 只放在真的帶有秘密（私鑰、共享秘密、明文私訊）的步驟。
 - 步驟順序與角色必須「照圖真的做得到」：誰送給誰、先後次序要能成立。

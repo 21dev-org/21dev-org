@@ -1,323 +1,89 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+
+const createdAt = 1767225600; // 2026-01-01T00:00:00Z
+const expiration = createdAt + 86400; // 一天後
+const iso = (t: number) => new Date(t * 1000).toISOString().replace('.000Z', 'Z');
 ---
 
 <ArticleLayout
   title="NIP-40 過期時間戳"
-  description="Nostr 事件過期機制，用於設定事件的有效期限。"
+  description="在事件加上 expiration 標籤，告訴中繼器與客戶端這則訊息何時過期；過期是請求，不是安全保證。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
     { label: 'NIP-40 過期時間戳' },
   ]}
   difficulty="beginner"
-  readingTime="5 分鐘"
+  readingTime="4 分鐘"
+  tags={['NIP-40']}
 >
-  <h2 id="overview">概述</h2>
-  <p>
-    NIP-40 定義了事件過期機制，讓發布者可以指定事件的有效期限。
-    過期後，中繼器應刪除該事件，客戶端也不應顯示。這對於臨時公告、 限時優惠或隱私敏感內容非常有用。
-  </p>
-
-  <h2 id="expiration-tag">Expiration 標籤</h2>
-  <p>
-    使用 <code>expiration</code> 標籤指定事件的過期時間，值為 Unix 時間戳（秒）：
-  </p>
-
-  <pre><code class="language-json" is:raw>{`["expiration", "<Unix 時間戳>"]`}</code></pre>
-
-  <h3>事件範例</h3>
-  <pre><code class="language-json" is:raw>{`{
-  "id": "...",
-  "pubkey": "...",
-  "created_at": 1700000000,
-  "kind": 1,
-  "tags": [
-    ["expiration", "1700086400"]
-  ],
-  "content": "這則訊息將在 24 小時後過期",
-  "sig": "..."
-}`}</code></pre>
-
-  <h2 id="implementation">實作</h2>
-
-  <h3>建立過期事件</h3>
-  <pre><code class="language-typescript" is:raw>{`import { finalizeEvent, getPublicKey } from 'nostr-tools';
-
-// 建立帶有過期時間的事件
-function createExpiringEvent(
-  privateKey: Uint8Array,
-  content: string,
-  expiresInSeconds: number
-) {
-  const now = Math.floor(Date.now() / 1000);
-  const expiration = now + expiresInSeconds;
-
-  const event = {
-    kind: 1,
-    created_at: now,
-    tags: [
-      ['expiration', expiration.toString()],
-    ],
-    content,
-  };
-
-  return finalizeEvent(event, privateKey);
-}
-
-// 建立 1 小時後過期的事件
-const hourEvent = createExpiringEvent(
-  privateKey,
-  '這則訊息 1 小時後過期',
-  3600
-);
-
-// 建立 24 小時後過期的事件
-const dayEvent = createExpiringEvent(
-  privateKey,
-  '這則訊息 24 小時後過期',
-  86400
-);
-
-// 建立特定日期過期的事件
-function createEventExpiringAt(
-  privateKey: Uint8Array,
-  content: string,
-  expirationDate: Date
-) {
-  const expiration = Math.floor(expirationDate.getTime() / 1000);
-
-  const event = {
-    kind: 1,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [
-      ['expiration', expiration.toString()],
-    ],
-    content,
-  };
-
-  return finalizeEvent(event, privateKey);
-}
-
-// 建立在 2024 年底過期的事件
-const newYearEvent = createEventExpiringAt(
-  privateKey,
-  '2024 年特別公告',
-  new Date('2024-12-31T23:59:59Z')
-);`}</code></pre>
-
-  <h3>檢查事件是否過期</h3>
-  <pre><code class="language-typescript" is:raw>{`// 檢查事件是否已過期
-function isEventExpired(event: Event): boolean {
-  const expirationTag = event.tags.find(t => t[0] === 'expiration');
-
-  if (!expirationTag) {
-    return false; // 沒有過期標籤，永不過期
-  }
-
-  const expiration = parseInt(expirationTag[1], 10);
-  const now = Math.floor(Date.now() / 1000);
-
-  return now > expiration;
-}
-
-// 取得過期時間
-function getExpiration(event: Event): Date | null {
-  const expirationTag = event.tags.find(t => t[0] === 'expiration');
-
-  if (!expirationTag) {
-    return null;
-  }
-
-  const expiration = parseInt(expirationTag[1], 10);
-  return new Date(expiration * 1000);
-}
-
-// 取得剩餘時間
-function getTimeRemaining(event: Event): number | null {
-  const expirationTag = event.tags.find(t => t[0] === 'expiration');
-
-  if (!expirationTag) {
-    return null;
-  }
-
-  const expiration = parseInt(expirationTag[1], 10);
-  const now = Math.floor(Date.now() / 1000);
-  const remaining = expiration - now;
-
-  return remaining > 0 ? remaining : 0;
-}
-
-// 格式化剩餘時間
-function formatTimeRemaining(seconds: number): string {
-  if (seconds <= 0) return '已過期';
-
-  const days = Math.floor(seconds / 86400);
-  const hours = Math.floor((seconds % 86400) / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-
-  if (days > 0) return \`\${days} 天 \${hours} 小時\`;
-  if (hours > 0) return \`\${hours} 小時 \${minutes} 分鐘\`;
-  return \`\${minutes} 分鐘\`;
-}`}</code></pre>
-
-  <h3>過濾過期事件</h3>
-  <pre><code class="language-typescript" is:raw>{`import { SimplePool } from 'nostr-tools';
-
-const pool = new SimplePool();
-const relays = ['wss://relay.damus.io', 'wss://nos.lol'];
-
-// 查詢事件並過濾過期的
-async function getActiveEvents(pubkey: string) {
-  const events = await pool.querySync(relays, {
-    kinds: [1],
-    authors: [pubkey],
-    limit: 50,
-  });
-
-  // 過濾掉已過期的事件
-  return events.filter(event => !isEventExpired(event));
-}
-
-// 訂閱事件時自動過濾過期
-function subscribeToActiveEvents(
-  pubkey: string,
-  onEvent: (event: Event) => void
-) {
-  return pool.subscribeMany(
-    relays,
-    [{ kinds: [1], authors: [pubkey] }],
-    {
-      onevent: (event) => {
-        if (!isEventExpired(event)) {
-          onEvent(event);
-        }
-      },
-    }
-  );
-}`}</code></pre>
-
-  <h2 id="relay-behavior">中繼器行為</h2>
-  <p>符合 NIP-40 的中繼器應該：</p>
-
-  <ul>
-    <li><strong>拒絕已過期事件</strong>：不接受 expiration 時間已過的事件</li>
-    <li><strong>定期清理</strong>：刪除已過期的事件以節省儲存空間</li>
-    <li><strong>不返回過期事件</strong>：查詢時不返回已過期的事件</li>
-  </ul>
-
-  <div class="p-4 bg-amber-500/10 border border-amber-500/30 rounded-lg my-6">
-    <p class="text-amber-700 dark:text-amber-300 font-medium mb-2">注意</p>
-    <p class="text-[var(--text-secondary)] text-sm">
-      並非所有中繼器都支援 NIP-40。某些中繼器可能會忽略過期標籤，繼續儲存和提供過期事件。
-      客戶端應該自行過濾過期事件，不要完全依賴中繼器的行為。
+  <TLDR>
+    <p>
+      ① 在任何事件加上 <code>["expiration", "&lt;Unix 秒數&gt;"]</code> 標籤，就是一個過期時間。
     </p>
-  </div>
+    <p>② 過期後，客戶端應忽略它，中繼器不應再送出它，也應拒收已過期才送來的事件。</p>
+    <p>③ 中繼器可以不刪、甚至永久保存；別人也可能早就下載了，所以它不是隱私保護。</p>
+  </TLDR>
 
-  <h2 id="use-cases">應用場景</h2>
+  <h2>一個標籤</h2>
+  <p>
+    NIP-40 只定義一個標籤 <code>expiration</code>，值是必填的 Unix 時間戳（秒），格式與
+    <code>created_at</code> 相同。NIP-40 沒有限定 kind；點下面的標籤看說明：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="帶過期時間的 kind 1 短文"
+    kind={1}
+    createdAt={createdAt}
+    content="限時公告：這則訊息一天後過期。"
+    tags={[
+      {
+        tag: ['expiration', String(expiration)],
+        note: `<code>expiration</code>：<code>${expiration}</code> = ${iso(expiration)}，比 <code>created_at</code> 晚一天。值和所有標籤值一樣是<strong>字串</strong>。標籤屬於事件 id 的雜湊範圍、受簽章保護，中繼器或第三方改掉它，簽章就對不上。`,
+      },
+    ]}
+    caption="示範事件用公開的測試金鑰在建置時簽出，id 與簽章都是真的。它在 2026-01-02 就已過期：現在才把它送到支援 NIP-40 的中繼器，應該會被丟掉。"
+  />
 
-  <h3>限時公告</h3>
-  <pre><code class="language-typescript" is:raw>{`// 活動公告，活動結束後過期
-const eventAnnouncement = createEventExpiringAt(
-  privateKey,
-  '🎉 線上聚會今晚 8 點開始！加入連結：...',
-  new Date('2024-03-15T22:00:00Z')
-);`}</code></pre>
-
-  <h3>閃購優惠</h3>
-  <pre><code class="language-typescript" is:raw>{`// 限時優惠，24 小時後過期
-const flashSale = createExpiringEvent(
-  privateKey,
-  '⚡ 限時優惠！使用代碼 NOSTR24 享 50% 折扣',
-  86400
-);`}</code></pre>
-
-  <h3>臨時訊息</h3>
-  <pre><code class="language-typescript" is:raw>{`// 臨時位置分享，1 小時後過期
-const locationShare = createExpiringEvent(
-  privateKey,
-  '📍 我現在在台北 101，想見面的朋友來找我',
-  3600
-);`}</code></pre>
-
-  <h3>投票與問卷</h3>
-  <pre><code class="language-typescript" is:raw>{`// 投票，截止時間後過期
-const poll = {
-  kind: 1,
-  created_at: Math.floor(Date.now() / 1000),
-  tags: [
-    ['expiration', (Math.floor(Date.now() / 1000) + 604800).toString()], // 1 週
-    ['poll_option', '0', '選項 A'],
-    ['poll_option', '1', '選項 B'],
-  ],
-  content: '你比較喜歡哪個？投票將在一週後截止。',
-};`}</code></pre>
-
-  <h2 id="ui-display">UI 顯示建議</h2>
-  <pre><code class="language-typescript" is:raw>{`// React 組件範例
-function ExpiringNote({ event }: { event: Event }) {
-  const [remaining, setRemaining] = useState(getTimeRemaining(event));
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      const newRemaining = getTimeRemaining(event);
-      setRemaining(newRemaining);
-
-      if (newRemaining === 0) {
-        clearInterval(interval);
-      }
-    }, 60000); // 每分鐘更新
-
-    return () => clearInterval(interval);
-  }, [event]);
-
-  if (remaining === null) {
-    // 沒有過期時間
-    return <Note event={event} />;
-  }
-
-  if (remaining === 0) {
-    // 已過期，不顯示
-    return null;
-  }
-
-  return (
-    <div className="relative">
-      <Note event={event} />
-      <div className="absolute top-2 right-2 text-xs text-gray-500">
-        ⏱️ {formatTimeRemaining(remaining)}
-      </div>
-    </div>
-  );
-}`}</code></pre>
-
-  <h2 id="considerations">注意事項</h2>
-  <ul>
-    <li><strong>不可撤銷</strong>：一旦設定過期時間，無法延長（除非發布新事件）</li>
-    <li><strong>非強制性</strong>：過期只是建議，無法保證所有副本都被刪除</li>
-    <li><strong>時區問題</strong>：使用 Unix 時間戳避免時區混淆</li>
-    <li><strong>快取問題</strong>：客戶端快取可能仍包含過期事件</li>
-  </ul>
-
-  <h2 id="related">相關 NIP</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-01/">NIP-01</a> - 基本協議與事件結構</li>
-    <li><a href="/tech/nostr/nip-09/">NIP-09</a> - 事件刪除（主動刪除機制）</li>
-  </ul>
-
-  <h2 id="resources">參考資源</h2>
+  <h2>客戶端要做什麼</h2>
   <ul>
     <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/40.md"
-        target="_blank"
-        rel="noopener">NIP-40 規範原文</a
-      >
+      <strong>先問中繼器支不支援</strong>：用中繼器資訊文件（<a href="/tech/nostr/nip-11">NIP-11</a
+      >）的 <code>supported_nips</code> 欄位確認，不支援的中繼器不應收到帶過期時間的事件。
     </li>
+    <li><strong>忽略已過期的事件</strong>：即使某個中繼器還是送來了。</li>
+  </ul>
+
+  <h2>中繼器要做什麼</h2>
+  <Callout type="warning" title="過期是請求，不是刪除保證">
+    <p>
+      NIP-40 對中繼器的要求很鬆：它<strong>不一定</strong
+      >在到期當下刪除，甚至可以永久保存；只是<strong>不應</strong>再把過期事件送給客戶端，並<strong
+        >應</strong
+      >丟掉送來時就已過期的事件。事件在到期前一直是公開的，任何人都能下載一份，所以別把過期當成保護對話內容的安全功能。
+    </p>
+  </Callout>
+  <p>
+    另外，過期時間不影響<a href="/tech/nostr/nip-01">短暫事件</a>（kind
+    20000–29999）的處理：它們本來就不預期被保存。
+  </p>
+
+  <h2>適合的用途</h2>
+  <ul>
+    <li><strong>臨時公告</strong>：例如活動主辦者發布即將舉行的活動消息。</li>
+    <li><strong>限時優惠</strong>：商家在一段時間內有效的特價。</li>
+  </ul>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：事件、標籤與 kind 範圍</li>
+    <li><a href="/tech/nostr/nip-09">NIP-09 刪除請求</a>：主動要求中繼器刪除事件</li>
     <li>
-      <a href="https://github.com/nbd-wtf/nostr-tools" target="_blank" rel="noopener"
-        >nostr-tools 函式庫</a
-      >
+      <a href="/tech/nostr/nip-11">NIP-11 中繼器資訊文件</a>：<code>supported_nips</code> 從哪裡來
     </li>
   </ul>
 </ArticleLayout>

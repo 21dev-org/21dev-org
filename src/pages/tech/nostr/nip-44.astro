@@ -1,369 +1,242 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import NsA1Nip44Pad from '@/components/doc/NsA1Nip44Pad.astro';
+import { bytesToHex } from '@/lib/sha256';
+
+// NIP-44 原文的測試向量（sec1 = 1、sec2 = 2、nonce = 1、明文 "a"）
+const VECTOR_PAYLOAD =
+  'AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABee0G5VSK0/9YypIObAtDKfYEAjD35uVkHyB0F4DwrcNaCXlCWZKaArsGrY6M9wnuTMxWfp1RTN9Xga8no+kF5Vsb';
+const raw = Uint8Array.from(atob(VECTOR_PAYLOAD), (c) => c.charCodeAt(0));
+const hx = (b: Uint8Array) => bytesToHex(b).replace(/(..)(?!$)/g, '$1 ');
+const version = raw.slice(0, 1);
+const nonce = raw.slice(1, 33);
+const ciphertext = raw.slice(33, raw.length - 32);
+const mac = raw.slice(raw.length - 32);
 ---
 
 <ArticleLayout
-  title="NIP-44 加密訊息 v2"
-  description="深入了解 Nostr 的改進加密標準，XChaCha20-Poly1305 和更安全的密鑰派生。"
+  title="NIP-44 加密 payload（v2）"
+  description="NIP-44 v2 怎麼把一段明文加密成事件裡的一串 base64：ECDH 與 HKDF 推出金鑰、填充、ChaCha20 加密、HMAC-SHA256 認證，以及它刻意不保證的事。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-44 加密訊息 v2' },
+    { label: 'NIP-44 加密 payload' },
   ]}
   difficulty="advanced"
-  readingTime="15 分鐘"
+  readingTime="12 分鐘"
+  tags={['NIP-44']}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 NIP-44？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    NIP-44 定義了 Nostr 的改進加密標準，解決了 NIP-04 的多個安全問題。 它使用 XChaCha20-Poly1305
-    認證加密、HKDF 密鑰派生，並提供版本控制和固定長度填充。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-    <p class="text-sm text-green-700 dark:text-green-400">
-      <strong>推薦使用：</strong>
-      NIP-44 是 NIP-04 的安全替代方案。新的客戶端應該優先實現 NIP-44， 並逐步淘汰對 NIP-04 的支持。
+  <TLDR>
+    <p>
+      ① v2 的組合是 secp256k1 ECDH、HKDF、填充、ChaCha20、HMAC-SHA256，輸出
+      base64，必須放在已簽章的事件裡。
     </p>
-  </div>
+    <p>② 每則訊息用 32 bytes 隨機 nonce 推出一組新的訊息金鑰；填充讓長度只洩漏到「哪一級」。</p>
+    <p>③ 它只是加密格式，不定義私訊 kind；沒有前向保密、否認性與後量子安全。私訊規格見 NIP-17。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">NIP-44 vs NIP-04</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >特性</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >NIP-04</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >NIP-44</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">加密算法</td>
-          <td class="py-3 px-4 text-yellow-600">AES-256-CBC</td>
-          <td class="py-3 px-4 text-green-600">XChaCha20-Poly1305</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">認證加密 (AEAD)</td>
-          <td class="py-3 px-4 text-red-500">無</td>
-          <td class="py-3 px-4 text-green-600">有</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">密鑰派生</td>
-          <td class="py-3 px-4 text-yellow-600">直接使用 ECDH 共享點</td>
-          <td class="py-3 px-4 text-green-600">HKDF-SHA256</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">填充方式</td>
-          <td class="py-3 px-4 text-yellow-600">PKCS7（洩露長度）</td>
-          <td class="py-3 px-4 text-green-600">固定長度填充</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">版本控制</td>
-          <td class="py-3 px-4 text-red-500">無</td>
-          <td class="py-3 px-4 text-green-600">有</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">Nonce 長度</td>
-          <td class="py-3 px-4">16 bytes (IV)</td>
-          <td class="py-3 px-4">24 bytes</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">加密流程</h2>
-
-  <div class="not-prose mb-8 space-y-3">
-    {
-      [
-        {
-          step: '1',
-          title: 'ECDH 密鑰交換',
-          desc: 'shared_point = secp256k1_ecdh(私鑰_A, 公鑰_B)',
-        },
-        {
-          step: '2',
-          title: 'HKDF 密鑰派生',
-          desc: 'conversation_key = hkdf_sha256(shared_point, "nip44-v2")',
-        },
-        { step: '3', title: '生成 Nonce', desc: '生成 24 bytes 隨機 nonce' },
-        { step: '4', title: '填充訊息', desc: '將訊息填充到預定義長度（隱藏實際長度）' },
-        {
-          step: '5',
-          title: 'XChaCha20-Poly1305',
-          desc: '使用 conversation_key 和 nonce 加密，生成密文和認證標籤',
-        },
-        { step: '6', title: '組合輸出', desc: 'version(1) || nonce(24) || ciphertext || tag(16)' },
-      ].map((item) => (
-        <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border-default)]">
-          <div class="flex-shrink-0 w-8 h-8 rounded-full bg-purple-500 text-white flex items-center justify-center font-bold text-sm">
-            {item.step}
-          </div>
-          <div>
-            <h4 class="font-semibold text-[var(--text-primary)]">{item.title}</h4>
-            <p class="text-sm text-[var(--text-secondary)] font-mono">{item.desc}</p>
-          </div>
-        </div>
-      ))
-    }
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">密鑰派生 (HKDF)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    NIP-44 使用 HKDF-SHA256 從 ECDH 共享點派生對話密鑰：
+  <h2>版本與定位</h2>
+  <p>payload 的第一個位元組是版本號，讓不同演算法可以並存：</p>
+  <table>
+    <thead>
+      <tr><th>版本</th><th>狀態</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>0x00</code></td><td>保留</td></tr>
+      <tr><td><code>0x01</code></td><td>已棄用，未定義</td></tr>
+      <tr>
+        <td><code>0x02</code></td>
+        <td>secp256k1 ECDH、HKDF、填充、ChaCha20、HMAC-SHA256、base64</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    NIP-44 只定義加密，不定義任何 kind，也<strong>不應</strong>直接拿來替換 NIP-04 的
+    payload；要用在私訊，得由其他 NIP（例如
+    <a href="/tech/nostr/nip-17">NIP-17</a>）定義怎麼包裝。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// ECDH 計算共享點
-const sharedX = secp256k1.getSharedSecret(privateKey, publicKey).slice(1, 33)
+  <h2>一則加密訊息的往返</h2>
+  <p>
+    Alice 用自己的私鑰與 Bob 的公鑰加密，Bob 用自己的私鑰與 Alice 的公鑰解密：兩邊算出的
+    <code>conversation_key</code> 相同。按「下一步」看每一步：
+  </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="加密、發布、驗證、解密"
+    tone="quantum"
+    actors={['Alice', '中繼器', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '算 conversation_key',
+        note: 'ECDH：用私鑰 a 乘 Bob 的公鑰點 B，取共享點的 32 bytes x 座標 <code>shared_x</code>（<strong>不</strong>先雜湊）。再做 HKDF-extract（SHA-256，salt = <code>"nip44-v2"</code>），得到兩人之間固定的 <code>conversation_key</code>。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: 'nonce → 訊息金鑰',
+        note: '用 CSPRNG 產生 32 bytes 的 <code>nonce</code>，不可由內容推導、不可重複使用。HKDF-expand（PRK = conversation_key、info = nonce、L = 76）切成 <code>chacha_key</code>（0..32）、<code>chacha_nonce</code>（32..44）、<code>hmac_key</code>（44..76）。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '填充 → ChaCha20 → MAC',
+        note: '明文 UTF-8 編碼後加長度前綴並補零（見 Fig. 3），用 ChaCha20（計數器從 0 開始）加密；MAC = HMAC-SHA256(hmac_key, nonce ‖ 密文)。最後 base64(版本 ‖ nonce ‖ 密文 ‖ MAC)。',
+        kind: 'secret',
+      },
+      {
+        from: 'Alice',
+        to: 'Alice',
+        label: '放進事件並簽章',
+        note: 'payload 必須放進事件、跟著事件一起雜湊並以 Schnorr 簽章（NIP-01）。外層簽章負責認證整個 payload，所以 MAC 是在簽章「之前」算的。',
+      },
+      {
+        from: 'Alice',
+        to: '中繼器',
+        label: 'EVENT',
+        note: '中繼器只看到 base64 密文，但看得到 <code>pubkey</code>、<code>created_at</code>、大約的長度，以及連線的 IP。',
+      },
+      {
+        from: '中繼器',
+        to: 'Bob',
+        label: 'EVENT',
+        note: 'Bob 透過訂閱收到這個事件。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '先驗事件簽章',
+        note: '解密前<strong>必須</strong>先照 NIP-01 驗證事件的公鑰與簽章：公鑰必須是有效、非零的曲線點。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '算同一把 conversation_key',
+        note: 'Bob 用私鑰 b 乘 Alice 的公鑰點 A：<code>conv(a, B) == conv(b, A)</code>。再用 payload 裡的 nonce 推出同樣三把訊息金鑰。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '比對 MAC',
+        note: '重算 HMAC(hmac_key, nonce ‖ 密文)，用常數時間比較；不相符就立刻停止並報錯，不解密。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: 'ChaCha20 解密 → 去填充',
+        note: '讀長度前綴，切出明文，並檢查切出的長度與補零量都和規則一致，否則視為無效。',
+        kind: 'secret',
+      },
+    ]}
+    legend={{ normal: '公開可見或不涉及秘密', secret: '用到共享秘密、訊息金鑰或明文' }}
+    caption="Alice 的「放進事件並簽章」用到她的私鑰，但被簽的內容本身已是密文，所以標成一般步驟。"
+  />
 
-// HKDF 密鑰派生
-// 1. Extract: 從共享點提取偽隨機密鑰
-const prk = hkdf.extract(sha256, sharedX, salt)
+  <h2>payload 長什麼樣</h2>
+  <p>
+    base64 解開後依序是：版本、nonce、密文、MAC。下圖直接拆開 NIP-44
+    原文附的測試向量（明文是一個字元
+    <code>"a"</code>），所以是最短的 payload：99 bytes，base64 後 132 字元。
+  </p>
+  <ByteLayout
+    tone="quantum"
+    label="Fig. 2"
+    title="NIP-44 v2 payload：測試向量的 99 bytes"
+    fields={[
+      {
+        name: 'version',
+        bytes: 1,
+        desc: '版本 <code>0x02</code>。解碼時遇到不認得的版本，必須回報「不支援此版本」；payload 以 <code>#</code> 開頭（未來的非 base64 編碼）也一樣，不能只說 base64 無效。',
+        hex: hx(version),
+      },
+      {
+        name: 'nonce',
+        bytes: 32,
+        desc: '32 bytes 的 nonce：既是 HKDF-expand 的 info，也是 MAC 的附加資料（AAD）。測試向量刻意用固定值 1；實際使用必須每則訊息用 CSPRNG 重新產生。',
+        hex: hx(nonce),
+      },
+      {
+        name: 'ciphertext',
+        bytes: ciphertext.length,
+        desc: `填充後明文的 ChaCha20 密文，長度與填充後明文相同：2 bytes 長度前綴 + 32 bytes（1 byte 明文 + 31 個零）= ${ciphertext.length} bytes。`,
+        hex: hx(ciphertext),
+      },
+      {
+        name: 'MAC',
+        bytes: 32,
+        desc: 'HMAC-SHA256(hmac_key, nonce ‖ ciphertext)。解密時先比對它，不相符就停。',
+        hex: hx(mac),
+      },
+    ]}
+    total={`共 ${raw.length} bytes；固定開銷 65 bytes（1 + 32 + 32）`}
+    caption="位元組由建置時 base64 解碼原文測試向量（<code>sec1</code> = 1、<code>sec2</code> = 2）得出。本站沒有 ChaCha20／HKDF／HMAC 實作，所以這張圖不重新加密，只顯示向量本身。"
+  />
+  <p>解碼前的長度檢查可以擋掉明顯無效的輸入：base64 至少 132 字元，解碼後至少 99 bytes。</p>
 
-// 2. Expand: 擴展為對話密鑰
-const conversationKey = hkdf.expand(sha256, prk, "nip44-v2", 32)
-
-// conversationKey 用於所有該對話的加密/解密`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">填充機制</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    NIP-44 使用固定長度填充來隱藏訊息的實際長度：
+  <h2>填充：隱藏一部分長度</h2>
+  <p>
+    明文長度 1 到 4,294,967,295 bytes（2<sup>32</sup> − 1）。加密前先加 big-endian 長度前綴：未滿 65,536
+    bytes 用 2 bytes（u16）；65,536 bytes 以上（含）用 6 bytes（兩個 0 再接 u32），開頭兩個 0 就是「擴充格式」的訊號。然後補零到一個「級距」：32
+    bytes 以下一律 32；再往上依不小於長度的 2 的次方分格，最多 256 時每格 32 bytes，更大時每格是該次方的
+    1/8。
+  </p>
+  <NsA1Nip44Pad label="Fig. 3" />
+  <p>
+    注意 65,535 與 65,536 bytes 的填充後長度都是 65,536，但前綴分別是 2 與 6 bytes；65,537
+    則跳到下一級 81,920。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 填充長度表（預定義的固定長度）
-const PADDING_SIZES = [
-  32, 64, 128, 256, 512, 1024, 2048, 4096,
-  8192, 16384, 32768, 65536
-]
+  <h2>為什麼這樣設計、做不到什麼</h2>
+  <table>
+    <thead>
+      <tr><th>選擇</th><th>而不是</th><th>原因</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ChaCha20</td><td>AES</td><td>較快，對多金鑰攻擊更安全</td></tr>
+      <tr>
+        <td>ChaCha20</td><td>XChaCha20</td>
+        <td>XChaCha 未標準化；每則訊息都有新的（金鑰, nonce），不需要它對 nonce 碰撞的額外抵抗力</td
+        >
+      </tr>
+      <tr><td>HMAC-SHA256</td><td>Poly1305</td><td>多項式 MAC 容易偽造得多</td></tr>
+      <tr
+        ><td>SHA-256</td><td>SHA-3、BLAKE</td><td
+          >Nostr 本來就在用；BLAKE 的速度優勢在非平行環境較小</td
+        ></tr
+      >
+      <tr><td>自訂填充</td><td>padmé</td><td>對短訊息洩漏得更少</td></tr>
+    </tbody>
+  </table>
+  <Callout type="warning" title="NIP-44 不保證的事">
+    <ul>
+      <li><strong>沒有否認性</strong>：可以證明事件是某把金鑰簽的。</li>
+      <li><strong>沒有前向保密與事後安全</strong>：私鑰外洩，過去與未來的對話都能被解密。</li>
+      <li><strong>沒有後量子安全</strong>：夠強的量子電腦能解開訊息。</li>
+      <li>
+        <strong>中繼資料外洩</strong>：IP 位址、<code>created_at</code
+        >、大約的訊息長度都看得到；也不支援附件。
+      </li>
+    </ul>
+    <p>高風險情境應使用專門的端對端加密通訊軟體，Nostr 只用來交換聯絡方式。</p>
+  </Callout>
 
-function calcPaddedLen(unpaddedLen) {
-  // 找到大於訊息長度的最小填充長度
-  for (const size of PADDING_SIZES) {
-    if (unpaddedLen <= size) return size
-  }
-  throw new Error('Message too long')
-}
-
-// 填充格式：[2 bytes 長度][訊息][零填充]
-function pad(message) {
-  const len = message.length
-  const paddedLen = calcPaddedLen(len + 2) // +2 for length prefix
-  const padded = new Uint8Array(paddedLen)
-
-  // 寫入長度（big-endian）
-  padded[0] = (len >> 8) & 0xff
-  padded[1] = len & 0xff
-
-  // 寫入訊息
-  padded.set(message, 2)
-
-  return padded
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">XChaCha20-Poly1305</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    NIP-44 使用 XChaCha20-Poly1305 進行認證加密：
-  </p>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >元件</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >說明</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">XChaCha20</td>
-          <td class="py-3 px-4">串流加密，24-byte nonce，防止 nonce 重用</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">Poly1305</td>
-          <td class="py-3 px-4">訊息認證碼（MAC），確保完整性</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">AEAD</td>
-          <td class="py-3 px-4">認證加密，同時提供機密性和完整性</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">程式碼範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">加密</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { xchacha20poly1305 } from '@noble/ciphers/chacha'
-import { hkdf } from '@noble/hashes/hkdf'
-import { sha256 } from '@noble/hashes/sha256'
-import * as secp256k1 from '@noble/secp256k1'
-
-function encrypt(privateKey, recipientPubkey, message) {
-  // 1. ECDH 計算共享點
-  const sharedX = secp256k1.getSharedSecret(
-    privateKey,
-    recipientPubkey
-  ).slice(1, 33)
-
-  // 2. HKDF 派生對話密鑰
-  const conversationKey = hkdf(
-    sha256,
-    sharedX,
-    new Uint8Array(32), // salt
-    'nip44-v2',
-    32
-  )
-
-  // 3. 生成隨機 nonce
-  const nonce = crypto.getRandomValues(new Uint8Array(24))
-
-  // 4. 填充訊息
-  const padded = pad(new TextEncoder().encode(message))
-
-  // 5. XChaCha20-Poly1305 加密
-  const cipher = xchacha20poly1305(conversationKey, nonce)
-  const ciphertext = cipher.encrypt(padded)
-
-  // 6. 組合輸出：version || nonce || ciphertext
-  const result = new Uint8Array(1 + 24 + ciphertext.length)
-  result[0] = 2  // version 2
-  result.set(nonce, 1)
-  result.set(ciphertext, 25)
-
-  return base64.encode(result)
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">解密</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`function decrypt(privateKey, senderPubkey, payload) {
-  const data = base64.decode(payload)
-
-  // 1. 解析版本
-  const version = data[0]
-  if (version !== 2) throw new Error('Unsupported version')
-
-  // 2. 提取 nonce 和密文
-  const nonce = data.slice(1, 25)
-  const ciphertext = data.slice(25)
-
-  // 3. ECDH 計算共享點
-  const sharedX = secp256k1.getSharedSecret(
-    privateKey,
-    senderPubkey
-  ).slice(1, 33)
-
-  // 4. HKDF 派生對話密鑰
-  const conversationKey = hkdf(
-    sha256,
-    sharedX,
-    new Uint8Array(32),
-    'nip44-v2',
-    32
-  )
-
-  // 5. XChaCha20-Poly1305 解密
-  const cipher = xchacha20poly1305(conversationKey, nonce)
-  const padded = cipher.decrypt(ciphertext)
-
-  // 6. 移除填充
-  return unpad(padded)
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全改進</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">認證加密</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Poly1305 MAC 確保密文未被竄改，防止 padding oracle 和 bit-flipping 攻擊。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">密鑰隔離</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        HKDF 密鑰派生將 ECDH 共享點轉換為專用密鑰，提供更好的密鑰分離。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">長度隱藏</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        固定長度填充隱藏訊息的實際長度，防止基於長度的流量分析。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">版本控制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        內建版本欄位允許未來升級加密方案而保持向後兼容。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// NIP-44 加密可用於多種事件類型
-
-// Kind 4: 私訊（建議使用 NIP-44 而非 NIP-04）
-// Kind 1059: Gift Wrap（用於隱藏元資料）
-// 其他需要加密的自定義事件類型
-
-// 範例：使用 NIP-44 加密的私訊
-{
-  "kind": 4,
-  "content": "<NIP-44 加密的內容>",
-  "tags": [
-    ["p", "<接收者公鑰>"]
-  ],
-  ...
-}`}</code></pre>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>實作建議：</strong>
-      使用經過審計的加密庫如 @noble/ciphers 和 @noble/hashes。 不要自己實現加密算法。測試向量可在 NIP-44
-      規範中找到。
-    </p>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>注意：</strong>
-      NIP-44 仍然沒有前向保密（Forward Secrecy）。如果長期私鑰洩露， 過去的所有訊息都可能被解密。對於高度敏感的通訊，
-      考慮使用支持 PFS 的協議。
-    </p>
-  </div>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-17">NIP-17 私訊</a>：用 NIP-44 加密與 NIP-59 包裝的私訊規格</li>
+    <li>
+      <a href="/tech/nostr/nip-59">NIP-59 Gift Wrap</a>：把任何事件封裝起來，遮蔽大部分中繼資料
+    </li>
+    <li><a href="/tech/nostr/nip-04">NIP-04 加密私訊</a>：官方已不建議使用，改用 NIP-17</li>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：外層事件與簽章</li>
+  </ul>
 </ArticleLayout>

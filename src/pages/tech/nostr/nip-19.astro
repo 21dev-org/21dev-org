@@ -1,388 +1,164 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import NsA1Nip19 from '@/components/doc/NsA1Nip19.astro';
+import { bech32Decode, parseTlv } from '@/lib/nostr';
+import { bytesToHex } from '@/lib/sha256';
+
+// NIP-19 原文的 nprofile 測試向量，建置時拆成 TLV
+const NPROFILE =
+  'nprofile1qqsrhuxx8l9ex335q7he0f09aej04zpazpl0ne2cgukyawd24mayt8gpp4mhxue69uhhytnc9e3k7mgpz4mhxue69uhkg6nzv9ejuumpv34kytnrdaksjlyr9p';
+const { bytes } = bech32Decode(NPROFILE);
+const items = parseTlv(bytes);
+const hx = (b: Uint8Array) => bytesToHex(b).replace(/(..)(?!$)/g, '$1 ');
+const ascii = (b: Uint8Array) => new TextDecoder().decode(b);
+const tlvFields = items.flatMap((it) => [
+  {
+    name: `T=${it.t} L=${it.l}`,
+    bytes: 2,
+    desc:
+      it.t === 0
+        ? '類型 <code>0</code>（special）、長度 32。對 <code>nprofile</code> 來說，special 是 32 bytes 的公鑰。'
+        : `類型 <code>1</code>（relay）、長度 ${it.l}。中繼器可以出現不只一次。`,
+    hex: hx(Uint8Array.of(it.t, it.l)),
+  },
+  it.t === 0
+    ? {
+        name: '公鑰',
+        bytes: it.l,
+        desc: `個人檔案的公鑰：<code>${bytesToHex(it.v)}</code>。`,
+        hex: hx(it.v),
+      }
+    : {
+        name: '中繼器',
+        bytes: it.l,
+        desc: `ASCII 編碼的中繼器網址 <code>${ascii(it.v)}</code>：在這裡比較可能找到這個人的事件。`,
+        hex: hx(it.v),
+      },
+]);
 ---
 
 <ArticleLayout
   title="NIP-19 bech32 編碼"
-  description="深入了解 Nostr 的 bech32 編碼標準，包括 npub、nsec、note、nprofile、nevent、naddr 等實體編碼格式。"
+  description="npub、nsec、note 讓 32 bytes 的金鑰與 id 不會被搞混；nprofile、nevent、naddr 用 TLV 夾帶中繼器、作者與 kind。附可操作的解碼器與編碼器。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
     { label: 'NIP-19 bech32 編碼' },
   ]}
   difficulty="intermediate"
-  readingTime="10 分鐘"
+  readingTime="8 分鐘"
+  tags={['NIP-19']}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 NIP-19？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    NIP-19 定義了 Nostr 中各種實體的 bech32 編碼格式。這些格式讓用戶可以方便地分享公鑰、 事件 ID
-    和其他資訊，同時包含校驗碼防止輸入錯誤。所有 NIP-19 編碼都以特定前綴開頭，
-    讓應用程式可以識別其類型。
+  <TLDR>
+    <p>
+      ① 公鑰、私鑰、事件 id 都是 32 bytes；NIP-19 用不同的 bech32 前綴把它們分開：npub、nsec、note。
+    </p>
+    <p>
+      ② nprofile、nevent、naddr 用 TLV 夾帶中繼器、作者、kind 等提示，讓別的 App 更容易找到內容。
+    </p>
+    <p>③ 這些格式只給人看、複製貼上和做 QR code；事件與過濾條件裡一律用十六進位。</p>
+  </TLDR>
+
+  <h2>三種裸格式</h2>
+  <p>
+    私鑰、公鑰與事件 id 都是 32 bytes 的字串，很容易混在一起。NIP-19 用
+    <strong>bech32</strong>（不是 bech32m）加上不同前綴，讓人一眼分得出來：
+  </p>
+  <table>
+    <thead>
+      <tr><th>前綴</th><th>內容</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>npub</code></td><td>公鑰</td>
+        <td><code>3bf0c63f…459d</code> → <code>npub180cvv07t…syjh6w6</code></td>
+      </tr>
+      <tr>
+        <td><code>nsec</code></td><td>私鑰</td>
+        <td>不要分享，見下方警告</td>
+      </tr>
+      <tr><td><code>note</code></td><td>事件 id</td><td>32 bytes 的 id</td></tr>
+    </tbody>
+  </table>
+  <p>
+    這些編碼<strong>不能</strong>用在 NIP-01 事件或過濾條件裡，<code>npub</code> 也不能用在 NIP-05 的
+    JSON 回應裡：那些地方只接受十六進位。建議程式內部也用十六進位或二進位儲存，只在顯示與輸入時轉換；目前客戶端仍應同時接受十六進位與
+    <code>npub</code> 輸入。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>Bech32 優勢：</strong>
-      採用人類可讀的前綴、不區分大小寫、內建錯誤檢測， 且不會混淆相似字元（如 0/O、1/l）。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">基本編碼類型</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >前綴</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >全名</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >內容</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >用途</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-green-600 dark:text-green-400">npub</td>
-          <td class="py-3 px-4">Nostr Public Key</td>
-          <td class="py-3 px-4">32 bytes 公鑰</td>
-          <td class="py-3 px-4">分享個人資料</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-red-600 dark:text-red-400">nsec</td>
-          <td class="py-3 px-4">Nostr Secret Key</td>
-          <td class="py-3 px-4">32 bytes 私鑰</td>
-          <td class="py-3 px-4">備份/導入（勿分享）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-blue-600 dark:text-blue-400">note</td>
-          <td class="py-3 px-4">Note ID</td>
-          <td class="py-3 px-4">32 bytes 事件 ID</td>
-          <td class="py-3 px-4">分享單一貼文</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>安全警告：</strong>
-      nsec 是你的私鑰，絕對不要分享給任何人！ 如果有人取得你的 nsec，他們可以完全控制你的帳號。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">TLV 編碼類型</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    進階編碼使用 TLV（Type-Length-Value）格式，可以包含額外的中繼資料：
+  <h2>帶附加資訊：TLV</h2>
+  <p>
+    分享個人檔案或事件時，可以順便附上「去哪個中繼器找」等資訊。這類前綴的資料部分是一串
+    <strong>TLV</strong>：類型 T 與長度 L 各 1 byte（0–255），後面接 L bytes 的值 V。
   </p>
+  <table>
+    <thead>
+      <tr><th>T</th><th>名稱</th><th>nprofile</th><th>nevent</th><th>naddr</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>0</code></td><td>special</td><td>公鑰（32 bytes）</td><td>事件 id（32 bytes）</td>
+        <td><code>d</code> 標籤值；可取代事件用空字串</td>
+      </tr>
+      <tr>
+        <td><code>1</code></td><td>relay</td><td colspan="3"
+          >可選、可重複；ASCII 編碼的中繼器網址</td
+        >
+      </tr>
+      <tr>
+        <td><code>2</code></td><td>author</td><td>—</td><td>可選：作者公鑰（32 bytes）</td>
+        <td>必填：作者公鑰（32 bytes）</td>
+      </tr>
+      <tr>
+        <td><code>3</code></td><td>kind</td><td>—</td><td>可選：32 位元無號整數，big-endian</td>
+        <td>必填：32 位元無號整數，big-endian</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    另有 <code>nrelay</code>（單一中繼器），已標為棄用。下圖是 NIP-19 原文的 <code>nprofile</code>
+    範例，拆開後的每一個位元組：
+  </p>
+  <ByteLayout
+    tone="quantum"
+    label="Fig. 1"
+    title="nprofile 範例的 TLV：一個公鑰、兩個中繼器"
+    fields={tlvFields}
+    total={`資料部分共 ${bytes.length} bytes：${items.length} 個 TLV 項目`}
+    caption="由 <code>@/lib/nostr</code> 在建置時解碼 NIP-19 原文的測試向量得出。中繼器網址只是範例文字。"
+  />
 
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >前綴</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >包含資訊</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >用途</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-purple-600 dark:text-purple-400">nprofile</td>
-          <td class="py-3 px-4">公鑰 + 中繼器列表</td>
-          <td class="py-3 px-4">確保能找到用戶</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-orange-600 dark:text-orange-400">nevent</td>
-          <td class="py-3 px-4">事件 ID + 中繼器 + 作者</td>
-          <td class="py-3 px-4">確保能找到事件</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-cyan-600 dark:text-cyan-400">naddr</td>
-          <td class="py-3 px-4">kind + 作者 + d-tag + 中繼器</td>
-          <td class="py-3 px-4">可替換事件地址</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono text-yellow-600 dark:text-yellow-400">nrelay</td>
-          <td class="py-3 px-4">中繼器 URL</td>
-          <td class="py-3 px-4">分享中繼器</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">TLV 欄位類型</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// TLV 類型定義
-0: special    // 主要資料（pubkey 或 event id）
-1: relay      // 中繼器 URL（可多個）
-2: author     // 作者公鑰（用於 nevent）
-3: kind       // 事件類型（用於 naddr）
-
-// nprofile 結構
-{
-  type: 0,  data: <32 bytes pubkey>
-  type: 1,  data: "wss://relay1.example.com"
-  type: 1,  data: "wss://relay2.example.com"
-}
-
-// nevent 結構
-{
-  type: 0,  data: <32 bytes event id>
-  type: 1,  data: "wss://relay.example.com"
-  type: 2,  data: <32 bytes author pubkey>
-}
-
-// naddr 結構（可替換事件）
-{
-  type: 0,  data: "article-slug"        // d-tag
-  type: 1,  data: "wss://relay.example.com"
-  type: 2,  data: <32 bytes author pubkey>
-  type: 3,  data: <4 bytes kind, big-endian>
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">程式碼範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">編碼與解碼</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { nip19 } from 'nostr-tools'
-
-// 編碼公鑰為 npub
-const pubkey = '3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d'
-const npub = nip19.npubEncode(pubkey)
-// npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6
-
-// 解碼 npub
-const decoded = nip19.decode(npub)
-// { type: 'npub', data: '3bf0c63f...' }
-
-// 編碼事件 ID 為 note
-const eventId = 'e0b0f76c...'
-const note = nip19.noteEncode(eventId)
-
-// 編碼私鑰為 nsec（謹慎處理！）
-const privkey = '...'
-const nsec = nip19.nsecEncode(privkey)`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">TLV 編碼</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { nip19 } from 'nostr-tools'
-
-// 建立 nprofile（帶中繼器資訊的用戶資料）
-const nprofile = nip19.nprofileEncode({
-  pubkey: '3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d',
-  relays: [
-    'wss://relay.damus.io',
-    'wss://nos.lol'
-  ]
-})
-
-// 建立 nevent（帶中繼器資訊的事件）
-const nevent = nip19.neventEncode({
-  id: 'e0b0f76c...',
-  relays: ['wss://relay.example.com'],
-  author: '3bf0c63f...'
-})
-
-// 建立 naddr（可替換事件地址）
-const naddr = nip19.naddrEncode({
-  identifier: 'my-article-slug',  // d-tag
-  pubkey: '3bf0c63f...',
-  kind: 30023,  // long-form content
-  relays: ['wss://relay.example.com']
-})
-
-// 解碼任何 NIP-19 字串
-const result = nip19.decode(nprofile)
-// {
-//   type: 'nprofile',
-//   data: {
-//     pubkey: '3bf0c63f...',
-//     relays: ['wss://relay.damus.io', 'wss://nos.lol']
-//   }
-// }`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">通用解碼器</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { nip19 } from 'nostr-tools'
-
-function parseNostrEntity(input) {
-  try {
-    const decoded = nip19.decode(input)
-
-    switch (decoded.type) {
-      case 'npub':
-        return { type: 'user', pubkey: decoded.data }
-
-      case 'nprofile':
-        return {
-          type: 'user',
-          pubkey: decoded.data.pubkey,
-          relays: decoded.data.relays
-        }
-
-      case 'note':
-        return { type: 'event', id: decoded.data }
-
-      case 'nevent':
-        return {
-          type: 'event',
-          id: decoded.data.id,
-          relays: decoded.data.relays,
-          author: decoded.data.author
-        }
-
-      case 'naddr':
-        return {
-          type: 'address',
-          kind: decoded.data.kind,
-          pubkey: decoded.data.pubkey,
-          identifier: decoded.data.identifier,
-          relays: decoded.data.relays
-        }
-
-      case 'nsec':
-        console.warn('處理私鑰！請謹慎！')
-        return { type: 'privkey', data: decoded.data }
-
-      default:
-        return { type: 'unknown', data: decoded }
-    }
-  } catch (e) {
-    return { type: 'invalid', error: e.message }
-  }
-}
-
-// 使用
-const entity = parseNostrEntity('npub1...')
-if (entity.type === 'user') {
-  console.log('公鑰:', entity.pubkey)
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">範例編碼</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// npub 範例（fiatjaf）
-npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6
-
-// 對應的 hex 公鑰
-3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d
-
-// nprofile 範例（同一用戶，帶中繼器）
-nprofile1qqsrhuxx8l9ex335q7he0f09aej04zpazpl0ne2cgukyawd24mayt8gpp4mhxue69uhhytnc9e3k7mgpz4mhxue69uhkg6nzv9ejuumpv34kytnrdaksjlyr9p
-
-// nevent 範例
-nevent1qqst8cujky046negxgwwm5ynqwn53t8aqjr6afd8g59nfqwxpdhylpcpzamhxue69uhhyetvv9ujuetd9ehx7um5wge5wqhh5...
-
-// naddr 範例（長文章）
-naddr1qqxnzdesxqmnxvpexqunzvpcqy28wumn8ghj7un9d3shjtnyv9kh2uewd9hj7qg4waehxw309ahx7um5wghx6at5d9h8jampd3kx2apwvdhk6...`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">使用場景對比</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >場景</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >推薦格式</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >原因</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">分享個人資料</td>
-          <td class="py-3 px-4 font-mono">nprofile</td>
-          <td class="py-3 px-4">包含中繼器，更容易找到</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">簡單顯示公鑰</td>
-          <td class="py-3 px-4 font-mono">npub</td>
-          <td class="py-3 px-4">簡短易讀</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">分享貼文連結</td>
-          <td class="py-3 px-4 font-mono">nevent</td>
-          <td class="py-3 px-4">包含中繼器和作者</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">分享文章連結</td>
-          <td class="py-3 px-4 font-mono">naddr</td>
-          <td class="py-3 px-4">可替換事件需要 naddr</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">應用內部使用</td>
-          <td class="py-3 px-4 font-mono">hex</td>
-          <td class="py-3 px-4">無需編碼開銷</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">最佳實踐</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">建議做法</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>對外分享時使用 nprofile/nevent</li>
-        <li>顯示時優先使用 bech32 格式</li>
-        <li>解碼時處理所有可能的類型</li>
-        <li>驗證編碼的校驗碼</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-red-500/30 bg-red-500/10">
-      <h4 class="font-semibold text-red-700 dark:text-red-400 mb-2">避免做法</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>永遠不要分享 nsec</li>
-        <li>不要在日誌中記錄私鑰</li>
-        <li>不要假設編碼類型</li>
-        <li>不要忽略解碼錯誤</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>提示：</strong>
-      大多數 Nostr 客戶端會自動解析貼文中的 NIP-19 編碼並轉換為可點擊的連結。 例如輸入 npub1... 會自動變成用戶資料連結。
+  <h2>動手解碼與編碼</h2>
+  <p>
+    貼上任何 NIP-19 字串看它拆成什麼；改一個字元，校驗碼就會失敗。切到「編碼」，填欄位組出自己的
+    <code>nevent</code> 或 <code>naddr</code>，下方同時列出 TLV。
+  </p>
+  <NsA1Nip19 label="Fig. 2" />
+  <Callout type="danger" title="nsec 就是你的帳號">
+    <p>
+      拿到 <code>nsec</code> 的人就能用你的身分簽任何事件。不要把它貼進網頁、聊天或截圖；上面的工具只會解開兩把公開的測試私鑰，其他
+      nsec 一律拒絕顯示。
     </p>
-  </div>
+  </Callout>
+
+  <h2>實作注意</h2>
+  <ul>
+    <li><strong>不認得的 TLV 要忽略</strong>：解碼時遇到未知或不支援的類型，應略過而不是報錯。</li>
+    <li><strong>長度上限</strong>：bech32 字串應限制在 5000 字元以內。</li>
+    <li>
+      <strong>TLV 的長度只有 1 byte</strong>：單一中繼器網址或 <code>d</code> 識別碼超過 255 bytes 就放不進去。
+    </li>
+  </ul>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/nostr/nip-21">NIP-21 nostr: URI</a>：以 <code>nostr:</code> 開頭的 URI 格式
+    </li>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：事件裡用的十六進位格式</li>
+    <li><a href="/tech/nostr/keys">金鑰</a>：公鑰與私鑰從哪裡來</li>
+  </ul>
 </ArticleLayout>

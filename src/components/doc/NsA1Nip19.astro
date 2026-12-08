@@ -1,0 +1,609 @@
+---
+/**
+ * NIP-19 decoder / encoder. Decode: paste a bech32 entity and see its prefix,
+ * fields and (for nprofile / nevent / naddr) every TLV item. Encode: fill in
+ * fields and get the bech32 string plus its TLV bytes.
+ *
+ * All coding goes through `@/lib/nostr` (bech32Decode, nip19Decode,
+ * nip19Encode, parseTlv). Extra checks done here because the lib does not:
+ * 5000-char cap (19.md:70), one-byte TLV length (≤ 255 bytes per value),
+ * 32-byte hex for keys / ids, ASCII relays (19.md:48), nrelay deprecated.
+ * Private keys: only the two published test secrets are ever shown decoded;
+ * any other nsec is refused, and the encoder never produces nsec.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+import { DEMO_SECRET, getPublicKey, nip19Encode, signEvent } from '@/lib/nostr';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const {
+  label = '互動圖',
+  title = 'NIP-19 解碼與編碼',
+  caption = '全部在你的瀏覽器裡計算，不會連線，也不會儲存輸入。前三個範例是 NIP-19 原文的測試向量；nevent、naddr 範例由公開測試金鑰（BIP-340 測試向量 #1）產生。中繼器網址只當文字顯示，不會被開啟。',
+} = Astro.props;
+
+const pub = getPublicKey(DEMO_SECRET);
+const note = signEvent(
+  { pubkey: '', created_at: 1767225600, kind: 1, tags: [], content: 'hello nostr' },
+  DEMO_SECRET
+);
+const relay = 'wss://relay.example.com';
+const presets = [
+  {
+    name: 'npub（原文範例）',
+    value: 'npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg',
+  },
+  {
+    name: 'nsec（原文範例）',
+    value: 'nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5',
+  },
+  {
+    name: 'nprofile（原文範例）',
+    value:
+      'nprofile1qqsrhuxx8l9ex335q7he0f09aej04zpazpl0ne2cgukyawd24mayt8gpp4mhxue69uhhytnc9e3k7mgpz4mhxue69uhkg6nzv9ejuumpv34kytnrdaksjlyr9p',
+  },
+  {
+    name: 'nevent（示範）',
+    value: nip19Encode({ type: 'nevent', id: note.id, relays: [relay], author: pub, kind: 1 }),
+  },
+  {
+    name: 'naddr（示範）',
+    value: nip19Encode({
+      type: 'naddr',
+      identifier: 'hello-world',
+      pubkey: pub,
+      kind: 30023,
+      relays: [relay],
+    }),
+  },
+];
+const encDefaults = { hex: note.id, author: pub, kind: '1', relays: relay, identifier: '' };
+const field =
+  'mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--quantum)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="貼上或填寫" caption={caption} tone="quantum">
+  <div data-ns-a1-nip19 data-demo-pub={pub} data-demo-id={note.id}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="模式">
+      <button type="button" class="v-btn" data-n19-tab="dec" aria-pressed="true">解碼</button>
+      <button type="button" class="v-btn" data-n19-tab="enc" aria-pressed="false">編碼</button>
+    </div>
+
+    <!-- decode -->
+    <div class="mt-4" data-n19-panel="dec">
+      <label class="block">
+        <span class="text-[12px] text-[var(--text-secondary)]"
+          >bech32 字串（npub、note、nprofile…）</span
+        >
+        <textarea
+          rows="3"
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="off"
+          data-n19-in
+          class:list={[field, 'py-2 [overflow-wrap:anywhere]']}>{presets[2].value}</textarea
+        >
+      </label>
+      <p class="n19-err mt-1.5 text-[12px]" data-n19-err hidden></p>
+      <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例">
+        {
+          presets.map((p) => (
+            <button type="button" class="v-btn" data-n19-preset={p.value} aria-pressed="false">
+              {p.name}
+            </button>
+          ))
+        }
+      </div>
+      <p
+        class="n19-warn mt-3 rounded-xl border p-3 text-sm leading-relaxed"
+        data-n19-nsec
+        role="note"
+      >
+        <strong>不要把自己的 nsec 貼到任何網頁，包括這一頁。</strong
+        >這裡只會解開兩把公開的測試私鑰；其他 nsec 一律不顯示內容。
+      </p>
+      <div class="mt-4" aria-live="polite" data-n19-out></div>
+    </div>
+
+    <!-- encode -->
+    <div class="mt-4" data-n19-panel="enc" hidden>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="block">
+          <span class="text-[12px] text-[var(--text-secondary)]">類型</span>
+          <select data-e-type class:list={[field, 'h-10']}>
+            <option value="npub">npub（公鑰）</option>
+            <option value="note">note（事件 id）</option>
+            <option value="nprofile">nprofile（公鑰 + 中繼器）</option>
+            <option value="nevent" selected>nevent（事件 + 中繼器、作者、kind）</option>
+            <option value="naddr">naddr（可定址事件座標）</option>
+          </select>
+        </label>
+        <p class="self-end text-[12px] leading-relaxed text-[var(--text-tertiary)]">
+          這裡不提供 nsec 編碼：私鑰不該經過任何網頁。
+        </p>
+      </div>
+      <div class="mt-3 grid gap-3" data-e-fields>
+        <label class="block" data-e-row="hex">
+          <span class="text-[12px] text-[var(--text-secondary)]" data-e-hexlabel
+            >事件 id（64 字元小寫十六進位）</span
+          >
+          <input
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            data-e="hex"
+            value={encDefaults.hex}
+            class:list={[field, 'h-10']}
+          />
+          <span class="n19-err mt-1 block text-[12px]" data-e-err="hex" hidden></span>
+        </label>
+        <label class="block" data-e-row="identifier">
+          <span class="text-[12px] text-[var(--text-secondary)]"
+            >識別碼（d 標籤值；可取代事件留空）</span
+          >
+          <input
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            data-e="identifier"
+            value={encDefaults.identifier}
+            class:list={[field, 'h-10']}
+          />
+          <span class="n19-err mt-1 block text-[12px]" data-e-err="identifier" hidden></span>
+        </label>
+        <label class="block" data-e-row="author">
+          <span class="text-[12px] text-[var(--text-secondary)]" data-e-authlabel
+            >作者公鑰（可省略）</span
+          >
+          <input
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            data-e="author"
+            value={encDefaults.author}
+            class:list={[field, 'h-10']}
+          />
+          <span class="n19-err mt-1 block text-[12px]" data-e-err="author" hidden></span>
+        </label>
+        <label class="block" data-e-row="kind">
+          <span class="text-[12px] text-[var(--text-secondary)]" data-e-kindlabel
+            >kind（可省略）</span
+          >
+          <input
+            type="text"
+            inputmode="numeric"
+            spellcheck="false"
+            autocomplete="off"
+            data-e="kind"
+            value={encDefaults.kind}
+            class:list={[field, 'h-10 max-w-[12rem]']}
+          />
+          <span class="n19-err mt-1 block text-[12px]" data-e-err="kind" hidden></span>
+        </label>
+        <label class="block" data-e-row="relays">
+          <span class="text-[12px] text-[var(--text-secondary)]"
+            >中繼器（每行一個，可省略、可多個）</span
+          >
+          <textarea
+            rows="2"
+            spellcheck="false"
+            autocomplete="off"
+            data-e="relays"
+            class:list={[field, 'py-2']}>{encDefaults.relays}</textarea
+          >
+          <span class="n19-err mt-1 block text-[12px]" data-e-err="relays" hidden></span>
+        </label>
+      </div>
+      <div class="mt-4" aria-live="polite" data-e-out></div>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  /* utility display classes (block, grid) would otherwise beat [hidden] */
+  [data-ns-a1-nip19] :global([hidden]) {
+    display: none !important;
+  }
+  [data-ns-a1-nip19] .n19-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-a1-nip19] :is(input, textarea)[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-a1-nip19] .n19-warn {
+    border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+    background: color-mix(in srgb, var(--danger) 7%, transparent);
+    color: var(--text-secondary);
+  }
+  [data-ns-a1-nip19] .n19-warn strong {
+    color: var(--danger-ink);
+  }
+  [data-ns-a1-nip19] :global(.n19-tlv) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  [data-ns-a1-nip19] :global(.n19-tlv :is(th, td)) {
+    border-top: 1px solid var(--border-default);
+    padding: 0.45rem 0.5rem;
+    text-align: left;
+    vertical-align: top;
+  }
+  [data-ns-a1-nip19] :global(.n19-tlv th) {
+    color: var(--text-tertiary);
+    font-weight: 500;
+  }
+  [data-ns-a1-nip19] :global(.n19-tlv td) {
+    color: var(--text-secondary);
+  }
+  [data-ns-a1-nip19] :global(.n19-mono) {
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    color: var(--text-primary);
+  }
+  [data-ns-a1-nip19] :global(.n19-num) {
+    font-family: var(--font-mono);
+    white-space: nowrap;
+    color: var(--text-primary);
+  }
+  [data-ns-a1-nip19] :global(.n19-ok) {
+    color: var(--ok-ink);
+  }
+  [data-ns-a1-nip19] :global(.n19-muted) {
+    color: var(--text-tertiary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import {
+    bech32Decode,
+    nip19Decode,
+    nip19Encode,
+    parseTlv,
+    DEMO_SECRET,
+    type Nip19,
+  } from '@/lib/nostr';
+  import { bytesToHex } from '@/lib/sha256';
+  import { parseIntStrict, reflect, type Parsed } from '@/lib/validate';
+
+  const MAX_CHARS = 5000; // NIP-19: SHOULD be limited to 5000 characters
+  const NIP19_VECTOR_NSEC = '67dea2ed018072d675f5415ecfaed7d2597555e202d85b3d65ea4e58d2d92ffa';
+
+  const esc = (s: string) =>
+    s.replace(
+      /[&<>"']/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!
+    );
+  const ok = <T,>(value: T): Parsed<T> => ({ ok: true, value });
+  const bad = <T,>(error: string): Parsed<T> => ({ ok: false, error });
+
+  const TYPE_NOTE: Record<string, string> = {
+    npub: '公鑰',
+    nsec: '私鑰',
+    note: '事件 id',
+    nprofile: '個人檔案：公鑰 + 中繼器提示',
+    nevent: '事件：id + 中繼器、作者、kind 提示',
+    naddr: '可定址事件座標：kind + 作者 + d 識別碼',
+  };
+
+  /** Human meaning of one TLV item, given the entity prefix. */
+  function tlvMeaning(hrp: string, t: number, v: Uint8Array): { name: string; value: string } {
+    const hex = bytesToHex(v);
+    if (t === 0) {
+      if (hrp === 'naddr')
+        return {
+          name: '0 special：d 識別碼',
+          value: v.length
+            ? esc(new TextDecoder().decode(v))
+            : '<span class="n19-muted">（空字串）</span>',
+        };
+      return { name: `0 special：${hrp === 'nevent' ? '事件 id' : '公鑰'}`, value: hex };
+    }
+    if (t === 1) return { name: '1 relay：中繼器', value: esc(new TextDecoder().decode(v)) };
+    if (t === 2) return { name: '2 author：作者公鑰', value: hex };
+    if (t === 3)
+      return {
+        name: '3 kind',
+        value:
+          v.length === 4
+            ? String(((v[0] << 24) | (v[1] << 16) | (v[2] << 8) | v[3]) >>> 0)
+            : `<span class="n19-muted">長度不是 4，略過</span>`,
+      };
+    return {
+      name: `${t}：未知類型`,
+      value: '<span class="n19-muted">依 NIP-19 忽略，不報錯</span>',
+    };
+  }
+
+  function tlvTable(hrp: string, bytes: Uint8Array): string {
+    const items = parseTlv(bytes);
+    const rows = items
+      .map((it) => {
+        const m = tlvMeaning(hrp, it.t, it.v);
+        return `<tr><td class="n19-num">${it.t}</td><td class="n19-num">${it.l}</td><td>${m.name}<div class="n19-mono mt-1">${m.value}</div>${m.value === bytesToHex(it.v) ? '' : `<div class="n19-mono n19-muted mt-1">${bytesToHex(it.v) || '（0 bytes）'}</div>`}</td></tr>`;
+      })
+      .join('');
+    return `<div class="mt-3 overflow-x-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)]"><table class="n19-tlv"><thead><tr><th>T</th><th>L</th><th>V（解讀／原始 bytes）</th></tr></thead><tbody>${rows}</tbody></table></div><p class="mt-2 text-[12px] n19-muted">資料部分共 ${bytes.length} bytes，${items.length} 個 TLV 項目；T、L 各 1 byte。</p>`;
+  }
+
+  function fieldsHtml(d: Nip19): string {
+    const row = (k: string, v: string) =>
+      `<div class="grid gap-1 sm:grid-cols-[7rem_minmax(0,1fr)]"><dt class="text-[12px] text-[var(--text-tertiary)]">${k}</dt><dd class="n19-mono text-[13px]">${v}</dd></div>`;
+    const relays = (r: string[]) =>
+      r.length ? r.map(esc).join('<br>') : '<span class="n19-muted">（沒有）</span>';
+    switch (d.type) {
+      case 'npub':
+      case 'note':
+      case 'nsec':
+        return row('hex', d.hex);
+      case 'nprofile':
+        return row('公鑰', d.pubkey) + row('中繼器', relays(d.relays));
+      case 'nevent':
+        return (
+          row('事件 id', d.id) +
+          row('中繼器', relays(d.relays)) +
+          row('作者', d.author ?? '<span class="n19-muted">（沒有）</span>') +
+          row(
+            'kind',
+            d.kind === undefined ? '<span class="n19-muted">（沒有）</span>' : String(d.kind)
+          )
+        );
+      case 'naddr':
+        return (
+          row('kind', String(d.kind)) +
+          row('作者', d.pubkey) +
+          row(
+            'd 識別碼',
+            d.identifier ? esc(d.identifier) : '<span class="n19-muted">（空字串）</span>'
+          ) +
+          row('中繼器', relays(d.relays))
+        );
+    }
+  }
+
+  type Decoded = { hrp: string; bytes: Uint8Array; d: Nip19; demoSecret: boolean };
+
+  function decode(raw: string, demo: string): Parsed<Decoded> {
+    const s = raw.trim();
+    if (s === '') return bad('請貼上一個 bech32 字串。');
+    if (s.length > MAX_CHARS)
+      return bad(
+        `太長了（${s.length.toLocaleString()} 字元）：NIP-19 建議 bech32 字串不超過 5000 字元。`
+      );
+    let hrp: string;
+    let bytes: Uint8Array;
+    try {
+      ({ hrp, bytes } = bech32Decode(s));
+    } catch (e) {
+      return bad(`不是有效的 bech32：${(e as Error).message}。`);
+    }
+    if (hrp === 'nrelay') return bad('nrelay 在 NIP-19 已標為棄用，這裡不解析。');
+    let d: Nip19;
+    try {
+      d = nip19Decode(s);
+    } catch (e) {
+      return bad(`${(e as Error).message}。`);
+    }
+    let demoSecret = false;
+    if (d.type === 'nsec') {
+      if (d.hex !== demo && d.hex !== NIP19_VECTOR_NSEC)
+        return bad(
+          '這是一把私鑰，而且不是本頁的公開測試金鑰，所以不顯示解碼結果。請刪掉它；如果它是你真正使用的私鑰，別再貼到任何地方。'
+        );
+      demoSecret = true;
+    }
+    return ok({ hrp, bytes, d, demoSecret });
+  }
+
+  /* ---------- encoder input checks (the lib does not do these) ---------- */
+  const HEX64 = /^[0-9a-f]{64}$/;
+  function hex32(raw: string, label: string): Parsed<string> {
+    const s = raw.trim();
+    if (s === '') return bad(`請輸入${label}。`);
+    const L = /[A-Za-z0-9]$/.test(label) ? `${label} ` : label;
+    if (/^[0-9a-f]+$/i.test(s) && s !== s.toLowerCase()) return bad(`${L}要用小寫十六進位。`);
+    if (!/^[0-9a-f]+$/.test(s)) return bad(`${L}只能包含 0–9、a–f。`);
+    if (!HEX64.test(s)) return bad(`${L}要剛好 64 個字元（32 bytes），目前 ${s.length} 個。`);
+    return ok(s);
+  }
+  const enc = new TextEncoder();
+  function relayList(raw: string): Parsed<string[]> {
+    const lines = raw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (const [i, l] of lines.entries()) {
+      if (!/^[\x20-\x7e]+$/.test(l))
+        return bad(`第 ${i + 1} 行含非 ASCII 字元：NIP-19 的中繼器以 ASCII 編碼。`);
+      if (l.length > 255)
+        return bad(
+          `第 ${i + 1} 行有 ${l.length} bytes：TLV 的長度欄只有 1 byte，單一值最多 255 bytes。`
+        );
+    }
+    return ok(lines);
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const demo = DEMO_SECRET;
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[data-n19-tab]')];
+    const panels = [...root.querySelectorAll<HTMLElement>('[data-n19-panel]')];
+
+    /* decode */
+    const input = root.querySelector<HTMLTextAreaElement>('[data-n19-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-n19-err]');
+    const out = root.querySelector<HTMLElement>('[data-n19-out]')!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-n19-preset]')];
+
+    const renderDec = () => {
+      const r = decode(input.value, demo);
+      reflect(input, err, r);
+      presets.forEach((p) =>
+        p.setAttribute('aria-pressed', String(p.dataset.n19Preset === input.value.trim()))
+      );
+      if (!r.ok) {
+        out.innerHTML = '';
+        return;
+      }
+      const { hrp, bytes, d, demoSecret } = r.value;
+      const head = `<p class="text-sm text-[var(--text-primary)]"><code>${hrp}</code>：${TYPE_NOTE[hrp]}<span class="n19-ok ml-2">✓ 校驗碼正確</span></p>`;
+      const warn = demoSecret
+        ? `<p class="mt-2 text-[12px] n19-muted">這是公開的測試私鑰（${d.type === 'nsec' && d.hex === demo ? 'BIP-340 測試向量 #1，本站示範用' : 'NIP-19 原文的範例'}），人人可知，所以才顯示。</p>`
+        : '';
+      const body =
+        hrp === 'nprofile' || hrp === 'nevent' || hrp === 'naddr'
+          ? tlvTable(hrp, bytes)
+          : `<p class="mt-2 text-[12px] n19-muted">沒有 TLV：資料部分就是 ${bytes.length} bytes 本身。</p>`;
+      out.innerHTML = `${head}${warn}<dl class="mt-3 grid gap-2">${fieldsHtml(d)}</dl>${body}`;
+    };
+    const onPreset = (e: Event) => {
+      input.value = (e.currentTarget as HTMLElement).dataset.n19Preset!;
+      renderDec();
+    };
+
+    /* encode */
+    const type = root.querySelector<HTMLSelectElement>('[data-e-type]')!;
+    const ins = Object.fromEntries(
+      [...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-e]')].map((el) => [
+        el.dataset.e!,
+        el,
+      ])
+    ) as Record<'hex' | 'identifier' | 'author' | 'kind' | 'relays', HTMLInputElement>;
+    const errs = Object.fromEntries(
+      [...root.querySelectorAll<HTMLElement>('[data-e-err]')].map((el) => [el.dataset.eErr!, el])
+    );
+    const rows = Object.fromEntries(
+      [...root.querySelectorAll<HTMLElement>('[data-e-row]')].map((el) => [el.dataset.eRow!, el])
+    );
+    const hexLabel = root.querySelector<HTMLElement>('[data-e-hexlabel]')!;
+    const authLabel = root.querySelector<HTMLElement>('[data-e-authlabel]')!;
+    const kindLabel = root.querySelector<HTMLElement>('[data-e-kindlabel]')!;
+    const eout = root.querySelector<HTMLElement>('[data-e-out]')!;
+    const SHOW: Record<string, string[]> = {
+      npub: ['hex'],
+      note: ['hex'],
+      nprofile: ['hex', 'relays'],
+      nevent: ['hex', 'relays', 'author', 'kind'],
+      naddr: ['identifier', 'author', 'kind', 'relays'],
+    };
+
+    const renderEnc = () => {
+      const t = type.value;
+      const show = SHOW[t];
+      Object.entries(rows).forEach(([k, el]) => (el.hidden = !show.includes(k)));
+      hexLabel.textContent =
+        t === 'note' || t === 'nevent'
+          ? '事件 id（64 字元小寫十六進位）'
+          : '公鑰（64 字元小寫十六進位）';
+      authLabel.textContent = t === 'naddr' ? '作者公鑰（必填）' : '作者公鑰（可省略）';
+      kindLabel.textContent = t === 'naddr' ? 'kind（必填，0–65535）' : 'kind（可省略，0–65535）';
+
+      const res: Record<string, Parsed<unknown>> = {};
+      if (show.includes('hex'))
+        res.hex = hex32(ins.hex.value, t === 'note' || t === 'nevent' ? '事件 id' : '公鑰');
+      if (show.includes('author'))
+        res.author =
+          t !== 'naddr' && ins.author.value.trim() === ''
+            ? ok(undefined)
+            : hex32(ins.author.value, '作者公鑰');
+      if (show.includes('kind'))
+        res.kind =
+          t !== 'naddr' && ins.kind.value.trim() === ''
+            ? ok(undefined)
+            : parseIntStrict(ins.kind.value, { min: 0, max: 65535, label: '「kind」' });
+      if (show.includes('relays')) res.relays = relayList(ins.relays.value);
+      if (show.includes('identifier')) {
+        const n = enc.encode(ins.identifier.value).length;
+        res.identifier =
+          n > 255
+            ? bad(`識別碼有 ${n} bytes：TLV 的長度欄只有 1 byte，單一值最多 255 bytes。`)
+            : ok(ins.identifier.value);
+      }
+      let allOk = true;
+      (Object.keys(ins) as (keyof typeof ins)[]).forEach((k) => {
+        if (res[k]) allOk = reflect(ins[k], errs[k], res[k]) && allOk;
+        else {
+          ins[k].removeAttribute('aria-invalid');
+          errs[k].hidden = true;
+        }
+      });
+      if (!allOk) {
+        eout.innerHTML = '<p class="text-sm n19-muted">—</p>';
+        return;
+      }
+      const v = (k: string) => (res[k] as { value: unknown }).value;
+      let e: Nip19;
+      if (t === 'npub' || t === 'note') e = { type: t, hex: v('hex') as string };
+      else if (t === 'nprofile')
+        e = { type: 'nprofile', pubkey: v('hex') as string, relays: v('relays') as string[] };
+      else if (t === 'nevent')
+        e = {
+          type: 'nevent',
+          id: v('hex') as string,
+          relays: v('relays') as string[],
+          author: v('author') as string | undefined,
+          kind: v('kind') as number | undefined,
+        };
+      else
+        e = {
+          type: 'naddr',
+          identifier: v('identifier') as string,
+          pubkey: v('author') as string,
+          kind: v('kind') as number,
+          relays: v('relays') as string[],
+        };
+      const s = nip19Encode(e);
+      const { bytes } = bech32Decode(s);
+      const long =
+        s.length > MAX_CHARS
+          ? `<p class="mt-2 text-[12px] n19-err">共 ${s.length} 字元，超過 NIP-19 建議的 5000 字元上限。</p>`
+          : `<p class="mt-2 text-[12px] n19-muted">共 ${s.length} 字元。</p>`;
+      eout.innerHTML = `<p class="rounded-xl bg-[var(--code-bg)] px-3 py-2 font-mono text-[13px] text-[var(--code-text)] [overflow-wrap:anywhere]">${s}</p>${long}${
+        t === 'npub' || t === 'note' ? '' : tlvTable(t, bytes)
+      }`;
+    };
+
+    const showTab = (which: string) => {
+      tabs.forEach((b) => {
+        const on = b.dataset.n19Tab === which;
+        b.setAttribute('aria-pressed', String(on));
+      });
+      panels.forEach((p) => (p.hidden = p.dataset.n19Panel !== which));
+    };
+    const onTab = (e: Event) => showTab((e.currentTarget as HTMLElement).dataset.n19Tab!);
+
+    input.addEventListener('input', renderDec);
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    tabs.forEach((b) => b.addEventListener('click', onTab));
+    // Keep the sample hex meaningful: a public key for npub / nprofile, an event id for note / nevent
+    const demoPub = root.dataset.demoPub!;
+    const demoId = root.dataset.demoId!;
+    const onType = () => {
+      const wantsId = type.value === 'note' || type.value === 'nevent';
+      if (wantsId && ins.hex.value.trim() === demoPub) ins.hex.value = demoId;
+      if (!wantsId && ins.hex.value.trim() === demoId) ins.hex.value = demoPub;
+      renderEnc();
+    };
+    type.addEventListener('change', onType);
+    Object.values(ins).forEach((el) => el.addEventListener('input', renderEnc));
+    onTeardown(() => {
+      input.removeEventListener('input', renderDec);
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+      tabs.forEach((b) => b.removeEventListener('click', onTab));
+      type.removeEventListener('change', onType);
+      Object.values(ins).forEach((el) => el.removeEventListener('input', renderEnc));
+    });
+    renderDec();
+    renderEnc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-a1-nip19]').forEach(mount)
+  );
+</script>

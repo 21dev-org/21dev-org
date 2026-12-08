@@ -136,4 +136,18 @@ describe('NIP-19 vectors', () => {
     const e = { type: 'nevent' as const, id: 'ab'.repeat(32), relays: [], author: pk, kind: 1 };
     expect(nip19Decode(nip19Encode(e))).toEqual(e);
   });
+  it('encode rejects malformed input', () => {
+    expect(() => nip19Encode({ type: 'npub', hex: 'AB'.repeat(32) })).toThrow();
+    expect(() => nip19Encode({ type: 'npub', hex: 'ab' })).toThrow();
+    expect(() =>
+      nip19Encode({
+        type: 'nprofile',
+        pubkey: 'ab'.repeat(32),
+        relays: ['wss://' + 'x'.repeat(300)],
+      })
+    ).toThrow();
+    expect(() =>
+      nip19Encode({ type: 'naddr', identifier: 'a', pubkey: 'ab'.repeat(32), kind: -1, relays: [] })
+    ).toThrow();
+  });
 });
