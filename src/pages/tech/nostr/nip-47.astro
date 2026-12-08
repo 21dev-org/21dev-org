@@ -1,588 +1,354 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import NsB6NwcUri from '@/components/doc/NsB6NwcUri.astro';
+import { getPublicKey, DEMO_SECRET, DEMO_SECRET_B } from '@/lib/nostr';
+
+// 客戶端的連線 secret = DEMO_SECRET；錢包服務 = DEMO_SECRET_B
+const walletPub = getPublicKey(DEMO_SECRET_B);
+const createdAt = 1767225600;
+const enc = encodeURIComponent;
+const relay = 'wss://relay.example.com';
+const uri = `nostr+walletconnect://${walletPub}?relay=${enc(relay)}&secret=${DEMO_SECRET}&lud16=${enc('alice@example.com')}`;
+const presets = [
+  { label: '示範 URI', uri },
+  {
+    label: '兩個 relay',
+    uri: `nostr+walletconnect://${walletPub}?relay=${enc(relay)}&relay=${enc('wss://relay.example.org')}&secret=${DEMO_SECRET}`,
+  },
+  { label: '少了 secret', uri: `nostr+walletconnect://${walletPub}?relay=${enc(relay)}` },
+  {
+    label: '公鑰寫成大寫',
+    uri: `nostr+walletconnect://${walletPub.toUpperCase()}?relay=${enc(relay)}&secret=${DEMO_SECRET}`,
+  },
+];
+const commands = [
+  {
+    m: 'pay_invoice',
+    p: '<code>invoice</code>（bolt11）；可選 <code>amount</code>（msat）、<code>metadata</code>',
+    r: '<code>preimage</code>；可選 <code>fees_paid</code>（msat）',
+    e: '<code>PAYMENT_FAILED</code>',
+  },
+  {
+    m: 'make_invoice',
+    p: '<code>amount</code>（msat）；可選 <code>description</code>、<code>description_hash</code>、<code>expiry</code>（秒）、<code>metadata</code>',
+    r: '<code>type</code>、<code>state</code>、<code>invoice</code>、<code>payment_hash</code>、<code>amount</code>、<code>created_at</code>…',
+    e: '',
+  },
+  {
+    m: 'lookup_invoice',
+    p: '<code>payment_hash</code> 或 <code>invoice</code> 其一',
+    r: '同上，另有 <code>settled_at</code>',
+    e: '<code>NOT_FOUND</code>',
+  },
+  { m: 'get_balance', p: '無', r: '<code>balance</code>（msat）', e: '' },
+  {
+    m: 'get_info',
+    p: '無',
+    r: '<code>alias</code>、<code>network</code>、<code>block_height</code>、<code>methods</code>、<code>extensions</code>…',
+    e: '',
+  },
+];
 ---
 
 <ArticleLayout
-  title="NIP-47 錢包連接"
-  description="深入了解 Nostr Wallet Connect (NWC)，讓應用程式透過 Nostr 協議控制閃電網路錢包。"
+  title="NIP-47 Nostr Wallet Connect"
+  description="NWC 讓 Nostr App 透過中繼器，用加密的請求與回應事件操作遠端的閃電錢包：連線 URI、info／request／response 三種 kind、NIP-44 與舊 NIP-04 的加密協商、五個核心指令與錯誤碼。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-47 錢包連接' },
+    { label: 'NIP-47 Nostr Wallet Connect' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="10 分鐘"
+  tags={['NIP-47']}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 NIP-47？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    NIP-47 定義了 Nostr Wallet Connect (NWC) 協議，讓應用程式可以透過 Nostr
-    中繼器與閃電網路錢包通訊。應用程式可以請求付款、產生發票、查詢餘額等，
-    而用戶保持對錢包的完全控制權。
+  <TLDR>
+    <p>
+      ① 錢包服務給使用者一個 <code>nostr+walletconnect://</code> URI，裡面有錢包服務的公鑰、中繼器，以及給客戶端專用的
+      <code>secret</code>。
+    </p>
+    <p>
+      ② 客戶端用這把 secret 簽出並加密 kind 23194 請求；錢包服務回 kind 23195；kind 13194 info
+      事件公告它支援什麼。
+    </p>
+    <p>
+      ③ 加密<strong>應</strong>用 NIP-44（<code>nip44_v2</code>）；沒有 <code>encryption</code>
+      標籤就代表只支援已棄用的 NIP-04。
+    </p>
+  </TLDR>
+
+  <h2>三個角色、三種 kind</h2>
+  <p>
+    <strong>客戶端</strong>是想用錢包的 Nostr App；<strong>錢包服務</strong
+    >通常跑在一台常駐的電腦上，能呼叫它所服務的錢包的 API；<strong>使用者</strong
+    >把兩者接起來。雙方透過中繼器交換端對端加密的事件：中繼器看得到 kind 與標籤，看不到內容。
+  </p>
+  <table>
+    <thead>
+      <tr><th>kind</th><th>名稱</th><th>誰發</th><th>內容</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>13194</code></td><td>info</td><td>錢包服務</td>
+        <td>明文，空白分隔的支援指令，例如 <code>pay_invoice get_balance</code></td>
+      </tr>
+      <tr>
+        <td><code>23194</code></td><td>request</td><td>客戶端</td>
+        <td>加密的 JSON：<code>method</code> 與 <code>params</code></td>
+      </tr>
+      <tr>
+        <td><code>23195</code></td><td>response</td><td>錢包服務</td>
+        <td>加密的 JSON：<code>result_type</code>、<code>error</code>、<code>result</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    info 事件<strong>應</strong
+    >是可取代事件；請求與回應落在短暫事件範圍，所以規格建議挑不會因閒置而斷線、最好能保留事件直到被取用或過期的中繼器。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>核心優勢：</strong>
-      NWC 讓用戶可以將任何支援的錢包連接到任何支援的應用程式， 無需在每個應用中設定錢包。一次連接，處處使用。
-    </p>
-  </div>
+  <h2>連線 URI</h2>
+  <p>
+    錢包服務產生 URI：協定 <code>nostr+walletconnect://</code>，路徑是它 32 bytes 的十六進位公鑰（<strong
+      >應</strong
+    >每個客戶端連線都不同），查詢參數有 <code>relay</code>（必要，可多個）、<code>secret</code
+    >（必要，32 bytes 隨機十六進位）與 <code>lud16</code>（建議）。客戶端靠掃
+    QR、深層連結或貼上取得它：
+  </p>
+  <NsB6NwcUri label="Fig. 1" presets={presets} />
+  <p>為什麼讓錢包服務替客戶端產生一把專用金鑰，而不是用使用者的身分金鑰：</p>
+  <ul>
+    <li>授權不需要來回傳遞金鑰；每個 App 一把，可以隨時撤銷、重發，並加上預算之類的限制。</li>
+    <li>它不顯示給使用者、也不備份，比較不容易外洩。</li>
+    <li>使用者的主金鑰不會和付款紀錄連在一起，隱私較好。</li>
+  </ul>
+  <p>
+    錢包服務<strong>不應</strong>保存它替客戶端產生的 secret，日常運作也<strong>不得</strong
+    >依賴知道它：之後只用 secret 對應的公鑰辨認客戶端。
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">運作原理</h2>
+  <h2>付一張發票</h2>
+  <p>按「下一步」看一次 <code>pay_invoice</code> 的來回：</p>
+  <SeqFlow
+    label="Fig. 2"
+    title="pay_invoice 的請求與回應"
+    tone="quantum"
+    actors={['使用者', '客戶端', '中繼器', '錢包服務']}
+    messages={[
+      {
+        from: '錢包服務',
+        to: '中繼器',
+        label: 'EVENT 13194（info）',
+        note: '錢包服務事先把 info 事件發到 URI 裡的中繼器：<code>content</code> 列出支援的指令，<code>encryption</code> 標籤列出支援的加密（例如 <code>nip44_v2 nip04</code>）。',
+      },
+      {
+        from: '錢包服務',
+        to: '使用者',
+        label: '連線 URI（QR／字串）',
+        note: 'URI 帶著客戶端專用的 <code>secret</code>：拿到它就能以這個連線的名義要求付款。',
+        kind: 'secret',
+      },
+      {
+        from: '使用者',
+        to: '客戶端',
+        label: '掃描或貼上 URI',
+        note: '客戶端<strong>應</strong>保存這個連線，之後每次操作錢包都用它。',
+        kind: 'secret',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'REQ kind 13194',
+        note: '向 URI 裡的中繼器要錢包服務的 info 事件。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'EVENT 13194',
+        note: '客戶端讀 <code>encryption</code> 標籤，選雙方都支援、能用就用 NIP-44 的方案。沒有這個標籤，就只能用 NIP-04。',
+      },
+      {
+        from: '客戶端',
+        to: '客戶端',
+        label: '組請求並加密',
+        note: '<code>{"method": "pay_invoice", "params": {"invoice": "lnbc…"}}</code>，用 secret 與錢包服務公鑰做 NIP-44 加密。',
+        kind: 'secret',
+      },
+      {
+        from: '客戶端',
+        to: '中繼器',
+        label: 'EVENT 23194',
+        note: '用 secret 簽章；<code>p</code> 是錢包服務公鑰，<code>encryption</code> 標籤寫實際用的方案（見 Fig. 3）。中繼器只看得到密文。',
+      },
+      {
+        from: '中繼器',
+        to: '錢包服務',
+        label: 'EVENT 23194',
+        note: '錢包服務一直在這些中繼器上監聽。',
+      },
+      {
+        from: '錢包服務',
+        to: '錢包服務',
+        label: '檢查授權、解密',
+        note: '確認作者公鑰有權付款，再用自己的私鑰與客戶端公鑰解密。不支援請求指定的加密方案時，回 <code>UNSUPPORTED_ENCRYPTION</code>。',
+        kind: 'secret',
+      },
+      {
+        from: '錢包服務',
+        to: '錢包服務',
+        label: '付款（閃電網路）',
+        note: '錢包服務透過錢包的 API 付這張發票；這一步不經過中繼器。',
+      },
+      {
+        from: '錢包服務',
+        to: '中繼器',
+        label: 'EVENT 23195',
+        note: '加密的回應：<code>p</code> 是客戶端公鑰，<code>e</code> 是請求事件的 id。成功時 <code>result</code> 帶 <code>preimage</code>，失敗時 <code>error</code> 帶 <code>code</code> 與 <code>message</code>。',
+      },
+      {
+        from: '中繼器',
+        to: '客戶端',
+        label: 'EVENT 23195',
+        note: '回應送回客戶端。',
+      },
+      {
+        from: '客戶端',
+        to: '客戶端',
+        label: '解密回應',
+        note: '用 secret 與錢包服務公鑰解密，看 <code>result_type</code>（必須是請求的指令名稱）與結果。',
+        kind: 'secret',
+      },
+    ]}
+    legend={{
+      normal: '中繼器看得到的事件，或不涉及秘密的步驟',
+      secret: '帶著連線 secret，或用它處理明文請求／回應',
+    }}
+    caption="只有 URI 的傳遞與兩端本機的加解密標成秘密；送上中繼器的都是密文。"
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`錢包 (Wallet Service)              應用程式 (Client)
-        │                                    │
-        │  1. 產生連接 URI                    │
-        │     nostr+walletconnect://...      │
-        │  ─────────────────────────────────>│
-        │                                    │
-        │  2. 掃描 QR Code 或輸入 URI         │
-        │                                    │
-        │  3. 發送加密請求 (kind 23194)       │
-        │  <─────────────────────────────────│
-        │                                    │
-        │  4. 處理請求（付款、產生發票等）     │
-        │                                    │
-        │  5. 發送加密回應 (kind 23195)       │
-        │  ─────────────────────────────────>│
-        │                                    │`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">連接 URI 格式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`nostr+walletconnect://<wallet-pubkey>?
-  relay=wss://relay.example.com&
-  secret=<connection-secret>&
-  lud16=user@wallet.com
-
-// 參數說明：
-// wallet-pubkey: 錢包服務的公鑰
-// relay: 用於通訊的中繼器（可多個）
-// secret: 連接密鑰（用於加密通訊）
-// lud16: 可選的 Lightning Address
-
-// 實際範例
-nostr+walletconnect://b889ff5b1513b641e2a139f661a661364979c5beee91842f8f0ef42ab558e9d4?relay=wss%3A%2F%2Frelay.getalby.com%2Fv1&secret=12345abcde`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件類型</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
+  <h2>請求與回應事件</h2>
+  <p>
+    請求與回應都<strong>應</strong>各帶一個 <code>p</code> 標籤；回應<strong>應</strong>帶指向請求的 <code
+      >e</code
+    >
+    標籤。請求可以帶 <code>expiration</code>，錢包服務在那之後才收到就應忽略。下面是客戶端用連線
+    secret（這裡是測試金鑰）簽出的請求：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 3"
+    title="kind 23194：pay_invoice 請求"
+    kind={23194}
+    createdAt={createdAt}
+    content="<NIP-44 v2 密文（base64）>"
+    editable={false}
+    notes={{
+      pubkey:
+        '客戶端公鑰：連線 URI 裡 <code>secret</code> 對應的公鑰，不是使用者的身分金鑰。這裡的 secret 是公開的測試金鑰，和 Fig. 1 的示範 URI 一致。',
+      content:
+        '內容：NIP-44 加密後的 base64。這裡放的是佔位文字，因為本站沒有實作 NIP-44 加密；解開後是 <code>{"method": "pay_invoice", "params": {"invoice": "lnbc…"}}</code>。',
+    }}
+    tags={[
+      {
+        tag: ['encryption', 'nip44_v2'],
+        note: '<code>encryption</code>：這個請求用的加密方案，必須是錢包服務 info 事件列出的其中之一。沒有這個標籤，代表用 NIP-04。',
+      },
+      {
+        tag: ['p', walletPub],
+        note: '<code>p</code>：錢包服務的公鑰，也就是 URI <code>://</code> 後面那段（這裡是第二把測試金鑰）。',
+      },
+      {
+        tag: ['expiration', String(createdAt + 60)],
+        note: '<code>expiration</code>（可選）：Unix 秒數。錢包服務在這之後才收到請求，就應忽略它。',
+      },
+    ]}
+    caption="id 與簽章在建置時用測試金鑰真實算出，但被簽的 content 是佔位文字，不是真的密文。"
+  />
+  <h3>五個核心指令</h3>
+  <div class="overflow-x-auto">
+    <table>
       <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >Kind</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >名稱</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >發送方</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >說明</th
-          >
-        </tr>
+        <tr><th>method</th><th>params</th><th>result</th><th>專屬錯誤</th></tr>
       </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">23194</td>
-          <td class="py-3 px-4">Request</td>
-          <td class="py-3 px-4">應用程式</td>
-          <td class="py-3 px-4">加密的 RPC 請求</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">23195</td>
-          <td class="py-3 px-4">Response</td>
-          <td class="py-3 px-4">錢包</td>
-          <td class="py-3 px-4">加密的 RPC 回應</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">13194</td>
-          <td class="py-3 px-4">Info</td>
-          <td class="py-3 px-4">錢包</td>
-          <td class="py-3 px-4">錢包資訊（支援的方法）</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">支援的方法</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">付款相關</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)] font-mono">
-        <li>pay_invoice</li>
-        <li>pay_keysend</li>
-        <li>multi_pay_invoice</li>
-        <li>multi_pay_keysend</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">發票相關</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)] font-mono">
-        <li>make_invoice</li>
-        <li>lookup_invoice</li>
-        <li>list_transactions</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">資訊查詢</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)] font-mono">
-        <li>get_balance</li>
-        <li>get_info</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">進階功能</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)] font-mono">
-        <li>sign_message</li>
-        <li>notifications</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">請求格式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 請求事件 (kind 23194)
-{
-  "kind": 23194,
-  "content": "<NIP-04 加密的 JSON>",
-  "tags": [
-    ["p", "<錢包公鑰>"]
-  ],
-  "pubkey": "<應用程式公鑰>",
-  ...
-}
-
-// 解密後的 content 格式
-{
-  "method": "pay_invoice",
-  "params": {
-    "invoice": "lnbc100n1p..."
-  }
-}
-
-// pay_invoice 請求
-{
-  "method": "pay_invoice",
-  "params": {
-    "invoice": "lnbc100n1p...",
-    "amount": 1000  // 可選，覆蓋發票金額（毫聰）
-  }
-}
-
-// make_invoice 請求
-{
-  "method": "make_invoice",
-  "params": {
-    "amount": 21000,           // 毫聰
-    "description": "Coffee",
-    "description_hash": "...", // 可選
-    "expiry": 3600             // 可選，秒
-  }
-}
-
-// get_balance 請求
-{
-  "method": "get_balance",
-  "params": {}
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">回應格式</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 回應事件 (kind 23195)
-{
-  "kind": 23195,
-  "content": "<NIP-04 加密的 JSON>",
-  "tags": [
-    ["p", "<應用程式公鑰>"],
-    ["e", "<請求事件 ID>"]
-  ],
-  "pubkey": "<錢包公鑰>",
-  ...
-}
-
-// 成功回應
-{
-  "result_type": "pay_invoice",
-  "result": {
-    "preimage": "abcdef123456..."
-  }
-}
-
-// make_invoice 成功回應
-{
-  "result_type": "make_invoice",
-  "result": {
-    "type": "incoming",
-    "invoice": "lnbc100n1p...",
-    "description": "Coffee",
-    "description_hash": null,
-    "preimage": null,
-    "payment_hash": "abc123...",
-    "amount": 21000,
-    "fees_paid": 0,
-    "created_at": 1704067200,
-    "expires_at": 1704070800,
-    "settled_at": null
-  }
-}
-
-// get_balance 成功回應
-{
-  "result_type": "get_balance",
-  "result": {
-    "balance": 100000000  // 毫聰
-  }
-}
-
-// 錯誤回應
-{
-  "result_type": "pay_invoice",
-  "error": {
-    "code": "INSUFFICIENT_BALANCE",
-    "message": "餘額不足"
-  }
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">程式碼範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">解析連接 URI</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`function parseNwcUri(uri) {
-  // 移除前綴
-  const withoutPrefix = uri.replace('nostr+walletconnect://', '')
-
-  // 分離公鑰和參數
-  const [pubkey, queryString] = withoutPrefix.split('?')
-
-  // 解析參數
-  const params = new URLSearchParams(queryString)
-
-  return {
-    walletPubkey: pubkey,
-    relays: params.getAll('relay').map(decodeURIComponent),
-    secret: params.get('secret'),
-    lud16: params.get('lud16')
-  }
-}
-
-// 使用
-const connection = parseNwcUri(
-  'nostr+walletconnect://abc123...?relay=wss%3A%2F%2Frelay.example.com&secret=xyz'
-)
-console.log(connection.walletPubkey)
-console.log(connection.relays)
-console.log(connection.secret)`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">NWC 客戶端類別</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { nip04, generateSecretKey, getPublicKey, finalizeEvent } from 'nostr-tools'
-
-class NwcClient {
-  constructor(connectionUri) {
-    const parsed = parseNwcUri(connectionUri)
-    this.walletPubkey = parsed.walletPubkey
-    this.relays = parsed.relays
-    this.secret = parsed.secret
-
-    // 從 secret 派生密鑰對
-    this.privateKey = this.derivePrivateKey(parsed.secret)
-    this.publicKey = getPublicKey(this.privateKey)
-  }
-
-  derivePrivateKey(secret) {
-    // 使用 secret 作為種子派生私鑰
-    const encoder = new TextEncoder()
-    const data = encoder.encode(secret)
-    // 簡化示例，實際應使用 HKDF
-    return crypto.subtle.digest('SHA-256', data)
-  }
-
-  async sendRequest(method, params) {
-    // 1. 建立請求內容
-    const content = JSON.stringify({ method, params })
-
-    // 2. 加密內容（NIP-04）
-    const encrypted = await nip04.encrypt(
-      this.privateKey,
-      this.walletPubkey,
-      content
-    )
-
-    // 3. 建立事件
-    const event = finalizeEvent({
-      kind: 23194,
-      content: encrypted,
-      tags: [['p', this.walletPubkey]],
-      created_at: Math.floor(Date.now() / 1000)
-    }, this.privateKey)
-
-    // 4. 發送到中繼器
-    const relay = await this.connectRelay()
-    await relay.publish(event)
-
-    // 5. 等待回應
-    return this.waitForResponse(event.id)
-  }
-
-  async waitForResponse(requestId) {
-    return new Promise((resolve, reject) => {
-      const relay = this.relay
-
-      const sub = relay.subscribe([{
-        kinds: [23195],
-        '#e': [requestId],
-        '#p': [this.publicKey]
-      }])
-
-      const timeout = setTimeout(() => {
-        sub.close()
-        reject(new Error('請求逾時'))
-      }, 30000)
-
-      sub.on('event', async (event) => {
-        clearTimeout(timeout)
-        sub.close()
-
-        // 解密回應
-        const decrypted = await nip04.decrypt(
-          this.privateKey,
-          this.walletPubkey,
-          event.content
-        )
-
-        const response = JSON.parse(decrypted)
-
-        if (response.error) {
-          reject(new Error(response.error.message))
-        } else {
-          resolve(response.result)
+      <tbody>
+        {
+          commands.map((c) => (
+            <tr>
+              <td>
+                <code>{c.m}</code>
+              </td>
+              <td set:html={c.p} />
+              <td set:html={c.r} />
+              <td set:html={c.e || '—'} />
+            </tr>
+          ))
         }
-      })
-    })
-  }
-
-  // 便捷方法
-  async payInvoice(invoice, amount = null) {
-    const params = { invoice }
-    if (amount) params.amount = amount
-    return this.sendRequest('pay_invoice', params)
-  }
-
-  async makeInvoice(amount, description = '') {
-    return this.sendRequest('make_invoice', {
-      amount,
-      description
-    })
-  }
-
-  async getBalance() {
-    return this.sendRequest('get_balance', {})
-  }
-
-  async getInfo() {
-    return this.sendRequest('get_info', {})
-  }
-}
-
-// 使用
-const nwc = new NwcClient('nostr+walletconnect://...')
-const balance = await nwc.getBalance()
-console.log(\`餘額: \${balance.balance / 1000} sats\`)`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">使用 @getalby/sdk</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { nwc } from '@getalby/sdk'
-
-// 使用現成的 SDK 更簡單
-const client = new nwc.NWCClient({
-  nostrWalletConnectUrl: 'nostr+walletconnect://...'
-})
-
-// 付款
-const response = await client.payInvoice({
-  invoice: 'lnbc100n1p...'
-})
-console.log('付款成功，preimage:', response.preimage)
-
-// 產生發票
-const invoice = await client.makeInvoice({
-  amount: 21000,  // 毫聰
-  description: '咖啡'
-})
-console.log('發票:', invoice.invoice)
-
-// 查詢餘額
-const balance = await client.getBalance()
-console.log('餘額:', balance.balance, '毫聰')
-
-// 取得錢包資訊
-const info = await client.getInfo()
-console.log('支援的方法:', info.methods)`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">支援的錢包</h2>
-
-  <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
-    {
-      [
-        { name: 'Alby', desc: '瀏覽器擴充錢包', features: '完整 NWC 支援' },
-        { name: 'Mutiny Wallet', desc: '自託管網頁錢包', features: 'NWC 支援' },
-        { name: 'Umbrel', desc: '家用節點', features: 'NWC 應用程式' },
-        { name: 'Start9', desc: '個人伺服器', features: 'NWC 支援' },
-        { name: 'LNbits', desc: '帳戶系統', features: 'NWC 擴充' },
-        { name: 'Coinos', desc: '託管錢包', features: 'NWC 支援' },
-      ].map((wallet) => (
-        <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-1">{wallet.name}</h4>
-          <p class="text-sm text-[var(--text-secondary)] mb-2">{wallet.desc}</p>
-          <span class="text-xs px-2 py-0.5 rounded bg-green-500/20 text-green-600 dark:text-green-400">
-            {wallet.features}
-          </span>
-        </div>
-      ))
-    }
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">權限控制</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">錢包可以為每個連接設定權限限制：</p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 錢包資訊事件 (kind 13194)
-{
-  "kind": 13194,
-  "content": "pay_invoice get_balance get_info make_invoice",
-  "tags": [],
-  "pubkey": "<錢包公鑰>"
-}
-
-// content 列出支援的方法
-// 應用程式應該檢查這個列表
-
-// 常見權限配置範例：
-// 只讀：get_balance get_info list_transactions lookup_invoice
-// 收款：get_balance make_invoice lookup_invoice
-// 完整：pay_invoice make_invoice get_balance get_info ...
-
-// 預算限制（由錢包實作）
-// - 單筆付款上限
-// - 每日/每月付款上限
-// - 總付款上限`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錯誤代碼</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >代碼</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >說明</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">RATE_LIMITED</td>
-          <td class="py-3 px-4">請求過於頻繁</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">NOT_IMPLEMENTED</td>
-          <td class="py-3 px-4">方法不支援</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">INSUFFICIENT_BALANCE</td>
-          <td class="py-3 px-4">餘額不足</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">QUOTA_EXCEEDED</td>
-          <td class="py-3 px-4">超出預算限制</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">RESTRICTED</td>
-          <td class="py-3 px-4">權限不足</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">UNAUTHORIZED</td>
-          <td class="py-3 px-4">未授權</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">INTERNAL</td>
-          <td class="py-3 px-4">內部錯誤</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4 font-mono">PAYMENT_FAILED</td>
-          <td class="py-3 px-4">付款失敗</td>
-        </tr>
       </tbody>
     </table>
   </div>
+  <p>
+    金額一律是 msat。<code>lookup_invoice</code> 的 <code>state</code> 可能是 <code>pending</code
+    >、<code>settled</code>、<code>accepted</code>（hold invoice）、<code>expired</code>（發票）或 <code
+      >failed</code
+    >（付款）。其他指令、權限模型與配對流程由 NWC 倉庫裡的選用擴充規格定義，info 事件用 <code
+      >extensions</code
+    > 標籤列出支援的擴充編號（例如
+    <code>02 03 04</code>）。
+  </p>
+  <h3>錯誤碼</h3>
+  <p>
+    失敗時 <code>error</code> 必須有 <code>code</code> 與給人看的 <code>message</code>；成功時 <code
+      >error</code
+    > 為 null。通用錯誤碼：
+  </p>
+  <ul>
+    <li><code>RATE_LIMITED</code>：送太快，過幾秒再試。</li>
+    <li><code>NOT_IMPLEMENTED</code>：不認得或刻意不實作這個指令。</li>
+    <li><code>INSUFFICIENT_BALANCE</code>：餘額不夠付金額或手續費保留額。</li>
+    <li><code>QUOTA_EXCEEDED</code>：超過花費額度。</li>
+    <li><code>RESTRICTED</code>：這把公鑰不准做這個操作。</li>
+    <li><code>UNAUTHORIZED</code>：這把公鑰沒有連上任何錢包。</li>
+    <li>
+      <code>INTERNAL</code>、<code>UNSUPPORTED_ENCRYPTION</code>（不支援請求的加密方案）、<code
+        >OTHER</code
+      >。
+    </li>
+  </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全考量</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">安全特性</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>NIP-04 端對端加密</li>
-        <li>連接特定的密鑰對</li>
-        <li>可設定預算限制</li>
-        <li>可隨時撤銷連接</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10">
-      <h4 class="font-semibold text-yellow-700 dark:text-yellow-400 mb-2">注意事項</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>謹慎分享連接 URI</li>
-        <li>設定合理的預算限制</li>
-        <li>定期檢查已連接的應用</li>
-        <li>不要在不信任的設備上使用</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>延伸閱讀：</strong>
-      NWC 是閃電網路與 Nostr 整合的重要橋樑。搭配 NIP-57 Zaps， 可以實現完全去中心化的社交打賞系統。
+  <h2>加密：NIP-44 優先</h2>
+  <p>
+    NWC 最初用 <a href="/tech/nostr/nip-04">NIP-04</a>，現已改用 <a href="/tech/nostr/nip-44"
+      >NIP-44</a
+    >。雙方靠 <code>encryption</code> 標籤協商：
+  </p>
+  <table>
+    <thead>
+      <tr><th><code>encryption</code> 值</th><th>用的是</th><th>說明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>nip44_v2</code></td><td>NIP-44</td><td>必要支援</td></tr>
+      <tr><td><code>nip04</code></td><td>NIP-04</td><td>已棄用，只為向後相容</td></tr>
+      <tr><td>（沒有這個標籤）</td><td>NIP-04</td><td>已棄用，只為向後相容</td></tr>
+    </tbody>
+  </table>
+  <Callout type="warning" title="沒有標籤 = NIP-04">
+    <p>
+      info 事件沒有 <code>encryption</code> 標籤，就代表錢包服務只支援 NIP-04；請求事件沒有這個標籤，也代表它用
+      NIP-04 加密。客戶端應在雙方都支援時一律選 NIP-44。
     </p>
-  </div>
+  </Callout>
+  <p>
+    如果使用者用的是託管服務，用該服務自己的中繼器可能比較合理：中繼器可以要求認證，減少中繼資料外洩，也不必依賴第三方中繼器。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-44">NIP-44 加密 payload</a>：請求與回應用的加密格式</li>
+    <li><a href="/tech/nostr/nip-57">NIP-57 Zaps</a>：客戶端常用 NWC 付的那種發票</li>
+    <li><a href="/tech/nostr/nip-40">NIP-40 過期時間戳</a>：請求的 <code>expiration</code> 標籤</li>
+    <li><a href="/tech/nostr/nip-04">NIP-04 加密私訊</a>：已不建議使用的舊加密方式</li>
+  </ul>
 </ArticleLayout>

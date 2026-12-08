@@ -1,0 +1,212 @@
+---
+/**
+ * NIP-47 connection URI reader (47.md:136-157): splits a
+ * nostr+walletconnect:// URI into the wallet service pubkey, relay(s),
+ * secret and lud16, validates each part, and derives the client's pubkey
+ * from `secret` with getPublicKey. The default URI uses the published demo
+ * key as `secret`; readers are told never to paste a real one.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  /** presets: { label, uri } — first is the initial value */
+  presets: { label: string; uri: string }[];
+}
+const { label = '互動圖', title = '拆開一個 NWC 連線 URI', caption, presets } = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="貼上或選範例" caption={caption} tone="quantum">
+  <div data-ns-b6-nwc data-initial={presets[0]?.uri ?? ''}>
+    <p class="nw-warn rounded-xl border p-3 text-[13px]">
+      真正的連線 URI 帶著能動用錢包的 <code>secret</code>，等同支付憑證：<strong>不要</strong
+      >貼到這裡或任何網頁。範例用的是公開的測試金鑰。
+    </p>
+    <label class="mt-3 block">
+      <span class="text-[12px] text-[var(--text-secondary)]">連線 URI</span>
+      <textarea
+        rows="3"
+        spellcheck="false"
+        autocomplete="off"
+        maxlength="2000"
+        data-nw-in
+        class="nw-in mt-1.5 font-mono text-[12.5px]"></textarea>
+    </label>
+    <p class="nw-err mt-1.5 text-[12px]" data-nw-err hidden></p>
+    <div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-nw-preset={p.uri}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.label}
+          </button>
+        ))
+      }
+    </div>
+    <dl
+      class="nw-out mt-4 grid gap-x-4 gap-y-2 text-[13px] sm:grid-cols-[max-content_1fr]"
+      data-nw-out
+    >
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b6-nwc] .nw-warn {
+    border-color: var(--danger);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  [data-ns-b6-nwc] .nw-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    color: var(--text-primary);
+    word-break: break-all;
+  }
+  [data-ns-b6-nwc] .nw-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b6-nwc] .nw-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b6-nwc] .nw-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b6-nwc] :global(.nw-out dt) {
+    color: var(--text-tertiary);
+  }
+  [data-ns-b6-nwc] :global(.nw-out dd) {
+    color: var(--text-primary);
+    word-break: break-all;
+  }
+  [data-ns-b6-nwc] :global(.nw-secret) {
+    color: var(--quantum-ink);
+    font-weight: 600;
+  }
+  [data-ns-b6-nwc] :global(.nw-note) {
+    display: block;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    margin-top: 0.15rem;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { getPublicKey, DEMO_SECRET } from '@/lib/nostr';
+  import { reflect, type Parsed } from '@/lib/validate';
+
+  const SCHEME = 'nostr+walletconnect://';
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  type Conn = { wallet: string; relays: string[]; secret: string; lud16: string | null };
+
+  function hex32(v: string, what: string): string | null {
+    if (!/^[0-9a-fA-F]*$/.test(v))
+      return `${what}只能包含 0–9、a–f（是 32 bytes 的十六進位，不是 npub／nsec）。`;
+    if (v !== v.toLowerCase()) return `${what}請用小寫十六進位。`;
+    if (v.length !== 64) return `${what}需要 64 個十六進位字元（目前 ${v.length} 個）。`;
+    return null;
+  }
+
+  function parse(raw: string): Parsed<Conn> {
+    const s = raw.trim();
+    if (s === '') return { ok: false, error: '請輸入連線 URI。' };
+    if (!s.startsWith(SCHEME)) {
+      if (s.toLowerCase().startsWith(SCHEME))
+        return { ok: false, error: '協定名稱請用小寫：nostr+walletconnect://' };
+      return { ok: false, error: '連線 URI 必須以 nostr+walletconnect:// 開頭。' };
+    }
+    const rest = s.slice(SCHEME.length);
+    const qi = rest.indexOf('?');
+    const wallet = qi < 0 ? rest : rest.slice(0, qi);
+    const we = hex32(wallet, '錢包服務公鑰（:// 後面那段）');
+    if (we) return { ok: false, error: we };
+    if (qi < 0) return { ok: false, error: '少了查詢參數：relay 與 secret 都是必要的。' };
+    let params: URLSearchParams;
+    try {
+      params = new URLSearchParams(rest.slice(qi + 1));
+    } catch {
+      return { ok: false, error: '查詢參數無法解析。' };
+    }
+    const relays = params.getAll('relay');
+    if (relays.length === 0) return { ok: false, error: '少了 relay 參數（必要，可以有多個）。' };
+    for (const r of relays) {
+      if (!/^wss?:\/\/[^\s/?#]+/.test(r))
+        return {
+          ok: false,
+          error: `relay「${r.slice(0, 40)}」不是 ws:// 或 wss:// 網址（記得網址要先做 URL 編碼）。`,
+        };
+    }
+    const secrets = params.getAll('secret');
+    if (secrets.length === 0) return { ok: false, error: '少了 secret 參數（必要）。' };
+    if (secrets.length > 1) return { ok: false, error: 'secret 只能有一個。' };
+    const se = hex32(secrets[0], 'secret ');
+    if (se) return { ok: false, error: se };
+    try {
+      getPublicKey(secrets[0]);
+    } catch {
+      return { ok: false, error: 'secret 不是有效的 secp256k1 私鑰（0 或超出曲線階數）。' };
+    }
+    return { ok: true, value: { wallet, relays, secret: secrets[0], lud16: params.get('lud16') } };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLTextAreaElement>('[data-nw-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-nw-err]')!;
+    const out = root.querySelector<HTMLElement>('[data-nw-out]')!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-nw-preset]')];
+    input.value = root.dataset.initial ?? '';
+
+    const render = () => {
+      const r = parse(input.value);
+      reflect(input, err, r);
+      presets.forEach((p) =>
+        p.setAttribute('aria-pressed', String(p.dataset.nwPreset === input.value.trim()))
+      );
+      if (!r.ok) {
+        out.innerHTML = '<dt>結果</dt><dd>—</dd>';
+        return;
+      }
+      const c = r.value;
+      const client = getPublicKey(c.secret);
+      const demo = c.secret === DEMO_SECRET;
+      out.innerHTML = [
+        `<dt>錢包服務公鑰</dt><dd class="font-mono">${c.wallet}<span class="nw-note">請求事件的 <code>p</code> 標籤放它；也用它搭配 secret 加解密。<strong>應</strong>每個連線都不同。</span></dd>`,
+        `<dt>relay（${c.relays.length}）</dt><dd class="font-mono">${c.relays.map(esc).join('<br>')}<span class="nw-note">錢包服務在這裡監聽；請求、回應與 info 事件都走這裡。</span></dd>`,
+        `<dt>secret</dt><dd class="font-mono"><span class="nw-secret">${c.secret.slice(0, 6)}…${c.secret.slice(-4)}</span><span class="nw-note">${demo ? '這是公開的測試金鑰（BIP-340 測試向量 #1）。' : '已遮住中段。'}客戶端<strong>必須</strong>用它簽請求事件、加密內容。</span></dd>`,
+        `<dt>客戶端公鑰</dt><dd class="font-mono">${client}<span class="nw-note">由 secret 算出（在你的瀏覽器裡）。錢包服務用它辨認連線、加密回應；回應事件的 <code>p</code> 標籤就是它。不是使用者的身分公鑰。</span></dd>`,
+        `<dt>lud16</dt><dd class="font-mono">${c.lud16 ? esc(c.lud16) : '（沒有）'}<span class="nw-note">建議帶：使用者個人資料還沒有 <code>lud16</code> 時，客戶端可以拿它自動填上。</span></dd>`,
+      ].join('');
+    };
+    const onPreset = (e: Event) => {
+      input.value = (e.currentTarget as HTMLElement).dataset.nwPreset ?? '';
+      render();
+    };
+    input.addEventListener('input', render);
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b6-nwc]').forEach(mount)
+  );
+</script>

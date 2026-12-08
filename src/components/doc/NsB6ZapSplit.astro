@@ -1,0 +1,203 @@
+---
+/**
+ * NIP-57 Appendix G zap split (57.md:175): weights → share of the amount.
+ * All weights present → proportional; none → equal; some missing → the
+ * receivers without a weight get nothing. Blank input = no weight.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  /** receiver labels, e.g. short pubkeys */
+  receivers: string[];
+  /** initial weights ('' = absent) */
+  weights: string[];
+  amountMsat?: number;
+}
+const {
+  label = '互動圖',
+  title = 'zap 分帳計算',
+  caption,
+  receivers,
+  weights,
+  amountMsat = 21000,
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="改權重或金額" caption={caption} tone="quantum">
+  <div data-ns-b6-split data-weights={JSON.stringify(weights)} data-amount={amountMsat}>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">zap 總額（msat）</span>
+      <input
+        type="text"
+        inputmode="numeric"
+        maxlength="16"
+        data-zs-amount
+        class="zs-in mt-1.5 font-mono text-sm"
+      />
+    </label>
+    <p class="zs-err mt-1.5 text-[12px]" data-zs-amount-err hidden></p>
+    <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例">
+      <button type="button" class="v-btn" data-zs-preset="1,1,2">原文範例 1／1／2</button>
+      <button type="button" class="v-btn" data-zs-preset=",,">都不寫權重</button>
+      <button type="button" class="v-btn" data-zs-preset="1,,3">只有部分有權重</button>
+    </div>
+    <div class="mt-3 space-y-3">
+      {
+        receivers.map((r, i) => (
+          <div class="zs-row grid items-start gap-2 sm:grid-cols-[1fr_8rem_1fr]">
+            <div class="pt-2 font-mono text-[13px] text-[var(--text-primary)] break-all">
+              <code>["zap", "{r}", …, </code>
+            </div>
+            <label class="block">
+              <span class="sr-only">收款者 {i + 1} 的權重</span>
+              <input
+                type="text"
+                inputmode="decimal"
+                maxlength="10"
+                placeholder="（不寫）"
+                data-zs-w={i}
+                class="zs-in font-mono text-sm"
+              />
+              <span class="zs-err mt-1 block text-[12px]" data-zs-w-err={i} hidden />
+            </label>
+            <div class="pt-2 text-sm text-[var(--text-secondary)]" data-zs-out={i}>
+              —
+            </div>
+          </div>
+        ))
+      }
+    </div>
+    <p class="zs-sum mt-3 rounded-xl border p-3 text-sm" aria-live="polite" data-zs-sum></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b6-split] .zs-in {
+    height: 2.5rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b6-split] .zs-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b6-split] .zs-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b6-split] .zs-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b6-split] .zs-sum {
+    border-color: var(--border-default);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  [data-ns-b6-split] :global(.zs-zero) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-ns-b6-split] :global(.zs-pct) {
+    color: var(--quantum-ink);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, parseNumberStrict, reflect, type Parsed } from '@/lib/validate';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const amountIn = root.querySelector<HTMLInputElement>('[data-zs-amount]')!;
+    const amountErr = root.querySelector<HTMLElement>('[data-zs-amount-err]')!;
+    const wIns = [...root.querySelectorAll<HTMLInputElement>('[data-zs-w]')];
+    const wErrs = [...root.querySelectorAll<HTMLElement>('[data-zs-w-err]')];
+    const outs = [...root.querySelectorAll<HTMLElement>('[data-zs-out]')];
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-zs-preset]')];
+    const sum = root.querySelector<HTMLElement>('[data-zs-sum]')!;
+    amountIn.value = root.dataset.amount ?? '21000';
+    const init = JSON.parse(root.dataset.weights ?? '[]') as string[];
+    wIns.forEach((w, i) => (w.value = init[i] ?? ''));
+
+    const fmt = (n: number) =>
+      n.toLocaleString('en-US', { maximumFractionDigits: 3, minimumFractionDigits: 0 });
+
+    const render = () => {
+      const a = parseIntStrict(amountIn.value, { min: 1, max: 1e15, label: 'zap 總額' });
+      reflect(amountIn, amountErr, a);
+      const ws = wIns.map((w, i) => {
+        const raw = w.value.trim();
+        const r: Parsed<number | null> =
+          raw === ''
+            ? { ok: true, value: null }
+            : (parseNumberStrict(raw, { min: 0, max: 1e9, label: '權重' }) as Parsed<
+                number | null
+              >);
+        reflect(w, wErrs[i], r);
+        return r;
+      });
+      const pressed = wIns.map((w) => w.value.trim()).join(',');
+      presets.forEach((p) =>
+        p.setAttribute('aria-pressed', String(p.dataset.zsPreset === pressed))
+      );
+      if (!a.ok || ws.some((r) => !r.ok)) {
+        outs.forEach((o) => (o.textContent = '—'));
+        sum.textContent = '先修正上面的輸入。';
+        return;
+      }
+      const vals = ws.map((r) => (r.ok ? r.value : null));
+      const present = vals.filter((v): v is number => v !== null);
+      let shares: number[];
+      let rule: string;
+      if (present.length === 0) {
+        shares = vals.map(() => 1 / vals.length);
+        rule = '沒有任何權重：平均分給所有收款者。';
+      } else {
+        const total = present.reduce((x, y) => x + y, 0);
+        if (total === 0) {
+          outs.forEach((o) => (o.textContent = '—'));
+          sum.textContent = '權重總和是 0，NIP-57 沒有定義這種情況怎麼分。';
+          return;
+        }
+        shares = vals.map((v) => (v === null ? 0 : v / total));
+        rule =
+          present.length === vals.length
+            ? `權重總和 ${fmt(total)}：每人分到「自己的權重 ÷ 總和」。`
+            : `只有部分有權重（總和 ${fmt(total)}）：沒寫權重的人視為 0，不分錢。`;
+      }
+      shares.forEach((s, i) => {
+        outs[i].innerHTML =
+          s === 0
+            ? '<span class="zs-zero">0%：不 zap</span>'
+            : `<span class="zs-pct">${fmt(s * 100)}%</span> ≈ ${fmt(s * a.value)} msat`;
+      });
+      sum.textContent = `${rule}每位收款者的 LNURL 從他的 kind 0 個人資料算出（標籤第三格是去哪個中繼器抓）；msat 的零頭怎麼取整，規格沒有規定。`;
+    };
+    const onPreset = (e: Event) => {
+      const v = (e.currentTarget as HTMLElement).dataset.zsPreset!.split(',');
+      wIns.forEach((w, i) => (w.value = v[i] ?? ''));
+      render();
+    };
+    amountIn.addEventListener('input', render);
+    wIns.forEach((w) => w.addEventListener('input', render));
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    onTeardown(() => {
+      amountIn.removeEventListener('input', render);
+      wIns.forEach((w) => w.removeEventListener('input', render));
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b6-split]').forEach(mount)
+  );
+</script>

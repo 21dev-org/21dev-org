@@ -1,0 +1,225 @@
+---
+/**
+ * NIP-75 goal progress: tally zap receipts against a kind 9041 goal.
+ * Counts only receipts that pass NIP-57 Appendix F (signer = nostrPubkey,
+ * 57.md:169), were fetched from the goal's `relays` (75.md:20) and, when a
+ * `closed_at` is set, were published no later than it (75.md:38). The
+ * receipt rows are illustrative data (no real invoices); blank closed_at =
+ * no closing time.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Receipt {
+  at: number;
+  msat: number;
+  relay: string;
+  /** true when the receipt is signed by the recipient's nostrPubkey */
+  signerOk: boolean;
+  who: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  goalMsat: number;
+  goalRelays: string[];
+  closedAt: number;
+  receipts: Receipt[];
+}
+const {
+  label = '互動圖',
+  title = '累計一個 zap 目標',
+  caption,
+  goalMsat,
+  goalRelays,
+  closedAt,
+  receipts,
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="改 closed_at" caption={caption} tone="quantum">
+  <div
+    data-ns-b6-goal
+    data-goal={goalMsat}
+    data-relays={JSON.stringify(goalRelays)}
+    data-closed={closedAt}
+    data-receipts={JSON.stringify(receipts)}
+  >
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]"
+        ><code>closed_at</code>（Unix 秒數；留空 = 目標沒有截止時間）</span
+      >
+      <input
+        type="text"
+        inputmode="numeric"
+        maxlength="14"
+        data-gt-closed
+        class="gt-in mt-1.5 font-mono text-sm"
+      />
+    </label>
+    <p class="gt-err mt-1.5 text-[12px]" data-gt-err hidden></p>
+    <p class="mt-1 text-[12px] text-[var(--text-tertiary)]" data-gt-iso></p>
+    <div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="範例">
+      <button type="button" class="v-btn" data-gt-preset={String(closedAt)}>原本的截止時間</button>
+      <button type="button" class="v-btn" data-gt-preset="">移除 closed_at</button>
+    </div>
+
+    <div class="mt-4 overflow-x-auto" tabindex="0" role="region" aria-label="收據清單">
+      <table class="gt-table w-full text-[13px]">
+        <thead>
+          <tr><th>收據時間（UTC）</th><th>金額</th><th>從哪個中繼器抓到</th><th>計入？</th></tr>
+        </thead>
+        <tbody data-gt-rows></tbody>
+      </table>
+    </div>
+
+    <div class="mt-4">
+      <div
+        class="gt-bar h-3 overflow-hidden rounded-full"
+        role="progressbar"
+        aria-label="目標進度"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        data-gt-bar
+      >
+        <div class="gt-fill h-full" data-gt-fill></div>
+      </div>
+      <p class="mt-2 text-sm text-[var(--text-secondary)]" aria-live="polite" data-gt-sum></p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b6-goal] .gt-in {
+    height: 2.5rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b6-goal] .gt-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b6-goal] .gt-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b6-goal] .gt-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b6-goal] .gt-table {
+    min-width: 34rem;
+    border-collapse: collapse;
+  }
+  [data-ns-b6-goal] .gt-table th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--text-tertiary);
+    padding: 0.35rem 0.5rem;
+    border-bottom: 1px solid var(--border-default);
+  }
+  [data-ns-b6-goal] :global(.gt-table td) {
+    padding: 0.35rem 0.5rem;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-default);
+    vertical-align: top;
+  }
+  [data-ns-b6-goal] :global(.gt-yes) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-ns-b6-goal] :global(.gt-no) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-ns-b6-goal] .gt-bar {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-default);
+  }
+  [data-ns-b6-goal] .gt-fill {
+    background: var(--quantum);
+    width: 0;
+  }
+</style>
+
+<script>
+  import { onTeardown, prefersReducedMotion } from '@/lib/ec';
+  import { parseIntStrict, reflect, type Parsed } from '@/lib/validate';
+
+  type Receipt = { at: number; msat: number; relay: string; signerOk: boolean; who: string };
+  const iso = (t: number) => new Date(t * 1000).toISOString().replace('.000Z', 'Z');
+  const n = (x: number) => x.toLocaleString('en-US');
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const goal = Number(root.dataset.goal);
+    const relays = JSON.parse(root.dataset.relays!) as string[];
+    const receipts = JSON.parse(root.dataset.receipts!) as Receipt[];
+    const input = root.querySelector<HTMLInputElement>('[data-gt-closed]')!;
+    const err = root.querySelector<HTMLElement>('[data-gt-err]')!;
+    const isoOut = root.querySelector<HTMLElement>('[data-gt-iso]')!;
+    const rows = root.querySelector<HTMLElement>('[data-gt-rows]')!;
+    const bar = root.querySelector<HTMLElement>('[data-gt-bar]')!;
+    const fill = root.querySelector<HTMLElement>('[data-gt-fill]')!;
+    const sum = root.querySelector<HTMLElement>('[data-gt-sum]')!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-gt-preset]')];
+    input.value = root.dataset.closed ?? '';
+    if (!prefersReducedMotion()) fill.style.transition = 'width 300ms ease';
+
+    const render = () => {
+      const raw = input.value.trim();
+      const r: Parsed<number | null> =
+        raw === ''
+          ? { ok: true, value: null }
+          : (parseIntStrict(raw, { min: 0, max: 253402300799, label: 'closed_at' }) as Parsed<
+              number | null
+            >);
+      reflect(input, err, r);
+      presets.forEach((p) => p.setAttribute('aria-pressed', String(p.dataset.gtPreset === raw)));
+      if (!r.ok) {
+        isoOut.textContent = '';
+        rows.innerHTML = '';
+        fill.style.width = '0';
+        bar.setAttribute('aria-valuenow', '0');
+        sum.textContent = '—';
+        return;
+      }
+      const closed = r.value;
+      isoOut.textContent =
+        closed === null ? '沒有截止時間：所有有效收據都計入。' : `= ${iso(closed)}`;
+      let total = 0;
+      rows.innerHTML = receipts
+        .map((x) => {
+          let why = '';
+          if (!relays.includes(x.relay)) why = '不在目標的 relays 裡';
+          else if (!x.signerOk) why = '簽章者不是收款者的 nostrPubkey';
+          else if (closed !== null && x.at > closed) why = '晚於 closed_at';
+          if (!why) total += x.msat;
+          return `<tr><td class="font-mono">${iso(x.at)}</td><td class="font-mono">${n(x.msat)} msat<br><span class="text-[12px]">${x.who}</span></td><td class="font-mono">${x.relay.replace('wss://', '')}</td><td>${why ? `<span class="gt-no">✗</span> ${why}` : '<span class="gt-yes">✓</span> 計入'}</td></tr>`;
+        })
+        .join('');
+      const pct = (total / goal) * 100;
+      fill.style.width = `${Math.min(100, pct)}%`;
+      bar.setAttribute('aria-valuenow', String(Math.round(Math.min(100, pct))));
+      sum.textContent = `已累計 ${n(total)} / ${n(goal)} msat（${pct.toFixed(1)}%）${pct >= 100 ? '：達標。' : '。'}`;
+    };
+    const onPreset = (e: Event) => {
+      input.value = (e.currentTarget as HTMLElement).dataset.gtPreset ?? '';
+      render();
+    };
+    input.addEventListener('input', render);
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b6-goal]').forEach(mount)
+  );
+</script>

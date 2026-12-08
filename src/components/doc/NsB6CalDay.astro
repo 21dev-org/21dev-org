@@ -1,0 +1,265 @@
+---
+/**
+ * NIP-52 calendar event tags (52.md:42-99): build the tags of a time-based
+ * (kind 31923) or date-based (kind 31922) calendar event from the reader's
+ * input and validate start < end. Time-based events get one `D` tag per UTC
+ * day touched, D = floor(unix / 86400) (52.md:98); since `end` is exclusive,
+ * the last day counted is the day of end − 1 s (assumption, stated in the
+ * figure). IANA zone ids are checked with Intl.DateTimeFormat.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  start: number;
+  end: number;
+  tzid: string;
+}
+const {
+  label = '互動圖',
+  title = '算出日曆事件的時間標籤',
+  caption,
+  start,
+  end,
+  tzid,
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="改時間看 D 標籤" caption={caption} tone="quantum">
+  <div data-ns-b6-cal data-start={start} data-end={end} data-tz={tzid}>
+    <div class="flex flex-wrap gap-2" role="tablist" aria-label="日曆事件類型">
+      <button type="button" class="v-btn" role="tab" data-cd-mode="time" aria-selected="true"
+        >時間型 kind 31923</button
+      >
+      <button type="button" class="v-btn" role="tab" data-cd-mode="date" aria-selected="false"
+        >日期型 kind 31922</button
+      >
+    </div>
+
+    <div class="mt-3 grid gap-3 sm:grid-cols-2" data-cd-pane="time">
+      <label class="block">
+        <span class="cd-l"><code>start</code>（Unix 秒數，必要）</span>
+        <input type="text" inputmode="numeric" maxlength="14" data-cd-ts="start" class="cd-in" />
+        <span class="cd-err" data-cd-err="start" hidden></span>
+      </label>
+      <label class="block">
+        <span class="cd-l"><code>end</code>（Unix 秒數，可留空）</span>
+        <input type="text" inputmode="numeric" maxlength="14" data-cd-ts="end" class="cd-in" />
+        <span class="cd-err" data-cd-err="end" hidden></span>
+      </label>
+      <label class="block sm:col-span-2">
+        <span class="cd-l"><code>start_tzid</code>（IANA 時區，可留空）</span>
+        <input type="text" maxlength="60" spellcheck="false" data-cd-tz class="cd-in" />
+        <span class="cd-err" data-cd-err="tz" hidden></span>
+      </label>
+    </div>
+
+    <div class="mt-3 grid gap-3 sm:grid-cols-2" data-cd-pane="date" hidden>
+      <label class="block">
+        <span class="cd-l"><code>start</code>（YYYY-MM-DD，必要）</span>
+        <input type="text" maxlength="12" data-cd-d="start" class="cd-in" />
+        <span class="cd-err" data-cd-err="dstart" hidden></span>
+      </label>
+      <label class="block">
+        <span class="cd-l"><code>end</code>（YYYY-MM-DD，可留空）</span>
+        <input type="text" maxlength="12" data-cd-d="end" class="cd-in" />
+        <span class="cd-err" data-cd-err="dend" hidden></span>
+      </label>
+    </div>
+
+    <div
+      class="mt-4 overflow-x-auto rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12.5px] leading-6 text-[var(--code-text)]"
+    >
+      <pre class="m-0 whitespace-pre" data-cd-tags>—</pre>
+    </div>
+    <p class="mt-3 text-sm text-[var(--text-secondary)]" aria-live="polite" data-cd-note></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b6-cal] .cd-l {
+    display: block;
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-bottom: 0.35rem;
+  }
+  [data-ns-b6-cal] .cd-in {
+    height: 2.5rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+    font-family: ui-monospace, monospace;
+    font-size: 0.875rem;
+  }
+  [data-ns-b6-cal] .cd-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b6-cal] .cd-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b6-cal] .cd-err {
+    display: block;
+    margin-top: 0.35rem;
+    font-size: 12px;
+    color: var(--danger-ink);
+  }
+  [data-ns-b6-cal] [role='tab'][aria-selected='true'] {
+    border-color: var(--quantum);
+    background: var(--quantum-soft);
+    color: var(--quantum-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, reflect, type Parsed } from '@/lib/validate';
+
+  const DAY = 86400;
+  const MAX_DAYS = 366;
+  const iso = (t: number) => new Date(t * 1000).toISOString().replace('.000Z', 'Z');
+
+  function parseTs(raw: string, label: string, optional: boolean): Parsed<number | null> {
+    if (optional && raw.trim() === '') return { ok: true, value: null };
+    return parseIntStrict(raw, { min: 0, max: 253402300799, label }) as Parsed<number | null>;
+  }
+  function parseTz(raw: string): Parsed<string | null> {
+    const s = raw.trim();
+    if (s === '') return { ok: true, value: null };
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: s });
+      return { ok: true, value: s };
+    } catch {
+      return {
+        ok: false,
+        error: `「${s.slice(0, 30)}」不是這個瀏覽器認得的 IANA 時區 id（例如 Asia/Taipei）。`,
+      };
+    }
+  }
+  function parseDate(raw: string, label: string, optional: boolean): Parsed<string | null> {
+    const s = raw.trim();
+    if (s === '')
+      return optional ? { ok: true, value: null } : { ok: false, error: `請輸入${label}。` };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s))
+      return { ok: false, error: `${label}要寫成 ISO 8601 的 YYYY-MM-DD，例如 2026-01-10。` };
+    const d = new Date(`${s}T00:00:00Z`);
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s)
+      return { ok: false, error: `${label}不是存在的日期。` };
+    return { ok: true, value: s };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[data-cd-mode]')];
+    const panes = [...root.querySelectorAll<HTMLElement>('[data-cd-pane]')];
+    const sIn = root.querySelector<HTMLInputElement>('[data-cd-ts="start"]')!;
+    const eIn = root.querySelector<HTMLInputElement>('[data-cd-ts="end"]')!;
+    const tzIn = root.querySelector<HTMLInputElement>('[data-cd-tz]')!;
+    const dsIn = root.querySelector<HTMLInputElement>('[data-cd-d="start"]')!;
+    const deIn = root.querySelector<HTMLInputElement>('[data-cd-d="end"]')!;
+    const errOf = (k: string) => root.querySelector<HTMLElement>(`[data-cd-err="${k}"]`)!;
+    const out = root.querySelector<HTMLElement>('[data-cd-tags]')!;
+    const note = root.querySelector<HTMLElement>('[data-cd-note]')!;
+    sIn.value = root.dataset.start ?? '';
+    eIn.value = root.dataset.end ?? '';
+    tzIn.value = root.dataset.tz ?? '';
+    const s0 = Number(root.dataset.start);
+    dsIn.value = new Date(s0 * 1000).toISOString().slice(0, 10);
+    deIn.value = new Date((s0 + 2 * DAY) * 1000).toISOString().slice(0, 10);
+    let mode: 'time' | 'date' = 'time';
+
+    const fail = (msg: string) => {
+      out.textContent = '—';
+      note.textContent = msg;
+    };
+
+    const renderTime = () => {
+      const s = parseTs(sIn.value, 'start', false);
+      let e = parseTs(eIn.value, 'end', true);
+      const tz = parseTz(tzIn.value);
+      if (s.ok && e.ok && s.value !== null && e.value !== null && e.value <= s.value)
+        e = { ok: false, error: 'start 必須小於 end。' };
+      if (s.ok && e.ok && s.value !== null && e.value !== null) {
+        const days = Math.floor((e.value - 1) / DAY) - Math.floor(s.value / DAY) + 1;
+        if (days > MAX_DAYS)
+          e = { ok: false, error: `跨了 ${days} 天，這張圖最多示範 ${MAX_DAYS} 天。` };
+      }
+      reflect(sIn, errOf('start'), s);
+      reflect(eIn, errOf('end'), e);
+      reflect(tzIn, errOf('tz'), tz);
+      if (!s.ok || !e.ok || !tz.ok || s.value === null) return fail('先修正上面的輸入。');
+      const start = s.value;
+      const end = e.value;
+      const d0 = Math.floor(start / DAY);
+      const d1 = end === null ? d0 : Math.floor((end - 1) / DAY);
+      const Ds = Array.from({ length: d1 - d0 + 1 }, (_, i) => d0 + i);
+      const lines = [
+        `["start", "${start}"],`,
+        ...(end !== null ? [`["end", "${end}"],`] : []),
+        ...Ds.map((d) => `["D", "${d}"],`),
+        ...(tz.value ? [`["start_tzid", "${tz.value}"],`] : []),
+      ];
+      out.textContent = lines.join('\n').replace(/,$/, '');
+      const local = (t: number) =>
+        tz.value
+          ? new Intl.DateTimeFormat('zh-TW', {
+              timeZone: tz.value,
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            }).format(new Date(t * 1000))
+          : '';
+      note.innerHTML = `start = ${iso(start)}${tz.value ? `（${tz.value} 當地 ${local(start)}）` : ''}；${
+        end === null ? '沒有 end：事件在 start 那一刻結束。' : `end = ${iso(end)}（不含）。`
+      } ${Ds.length} 個 <code>D</code> 標籤 = floor(秒數 ÷ 86400)，涵蓋 UTC 的第 ${d0}${d1 > d0 ? `–${d1}` : ''} 天。`;
+    };
+
+    const renderDate = () => {
+      const s = parseDate(dsIn.value, 'start', false);
+      let e = parseDate(deIn.value, 'end', true);
+      if (s.ok && e.ok && s.value && e.value && e.value <= s.value)
+        e = { ok: false, error: 'start 必須小於 end（end 不含當天）。' };
+      reflect(dsIn, errOf('dstart'), s);
+      reflect(deIn, errOf('dend'), e);
+      if (!s.ok || !e.ok || !s.value) return fail('先修正上面的輸入。');
+      out.textContent = [
+        `["start", "${s.value}"]`,
+        ...(e.value ? [`["end", "${e.value}"]`] : []),
+      ].join(',\n');
+      if (!e.value) {
+        note.innerHTML = `沒有 end：活動只有 ${s.value} 這一天。日期型事件沒有 <code>D</code> 標籤，也不談時區。`;
+        return;
+      }
+      const a = Date.parse(`${s.value}T00:00:00Z`) / 1000;
+      const b = Date.parse(`${e.value}T00:00:00Z`) / 1000;
+      const n = Math.round((b - a) / DAY);
+      const last = new Date((b - DAY) * 1000).toISOString().slice(0, 10);
+      note.innerHTML = `end 不含當天：活動從 ${s.value} 到 ${last}，共 ${n} 天。日期型事件沒有 <code>D</code> 標籤，也不談時區。`;
+    };
+
+    const render = () => (mode === 'time' ? renderTime() : renderDate());
+    const onTab = (e: Event) => {
+      mode = (e.currentTarget as HTMLElement).dataset.cdMode as 'time' | 'date';
+      tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.cdMode === mode)));
+      panes.forEach((p) => (p.hidden = p.dataset.cdPane !== mode));
+      render();
+    };
+    const inputs = [sIn, eIn, tzIn, dsIn, deIn];
+    tabs.forEach((t) => t.addEventListener('click', onTab));
+    inputs.forEach((i) => i.addEventListener('input', render));
+    onTeardown(() => {
+      tabs.forEach((t) => t.removeEventListener('click', onTab));
+      inputs.forEach((i) => i.removeEventListener('input', render));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b6-cal]').forEach(mount)
+  );
+</script>

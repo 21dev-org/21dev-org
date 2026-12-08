@@ -1,0 +1,254 @@
+---
+/**
+ * NIP-60 spending from a token event (60.md:76-78, 120-174): pick proofs to
+ * spend and an amount; shows the rolled-over kind 7375 (with change and
+ * `del`), the NIP-09 kind 5 with ["k","7375"], and the kind 7376 history
+ * entry. Contents are shown *before* NIP-44 encryption; proofs show only
+ * their amounts (real proofs also carry id / secret / C — placeholders).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  mint: string;
+  proofs: number[];
+  /** proofs pre-selected (by index) and amount, e.g. the NIP's "spend 4" */
+  spend: number[];
+  amount: number;
+}
+const {
+  label = '互動圖',
+  title = '花掉一部分代幣',
+  caption,
+  mint,
+  proofs,
+  spend,
+  amount,
+} = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="勾選要花的 proof" caption={caption} tone="quantum">
+  <div
+    data-ns-b6-roll
+    data-mint={mint}
+    data-proofs={JSON.stringify(proofs)}
+    data-spend={JSON.stringify(spend)}
+    data-amount={amount}
+  >
+    <p class="text-[13px] text-[var(--text-secondary)]">
+      舊的 kind 7375（<code>&lt;event-id-1&gt;</code>）裡有這些 proof，勾選這次要交出去的：
+    </p>
+    <div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="proof">
+      {
+        proofs.map((p, i) => (
+          <label class="tr-chip">
+            <input type="checkbox" data-tr-p={i} class="h-4 w-4" />
+            <span class="font-mono">{p} sat</span>
+          </label>
+        ))
+      }
+    </div>
+    <label class="mt-3 block">
+      <span class="text-[12px] text-[var(--text-secondary)]">這次要付出的金額（sat）</span>
+      <input
+        type="text"
+        inputmode="numeric"
+        maxlength="6"
+        data-tr-amt
+        class="tr-in mt-1.5 font-mono text-sm"
+      />
+    </label>
+    <p class="tr-err mt-1.5 text-[12px]" data-tr-err hidden></p>
+    <p class="mt-2 text-sm text-[var(--text-secondary)]" aria-live="polite" data-tr-sum></p>
+
+    <div class="mt-3 grid gap-3 lg:grid-cols-3" data-tr-panes>
+      <section class="tr-pane">
+        <h4 class="tr-h">新的 kind 7375 <span class="tr-lv">MUST</span></h4>
+        <pre class="tr-code" data-tr-new></pre>
+      </section>
+      <section class="tr-pane">
+        <h4 class="tr-h">刪除舊事件：kind 5 <span class="tr-lv">MUST</span></h4>
+        <pre class="tr-code" data-tr-del></pre>
+      </section>
+      <section class="tr-pane">
+        <h4 class="tr-h">花費紀錄：kind 7376 <span class="tr-lv">SHOULD</span></h4>
+        <pre class="tr-code" data-tr-hist></pre>
+      </section>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b6-roll] .tr-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    padding: 0 0.85rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  [data-ns-b6-roll] .tr-chip:has(input:checked) {
+    border-color: var(--quantum);
+    background: var(--quantum-soft);
+  }
+  [data-ns-b6-roll] .tr-in {
+    height: 2.5rem;
+    width: 100%;
+    max-width: 12rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b6-roll] .tr-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b6-roll] .tr-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b6-roll] .tr-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b6-roll] .tr-pane {
+    min-width: 0;
+  }
+  [data-ns-b6-roll] .tr-h {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 0.4rem;
+  }
+  [data-ns-b6-roll] .tr-lv {
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    font-weight: 500;
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
+    padding: 0 0.3rem;
+    color: var(--text-tertiary);
+  }
+  [data-ns-b6-roll] .tr-code {
+    margin: 0;
+    overflow-x: auto;
+    border-radius: 0.75rem;
+    background: var(--code-bg);
+    color: var(--code-text);
+    padding: 0.75rem;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, reflect } from '@/lib/validate';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const mint = root.dataset.mint!;
+    const proofs = JSON.parse(root.dataset.proofs!) as number[];
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('[data-tr-p]')];
+    const amtIn = root.querySelector<HTMLInputElement>('[data-tr-amt]')!;
+    const err = root.querySelector<HTMLElement>('[data-tr-err]')!;
+    const sum = root.querySelector<HTMLElement>('[data-tr-sum]')!;
+    const panes = root.querySelector<HTMLElement>('[data-tr-panes]')!;
+    const outNew = root.querySelector<HTMLElement>('[data-tr-new]')!;
+    const outDel = root.querySelector<HTMLElement>('[data-tr-del]')!;
+    const outHist = root.querySelector<HTMLElement>('[data-tr-hist]')!;
+    const pre = JSON.parse(root.dataset.spend ?? '[]') as number[];
+    boxes.forEach((b, i) => (b.checked = pre.includes(i)));
+    amtIn.value = root.dataset.amount ?? '';
+
+    const proofLine = (a: number, note = '') =>
+      `      { "amount": ${a}, "id": "…", "secret": "…", "C": "…" }${note}`;
+
+    const render = () => {
+      const picked = boxes.filter((b) => b.checked).map((b) => proofs[Number(b.dataset.trP)]);
+      const kept = boxes.filter((b) => !b.checked).map((b) => proofs[Number(b.dataset.trP)]);
+      const pickedSum = picked.reduce((a, b) => a + b, 0);
+      const total = proofs.reduce((a, b) => a + b, 0);
+      let r = parseIntStrict(amtIn.value, { min: 1, max: total, label: '金額' });
+      if (r.ok && picked.length === 0) r = { ok: false, error: '至少勾選一個要交出去的 proof。' };
+      else if (r.ok && pickedSum < r.value)
+        r = {
+          ok: false,
+          error: `勾選的 proof 共 ${pickedSum} sat，不夠付 ${r.value} sat。`,
+        };
+      reflect(amtIn, err, r);
+      if (!r.ok) {
+        panes.hidden = true;
+        sum.textContent = '—';
+        return;
+      }
+      panes.hidden = false;
+      const change = pickedSum - r.value;
+      const rollover = kept.length > 0 || change > 0;
+      sum.textContent = `交出 ${pickedSum} sat 的 proof，付 ${r.value} sat${change ? `，找零 ${change} sat` : ''}；沒動到的 proof 共 ${kept.reduce((a, b) => a + b, 0)} sat。`;
+
+      outNew.textContent = rollover
+        ? [
+            '{',
+            '  "kind": 7375,',
+            '  "content": nip44_encrypt({',
+            `    "mint": "${mint}",`,
+            '    "unit": "sat",',
+            '    "proofs": [',
+            [
+              ...kept.map((a) => proofLine(a)),
+              ...(change ? [proofLine(change, '  // 找零')] : []),
+            ].join(',\n'),
+            '    ],',
+            '    "del": ["<event-id-1>"]',
+            '  }),',
+            '  "tags": []',
+            '}',
+          ].join('\n')
+        : '// 舊事件的 proof 全部花掉、也沒有找零：\n// 沒有東西要滾存，不必建新的 kind 7375。';
+      outDel.textContent = [
+        '{',
+        '  "kind": 5,',
+        '  "tags": [',
+        '    ["e", "<event-id-1>"],',
+        '    ["k", "7375"]',
+        '  ]',
+        '}',
+      ].join('\n');
+      outHist.textContent = [
+        '{',
+        '  "kind": 7376,',
+        '  "content": nip44_encrypt([',
+        '    ["direction", "out"],',
+        `    ["amount", "${r.value}"],`,
+        '    ["unit", "sat"],',
+        `    ["e", "<event-id-1>", "", "destroyed"]${rollover ? ',' : ''}`,
+        ...(rollover ? ['    ["e", "<event-id-2>", "", "created"]'] : []),
+        '  ]),',
+        '  "tags": []',
+        '}',
+      ].join('\n');
+    };
+    boxes.forEach((b) => b.addEventListener('change', render));
+    amtIn.addEventListener('input', render);
+    onTeardown(() => {
+      boxes.forEach((b) => b.removeEventListener('change', render));
+      amtIn.removeEventListener('input', render);
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b6-roll]').forEach(mount)
+  );
+</script>

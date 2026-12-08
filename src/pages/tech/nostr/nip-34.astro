@@ -1,562 +1,211 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import NsB6GitStatus from '@/components/doc/NsB6GitStatus.astro';
+import { getPublicKey, nip19Encode, DEMO_SECRET, DEMO_SECRET_B } from '@/lib/nostr';
+
+const owner = getPublicKey(DEMO_SECRET);
+const maint = getPublicKey(DEMO_SECRET_B);
+const npub = nip19Encode({ type: 'npub', hex: owner });
+const t0 = 1767225600;
+const d = 86400;
+const statusRows = [
+  { who: '路人', role: 'other' as const, kind: 1632 as const, at: t0 + d, on: true },
+  { who: '議題作者', role: 'author' as const, kind: 1633 as const, at: t0 + 2 * d, on: false },
+  { who: '維護者 B', role: 'maintainer' as const, kind: 1631 as const, at: t0 + 3 * d, on: true },
+  { who: '路人', role: 'other' as const, kind: 1630 as const, at: t0 + 4 * d, on: true },
+  { who: '議題作者', role: 'author' as const, kind: 1630 as const, at: t0 + 5 * d, on: false },
+];
 ---
 
 <ArticleLayout
-  title="NIP-34: Git 相關事件"
-  description="在 Nostr 上進行 Git 程式碼協作、議題討論和補丁提交"
+  title="NIP-34 Git 協作"
+  description="用 Nostr 事件做 git 協作：倉庫公告與狀態、補丁與 PR、議題、狀態事件，以及 nostr:// 複製網址。程式碼仍放在 git 伺服器，Nostr 負責公告與討論。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-34' },
+    { label: 'NIP-34 Git 協作' },
   ]}
+  difficulty="intermediate"
+  readingTime="9 分鐘"
+  tags={['NIP-34']}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR>
+    <p>① 倉庫還是放在 git 伺服器上；kind 30617 公告它的存在、複製網址、維護者與要監聽的中繼器。</p>
+    <p>
+      ② 補丁（1617，每則 60kb 以下）、PR（1618）、PR
+      更新（1619）、議題（1621）送到倉庫公告列的中繼器，並用
+      <code>a</code> 標籤指向倉庫。
+    </p>
+    <p>
+      ③ 狀態事件 1630–1633 決定 Open／Resolved／Closed／Draft；只有作者或維護者發的最新一筆算數。
+    </p>
+  </TLDR>
+
+  <h2>倉庫公告：kind 30617</h2>
   <p>
-    NIP-34 定義了一系列用於 Git 協作的 Nostr 事件類型。開發者可以在 Nostr 上
-    建立程式碼倉庫、提交補丁、開設議題，實現去中心化的程式碼協作， 無需依賴 GitHub 等中心化平台。
+    發布倉庫公告的人，就是宣稱自己是這個專案的維護者（除非帶了表示分支的 <code>u</code> 標籤）。除了
+    <code>d</code>，其他標籤都可省略；<code>web</code>、<code>clone</code>、<code>relays</code
+    >、<code>maintainers</code> 可以有多個值。點標籤看說明：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 1"
+    title="一個倉庫公告"
+    kind={30617}
+    content=""
+    editable={false}
+    tags={[
+      {
+        tag: ['d', 'demo-repo'],
+        note: '<code>d</code>（必要）：倉庫 id，通常是 kebab-case 的短名稱。它讓這個公告成為可定址事件：同一作者、同一 <code>d</code> 只保留最新版。',
+      },
+      { tag: ['name', 'Demo Repo'], note: '<code>name</code>：給人看的專案名稱。' },
+      { tag: ['description', '示範用的倉庫'], note: '<code>description</code>：簡短描述。' },
+      {
+        tag: ['web', 'https://example.com/demo-repo'],
+        note: '<code>web</code>：如果 git 伺服器有網頁介面，就放瀏覽用的網址。',
+      },
+      {
+        tag: ['clone', 'https://example.com/demo-repo.git'],
+        note: '<code>clone</code>：交給 <code>git clone</code> 的網址，任何人都能複製。',
+      },
+      {
+        tag: ['relays', 'wss://relay.example.com'],
+        note: '<code>relays</code>：這個倉庫會監聽補丁與議題的中繼器。',
+      },
+      {
+        tag: ['r', '<最早的獨有 commit id>', 'euc'],
+        note: '<code>r</code> 加 <code>euc</code> 標記：最早的獨有 commit（earliest unique commit），用來在分支之間辨認、把託管在別處的同一專案歸在一起。多半就是根 commit；永久分家的兩個專案，則用分家後的第一個 commit。這裡是佔位符。',
+      },
+      {
+        tag: ['maintainers', maint],
+        note: '<code>maintainers</code>：其他被承認的維護者公鑰（這裡是第二把測試金鑰 B）。',
+      },
+      { tag: ['t', 'demo'], note: '<code>t</code>：標記倉庫的主題標籤。' },
+    ]}
+    caption="用公開測試金鑰在建置時簽出，id 與簽章都是真的；commit id 是佔位符。"
+  />
+  <p>
+    裝了 git-remote-nostr 輔助程式時，可以用 <code>nostr://</code> 網址直接 <code>git clone</code>：
+  </p>
+  <ul>
+    <li><code>nostr://&lt;naddr&gt;</code></li>
+    <li><code>nostr://&lt;npub 或 nip05&gt;/&lt;identifier&gt;</code></li>
+    <li>
+      <code>nostr://&lt;npub 或 nip05&gt;/&lt;relay-hint&gt;/&lt;identifier&gt;</code>，例如
+      <code class="break-all">nostr://{npub}/relay.example.com/demo-repo</code>
+    </li>
+  </ul>
+  <p>
+    <code>&lt;relay-hint&gt;</code> 與 <code>&lt;identifier&gt;</code>（30617 的 <code>d</code> 值）<strong
+      >必須</strong
+    >依 RFC 3986 做百分比編碼；中繼器網址的 <code>wss://</code> 可以省略。
+  </p>
+  <p>
+    另有可選的 <strong>kind 30618 倉庫狀態公告</strong>：同樣的 <code>d</code>，再用
+    <code>["refs/heads/&lt;分支&gt;", &lt;commit id&gt;]</code>、<code
+      >["HEAD", "ref: refs/heads/&lt;分支&gt;"]</code
+    > 記錄分支與標籤指向哪個 commit，可作為它們的真相來源。
   </p>
 
-  <h2 id="event-kinds">事件類型</h2>
+  <h2>補丁與 PR</h2>
+  <p>
+    任何人都能對任何倉庫送補丁與 PR。它們<strong>應</strong>送到倉庫公告 <code>relays</code> 列出的中繼器，並帶指向倉庫公告的
+    <code>a</code> 標籤（<code>30617:&lt;擁有者公鑰&gt;:&lt;倉庫 id&gt;</code>）。每個事件在 60kb
+    以下<strong>應</strong>用補丁，否則用 PR。
+  </p>
+  <div class="overflow-x-auto">
+    <table>
+      <thead>
+        <tr><th>kind</th><th>是什麼</th><th>重點標籤</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>1617</code></td><td
+            >補丁：<code>content</code> 是 <code>git format-patch</code> 的輸出</td
+          >
+          <td>
+            一系列的第一則帶 <code>["t", "root"]</code>，修訂版的第一則帶 <code
+              >["t", "root-revision"]</code
+            >；可選 <code>commit</code>、<code>parent-commit</code>、<code>commit-pgp-sig</code
+            >、<code>committer</code>，讓合併後的 commit id 不變
+          </td>
+        </tr>
+        <tr>
+          <td><code>1618</code></td><td>PR：<code>content</code> 是 Markdown</td>
+          <td>
+            <code>subject</code>、<code>c</code>（PR 分支的最新 commit）、至少一個 <code>clone</code
+            >；可選
+            <code>branch-name</code>、<code>merge-base</code>，或用 <code>e</code> 表示它是某個補丁的修訂版
+          </td>
+        </tr>
+        <tr>
+          <td><code>1619</code></td><td>PR 更新：改變 PR 的最新 commit</td>
+          <td
+            >依 NIP-22 用 <code>E</code>／<code>P</code> 指向 PR 與其作者；新的 <code>c</code> 與 <code
+              >clone</code
+            ></td
+          >
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    同一系列的補丁<strong>應</strong>用 <a href="/tech/nostr/nip-10">NIP-10</a> 的 <code>e</code>
+    <code>reply</code> 標籤指向前一則；修訂版的第一則<strong>應</strong>用 <code>reply</code> 指向原本的根補丁。系列的第一則<strong
+      >可以</strong
+    >是 <code>git format-patch</code> 格式的 cover letter。
+  </p>
 
-  <table>
-    <thead>
-      <tr>
-        <th>Kind</th>
-        <th>說明</th>
-        <th>類型</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>30617</code></td>
-        <td>倉庫公告 (Repository)</td>
-        <td>可定址</td>
-      </tr>
-      <tr>
-        <td><code>1617</code></td>
-        <td>補丁 (Patches)</td>
-        <td>一般</td>
-      </tr>
-      <tr>
-        <td><code>1621</code></td>
-        <td>議題 (Issues)</td>
-        <td>一般</td>
-      </tr>
-      <tr>
-        <td><code>1622</code></td>
-        <td>回覆 (Reply)</td>
-        <td>一般</td>
-      </tr>
-      <tr>
-        <td><code>1630-1633</code></td>
-        <td>狀態 (Status)</td>
-        <td>一般</td>
-      </tr>
-    </tbody>
-  </table>
+  <h2>議題與回覆</h2>
+  <p>
+    議題（kind 1621）是和倉庫有關、給人讀的 Markdown 討論串：錯誤回報、功能請求、問題。它和補丁一樣<strong
+      >應</strong
+    >送到倉庫公告的中繼器，可以帶 <code>subject</code> 當標題、一或多個 <code>t</code> 當標籤。對議題、補丁或
+    PR 的回覆<strong>應</strong>遵循 <a href="/tech/nostr/nip-22">NIP-22 評論</a>。
+  </p>
 
-  <h2 id="repository">倉庫公告 (Kind 30617)</h2>
+  <h2>狀態：1630–1633</h2>
+  <p>
+    根補丁、PR 與議題的狀態預設是 Open，可以發狀態事件改變：<code>1630</code> Open、<code>1631</code
+    >
+    已套用／已合併（補丁）或已解決（議題）、<code>1632</code> Closed、<code>1633</code> Draft。狀態事件用
+    <code>["e", &lt;根事件 id&gt;, "", "root"]</code> 指向對象；<code>1631</code> 可以再帶 <code
+      >q</code
+    >、<code>merge-commit</code> 或 <code>applied-as-commits</code> 說明合進了哪裡。
+  </p>
+  <NsB6GitStatus
+    label="Fig. 2"
+    title="一個議題的狀態"
+    rows={statusRows}
+    caption="規則：議題／補丁作者或維護者發的狀態事件中，created_at 最新的一筆有效。維護者指倉庫公告的作者與 maintainers 標籤列出的人。"
+  />
+  <Callout type="info" title="補丁修訂版的狀態">
+    <p>
+      補丁修訂版的狀態跟著根補丁走；但如果根補丁是 <code>1631</code
+      >（已套用／合併），而這個修訂版沒有被那則
+      <code>1631</code> 標記到，它的狀態就是 <code>1632</code>（Closed）。
+    </p>
+  </Callout>
 
-  <p>倉庫公告事件宣布一個 Git 倉庫的存在，包含基本資訊和可選的克隆 URL。</p>
+  <h2>使用者的 grasp 清單：kind 10317</h2>
+  <p>
+    使用者一般想在 NIP-34 活動中使用的 grasp 伺服器清單，作用類似 <a href="/tech/nostr/nip-65"
+      >NIP-65</a
+    > 中繼器清單。它<strong>應</strong>依偏好順序列出 <code>g</code> 標籤，值是 grasp 服務的 websocket
+    網址（可以是零個或多個）。
+  </p>
 
-  <h3>標籤</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>標籤</th>
-        <th>說明</th>
-        <th>範例</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>d</code></td>
-        <td>倉庫識別符</td>
-        <td><code>["d", "my-project"]</code></td>
-      </tr>
-      <tr>
-        <td><code>name</code></td>
-        <td>倉庫名稱</td>
-        <td><code>["name", "My Project"]</code></td>
-      </tr>
-      <tr>
-        <td><code>description</code></td>
-        <td>倉庫描述</td>
-        <td><code>["description", "一個很棒的專案"]</code></td>
-      </tr>
-      <tr>
-        <td><code>clone</code></td>
-        <td>克隆 URL</td>
-        <td><code>["clone", "https://git.example.com/repo.git"]</code></td>
-      </tr>
-      <tr>
-        <td><code>web</code></td>
-        <td>網頁瀏覽 URL</td>
-        <td><code>["web", "https://git.example.com/repo"]</code></td>
-      </tr>
-      <tr>
-        <td><code>relays</code></td>
-        <td>相關中繼器</td>
-        <td><code>["relays", "wss://relay1.com", "wss://relay2.com"]</code></td>
-      </tr>
-      <tr>
-        <td><code>maintainers</code></td>
-        <td>維護者公鑰</td>
-        <td><code>["maintainers", "pubkey1", "pubkey2"]</code></td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>範例</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 30617,
-  "content": "",
-  "tags": [
-    ["d", "nostr-client"],
-    ["name", "Nostr 客戶端"],
-    ["description", "一個開源的 Nostr 客戶端應用"],
-    ["clone", "https://github.com/example/nostr-client.git"],
-    ["web", "https://github.com/example/nostr-client"],
-    ["relays", "wss://relay.damus.io", "wss://nos.lol"],
-    ["maintainers", "npub1xxx...", "npub1yyy..."],
-    ["t", "nostr"],
-    ["t", "typescript"]
-  ]
-}</code></pre>
-
-  <h2 id="patches">補丁 (Kind 1617)</h2>
-
-  <p>補丁事件包含要合併到倉庫的程式碼變更，類似 Pull Request。</p>
-
-  <h3>標籤</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>標籤</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>a</code></td>
-        <td>目標倉庫的事件座標</td>
-      </tr>
-      <tr>
-        <td><code>p</code></td>
-        <td>倉庫維護者公鑰</td>
-      </tr>
-      <tr>
-        <td><code>t</code></td>
-        <td>主題標籤</td>
-      </tr>
-      <tr>
-        <td><code>commit</code></td>
-        <td>提交資訊</td>
-      </tr>
-      <tr>
-        <td><code>parent-commit</code></td>
-        <td>基於的父提交</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>Content 格式</h3>
-  <p>Content 包含標準的 Git patch 格式：</p>
-  <pre><code class="language-diff" is:raw>From abc123 Mon Sep 17 00:00:00 2001
-From: Author &lt;author@example.com&gt;
-Date: Mon, 1 Jan 2024 12:00:00 +0800
-Subject: [PATCH] 修復登入問題
-
-修復了用戶無法登入的問題
-
----
- src/auth.ts | 10 +++++-----
- 1 file changed, 5 insertions(+), 5 deletions(-)
-
-diff --git a/src/auth.ts b/src/auth.ts
-index abc123..def456 100644
---- a/src/auth.ts
-+++ b/src/auth.ts
-@@ -10,7 +10,7 @@
--  const token = getToken();
-+  const token = await getToken();
-</code></pre>
-
-  <h2 id="issues">議題 (Kind 1621)</h2>
-
-  <p>議題事件用於報告 bug、提出功能請求或進行討論。</p>
-
-  <h3>標籤</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>標籤</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>a</code></td>
-        <td>目標倉庫的事件座標</td>
-      </tr>
-      <tr>
-        <td><code>p</code></td>
-        <td>倉庫維護者公鑰</td>
-      </tr>
-      <tr>
-        <td><code>subject</code></td>
-        <td>議題標題</td>
-      </tr>
-      <tr>
-        <td><code>t</code></td>
-        <td>標籤（bug、feature 等）</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>範例</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 1621,
-  "content": "## 問題描述\n\n在 iOS 上無法正常顯示圖片\n\n## 重現步驟\n\n1. 打開應用\n2. 瀏覽到圖片貼文\n3. 圖片無法載入\n\n## 預期行為\n\n圖片應該正常顯示",
-  "tags": [
-    ["a", "30617:pubkey:nostr-client", "wss://relay.example.com"],
-    ["p", "maintainer-pubkey"],
-    ["subject", "iOS 圖片無法顯示"],
-    ["t", "bug"],
-    ["t", "ios"]
-  ]
-}</code></pre>
-
-  <h2 id="status">狀態事件 (Kind 1630-1633)</h2>
-
-  <p>用於標記補丁或議題的狀態：</p>
-
-  <table>
-    <thead>
-      <tr>
-        <th>Kind</th>
-        <th>狀態</th>
-        <th>說明</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>1630</code></td>
-        <td>Open</td>
-        <td>開啟/待處理</td>
-      </tr>
-      <tr>
-        <td><code>1631</code></td>
-        <td>Applied/Closed</td>
-        <td>已合併/已關閉</td>
-      </tr>
-      <tr>
-        <td><code>1632</code></td>
-        <td>Closed</td>
-        <td>已關閉（未合併）</td>
-      </tr>
-      <tr>
-        <td><code>1633</code></td>
-        <td>Draft</td>
-        <td>草稿</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>建立倉庫公告</h3>
-  <pre><code class="language-typescript" is:raw>import { finalizeEvent } from 'nostr-tools';
-
-interface Repository {
-  id: string;
-  name: string;
-  description?: string;
-  cloneUrls?: string[];
-  webUrl?: string;
-  relays?: string[];
-  maintainers?: string[];
-  tags?: string[];
-}
-
-function createRepositoryEvent(
-  repo: Repository,
-  secretKey: Uint8Array
-) {
-  const tags: string[][] = [
-    ['d', repo.id],
-    ['name', repo.name],
-  ];
-
-  if (repo.description) {
-    tags.push(['description', repo.description]);
-  }
-
-  repo.cloneUrls?.forEach((url) => {
-    tags.push(['clone', url]);
-  });
-
-  if (repo.webUrl) {
-    tags.push(['web', repo.webUrl]);
-  }
-
-  if (repo.relays && repo.relays.length > 0) {
-    tags.push(['relays', ...repo.relays]);
-  }
-
-  if (repo.maintainers && repo.maintainers.length > 0) {
-    tags.push(['maintainers', ...repo.maintainers]);
-  }
-
-  repo.tags?.forEach((tag) => {
-    tags.push(['t', tag]);
-  });
-
-  const event = {
-    kind: 30617,
-    content: '',
-    tags,
-    created_at: Math.floor(Date.now() / 1000),
-  };
-
-  return finalizeEvent(event, secretKey);
-}
-
-// 使用範例
-const repoEvent = createRepositoryEvent(
-  {
-    id: 'my-nostr-app',
-    name: 'My Nostr App',
-    description: '一個去中心化的社交應用',
-    cloneUrls: ['https://github.com/user/my-nostr-app.git'],
-    webUrl: 'https://github.com/user/my-nostr-app',
-    relays: ['wss://relay.damus.io'],
-    maintainers: ['npub1...'],
-    tags: ['nostr', 'typescript', 'react'],
-  },
-  secretKey
-);</code></pre>
-
-  <h3>建立議題</h3>
-  <pre><code class="language-typescript" is:raw>interface Issue {
-  repoCoordinate: string; // "30617:pubkey:repo-id"
-  repoRelay?: string;
-  maintainerPubkey: string;
-  subject: string;
-  content: string;
-  labels?: string[];
-}
-
-function createIssueEvent(
-  issue: Issue,
-  secretKey: Uint8Array
-) {
-  const tags: string[][] = [
-    ['a', issue.repoCoordinate, issue.repoRelay || ''],
-    ['p', issue.maintainerPubkey],
-    ['subject', issue.subject],
-  ];
-
-  issue.labels?.forEach((label) => {
-    tags.push(['t', label]);
-  });
-
-  const event = {
-    kind: 1621,
-    content: issue.content,
-    tags,
-    created_at: Math.floor(Date.now() / 1000),
-  };
-
-  return finalizeEvent(event, secretKey);
-}
-
-// 使用範例
-const issueEvent = createIssueEvent(
-  {
-    repoCoordinate: '30617:abc123:my-nostr-app',
-    repoRelay: 'wss://relay.damus.io',
-    maintainerPubkey: 'maintainer-pubkey',
-    subject: '新增深色模式支援',
-    content: '## 功能請求\n\n希望能新增深色模式，保護眼睛。',
-    labels: ['feature', 'ui'],
-  },
-  secretKey
-);</code></pre>
-
-  <h3>建立補丁</h3>
-  <pre><code class="language-typescript" is:raw>interface Patch {
-  repoCoordinate: string;
-  repoRelay?: string;
-  maintainerPubkey: string;
-  patchContent: string; // Git patch 格式
-  commit?: string;
-  parentCommit?: string;
-  subject?: string;
-}
-
-function createPatchEvent(
-  patch: Patch,
-  secretKey: Uint8Array
-) {
-  const tags: string[][] = [
-    ['a', patch.repoCoordinate, patch.repoRelay || ''],
-    ['p', patch.maintainerPubkey],
-  ];
-
-  if (patch.commit) {
-    tags.push(['commit', patch.commit]);
-  }
-
-  if (patch.parentCommit) {
-    tags.push(['parent-commit', patch.parentCommit]);
-  }
-
-  if (patch.subject) {
-    tags.push(['subject', patch.subject]);
-  }
-
-  const event = {
-    kind: 1617,
-    content: patch.patchContent,
-    tags,
-    created_at: Math.floor(Date.now() / 1000),
-  };
-
-  return finalizeEvent(event, secretKey);
-}</code></pre>
-
-  <h3>更新狀態</h3>
-  <pre><code class="language-typescript" is:raw>type StatusKind = 1630 | 1631 | 1632 | 1633;
-
-interface StatusUpdate {
-  targetEventId: string;
-  kind: StatusKind;
-  reason?: string;
-}
-
-function createStatusEvent(
-  status: StatusUpdate,
-  secretKey: Uint8Array
-) {
-  const tags: string[][] = [
-    ['e', status.targetEventId],
-  ];
-
-  const event = {
-    kind: status.kind,
-    content: status.reason || '',
-    tags,
-    created_at: Math.floor(Date.now() / 1000),
-  };
-
-  return finalizeEvent(event, secretKey);
-}
-
-// 使用範例：關閉議題
-const closeStatus = createStatusEvent(
-  {
-    targetEventId: 'issue-event-id',
-    kind: 1631,
-    reason: '已在 commit abc123 中修復',
-  },
-  secretKey
-);</code></pre>
-
-  <h3>查詢倉庫相關事件</h3>
-  <pre><code class="language-typescript" is:raw>import { SimplePool } from 'nostr-tools';
-
-async function getRepositoryActivity(
-  pool: SimplePool,
-  relays: string[],
-  repoCoordinate: string
-) {
-  // 查詢議題
-  const issues = await pool.querySync(relays, {
-    kinds: [1621],
-    '#a': [repoCoordinate],
-  });
-
-  // 查詢補丁
-  const patches = await pool.querySync(relays, {
-    kinds: [1617],
-    '#a': [repoCoordinate],
-  });
-
-  // 查詢狀態更新
-  const issueIds = issues.map((i) => i.id);
-  const patchIds = patches.map((p) => p.id);
-  const allIds = [...issueIds, ...patchIds];
-
-  const statuses = await pool.querySync(relays, {
-    kinds: [1630, 1631, 1632, 1633],
-    '#e': allIds,
-  });
-
-  return {
-    issues,
-    patches,
-    statuses,
-  };
-}</code></pre>
-
-  <h2 id="use-cases">使用場景</h2>
-
-  <h3>去中心化程式碼協作</h3>
+  <h2>延伸閱讀</h2>
   <ul>
-    <li>在 Nostr 上宣布開源專案</li>
-    <li>接收社群貢獻的補丁</li>
-    <li>討論功能和 bug</li>
-  </ul>
-
-  <h3>抗審查的程式碼托管</h3>
-  <ul>
-    <li>不依賴 GitHub 等中心化平台</li>
-    <li>程式碼相關討論不會被刪除</li>
-    <li>全球開發者協作</li>
-  </ul>
-
-  <h3>整合 Git 工作流程</h3>
-  <ul>
-    <li>透過 Nostr 發送和接收補丁</li>
-    <li>程式碼審查和討論</li>
-    <li>追蹤議題狀態</li>
-  </ul>
-
-  <h2 id="best-practices">最佳實踐</h2>
-  <ul>
-    <li><strong>完整的倉庫資訊</strong>：提供克隆 URL 和網頁連結</li>
-    <li><strong>標準補丁格式</strong>：使用 git format-patch 產生的格式</li>
-    <li><strong>清晰的議題描述</strong>：包含重現步驟和預期行為</li>
-    <li><strong>及時更新狀態</strong>：合併或關閉時更新狀態事件</li>
-    <li><strong>標籤分類</strong>：使用標籤幫助分類和搜尋</li>
-  </ul>
-
-  <h2 id="related-nips">相關 NIPs</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-01">NIP-01</a>：基本協議 - 事件格式</li>
-    <li><a href="/tech/nostr/nip-10">NIP-10</a>：回覆與標記 - 對話串結構</li>
-    <li><a href="/tech/nostr/nip-22">NIP-22</a>：評論 - 結構化評論</li>
-  </ul>
-
-  <h2 id="references">參考資源</h2>
-  <ul>
+    <li><a href="/tech/nostr/nip-22">NIP-22 評論</a>：回覆議題、補丁與 PR 的格式</li>
     <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/34.md"
-        target="_blank"
-        rel="noopener noreferrer">NIP-34 規範</a
-      >
+      <a href="/tech/nostr/nip-10">NIP-10 文字短文與串</a>：補丁系列用的 <code>reply</code> 標籤
     </li>
     <li>
-      <a href="https://gitworkshop.dev/" target="_blank" rel="noopener noreferrer">Git Workshop</a> -
-      Nostr Git 客戶端
-    </li>
-    <li>
-      <a href="https://github.com/nbd-wtf/nostr-tools" target="_blank" rel="noopener noreferrer"
-        >nostr-tools</a
-      >
+      <a href="/tech/nostr/nip-19">NIP-19 bech32 編碼</a>：<code>nostr://</code> 網址裡的 naddr 與 npub
     </li>
   </ul>
 </ArticleLayout>

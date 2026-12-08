@@ -1,10 +1,115 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import NsB6ZapReceipt from '@/components/doc/NsB6ZapReceipt.astro';
+import NsB6ZapSplit from '@/components/doc/NsB6ZapSplit.astro';
+import { signEvent, getPublicKey, bech32Encode, DEMO_SECRET, DEMO_SECRET_B } from '@/lib/nostr';
+import { sha256Sync, bytesToHex, utf8 } from '@/lib/sha256';
+
+// 角色：寄件者 = DEMO_SECRET；收款者 B = DEMO_SECRET_B，並自架 LNURL 伺服器（nostrPubkey = B）
+const pubA = getPublicKey(DEMO_SECRET);
+const pubB = getPublicKey(DEMO_SECRET_B);
+const note = signEvent(
+  { pubkey: '', created_at: 1767225000, kind: 1, tags: [], content: '新年快樂' },
+  DEMO_SECRET_B
+);
+const lnurlpUrl = 'https://example.com/.well-known/lnurlp/bob';
+const lnurl = bech32Encode('lnurl', utf8(lnurlpUrl));
+const otherLnurl = bech32Encode('lnurl', utf8('https://example.org/.well-known/lnurlp/bob'));
+const relays = ['wss://relay.example.com', 'wss://relay.example.org'];
+const createdAt = 1767225600;
+const reqTags = (ln: string) => [
+  ['relays', ...relays],
+  ['amount', '21000'],
+  ['lnurl', ln],
+  ['p', pubB],
+  ['e', note.id],
+  ['k', '1'],
+];
+const zapRequest = signEvent(
+  { pubkey: '', created_at: createdAt, kind: 9734, tags: reqTags(lnurl), content: 'Zap!' },
+  DEMO_SECRET
+);
+const otherRequest = signEvent(
+  { pubkey: '', created_at: createdAt, kind: 9734, tags: reqTags(otherLnurl), content: 'Zap!' },
+  DEMO_SECRET
+);
+const hashOf = (s: string) => bytesToHex(sha256Sync(utf8(s)));
+const paidAt = createdAt + 60;
+const receipt = (desc: string, bolt11: string, key = DEMO_SECRET_B) =>
+  signEvent(
+    {
+      pubkey: '',
+      created_at: paidAt,
+      kind: 9735,
+      tags: [
+        ['p', pubB],
+        ['P', pubA],
+        ['e', note.id],
+        ['bolt11', bolt11],
+        ['description', desc],
+      ],
+      content: '',
+    },
+    key
+  );
+const desc = JSON.stringify(zapRequest);
+const descOther = JSON.stringify(otherRequest);
+const descTampered = desc.replace('"content":"Zap!"', '"content":"Zap! 改過的留言"');
+const BOLT_21 = 'lnbc210n1<佔位符：description-hash 發票>';
+const BOLT_2_1 = 'lnbc21n1<佔位符：description-hash 發票>';
+const scenarios = [
+  {
+    key: 'ok',
+    label: '正常收據',
+    story: 'B 的 LNURL 伺服器在發票付清後簽出收據，發布到 zap 請求指定的中繼器。',
+    receipt: receipt(desc, BOLT_21),
+    invoiceMsat: 21000,
+    invoiceHash: hashOf(desc),
+  },
+  {
+    key: 'signer',
+    label: '別人簽的收據',
+    story:
+      '有人照抄內容，用另一把金鑰（這裡借寄件者的測試金鑰）簽出一張收據。簽章本身完全有效，問題在簽的人。',
+    receipt: receipt(desc, BOLT_21, DEMO_SECRET),
+    invoiceMsat: 21000,
+    invoiceHash: hashOf(desc),
+  },
+  {
+    key: 'amount',
+    label: '發票金額不符',
+    story: 'zap 請求說要付 21,000 msat，伺服器開出的卻是 2,100 msat 的發票。',
+    receipt: receipt(desc, BOLT_2_1),
+    invoiceMsat: 2100,
+    invoiceHash: hashOf(desc),
+  },
+  {
+    key: 'lnurl',
+    label: 'lnurl 不符',
+    story: 'zap 請求裡的 lnurl 指向 example.org，不是收款者個人資料算出的 example.com。',
+    receipt: receipt(descOther, BOLT_21),
+    invoiceMsat: 21000,
+    invoiceHash: hashOf(descOther),
+  },
+  {
+    key: 'desc',
+    label: 'description 被改',
+    story: '收據的 description 和開發票時的 zap 請求不一樣：留言被改過，但發票的雜湊還是原來那個。',
+    receipt: receipt(descTampered, BOLT_21),
+    invoiceMsat: 21000,
+    invoiceHash: hashOf(desc),
+  },
+];
+const sh = (h: string) => `${h.slice(0, 8)}…`;
 ---
 
 <ArticleLayout
   title="NIP-57 Zaps"
-  description="深入了解 Nostr 的 Zaps 功能，透過閃電網路發送比特幣打賞並在 Nostr 上公開記錄。"
+  description="用閃電網路付款、在 Nostr 上留下公開收據：zap 請求（kind 9734）怎麼送給收款方的 LNURL 伺服器、zap 收據（kind 9735）由誰發布、客戶端該怎麼驗證，以及它為什麼不是付款證明。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
@@ -12,429 +117,237 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
   ]}
   difficulty="advanced"
   readingTime="12 分鐘"
+  tags={['NIP-57']}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 Zaps？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Zaps 是 Nostr 上的公開閃電網路支付功能。當你「Zap」某人或某篇貼文時，
-    會透過閃電網路發送比特幣，並在 Nostr 上產生一個公開的收據（kind 9735 事件），
-    讓所有人都能看到這筆打賞。這創造了一個透明的價值交換系統。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>前置要求：</strong>
-      Zaps 需要收款方設定支援 NIP-57 的閃電網路地址（Lightning Address）， 以及發送方需要有閃電網路錢包。
+  <TLDR>
+    <p>
+      ① 寄件者簽一則 zap 請求（kind 9734），但<strong>不發布</strong>到中繼器，而是用 HTTP GET
+      送到收款方 LNURL 伺服器的 <code>callback</code>，換回一張發票。
     </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">運作流程</h2>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`1. 發送方請求 Zap
-   └─> 客戶端從收款方的 kind 0 取得 lud16（Lightning Address）
-
-2. 取得發票
-   └─> 向 LNURL 伺服器發送 Zap 請求（含 nostr 參數）
-   └─> 伺服器回傳 BOLT11 發票
-
-3. 支付發票
-   └─> 發送方用閃電錢包支付
-
-4. 產生 Zap 收據
-   └─> LNURL 伺服器收到款項後
-   └─> 發布 kind 9735 事件到 Nostr
-
-5. 客戶端顯示
-   └─> 訂閱者看到 Zap 收據並顯示`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">事件類型</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Zap 請求（kind 9734）</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    由發送方建立，嵌入在 LNURL 請求中：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "kind": 9734,
-  "content": "Great post! ⚡",  // 可選的 Zap 訊息
-  "tags": [
-    ["p", "<收款方 pubkey>"],
-    ["e", "<被 Zap 的事件 id>"],  // 可選
-    ["amount", "21000"],          // 金額（毫聰）
-    ["relays", "wss://relay1.com", "wss://relay2.com"],
-    ["lnurl", "lnurl1..."]        // 原始 LNURL
-  ],
-  "pubkey": "<發送方 pubkey>",
-  "created_at": 1234567890,
-  "id": "...",
-  "sig": "..."
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Zap 收據（kind 9735）</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">由 LNURL 伺服器在收到付款後發布：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`{
-  "kind": 9735,
-  "content": "",
-  "tags": [
-    ["p", "<收款方 pubkey>"],
-    ["P", "<發送方 pubkey>"],     // 大寫 P
-    ["e", "<被 Zap 的事件 id>"],  // 可選
-    ["bolt11", "lnbc210n1..."],   // BOLT11 發票
-    ["description", "{...}"],     // 原始 zap request JSON
-    ["preimage", "..."]           // 付款 preimage
-  ],
-  "pubkey": "<LNURL 伺服器 pubkey>",  // 注意：非發送方
-  "created_at": 1234567890,
-  "id": "...",
-  "sig": "..."
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">設定接收 Zaps</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    1. 設定 Lightning Address
-  </h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 在 kind 0 (metadata) 中設定
-{
-  "kind": 0,
-  "content": JSON.stringify({
-    "name": "Alice",
-    "lud16": "alice@getalby.com",  // Lightning Address
-    // 或者使用 LNURL
-    "lud06": "lnurl1..."
-  }),
-  "tags": [],
-  ...
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">2. LNURL 伺服器要求</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    LNURL 伺服器必須支援 NIP-57 才能正確處理 Zaps：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// LNURL-pay 回應必須包含
-{
-  "callback": "https://...",
-  "minSendable": 1000,
-  "maxSendable": 100000000,
-  "nostrPubkey": "<伺服器用於簽署 zap receipt 的 pubkey>",
-  "allowsNostr": true  // 關鍵！表示支援 NIP-57
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">程式碼範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">發送 Zap</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { nip57 } from 'nostr-tools'
-
-async function sendZap({
-  recipientPubkey,
-  eventId,          // 可選：Zap 的事件
-  amount,           // 毫聰
-  comment,          // Zap 訊息
-  relays,
-  lightningAddress  // 如 alice@getalby.com
-}) {
-  // 1. 取得 LNURL 資訊
-  const lnurlData = await fetch(
-    \`https://\${lightningAddress.split('@')[1]}/.well-known/lnurlp/\${lightningAddress.split('@')[0]}\`
-  ).then(r => r.json())
-
-  // 2. 檢查是否支援 Zaps
-  if (!lnurlData.allowsNostr) {
-    throw new Error('此 Lightning Address 不支援 Zaps')
-  }
-
-  // 3. 建立 Zap 請求
-  const zapRequest = nip57.makeZapRequest({
-    profile: recipientPubkey,
-    event: eventId,
-    amount: amount,
-    comment: comment,
-    relays: relays
-  })
-
-  // 4. 簽署 Zap 請求
-  const signedZapRequest = await window.nostr.signEvent(zapRequest)
-
-  // 5. 請求發票
-  const callbackUrl = new URL(lnurlData.callback)
-  callbackUrl.searchParams.set('amount', amount.toString())
-  callbackUrl.searchParams.set('nostr', JSON.stringify(signedZapRequest))
-
-  const invoiceResponse = await fetch(callbackUrl).then(r => r.json())
-
-  // 6. 支付發票（使用 WebLN 或其他方式）
-  if (window.webln) {
-    await window.webln.sendPayment(invoiceResponse.pr)
-    console.log('Zap 發送成功！')
-  } else {
-    // 返回發票讓用戶手動支付
-    return invoiceResponse.pr
-  }
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">驗證 Zap 收據</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`import { nip57, verifyEvent } from 'nostr-tools'
-
-function validateZapReceipt(zapReceipt, expectedLnurlPubkey) {
-  // 1. 驗證簽名
-  if (!verifyEvent(zapReceipt)) {
-    return { valid: false, error: '簽名無效' }
-  }
-
-  // 2. 驗證發布者是 LNURL 伺服器
-  if (zapReceipt.pubkey !== expectedLnurlPubkey) {
-    return { valid: false, error: 'pubkey 不匹配' }
-  }
-
-  // 3. 解析 description（原始 zap request）
-  const descriptionTag = zapReceipt.tags.find(t => t[0] === 'description')
-  if (!descriptionTag) {
-    return { valid: false, error: '缺少 description' }
-  }
-
-  const zapRequest = JSON.parse(descriptionTag[1])
-
-  // 4. 驗證 zap request 簽名
-  if (!verifyEvent(zapRequest)) {
-    return { valid: false, error: 'zap request 簽名無效' }
-  }
-
-  // 5. 驗證金額匹配
-  const bolt11Tag = zapReceipt.tags.find(t => t[0] === 'bolt11')
-  const amountTag = zapRequest.tags.find(t => t[0] === 'amount')
-  // 解析 bolt11 並比對金額...
-
-  return {
-    valid: true,
-    sender: zapRequest.pubkey,
-    recipient: zapReceipt.tags.find(t => t[0] === 'p')?.[1],
-    amount: amountTag?.[1],
-    comment: zapRequest.content
-  }
-}`}</code></pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">訂閱 Zaps</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 訂閱收到的 Zaps
-function subscribeToMyZaps(relay, myPubkey) {
-  return relay.subscribe([{
-    kinds: [9735],
-    '#p': [myPubkey],  // 我是收款方
-    since: Math.floor(Date.now() / 1000) - 86400  // 過去 24 小時
-  }], {
-    onevent(event) {
-      const descTag = event.tags.find(t => t[0] === 'description')
-      const zapRequest = JSON.parse(descTag[1])
-
-      console.log(\`收到 Zap！\`)
-      console.log(\`發送者: \${zapRequest.pubkey}\`)
-      console.log(\`訊息: \${zapRequest.content}\`)
-    }
-  })
-}
-
-// 訂閱特定貼文的 Zaps
-function subscribeToPostZaps(relay, eventId) {
-  return relay.subscribe([{
-    kinds: [9735],
-    '#e': [eventId]
-  }], {
-    onevent(event) {
-      console.log('此貼文收到一個 Zap')
-    }
-  })
-}
-
-// 計算總 Zap 金額
-async function getTotalZaps(relay, eventId) {
-  const zaps = await new Promise(resolve => {
-    const results = []
-    const sub = relay.subscribe([{
-      kinds: [9735],
-      '#e': [eventId]
-    }])
-    sub.on('event', e => results.push(e))
-    sub.on('eose', () => {
-      sub.close()
-      resolve(results)
-    })
-  })
-
-  let total = 0
-  for (const zap of zaps) {
-    const descTag = zap.tags.find(t => t[0] === 'description')
-    const zapRequest = JSON.parse(descTag[1])
-    const amountTag = zapRequest.tags.find(t => t[0] === 'amount')
-    if (amountTag) {
-      total += parseInt(amountTag[1])
-    }
-  }
-
-  return total  // 毫聰
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">支援 Zaps 的服務</h2>
-
-  <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
-    {
-      [
-        { name: 'Alby', type: '瀏覽器錢包', desc: '支援 NIP-57 的 Lightning Address' },
-        { name: 'Wallet of Satoshi', type: '行動錢包', desc: '支援 Zaps 的 LN Address' },
-        { name: 'ZEBEDEE', type: '遊戲錢包', desc: 'Lightning Address 服務' },
-        { name: 'Stacker News', type: '社群', desc: '整合 Nostr Zaps' },
-        { name: 'Primal', type: '客戶端', desc: '內建 Zap 功能' },
-        { name: 'Damus', type: '客戶端', desc: 'iOS Zaps 支援' },
-      ].map((s) => (
-        <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-          <h4 class="font-semibold text-[var(--text-primary)] mb-1">{s.name}</h4>
-          <p class="text-xs text-[var(--text-tertiary)] mb-1">{s.type}</p>
-          <p class="text-sm text-[var(--text-secondary)]">{s.desc}</p>
-        </div>
-      ))
-    }
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">匿名 Zaps</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">發送方可以選擇不公開身份：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"><code>{`// 匿名 Zap：使用一次性密鑰對簽署 zap request
-import { generateSecretKey, getPublicKey } from 'nostr-tools'
-
-function createAnonymousZapRequest(params) {
-  // 產生一次性密鑰對
-  const anonPrivkey = generateSecretKey()
-  const anonPubkey = getPublicKey(anonPrivkey)
-
-  const zapRequest = {
-    kind: 9734,
-    pubkey: anonPubkey,  // 使用一次性公鑰
-    content: params.comment || '',
-    tags: [
-      ['p', params.recipientPubkey],
-      ['amount', params.amount.toString()],
-      ['relays', ...params.relays],
-      ['anon', '']  // 標記為匿名
-    ],
-    created_at: Math.floor(Date.now() / 1000)
-  }
-
-  // 用一次性私鑰簽署
-  return signEvent(zapRequest, anonPrivkey)
-}
-
-// 檢查 Zap 是否匿名
-function isAnonymousZap(zapReceipt) {
-  const descTag = zapReceipt.tags.find(t => t[0] === 'description')
-  const zapRequest = JSON.parse(descTag[1])
-  return zapRequest.tags.some(t => t[0] === 'anon')
-}`}</code></pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">金額格式</h2>
-
-  <div class="not-prose mb-8">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >單位</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >換算</th
-          >
-          <th class="text-left py-3 px-4 font-semibold text-[var(--text-primary)]" scope="col"
-            >NIP-57 中</th
-          >
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">毫聰 (msat)</td>
-          <td class="py-3 px-4">1 sat = 1000 msat</td>
-          <td class="py-3 px-4 font-mono">amount 標籤使用</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">聰 (sat)</td>
-          <td class="py-3 px-4">1 BTC = 100,000,000 sat</td>
-          <td class="py-3 px-4">常見顯示單位</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-3 px-4">21 sats</td>
-          <td class="py-3 px-4">= 21,000 msat</td>
-          <td class="py-3 px-4">常見 Zap 金額</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見問題</h2>
-
-  <div class="grid md:grid-cols-2 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">為什麼 Zap 沒有顯示？</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>LNURL 伺服器可能不支援 NIP-57</li>
-        <li>收據可能發布到不同的中繼器</li>
-        <li>等待區塊確認中</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Zap 可以退款嗎？</h4>
-      <ul class="space-y-1 text-sm text-[var(--text-secondary)]">
-        <li>閃電網路付款不可逆</li>
-        <li>收款方可以選擇退還</li>
-        <li>發送前請確認金額</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <p class="text-sm text-blue-700 dark:text-blue-400">
-      <strong>延伸閱讀：</strong>
-      Zaps 建立在 LNURL-pay 協議之上。若要深入了解， 可以參考 <a
-        href="/tech/lightning/"
-        class="underline">閃電網路技術文件</a
-      >。
+    <p>
+      ② 發票付清後，由<strong>收款方的 LNURL 伺服器</strong>簽出 zap 收據（kind 9735），發布到 zap
+      請求指定的中繼器。
     </p>
-  </div>
+    <p>
+      ③ 客戶端必須檢查收據的簽章者等於 LNURL 的 <code>nostrPubkey</code
+      >、發票金額等於請求金額；即使全過，收據也只是伺服器的說法，不是付款證明。
+    </p>
+  </TLDR>
+
+  <h2>一次 zap 的完整流程</h2>
+  <p>
+    NIP-57 定義兩種事件：<strong>zap 請求</strong>（kind
+    9734）是付款人向收款方閃電錢包要發票的請求；<strong>zap 收據</strong>（kind
+    9735）是收款方錢包確認這張發票已付。錢走閃電網路，Nostr 只負責請求與收據。按「下一步」：
+  </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="從找到 LNURL 到收據被驗證"
+    tone="quantum"
+    actors={['寄件者客戶端', 'B 的 LNURL 伺服器', '中繼器', '其他客戶端']}
+    messages={[
+      {
+        from: '寄件者客戶端',
+        to: 'B 的 LNURL 伺服器',
+        label: 'GET lnurlp',
+        note: '從被 zap 的事件的 <code>zap</code> 標籤，或 B 個人資料的 <code>lud16</code> 依 LNURL 規格算出 lnurl pay 網址，<strong>必須</strong>對它送 GET。靜態端點的路徑是 <code>/.well-known/lnurlp/&lt;user&gt;</code>。',
+      },
+      {
+        from: 'B 的 LNURL 伺服器',
+        to: '寄件者客戶端',
+        label: 'allowsNostr, nostrPubkey',
+        note: '回應裡若 <code>allowsNostr</code> 為 <code>true</code>、<code>nostrPubkey</code> 是有效的 BIP-340 十六進位公鑰，客戶端就把它們連同 <code>callback</code>、<code>minSendable</code>、<code>maxSendable</code> 記在 B 名下。<code>nostrPubkey</code> 是伺服器用來簽收據的金鑰，最後一步要靠它驗證。',
+      },
+      {
+        from: '寄件者客戶端',
+        to: '寄件者客戶端',
+        label: '簽 zap 請求（kind 9734）',
+        note: '照 Appendix A 組出 kind 9734 並簽章（見 Fig. 2）。它<strong>不</strong>發布到中繼器。',
+      },
+      {
+        from: '寄件者客戶端',
+        to: 'B 的 LNURL 伺服器',
+        label: 'GET callback?amount&nostr&lnurl',
+        note: '<code>amount</code>：要付的 msat；<code>nostr</code>：zap 請求先 JSON 編碼再 URI 編碼；<code>lnurl</code>：收款者以 bech32 編碼、前綴 <code>lnurl</code> 的 lnurl pay 網址。',
+      },
+      {
+        from: 'B 的 LNURL 伺服器',
+        to: 'B 的 LNURL 伺服器',
+        label: '驗證並保存請求',
+        note: '依 Appendix D 檢查（簽章有效、恰好一個 <code>p</code>、0 或 1 個 <code>e</code>、<code>amount</code> 標籤等於查詢參數…），通過後<strong>必須</strong>把這個事件存起來，等發票付清時用。',
+      },
+      {
+        from: 'B 的 LNURL 伺服器',
+        to: '寄件者客戶端',
+        label: '{"pr": <發票>}',
+        note: '回應依 LUD-06，<code>pr</code> 是一張 description hash 發票：description <strong>只</strong>放這則 zap 請求，不含其他 LNURL 中繼資料。',
+      },
+      {
+        from: '寄件者客戶端',
+        to: 'B 的 LNURL 伺服器',
+        label: '付款（閃電網路）',
+        note: '客戶端<strong>可以</strong>自己付，或交給能付發票的 App。這一步走閃電網路，不經過中繼器，也不是鏈上交易。',
+      },
+      {
+        from: 'B 的 LNURL 伺服器',
+        to: 'B 的 LNURL 伺服器',
+        label: '簽 zap 收據（kind 9735）',
+        note: '發票付清後，伺服器<strong>必須</strong>產生 zap 收據：用 <code>nostrPubkey</code> 對應的私鑰簽章；<code>created_at</code> <strong>應</strong>設為發票的 <code>paid_at</code>，讓重做時結果相同。',
+      },
+      {
+        from: 'B 的 LNURL 伺服器',
+        to: '中繼器',
+        label: 'EVENT 9735',
+        note: '發布到 zap 請求 <code>relays</code> 標籤列出的中繼器。',
+      },
+      {
+        from: '其他客戶端',
+        to: '中繼器',
+        label: 'REQ {"kinds":[9735],"#e":[…]}',
+        note: '任何客戶端都<strong>可以</strong>用 NIP-01 過濾條件抓某則貼文或某個人的 zap 收據。',
+      },
+      {
+        from: '中繼器',
+        to: '其他客戶端',
+        label: 'EVENT 9735',
+        note: '收據送到。在驗證之前，它只是一則有人簽了名的事件。',
+      },
+      {
+        from: '其他客戶端',
+        to: '其他客戶端',
+        label: '驗證收據（Appendix F）',
+        note: '<strong>必須</strong>先驗證（見 Fig. 3）才能顯示。zap 請求的 <code>content</code> 不是空字串時，可以把它當留言顯示。',
+      },
+    ]}
+    caption="全部步驟都是一般訊息：zap 請求與收據都是公開簽章的事件，沒有任何一步傳遞私鑰。"
+  />
+
+  <h2>zap 請求：kind 9734</h2>
+  <p>
+    zap 請求的 <code>content</code> 是可選的留言。下面是寄件者（第一把測試金鑰）zap B 的一則短文；點標籤看說明：
+  </p>
+  <NsEventAnatomy
+    label="Fig. 2"
+    title="zap 請求：寄給 LNURL 伺服器，不發布"
+    kind={9734}
+    createdAt={createdAt}
+    content="Zap!"
+    editable={false}
+    notes={{
+      kind: 'kind 9734：數字落在一般事件範圍，但 zap 請求<strong>不</strong>發布到中繼器，而是用 HTTP GET 送到收款方 LNURL 伺服器的 <code>callback</code>。',
+    }}
+    tags={[
+      {
+        tag: ['relays', ...relays],
+        note: '<code>relays</code>：收款方錢包要把收據發布到哪些中繼器。中繼器直接接在標籤後面，<strong>不要</strong>再包一層陣列。',
+      },
+      {
+        tag: ['amount', '21000'],
+        note: '<code>amount</code>：打算付的金額，單位是 <strong>millisat</strong>，寫成字串；21000 msat = 21 sat。建議帶，但不是必要。',
+      },
+      {
+        tag: ['lnurl', lnurl],
+        note: `<code>lnurl</code>：收款者的 lnurl pay 網址，以 bech32 編碼、前綴 <code>lnurl</code>。這裡是建置時把 <code>${lnurlpUrl}</code> 編碼出來的。建議帶，但不是必要。`,
+      },
+      {
+        tag: ['p', pubB],
+        note: `<code>p</code>：收款者的十六進位公鑰（這裡是第二把測試金鑰 B，<code>${sh(pubB)}</code>）。必要。`,
+      },
+      {
+        tag: ['e', note.id],
+        note: '<code>e</code>：被 zap 的事件 id。zap 的對象是事件而不是人時，<strong>必須</strong>帶。這裡是 B 用測試金鑰簽出的一則短文，id 是真的。',
+      },
+      {
+        tag: ['k', '1'],
+        note: '<code>k</code>：被 zap 事件的 kind，寫成字串。可選。zap 可定址事件（例如 NIP-23 長文）時，改用 <code>a</code> 標籤寫事件座標。',
+      },
+    ]}
+    caption="用公開測試金鑰在建置時簽出，id 與簽章都是真的。Fig. 3 收據裡的 description 就是這個事件。"
+  />
+  <p>LNURL 伺服器收到 <code>nostr</code> 參數時，必須這樣驗證 zap 請求：</p>
+  <ol>
+    <li>簽章有效；必須有標籤。</li>
+    <li>恰好一個 <code>p</code> 標籤；0 或 1 個 <code>e</code> 標籤。</li>
+    <li><strong>應</strong>有 <code>relays</code> 標籤，說明收據要送去哪裡。</li>
+    <li>有 <code>amount</code> 標籤時，必須等於查詢參數 <code>amount</code>。</li>
+    <li>有 <code>a</code> 標籤時，必須是有效的事件座標。</li>
+    <li>
+      0 或 1 個 <code>P</code> 標籤；有的話，原文寫它必須等於 zap 收據的 <code>pubkey</code>。
+    </li>
+  </ol>
+  <p>
+    注意「<code>P</code> 標籤必須等於收據 <code>pubkey</code
+    >」這一條和收據的規則看起來不一致：Appendix E 說收據的 <code>P</code> 標籤放的是「zap 請求的 pubkey（寄件者）」。NIP-57
+    原文如此，這裡照錄不推論。
+  </p>
+
+  <h2>zap 收據：kind 9735</h2>
+  <p>
+    只有發票的 description 裡是一則 zap 請求時，才會產生收據。伺服器先取回開發票時存下的
+    description，解析成 zap 請求（<strong>應</strong>依上面的規則驗證過），再建立 kind 9735：
+  </p>
+  <ul>
+    <li><code>content</code> <strong>應</strong>為空字串。</li>
+    <li>
+      標籤<strong>必須</strong>帶 zap 請求的 <code>p</code>（收款者），以及請求裡有的 <code>e</code
+      >、<code>a</code>；可加 <code>P</code>，放 zap 請求的 pubkey（寄件者）。
+    </li>
+    <li><strong>必須</strong>有 <code>bolt11</code> 標籤：那張 description hash 發票。</li>
+    <li>
+      <strong>必須</strong>有 <code>description</code> 標籤：JSON 編碼的 zap 請求。<code
+        >SHA256(description)</code
+      >
+      <strong>應</strong>等於發票裡的 description hash。
+    </li>
+    <li>
+      <strong>可以</strong>帶 <code>preimage</code> 標籤，對應發票的 payment hash。
+    </li>
+  </ul>
+  <Callout type="warning" title="zap 收據不是付款證明">
+    <p>
+      收據只證明「有個 Nostr
+      使用者拿到了一張發票」。它的存在暗示發票已付，但寫壞或惡意的實作可以說謊；<code>preimage</code
+      >
+      也不算真的證明，因為沒辦法證明那張發票是真的、已被付清。你信任的是收據的作者，也就是收款方的 LNURL
+      伺服器。
+    </p>
+  </Callout>
+
+  <h2>客戶端怎麼驗證收據</h2>
+  <p>
+    客戶端可以用 <code>{'{"kinds": [9735], "#e": [...]}'}</code> 抓收據，但<strong>必須</strong
+    >先驗證才算數：收據的
+    <code>pubkey</code> 必須等於收款方 LNURL 的 <code>nostrPubkey</code>；<code>bolt11</code>
+    的發票金額必須等於 zap 請求的 <code>amount</code>（有的話）；zap 請求的 <code>lnurl</code
+    >（有的話）<strong>應</strong>等於收款者的 lnurl。切換情境看哪一條擋下它：
+  </p>
+  <NsB6ZapReceipt
+    label="Fig. 3"
+    nostrPubkey={pubB}
+    lnurl={lnurl}
+    scenarios={scenarios}
+    caption="每張收據都在建置時用測試金鑰真的簽出，瀏覽器裡重新驗簽章、重算 SHA-256。本圖讓 B 自架 LNURL 伺服器，所以 nostrPubkey 就是 B 的公鑰。bolt11 發票是佔位符：本站沒有 bolt11 解碼器，金額與 description hash 直接列在上方。「MUST」是 Appendix F 的必要檢查；「SHOULD」是應該相符；「附註」不在 Appendix F 的清單裡。"
+  />
+
+  <h2>zap 標籤：分給多個收款者</h2>
+  <p>
+    任何事件都可以帶一或多個 <code>zap</code> 標籤：<code
+      >["zap", &lt;收款者公鑰&gt;, &lt;抓 kind 0 的中繼器&gt;, &lt;權重?&gt;]</code
+    >。想 zap 這個事件的客戶端<strong>應</strong>依這些標籤算
+    lnurl，而不是用作者個人資料裡的欄位，並可以把分帳設定顯示在貼文上。
+  </p>
+  <NsB6ZapSplit
+    label="Fig. 4"
+    receivers={['<公鑰 1>', '<公鑰 2>', '<公鑰 3>']}
+    weights={['1', '1', '2']}
+    caption="權重是百分比的一般化：全部有權重就按比例；全部沒寫就平均分；只有部分有寫，沒寫的人分到 0。"
+  />
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/nostr/nip-75">NIP-75 Zap 目標</a>：以 zap 收據累計的募資目標</li>
+    <li><a href="/tech/nostr/nip-61">NIP-61 Nutzaps</a>：用 Cashu 代幣、付款本身就是收據</li>
+    <li><a href="/tech/nostr/nip-47">NIP-47 Nostr Wallet Connect</a>：讓 App 請遠端錢包付發票</li>
+    <li><a href="/tech/nostr/nip-01">NIP-01 基本協議</a>：事件、簽章與過濾條件</li>
+  </ul>
 </ArticleLayout>

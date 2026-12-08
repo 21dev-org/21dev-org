@@ -1,0 +1,184 @@
+---
+/**
+ * NIP-54 `d` tag normalizer (54.md:24-32), shown step by step. The NIP's own
+ * examples (54.md:35-42 titles, 54.md:62-70 wikilinks) are presets and are
+ * all re-checked in the browser; the figure reports whether every one matches.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  /** [input, expected] pairs from the NIP */
+  vectors: [string, string][];
+}
+const { label = '互動圖', title = '把標題正規化成 d 標籤', caption, vectors } = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="輸入標題或選範例" caption={caption} tone="quantum">
+  <div data-ns-b6-wiki data-vectors={JSON.stringify(vectors)}>
+    <label class="block">
+      <span class="text-[12px] text-[var(--text-secondary)]">文章標題或 wikilink 文字</span>
+      <input
+        type="text"
+        maxlength="120"
+        spellcheck="false"
+        autocomplete="off"
+        data-wk-in
+        class="wk-in mt-1.5 text-sm"
+      />
+    </label>
+    <p class="wk-err mt-1.5 text-[12px]" data-wk-err hidden></p>
+    <div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="原文範例">
+      {
+        vectors.map(([v], i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-wk-preset={v}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {JSON.stringify(v)}
+          </button>
+        ))
+      }
+    </div>
+    <ol class="wk-steps mt-4 space-y-1.5 text-[13px]" data-wk-steps></ol>
+    <p class="wk-res mt-3 rounded-xl border p-3 text-sm" aria-live="polite" data-wk-res></p>
+    <p class="mt-2 text-[12px] text-[var(--text-tertiary)]" data-wk-all></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b6-wiki] .wk-in {
+    height: 2.5rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-ns-b6-wiki] .wk-in:focus {
+    border-color: var(--quantum);
+    outline: none;
+  }
+  [data-ns-b6-wiki] .wk-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-ns-b6-wiki] .wk-err {
+    color: var(--danger-ink);
+  }
+  [data-ns-b6-wiki] :global(.wk-steps li) {
+    display: grid;
+    grid-template-columns: minmax(9rem, max-content) 1fr;
+    gap: 0.75rem;
+    color: var(--text-secondary);
+  }
+  [data-ns-b6-wiki] :global(.wk-steps code) {
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  [data-ns-b6-wiki] :global(.wk-lv) {
+    color: var(--text-tertiary);
+    font-size: 11px;
+  }
+  [data-ns-b6-wiki] .wk-res {
+    border-color: var(--quantum);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+  }
+  [data-ns-b6-wiki] :global(.wk-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-ns-b6-wiki] :global(.wk-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, type Parsed } from '@/lib/validate';
+
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  /** 54.md:26-32, in order; '-' itself is kept by the punctuation step. */
+  function steps(s: string): { name: string; lv: string; v: string }[] {
+    const a = s.toLowerCase();
+    const b = a.replace(/\s/gu, '-');
+    const c = b.replace(/[\p{P}\p{S}]/gu, (ch) => (ch === '-' ? '-' : ''));
+    const d = c.replace(/-{2,}/g, '-');
+    const e = d.replace(/^-+|-+$/g, '');
+    return [
+      { name: '轉小寫', lv: 'MUST', v: a },
+      { name: '空白 → -', lv: 'MUST', v: b },
+      { name: '刪標點與符號', lv: 'SHOULD', v: c },
+      { name: '連續 - 合成一個', lv: 'SHOULD', v: d },
+      { name: '去掉頭尾的 -', lv: 'SHOULD', v: e },
+    ];
+  }
+  const normalize = (s: string) => steps(s)[4].v;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const vectors = JSON.parse(root.dataset.vectors!) as [string, string][];
+    const input = root.querySelector<HTMLInputElement>('[data-wk-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-wk-err]')!;
+    const list = root.querySelector<HTMLElement>('[data-wk-steps]')!;
+    const res = root.querySelector<HTMLElement>('[data-wk-res]')!;
+    const all = root.querySelector<HTMLElement>('[data-wk-all]')!;
+    const presets = [...root.querySelectorAll<HTMLButtonElement>('[data-wk-preset]')];
+    input.value = vectors[0]?.[0] ?? '';
+
+    const fails = vectors.filter(([i, o]) => normalize(i) !== o);
+    all.innerHTML = fails.length
+      ? `<span class="wk-bad">✗</span> 原文範例有 ${fails.length} 個不相符：${fails.map(([i]) => esc(JSON.stringify(i))).join('、')}`
+      : `<span class="wk-ok">✓</span> 原文的 ${vectors.length} 個範例，用這套步驟算出來全部相符。`;
+
+    const render = () => {
+      const raw = input.value;
+      const r: Parsed<string> =
+        raw.trim() === '' ? { ok: false, error: '請輸入一段標題。' } : { ok: true, value: raw };
+      reflect(input, err, r);
+      presets.forEach((p) => p.setAttribute('aria-pressed', String(p.dataset.wkPreset === raw)));
+      if (!r.ok) {
+        list.innerHTML = '';
+        res.textContent = '—';
+        return;
+      }
+      const st = steps(raw);
+      list.innerHTML = st
+        .map(
+          (x) =>
+            `<li><span>${x.name} <span class="wk-lv">${x.lv}</span></span><code>${esc(JSON.stringify(x.v))}</code></li>`
+        )
+        .join('');
+      const out = st[4].v;
+      const vec = vectors.find(([i]) => i === raw);
+      res.innerHTML =
+        out === ''
+          ? '結果是空字串：這段標題全是空白、標點或符號，沒辦法當 <code>d</code> 標籤。'
+          : `<code>["d", ${esc(JSON.stringify(out))}]</code>${vec ? (vec[1] === out ? ' <span class="wk-ok">✓ 和原文相同</span>' : ` <span class="wk-bad">✗ 原文是 ${esc(JSON.stringify(vec[1]))}</span>`) : ''}`;
+    };
+    const onPreset = (e: Event) => {
+      input.value = (e.currentTarget as HTMLElement).dataset.wkPreset ?? '';
+      render();
+    };
+    input.addEventListener('input', render);
+    presets.forEach((p) => p.addEventListener('click', onPreset));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      presets.forEach((p) => p.removeEventListener('click', onPreset));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b6-wiki]').forEach(mount)
+  );
+</script>

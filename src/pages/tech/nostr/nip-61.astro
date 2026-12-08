@@ -1,489 +1,247 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import NsEventAnatomy from '@/components/doc/NsEventAnatomy.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import { signEvent, getPublicKey, DEMO_SECRET_B } from '@/lib/nostr';
+
+// 寄件者 Alice = NsEventAnatomy 的測試金鑰；收件者 Bob = DEMO_SECRET_B
+const pubB = getPublicKey(DEMO_SECRET_B);
+const liked = signEvent(
+  { pubkey: '', created_at: 1767225000, kind: 1, tags: [], content: '一個好點子' },
+  DEMO_SECRET_B
+);
+const mint = 'https://mint.example.com';
+const proof = JSON.stringify({
+  amount: 1,
+  C: '<33-bytes-hex>',
+  id: '<keyset id>',
+  secret: JSON.stringify(['P2PK', { nonce: '<32-bytes-hex>', data: '02<Bob 10019 的 pubkey>' }]),
+});
+const info = `{
+  "kind": 10019,
+  "tags": [
+    ["relay", "wss://relay.example.com"],
+    ["relay", "wss://relay.example.org"],
+    ["mint", "https://mint.example.com", "usd", "sat"],
+    ["mint", "https://mint.example.org", "sat"],
+    ["pubkey", "<P2PK 公鑰>"]
+  ]
+}`;
+const redeem = `{
+  "kind": 7376,
+  "content": nip44_encrypt([
+    ["direction", "in"],
+    ["amount", "1"],
+    ["unit", "sat"],
+    ["e", "<新的 7375 id>", "<relay-hint>", "created"]
+  ]),
+  "tags": [
+    ["e", "<9321 事件 id>", "<relay-hint>", "redeemed"],
+    ["p", "<寄件者公鑰>"]
+  ]
+}`;
 ---
 
 <ArticleLayout
-  title="NIP-61: Nutzaps"
-  description="使用 Cashu ecash 進行 Zaps 打賞"
+  title="NIP-61 Nutzaps"
+  description="Nutzap 是 P2PK 鎖定的 Cashu 代幣，付款本身就是收據：收款者用 kind 10019 公告信任的 mint、中繼器與鎖定用的公鑰，寄件者發布 kind 9321，收款者兌換後記一筆 kind 7376。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Nostr', href: '/tech/nostr/' },
-    { label: 'NIP-61' },
+    { label: 'NIP-61 Nutzaps' },
   ]}
+  difficulty="advanced"
+  readingTime="8 分鐘"
+  tags={['NIP-61']}
 >
-  <h2 id="overview">概述</h2>
+  <TLDR>
+    <p>
+      ① 收款者發 kind 10019：願意收款的 mint、讀取代幣的中繼器，以及鎖定代幣用的公鑰（<strong
+        >不得</strong
+      >是他的 Nostr 主公鑰）。
+    </p>
+    <p>
+      ② 寄件者在其中一個 mint 鑄出鎖給那把公鑰（前綴 <code>02</code>）的代幣，放進 kind 9321
+      公開發布：付款本身就是收據。
+    </p>
+    <p>③ 觀察者可以離線驗證：mint 在收款者的清單上、鎖定的公鑰正確、DLEQ 證明有效。</p>
+  </TLDR>
+
+  <h2>收款資訊：kind 10019</h2>
+  <p>kind 10019 告訴別人怎麼付錢給你：</p>
+  <pre><code>{info}</code></pre>
+  <ul>
+    <li><code>relay</code>：收款者會從這些中繼器讀代幣事件；要付錢給他，就寫到這裡。</li>
+    <li>
+      <code>mint</code>：收款者明確同意收款的 mint，後面可加支援的單位。客戶端<strong>不應</strong
+      >在沒列出的 mint 上付錢，否則錢可能被燒掉。
+    </li>
+    <li>
+      <code>pubkey</code>：鎖定 nutzap <strong>必須</strong>用的公鑰，對應收款者 <a
+        href="/tech/nostr/nip-60">NIP-60</a
+      > 錢包事件裡加密的 <code>privkey</code>；實作<strong>不得</strong>用收款者的 Nostr 主公鑰。
+    </li>
+  </ul>
+
+  <h2>一次 nutzap 的來回</h2>
+  <p>原文的例子：Alice 喜歡 Bob 的某則事件，想 nutzap 他 1 sat。按「下一步」：</p>
+  <SeqFlow
+    label="Fig. 1"
+    title="Alice nutzap Bob，Bob 兌換"
+    tone="quantum"
+    actors={['Alice', '中繼器', 'Mint', 'Bob']}
+    messages={[
+      {
+        from: 'Alice',
+        to: '中繼器',
+        label: 'REQ kind 10019',
+        note: 'Alice 先抓 Bob 的 kind 10019，看他信任哪些 mint。',
+      },
+      {
+        from: '中繼器',
+        to: 'Alice',
+        label: 'EVENT 10019',
+        note: '拿到 Bob 的 <code>relay</code>、<code>mint</code> 與 <code>pubkey</code>。',
+      },
+      {
+        from: 'Alice',
+        to: 'Mint',
+        label: '鑄造或交換代幣',
+        note: '在 Bob 列出的其中一個 mint 鑄出代幣，或用她在那個 mint 已有的代幣交換，P2PK 鎖給 Bob 在 10019 列的公鑰。鎖定的公鑰<strong>必須</strong>加上前綴 <code>"02"</code>。',
+      },
+      {
+        from: 'Mint',
+        to: 'Alice',
+        label: '鎖給 Bob 的 proof',
+        note: '拿到的 proof 只有對應私鑰的持有者能花；它要附 DLEQ 證明，讓別人能離線驗證。',
+      },
+      {
+        from: 'Alice',
+        to: '中繼器',
+        label: 'EVENT 9321',
+        note: '把 proof 放進 kind 9321，發布到 Bob 在 10019 指定的中繼器（見 Fig. 2）。proof 公開可見，但已鎖給 Bob。',
+      },
+      {
+        from: 'Bob',
+        to: '中繼器',
+        label: 'REQ #p #u since',
+        note: '<code>{"kinds": [9321], "#p": [&lt;Bob&gt;], "#u": [&lt;mint&gt;…], "since": &lt;最新一筆 7376 的 created_at&gt;}</code>：用 <code>#u</code> 只收自己指定的 mint，連碰都不碰沒同意的；<code>since</code> 是「之前的已兌換過」的一種標記方式。',
+      },
+      {
+        from: '中繼器',
+        to: 'Bob',
+        label: 'EVENT 9321',
+        note: 'Bob 的客戶端拿到 Alice 的 nutzap。',
+      },
+      {
+        from: 'Bob',
+        to: 'Bob',
+        label: '用錢包私鑰解鎖',
+        note: '用 NIP-60 錢包事件裡的 <code>privkey</code> 滿足 P2PK 鎖定條件。',
+        kind: 'secret',
+      },
+      {
+        from: 'Bob',
+        to: 'Mint',
+        label: '換進自己的錢包',
+        note: '把代幣交換進自己控制的錢包：NIP-60 錢包、自己的閃電錢包或其他。',
+      },
+      {
+        from: 'Bob',
+        to: '中繼器',
+        label: 'EVENT 7376（redeemed）',
+        note: '兌換時<strong>應</strong>發一筆 kind 7376，用 <code>redeemed</code> 標記的 <code>e</code> 指向這個 9321，避免重複兌換；這筆事件<strong>應</strong>發到寄件者的 NIP-65「讀取」中繼器。',
+      },
+    ]}
+    legend={{
+      normal: '公開事件或不需要私鑰的步驟',
+      secret: '用到 Bob 錢包專用的私鑰',
+    }}
+    caption="一個中繼器欄位代表雙方用到的中繼器：Alice 寫到 Bob 10019 列的中繼器，Bob 的 7376 發到 Alice 的讀取中繼器。"
+  />
+
+  <h2>Nutzap 事件：kind 9321</h2>
+  <p>由寄件者發布、用 <code>p</code> 標記收件者。點標籤看說明：</p>
+  <NsEventAnatomy
+    label="Fig. 2"
+    title="Alice 的 1 sat nutzap"
+    kind={9321}
+    content="謝謝這個好點子。"
+    editable={false}
+    notes={{
+      pubkey: '寄件者 Alice 的公鑰（這裡是公開測試金鑰）。',
+      content: '內容：可選的留言。',
+    }}
+    tags={[
+      {
+        tag: ['proof', proof],
+        note: '<code>proof</code>：一或多個 P2PK 鎖給收件者 10019 公鑰的 proof，而且要包含 DLEQ 證明。這裡照原文範例的結構，但值全是佔位符：<code>secret</code> 裡的 <code>data</code> 是加了 <code>02</code> 前綴的鎖定公鑰。原文範例沒寫出 DLEQ 欄位，這裡也不自創。',
+      },
+      {
+        tag: ['unit', 'sat'],
+        note: '<code>unit</code>：proof 的計價單位，省略時是 <code>sat</code>。',
+      },
+      {
+        tag: ['u', mint],
+        note: '<code>u</code>：mint 的網址，必須和收件者 10019 寫的<strong>一字不差</strong>。',
+      },
+      {
+        tag: ['e', liked.id, 'wss://relay.example.com'],
+        note: '<code>e</code>：被 nutzap 的事件（若有）與中繼器提示。這是 Bob 用第二把測試金鑰簽出的短文，id 是真的。',
+      },
+      {
+        tag: ['k', '1'],
+        note: '<code>k</code>：被 nutzap 事件的 kind。',
+      },
+      {
+        tag: ['p', pubB],
+        note: '<code>p</code>：收件者的 Nostr 身分公鑰（Bob）。注意它不是鎖定代幣用的那把公鑰。',
+      },
+    ]}
+    caption="id 與簽章用公開測試金鑰在建置時算出；proof 內容是佔位符，不是能用的代幣。"
+  />
+
+  <h2>兌換與記帳</h2>
   <p>
-    NIP-61 定義了 Nutzaps - 使用 Cashu ecash 代幣進行打賞的機制。 與傳統的閃電網路
-    Zaps（NIP-57）不同，Nutzaps 提供更強的隱私性， 因為 Cashu
-    使用盲簽名技術，造幣廠無法追蹤代幣流向。
+    收到新的 nutzap，客戶端應把代幣換進使用者控制的錢包，並<strong>應</strong>建立 kind 7376，用 <code
+      >e</code
+    >
+    標記原本的 9321：既記下「已兌換、別再試」，也是 ecash 已被兌換的訊號。一筆 7376 可以標記多個 9321。
   </p>
+  <pre><code>{redeem}</code></pre>
 
-  <h2 id="advantages">Nutzaps 優勢</h2>
-  <ul>
-    <li><strong>隱私性</strong>：無法追蹤支付來源</li>
-    <li><strong>無需 LNURL</strong>：不依賴閃電網路服務</li>
-    <li><strong>即時確認</strong>：無需等待閃電網路確認</li>
-    <li><strong>低手續費</strong>：Cashu 交易通常免費</li>
-  </ul>
+  <h2>觀察者怎麼驗證</h2>
+  <p>列出或計算某則事件收到的 nutzap 時，觀察者客戶端<strong>應</strong>：</p>
+  <ol>
+    <li>確認收款者發過 kind 10019，而且列了代幣鑄造的那個 mint。</li>
+    <li>確認代幣鎖給收款者 10019 列出的公鑰。</li>
+    <li>看 <code>u</code> 標籤，確認代幣出自 10019 列出的 mint 之一。</li>
+    <li>在本機驗證代幣的 DLEQ 證明。</li>
+  </ol>
+  <p>只要手上有收款 mint 的 keyset 與收款者的 10019，這些都能離線完成。</p>
+  <Callout type="warning" title="送錯地方，錢可能就沒了">
+    <ul>
+      <li>
+        nutzap <strong>必須</strong>用收款者 10019 列的 mint，並發到收款者的 NIP-65
+        中繼器；否則收款者可能永遠看不到，代幣等於捐給 mint。注意流程一節說的是發到收款者 10019 的
+        <code>relay</code>，最後這條寫的是 NIP-65 中繼器；原文兩處說法並存，這裡照錄。
+      </li>
+      <li>
+        客戶端<strong>應</strong>引導使用者在 10019 只列支援 NUT-11（P2PK）與 NUT-12（DLEQ）的
+        mint，避免收到任何人都能花的 nutzap。
+      </li>
+      <li>客戶端<strong>應</strong>照 NIP-65 的方式正規化並去重 mint 網址。</li>
+    </ul>
+  </Callout>
 
-  <h2 id="event-kind">事件類型</h2>
-
-  <table>
-    <thead>
-      <tr>
-        <th>Kind</th>
-        <th>說明</th>
-        <th>類型</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>9321</code></td>
-        <td>Nutzap 事件</td>
-        <td>一般事件</td>
-      </tr>
-      <tr>
-        <td><code>10019</code></td>
-        <td>Nutzap 資訊</td>
-        <td>可替換事件</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h2 id="nutzap-info">Nutzap 資訊 (Kind 10019)</h2>
-  <p>用戶發布此事件來宣告他們接受 Nutzaps 以及偏好的造幣廠。</p>
-
-  <h3>標籤</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>標籤</th>
-        <th>說明</th>
-        <th>範例</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>mint</code></td>
-        <td>接受的造幣廠 URL</td>
-        <td><code>["mint", "https://mint.example.com", "sat"]</code></td>
-      </tr>
-      <tr>
-        <td><code>relay</code></td>
-        <td>接收 Nutzaps 的中繼器</td>
-        <td><code>["relay", "wss://relay.example.com"]</code></td>
-      </tr>
-      <tr>
-        <td><code>pubkey</code></td>
-        <td>P2PK 鎖定公鑰</td>
-        <td><code>["pubkey", "hex公鑰"]</code></td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>範例</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 10019,
-  "pubkey": "接收者公鑰",
-  "tags": [
-    ["mint", "https://mint.minibits.cash", "sat"],
-    ["mint", "https://mint.coinos.io", "sat"],
-    ["relay", "wss://relay.damus.io"],
-    ["relay", "wss://nos.lol"],
-    ["pubkey", "用於 P2PK 鎖定的公鑰"]
-  ],
-  "content": "",
-  "created_at": 1700000000
-}</code></pre>
-
-  <h2 id="nutzap-event">Nutzap 事件 (Kind 9321)</h2>
-  <p>實際的打賞事件，包含 Cashu 代幣。</p>
-
-  <h3>標籤</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>標籤</th>
-        <th>說明</th>
-        <th>必要</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><code>amount</code></td>
-        <td>金額（最小單位）</td>
-        <td>是</td>
-      </tr>
-      <tr>
-        <td><code>unit</code></td>
-        <td>單位（sat, msat, usd）</td>
-        <td>是</td>
-      </tr>
-      <tr>
-        <td><code>proof</code></td>
-        <td>Cashu proof JSON</td>
-        <td>是</td>
-      </tr>
-      <tr>
-        <td><code>u</code></td>
-        <td>造幣廠 URL</td>
-        <td>是</td>
-      </tr>
-      <tr>
-        <td><code>e</code></td>
-        <td>被打賞的事件 ID</td>
-        <td>否</td>
-      </tr>
-      <tr>
-        <td><code>p</code></td>
-        <td>被打賞者公鑰</td>
-        <td>是</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h3>範例</h3>
-  <pre><code class="language-json" is:raw>{
-  "kind": 9321,
-  "pubkey": "打賞者公鑰",
-  "tags": [
-    ["amount", "100"],
-    ["unit", "sat"],
-    ["u", "https://mint.minibits.cash"],
-    ["proof", "{\"amount\":64,\"id\":\"009a1f293253e41e\",\"secret\":\"...\",\"C\":\"...\"}"],
-    ["proof", "{\"amount\":32,\"id\":\"009a1f293253e41e\",\"secret\":\"...\",\"C\":\"...\"}"],
-    ["proof", "{\"amount\":4,\"id\":\"009a1f293253e41e\",\"secret\":\"...\",\"C\":\"...\"}"],
-    ["e", "被打賞的事件ID", "wss://relay.example.com"],
-    ["p", "被打賞者公鑰"]
-  ],
-  "content": "讚！很棒的內容 🎉",
-  "created_at": 1700000000
-}</code></pre>
-
-  <h2 id="p2pk-locking">P2PK 鎖定</h2>
-  <p>為了確保只有接收者能夠使用代幣，可以使用 P2PK（Pay to Public Key）鎖定：</p>
-  <ul>
-    <li>打賞者使用接收者的公鑰鎖定 Cashu 代幣</li>
-    <li>只有擁有對應私鑰的人才能解鎖並使用代幣</li>
-    <li>即使代幣被截獲，也無法被盜用</li>
-  </ul>
-
-  <h2 id="implementation">TypeScript 實作</h2>
-
-  <h3>發布 Nutzap 資訊</h3>
-  <pre><code class="language-typescript" is:raw>import { finalizeEvent } from 'nostr-tools';
-
-interface NutzapConfig {
-  mints: { url: string; unit: string }[];
-  relays: string[];
-  p2pkPubkey?: string;
-}
-
-function createNutzapInfo(
-  config: NutzapConfig,
-  secretKey: Uint8Array
-) {
-  const tags: string[][] = [];
-
-  config.mints.forEach((mint) => {
-    tags.push(['mint', mint.url, mint.unit]);
-  });
-
-  config.relays.forEach((relay) => {
-    tags.push(['relay', relay]);
-  });
-
-  if (config.p2pkPubkey) {
-    tags.push(['pubkey', config.p2pkPubkey]);
-  }
-
-  return finalizeEvent(
-    {
-      kind: 10019,
-      content: '',
-      tags,
-      created_at: Math.floor(Date.now() / 1000),
-    },
-    secretKey
-  );
-}
-
-// 使用範例
-const nutzapInfo = createNutzapInfo(
-  {
-    mints: [
-      { url: 'https://mint.minibits.cash', unit: 'sat' },
-      { url: 'https://mint.coinos.io', unit: 'sat' },
-    ],
-    relays: ['wss://relay.damus.io', 'wss://nos.lol'],
-    p2pkPubkey: 'hex公鑰',
-  },
-  secretKey
-);</code></pre>
-
-  <h3>發送 Nutzap</h3>
-  <pre><code class="language-typescript" is:raw>import { CashuMint, CashuWallet, getEncodedToken, Proof } from '@cashu/cashu-ts';
-
-interface NutzapTarget {
-  pubkey: string;
-  eventId?: string;
-  relayHint?: string;
-}
-
-async function sendNutzap(
-  mintUrl: string,
-  proofs: Proof[],
-  amount: number,
-  target: NutzapTarget,
-  message: string,
-  secretKey: Uint8Array
-) {
-  const mint = new CashuMint(mintUrl);
-  const wallet = new CashuWallet(mint);
-
-  // 選擇並拆分代幣
-  const { send } = await wallet.send(amount, proofs);
-
-  // 建立 Nutzap 事件
-  const tags: string[][] = [
-    ['amount', amount.toString()],
-    ['unit', 'sat'],
-    ['u', mintUrl],
-    ['p', target.pubkey],
-  ];
-
-  // 添加每個 proof 作為單獨的標籤
-  send.forEach((proof) => {
-    tags.push(['proof', JSON.stringify(proof)]);
-  });
-
-  if (target.eventId) {
-    const eventTag = ['e', target.eventId];
-    if (target.relayHint) {
-      eventTag.push(target.relayHint);
-    }
-    tags.push(eventTag);
-  }
-
-  return finalizeEvent(
-    {
-      kind: 9321,
-      content: message,
-      tags,
-      created_at: Math.floor(Date.now() / 1000),
-    },
-    secretKey
-  );
-}
-
-// 使用範例
-const nutzap = await sendNutzap(
-  'https://mint.minibits.cash',
-  myProofs,
-  100,
-  {
-    pubkey: '被打賞者公鑰',
-    eventId: '事件ID',
-    relayHint: 'wss://relay.example.com',
-  },
-  '很棒的內容！',
-  secretKey
-);</code></pre>
-
-  <h3>接收 Nutzaps</h3>
-  <pre><code class="language-typescript" is:raw>import { SimplePool } from 'nostr-tools';
-
-interface ReceivedNutzap {
-  id: string;
-  from: string;
-  amount: number;
-  unit: string;
-  mint: string;
-  proofs: Proof[];
-  message: string;
-  eventId?: string;
-  createdAt: number;
-}
-
-async function getReceivedNutzaps(
-  pool: SimplePool,
-  relays: string[],
-  pubkey: string,
-  since?: number
-): Promise&lt;ReceivedNutzap[]&gt; {
-  const filter: any = {
-    kinds: [9321],
-    '#p': [pubkey],
-  };
-
-  if (since) {
-    filter.since = since;
-  }
-
-  const events = await pool.querySync(relays, filter);
-
-  return events.map((event) => {
-    const getTag = (name: string) =>
-      event.tags.find((t: string[]) => t[0] === name)?.[1];
-
-    const proofs = event.tags
-      .filter((t: string[]) => t[0] === 'proof')
-      .map((t: string[]) => JSON.parse(t[1]));
-
-    return {
-      id: event.id,
-      from: event.pubkey,
-      amount: parseInt(getTag('amount') || '0'),
-      unit: getTag('unit') || 'sat',
-      mint: getTag('u') || '',
-      proofs,
-      message: event.content,
-      eventId: getTag('e'),
-      createdAt: event.created_at,
-    };
-  });
-}
-
-// 兌換收到的 Nutzaps
-async function redeemNutzap(
-  nutzap: ReceivedNutzap,
-  secretKey: Uint8Array
-): Promise&lt;Proof[]&gt; {
-  const mint = new CashuMint(nutzap.mint);
-  const wallet = new CashuWallet(mint);
-
-  // 如果是 P2PK 鎖定的，需要提供私鑰
-  const newProofs = await wallet.receive(nutzap.proofs, {
-    privkey: bytesToHex(secretKey),
-  });
-
-  return newProofs;
-}</code></pre>
-
-  <h3>查詢用戶的 Nutzap 配置</h3>
-  <pre><code class="language-typescript" is:raw>interface UserNutzapConfig {
-  mints: { url: string; unit: string }[];
-  relays: string[];
-  p2pkPubkey?: string;
-}
-
-async function getUserNutzapConfig(
-  pool: SimplePool,
-  relays: string[],
-  pubkey: string
-): Promise&lt;UserNutzapConfig | null&gt; {
-  const events = await pool.querySync(relays, {
-    kinds: [10019],
-    authors: [pubkey],
-  });
-
-  if (events.length === 0) {
-    return null;
-  }
-
-  // 取最新的
-  const event = events.sort((a, b) => b.created_at - a.created_at)[0];
-
-  const mints = event.tags
-    .filter((t: string[]) => t[0] === 'mint')
-    .map((t: string[]) => ({ url: t[1], unit: t[2] || 'sat' }));
-
-  const configRelays = event.tags
-    .filter((t: string[]) => t[0] === 'relay')
-    .map((t: string[]) => t[1]);
-
-  const pubkeyTag = event.tags.find((t: string[]) => t[0] === 'pubkey');
-
-  return {
-    mints,
-    relays: configRelays,
-    p2pkPubkey: pubkeyTag?.[1],
-  };
-}
-
-// 檢查用戶是否支援 Nutzaps
-async function supportsNutzaps(
-  pool: SimplePool,
-  relays: string[],
-  pubkey: string
-): Promise&lt;boolean&gt; {
-  const config = await getUserNutzapConfig(pool, relays, pubkey);
-  return config !== null &amp;&amp; config.mints.length &gt; 0;
-}</code></pre>
-
-  <h2 id="comparison">Nutzaps vs 傳統 Zaps</h2>
-
-  <table>
-    <thead>
-      <tr>
-        <th>特性</th>
-        <th>Zaps (NIP-57)</th>
-        <th>Nutzaps (NIP-61)</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>支付網路</td>
-        <td>閃電網路</td>
-        <td>Cashu ecash</td>
-      </tr>
-      <tr>
-        <td>隱私性</td>
-        <td>可追蹤</td>
-        <td>不可追蹤</td>
-      </tr>
-      <tr>
-        <td>設置要求</td>
-        <td>LNURL 服務</td>
-        <td>僅需發布 kind 10019</td>
-      </tr>
-      <tr>
-        <td>確認時間</td>
-        <td>需等待閃電網路</td>
-        <td>即時</td>
-      </tr>
-      <tr>
-        <td>託管風險</td>
-        <td>無（非託管）</td>
-        <td>有（造幣廠託管）</td>
-      </tr>
-      <tr>
-        <td>互操作性</td>
-        <td>需 LNURL 支援</td>
-        <td>只需 Cashu 支援</td>
-      </tr>
-    </tbody>
-  </table>
-
-  <h2 id="security">安全考量</h2>
-  <ul>
-    <li><strong>造幣廠信任</strong>：Cashu 是託管式的，選擇可信的造幣廠</li>
-    <li><strong>P2PK 鎖定</strong>：建議使用 P2PK 防止代幣被截獲</li>
-    <li><strong>及時兌換</strong>：收到 Nutzap 後應及時兌換，防止造幣廠倒閉</li>
-    <li><strong>多造幣廠</strong>：分散使用多個造幣廠降低風險</li>
-  </ul>
-
-  <h2 id="related-nips">相關 NIPs</h2>
-  <ul>
-    <li><a href="/tech/nostr/nip-57">NIP-57</a>：Zaps - 閃電網路打賞</li>
-    <li><a href="/tech/nostr/nip-60">NIP-60</a>：Cashu Wallet - 錢包管理</li>
-    <li><a href="/tech/nostr/nip-44">NIP-44</a>：加密訊息 v2 - 內容加密</li>
-  </ul>
-
-  <h2 id="references">參考資源</h2>
+  <h2>延伸閱讀</h2>
   <ul>
     <li>
-      <a
-        href="https://github.com/nostr-protocol/nips/blob/master/61.md"
-        target="_blank"
-        rel="noopener noreferrer">NIP-61 規範</a
-      >
+      <a href="/tech/nostr/nip-60">NIP-60 Cashu 錢包</a>：收 nutzap 的錢包與 <code>privkey</code>
     </li>
-    <li><a href="https://cashu.space/" target="_blank" rel="noopener noreferrer">Cashu 官網</a></li>
-    <li>
-      <a href="https://github.com/cashubtc/cashu-ts" target="_blank" rel="noopener noreferrer"
-        >cashu-ts</a
-      >
-    </li>
+    <li><a href="/tech/nostr/nip-57">NIP-57 Zaps</a>：閃電網路版的打賞與收據</li>
+    <li><a href="/tech/nostr/nip-65">NIP-65 中繼器清單</a>：讀取／寫入中繼器</li>
   </ul>
 </ArticleLayout>

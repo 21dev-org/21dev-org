@@ -1,0 +1,297 @@
+---
+/**
+ * NIP-57 zap receipt checker. The page builds every scenario at build time
+ * with @/lib/nostr (real ids and signatures from the two published demo
+ * keys); in the browser each receipt is re-verified with verifyEvent and its
+ * `description` re-hashed with sha256Sync, then judged against Appendix F
+ * (57.md:167-171) and the description-hash rule (57.md:137).
+ * The bolt11 invoice is a placeholder: the site has no bolt11 decoder, so
+ * each scenario states the invoice amount and description hash it decodes to.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+import type { NostrEvent } from '@/lib/nostr';
+
+export interface ZapScenario {
+  key: string;
+  label: string;
+  /** one-line story of what went wrong */
+  story: string;
+  receipt: Required<NostrEvent>;
+  /** what the (placeholder) bolt11 invoice decodes to */
+  invoiceMsat: number;
+  invoiceHash: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  /** nostrPubkey from the recipient's LNURL endpoint (57.md:15, 102) */
+  nostrPubkey: string;
+  /** the recipient's lnurl as the client computed it */
+  lnurl: string;
+  scenarios: ZapScenario[];
+}
+const {
+  label = '互動圖',
+  title = '驗證一張 zap 收據',
+  caption,
+  nostrPubkey,
+  lnurl,
+  scenarios,
+} = Astro.props;
+const short = (h: string) => `${h.slice(0, 10)}…${h.slice(-6)}`;
+---
+
+<VizFrame label={label} title={title} hint="換一種情境" caption={caption} tone="quantum">
+  <div
+    data-ns-b6-zap
+    data-scenarios={JSON.stringify(scenarios)}
+    data-npk={nostrPubkey}
+    data-lnurl={lnurl}
+  >
+    <div class="flex flex-wrap gap-2" role="group" aria-label="情境">
+      {
+        scenarios.map((s, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-zr-pick={s.key}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {s.label}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-3 text-sm text-[var(--text-secondary)]" data-zr-story></p>
+
+    <dl class="zr-known mt-3 grid gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[max-content_1fr]">
+      <dt>LNURL 回傳的 <code>nostrPubkey</code></dt>
+      <dd class="font-mono break-all" title={nostrPubkey}>{short(nostrPubkey)}</dd>
+      <dt>收款者的 <code>lnurl</code></dt>
+      <dd class="font-mono break-all">{lnurl}</dd>
+      <dt>bolt11 發票解出的金額</dt>
+      <dd class="font-mono" data-zr-amt></dd>
+      <dt>bolt11 發票裡的 description hash</dt>
+      <dd class="font-mono break-all" data-zr-hash></dd>
+    </dl>
+
+    <div
+      class="mt-3 max-h-72 overflow-auto rounded-xl bg-[var(--code-bg)] p-3 font-mono text-[12px] leading-6 text-[var(--code-text)]"
+      tabindex="0"
+      role="region"
+      aria-label="收據 JSON"
+    >
+      <pre class="m-0 whitespace-pre" data-zr-json></pre>
+    </div>
+
+    <ul class="zr-checks mt-3 space-y-2 text-sm" aria-live="polite" data-zr-checks></ul>
+    <p class="zr-verdict mt-3 rounded-xl border p-3 text-sm" data-zr-verdict></p>
+  </div>
+</VizFrame>
+
+<style>
+  [data-ns-b6-zap] .zr-known dt {
+    color: var(--text-tertiary);
+  }
+  [data-ns-b6-zap] .zr-known dd {
+    color: var(--text-primary);
+    margin-bottom: 0.25rem;
+  }
+  [data-ns-b6-zap] :global(.zr-row) {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    color: var(--text-secondary);
+  }
+  [data-ns-b6-zap] :global(.zr-lv) {
+    flex: none;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
+    padding: 0 0.3rem;
+    color: var(--text-tertiary);
+  }
+  [data-ns-b6-zap] :global(.zr-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+    flex: none;
+  }
+  [data-ns-b6-zap] :global(.zr-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+    flex: none;
+  }
+  [data-ns-b6-zap] :global(.zr-warn) {
+    color: var(--quantum-ink);
+    font-weight: 600;
+    flex: none;
+  }
+  [data-ns-b6-zap] .zr-verdict {
+    border-color: var(--border-default);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  [data-ns-b6-zap] .zr-verdict[data-ok='true'] {
+    border-color: var(--ok);
+  }
+  [data-ns-b6-zap] .zr-verdict[data-ok='false'] {
+    border-color: var(--danger);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { verifyEvent, type NostrEvent } from '@/lib/nostr';
+  import { sha256Sync, bytesToHex, utf8 } from '@/lib/sha256';
+
+  type ZapScenario = {
+    key: string;
+    label: string;
+    story: string;
+    receipt: Required<NostrEvent>;
+    invoiceMsat: number;
+    invoiceHash: string;
+  };
+
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const tagVal = (ev: { tags: string[][] }, name: string) =>
+    ev.tags.find((t) => t[0] === name)?.[1];
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const scenarios = JSON.parse(root.dataset.scenarios!) as ZapScenario[];
+    const npk = root.dataset.npk!;
+    const lnurl = root.dataset.lnurl!;
+    const q = <T extends Element>(s: string) => root.querySelector<T>(s)!;
+    const picks = [...root.querySelectorAll<HTMLButtonElement>('[data-zr-pick]')];
+    const story = q<HTMLElement>('[data-zr-story]');
+    const amt = q<HTMLElement>('[data-zr-amt]');
+    const hash = q<HTMLElement>('[data-zr-hash]');
+    const json = q<HTMLElement>('[data-zr-json]');
+    const checks = q<HTMLElement>('[data-zr-checks]');
+    const verdict = q<HTMLElement>('[data-zr-verdict]');
+
+    const render = (key: string) => {
+      const s = scenarios.find((x) => x.key === key) ?? scenarios[0];
+      picks.forEach((p) => p.setAttribute('aria-pressed', String(p.dataset.zrPick === s.key)));
+      story.textContent = s.story;
+      amt.textContent = `${s.invoiceMsat.toLocaleString('en-US')} msat`;
+      hash.textContent = s.invoiceHash;
+      const r = s.receipt;
+      const J = JSON.stringify;
+      json.textContent = [
+        '{',
+        `  "id": ${J(r.id)},`,
+        `  "pubkey": ${J(r.pubkey)},`,
+        `  "created_at": ${r.created_at},`,
+        `  "kind": ${r.kind},`,
+        '  "tags": [',
+        r.tags.map((t) => `    ${J(t)}`).join(',\n'),
+        '  ],',
+        `  "content": ${J(r.content)},`,
+        `  "sig": ${J(r.sig)}`,
+        '}',
+      ].join('\n');
+
+      const outer = verifyEvent(r);
+      const desc = tagVal(r, 'description') ?? '';
+      let req: NostrEvent | null = null;
+      try {
+        req = JSON.parse(desc) as NostrEvent;
+      } catch {
+        req = null;
+      }
+      const inner = req ? verifyEvent(req) : { idOk: false, sigOk: false };
+      const reqAmount = req ? tagVal(req, 'amount') : undefined;
+      const reqLnurl = req ? tagVal(req, 'lnurl') : undefined;
+      const descHash = bytesToHex(sha256Sync(utf8(desc)));
+
+      type Row = { lv: string; ok: boolean; must: boolean; text: string };
+      const rows: Row[] = [
+        {
+          lv: '基本',
+          must: true,
+          ok: outer.sigOk,
+          text: outer.sigOk
+            ? '收據的 id 與簽章有效（NIP-01）。'
+            : '收據的 id 或簽章無效（NIP-01）。',
+        },
+        {
+          lv: 'MUST',
+          must: true,
+          ok: r.pubkey === npk,
+          text:
+            r.pubkey === npk
+              ? '收據的 <code>pubkey</code> 等於 LNURL 給的 <code>nostrPubkey</code>。'
+              : `收據由 <code>${r.pubkey.slice(0, 8)}…</code> 簽出，不是 LNURL 給的 <code>nostrPubkey</code>（<code>${npk.slice(0, 8)}…</code>）。`,
+        },
+        {
+          lv: 'MUST',
+          must: true,
+          ok: reqAmount === undefined || Number(reqAmount) === s.invoiceMsat,
+          text:
+            reqAmount === undefined
+              ? 'zap 請求沒有 <code>amount</code> 標籤，這項不適用。'
+              : Number(reqAmount) === s.invoiceMsat
+                ? `發票金額 ${s.invoiceMsat.toLocaleString('en-US')} msat 等於 zap 請求的 <code>amount</code>。`
+                : `發票金額 ${s.invoiceMsat.toLocaleString('en-US')} msat，但 zap 請求的 <code>amount</code> 是 ${esc(reqAmount)}。`,
+        },
+        {
+          lv: 'SHOULD',
+          must: false,
+          ok: reqLnurl === undefined || reqLnurl === lnurl,
+          text:
+            reqLnurl === undefined
+              ? 'zap 請求沒有 <code>lnurl</code> 標籤，這項不適用。'
+              : reqLnurl === lnurl
+                ? 'zap 請求的 <code>lnurl</code> 等於收款者的 lnurl。'
+                : 'zap 請求的 <code>lnurl</code> 和收款者的 lnurl 不同。',
+        },
+        {
+          lv: 'SHOULD',
+          must: false,
+          ok: descHash === s.invoiceHash,
+          text:
+            descHash === s.invoiceHash
+              ? '<code>SHA256(description)</code> 等於發票裡的 description hash。'
+              : `<code>SHA256(description)</code> = <code>${descHash.slice(0, 12)}…</code>，和發票裡的 <code>${s.invoiceHash.slice(0, 12)}…</code> 不同。`,
+        },
+        {
+          lv: '附註',
+          must: false,
+          ok: inner.sigOk,
+          text: inner.sigOk
+            ? '<code>description</code> 裡的 zap 請求簽章有效。'
+            : '<code>description</code> 裡的 zap 請求 id 或簽章無效：內容被改過。',
+        },
+      ];
+      checks.innerHTML = rows
+        .map(
+          (x) =>
+            `<li class="zr-row"><span class="${x.ok ? 'zr-ok' : x.must ? 'zr-bad' : 'zr-warn'}">${x.ok ? '✓' : x.must ? '✗' : '!'}</span><span class="zr-lv">${x.lv}</span><span>${x.text}</span></li>`
+        )
+        .join('');
+      const mustFail = rows.some((x) => x.must && !x.ok);
+      const shouldFail = rows.some((x) => !x.must && !x.ok);
+      verdict.dataset.ok = String(!mustFail && !shouldFail);
+      verdict.innerHTML = mustFail
+        ? '<strong>不採信</strong>：至少一項必要檢查失敗，客戶端不應把它算成這位收款者收到的 zap。'
+        : shouldFail
+          ? '<strong>可疑</strong>：必要檢查都過了，但「應該」相符的地方對不上，客戶端可以自行決定要不要採信。'
+          : '<strong>採信</strong>：檢查全過。但別忘了，這只代表 LNURL 伺服器說發票已付，不是付款證明。';
+    };
+
+    const onPick = (e: Event) => render((e.currentTarget as HTMLElement).dataset.zrPick!);
+    picks.forEach((p) => p.addEventListener('click', onPick));
+    onTeardown(() => picks.forEach((p) => p.removeEventListener('click', onPick)));
+    render(scenarios[0].key);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-ns-b6-zap]').forEach(mount)
+  );
+</script>
