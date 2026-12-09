@@ -26,6 +26,8 @@ export interface Role {
   since?: string;
   /** YYYY or YYYY-MM; omit when current as of `source.fetched` */
   until?: string;
+  /** role has ended but the end date is not published */
+  ended?: true;
   source: Source;
 }
 
@@ -77,7 +79,12 @@ export interface Figure {
   /** exact author names as they appear in BIP headers (for the computed BIP list) */
   bipAuthorNames?: string[];
   /** public profiles; used for links and Person.sameAs structured data */
-  links: { label: string; url: string }[];
+  links: {
+    label: string;
+    url: string;
+    /** an archive or third-party page about the person, not their own profile (kept out of sameAs) */
+    archive?: true;
+  }[];
   /** schema.org knowsAbout */
   knowsAbout: string[];
 }

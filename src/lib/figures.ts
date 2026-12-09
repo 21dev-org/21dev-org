@@ -24,7 +24,15 @@ export function bipsBy(f: Figure): BipAuthorRow[] {
   return bipAuthorRows.filter((r) => r.authors.some((a) => names.has(a)));
 }
 
-/** Current role: the latest entry without `until`. */
+/** Current role: a dated entry that has not ended. None for deceased people or when no such role exists. */
 export function currentRole(f: Figure) {
-  return f.roles.find((r) => !r.until) ?? f.roles[0];
+  if (f.deceased) return undefined;
+  // only a dated, ongoing position counts (a role like 'whitepaper author' is not a current job)
+  return f.roles.find((r) => r.since && !r.until && !r.ended);
+}
+
+/** Sort key: a date given only to the year or month sorts after exact dates within that period. */
+export function dateKey(d: string) {
+  const [y, m = '99', day = '99'] = d.split('-');
+  return `${y}-${m}-${day}`;
 }
