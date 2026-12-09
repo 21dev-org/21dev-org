@@ -1,0 +1,499 @@
+---
+/**
+ * Version-bits deployment stepper, ported line by line from the pseudocode in
+ * bitcoin/bips @0eb2775:
+ *   spec '9': bip-0009.mediawiki:81–150 — DEFINED checks timeout before starttime;
+ *             STARTED checks timeout BEFORE the tally (FAILED takes precedence, :111–114);
+ *             LOCKED_IN → ACTIVE after one period. Thresholds 1916 / 1512 (:113).
+ *             The clock is MTP(block.parent); MTP is monotonic (:100), so the figure asks
+ *             at which period boundary MTP first reaches starttime / timeout.
+ *   spec '8': bip-0008.mediawiki:101–174 — heights; STARTED checks threshold, then
+ *             MUST_SIGNAL (lockinontimeout && h + 2016 >= timeoutheight), then FAILED
+ *             (h >= timeoutheight); MUST_SIGNAL → LOCKED_IN; LOCKED_IN → ACTIVE once
+ *             h >= minimum_activation_height. Heights must be multiples of 2016 and
+ *             timeoutheight >= startheight + 4032 (:58). In MUST_SIGNAL more than
+ *             2016 − threshold non-signalling blocks make further blocks invalid (:90, :195).
+ * A period's state is the state of its first block (height k·2016); it depends only on
+ * the previous period's state and that period's signalling count.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  spec: '9' | '8';
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const { spec, label = '互動圖', title, caption } = Astro.props;
+const heading =
+  title ??
+  (spec === '9'
+    ? 'BIP 9 狀態機：一次結束一個 2016 塊的週期'
+    : 'BIP 8 狀態機：一次結束一個 2016 塊的週期');
+const thresholds = spec === '9' ? [1916, 1512] : [1815, 1512];
+const fields =
+  spec === '9'
+    ? [
+        { k: 's', lab: 'MTP 從第幾個週期起 ≥ starttime', v: '2' },
+        { k: 't', lab: 'MTP 從第幾個週期起 ≥ timeout', v: '6' },
+      ]
+    : [
+        { k: 'start', lab: 'startheight', v: '4032' },
+        { k: 'timeout', lab: 'timeoutheight', v: '12096' },
+        { k: 'minact', lab: 'minimum_activation_height', v: '0' },
+      ];
+---
+
+<VizFrame
+  label={label}
+  title={heading}
+  hint="設定參數 · 填信號數 · 結束週期"
+  caption={caption}
+  tone="bitcoin"
+>
+  <div data-bp2-vb data-spec={spec}>
+    <fieldset class="vb-params">
+      <legend class="v-label">部署參數（改了會從週期 0 重來）</legend>
+      <div class="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="門檻">
+        <span class="text-[12px] text-[var(--text-secondary)]">threshold</span>
+        {
+          thresholds.map((t, i) => (
+            <button
+              type="button"
+              class="v-btn"
+              data-vb-thr={t}
+              aria-pressed={i === 0 ? 'true' : 'false'}
+            >
+              {t}
+              {i === 0 ? (spec === '9' ? '（95%）' : '（90%）') : '（75%，測試網）'}
+            </button>
+          ))
+        }
+      </div>
+      {
+        spec === '8' && (
+          <div
+            class="mt-3 flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label="lockinontimeout"
+          >
+            <span class="text-[12px] text-[var(--text-secondary)]">lockinontimeout</span>
+            <button type="button" class="v-btn" data-vb-lot="false" aria-pressed="true">
+              false
+            </button>
+            <button type="button" class="v-btn" data-vb-lot="true" aria-pressed="false">
+              true
+            </button>
+          </div>
+        )
+      }
+      <div class:list={['mt-3 grid gap-3', spec === '9' ? 'sm:grid-cols-2' : 'sm:grid-cols-3']}>
+        {
+          fields.map((f) => (
+            <div>
+              <label class="block">
+                <span class="font-mono text-[12px] text-[var(--text-secondary)]">{f.lab}</span>
+                <input
+                  type="text"
+                  inputmode="numeric"
+                  spellcheck="false"
+                  autocomplete="off"
+                  value={f.v}
+                  data-vb-f={f.k}
+                  class="vb-in mt-1 h-10 font-mono text-sm"
+                />
+              </label>
+              <p class="vb-err mt-1 text-[12px]" hidden />
+            </div>
+          ))
+        }
+      </div>
+    </fieldset>
+
+    <ol class="mt-4 flex list-none flex-wrap gap-1.5 !pl-0" data-vb-tl aria-label="各週期狀態"></ol>
+
+    <div class="mt-4 rounded-xl border border-[var(--border-default)] p-4">
+      <p class="text-sm text-[var(--text-secondary)]">
+        現在：<strong class="text-[var(--text-primary)]" data-vb-now>—</strong>，狀態
+        <strong class="font-mono text-[var(--accent-ink)]" data-vb-state>—</strong>
+      </p>
+      <label class="mt-3 block">
+        <span class="text-[12px] text-[var(--text-secondary)]" data-vb-cnt-lab
+          >這個週期有幾塊設了部署位元（0–2016）</span
+        >
+        <input
+          type="text"
+          inputmode="numeric"
+          spellcheck="false"
+          autocomplete="off"
+          value="1916"
+          data-vb-cnt
+          class="vb-in mt-1 h-10 font-mono text-sm"
+        />
+      </label>
+      <p class="vb-err mt-1 text-[12px]" data-vb-cnt-err hidden></p>
+      <div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="常用信號數" data-vb-quick>
+      </div>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button type="button" class="v-btn v-btn-primary" data-vb-next>結束這個週期 →</button>
+        <button type="button" class="v-btn" data-vb-reset>重設</button>
+      </div>
+      <p
+        class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+        data-vb-msg
+        aria-live="polite"
+      >
+      </p>
+    </div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp2-vb] .vb-params {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  [data-bp2-vb] .vb-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-bp2-vb] .vb-in:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp2-vb] .vb-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp2-vb] .vb-in:disabled {
+    opacity: 0.5;
+  }
+  [data-bp2-vb] .vb-err {
+    color: var(--danger-ink);
+  }
+  [data-bp2-vb] :global(button:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  [data-bp2-vb] :global(.vb-chip) {
+    display: flex;
+    min-width: 5.5rem;
+    flex-direction: column;
+    gap: 2px;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    padding: 6px 8px;
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--text-secondary);
+  }
+  [data-bp2-vb] :global(.vb-chip b) {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-primary);
+  }
+  [data-bp2-vb] :global(.vb-chip.now) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  [data-bp2-vb] :global(.vb-chip.active) {
+    border-color: var(--ok);
+    box-shadow: inset 3px 0 0 var(--ok);
+  }
+  [data-bp2-vb] :global(.vb-chip.failed) {
+    border-color: var(--danger);
+    box-shadow: inset 3px 0 0 var(--danger);
+  }
+  [data-bp2-vb] :global(.vb-msg-bad) {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, reflect, type Parsed } from '@/lib/validate';
+
+  type S = 'DEFINED' | 'STARTED' | 'MUST_SIGNAL' | 'LOCKED_IN' | 'ACTIVE' | 'FAILED';
+  const P = 2016;
+  type Params9 = { thr: number; s: number; t: number };
+  type Params8 = { thr: number; lot: boolean; start: number; timeout: number; minact: number };
+
+  /** bip-0009.mediawiki:102–149. j = index of the period whose first block is being evaluated. */
+  function next9(prev: S, j: number, count: number, p: Params9): [S, string] {
+    const mtpStart = j >= p.s;
+    const mtpTimeout = j >= p.t;
+    switch (prev) {
+      case 'DEFINED':
+        if (mtpTimeout)
+          return [
+            'FAILED',
+            'DEFINED：MTP 已達 timeout，直接 FAILED（先查 timeout 再查 starttime）。',
+          ];
+        if (mtpStart)
+          return ['STARTED', 'DEFINED：MTP 已達 starttime，進入 STARTED，從這個週期開始計票。'];
+        return [
+          'DEFINED',
+          'DEFINED：MTP 還沒到 starttime，維持 DEFINED；這段期間設不設位元都不算。',
+        ];
+      case 'STARTED':
+        if (mtpTimeout)
+          return [
+            'FAILED',
+            count >= p.thr
+              ? `STARTED：MTP 已達 timeout，FAILED。BIP 9 先查逾時再計票，所以上一個週期雖有 ${count} 塊（≥ ${p.thr}）也不算。`
+              : `STARTED：MTP 已達 timeout，FAILED（上一個週期只有 ${count} 塊）。`,
+          ];
+        if (count >= p.thr)
+          return [
+            'LOCKED_IN',
+            `STARTED：上一個週期有 ${count} 塊設了位元，≥ ${p.thr}，LOCKED_IN。`,
+          ];
+        return ['STARTED', `STARTED：上一個週期只有 ${count} 塊，< ${p.thr}，下一個週期重新計票。`];
+      case 'LOCKED_IN':
+        return ['ACTIVE', 'LOCKED_IN 過了一個週期，自動 ACTIVE：從這個區塊起執行新規則。'];
+      default:
+        return [prev, `${prev} 是終態。`];
+    }
+  }
+
+  /** bip-0008.mediawiki:120–172. h = height of the first block of the period being evaluated. */
+  function next8(prev: S, h: number, count: number, p: Params8): [S, string] {
+    switch (prev) {
+      case 'DEFINED':
+        if (h >= p.start) return ['STARTED', `DEFINED：高度 ${h} ≥ startheight，進入 STARTED。`];
+        return ['DEFINED', `DEFINED：高度 ${h} < startheight ${p.start}，維持 DEFINED。`];
+      case 'STARTED':
+        if (count >= p.thr)
+          return [
+            'LOCKED_IN',
+            `STARTED：上一個週期有 ${count} 塊設了位元，≥ ${p.thr}，LOCKED_IN（BIP 8 先計票）。`,
+          ];
+        if (p.lot && h + P >= p.timeout)
+          return [
+            'MUST_SIGNAL',
+            `STARTED：只有 ${count} 塊；lockinontimeout 為 true 且 ${h} + 2016 ≥ timeoutheight，進入 MUST_SIGNAL。`,
+          ];
+        if (h >= p.timeout)
+          return ['FAILED', `STARTED：只有 ${count} 塊，高度 ${h} ≥ timeoutheight，FAILED。`];
+        return ['STARTED', `STARTED：只有 ${count} 塊，< ${p.thr}，下一個週期重新計票。`];
+      case 'MUST_SIGNAL':
+        return ['LOCKED_IN', 'MUST_SIGNAL 結束，直接 LOCKED_IN。'];
+      case 'LOCKED_IN':
+        if (h >= p.minact)
+          return ['ACTIVE', `LOCKED_IN：高度 ${h} ≥ minimum_activation_height，ACTIVE。`];
+        return [
+          'LOCKED_IN',
+          `LOCKED_IN：高度 ${h} < minimum_activation_height ${p.minact}，繼續 LOCKED_IN。`,
+        ];
+      default:
+        return [prev, `${prev} 是終態。`];
+    }
+  }
+
+  const multiple = (raw: string, label: string): Parsed<number> => {
+    const r = parseIntStrict(raw, { min: 0, max: P * 10000, label: `${label} ` });
+    if (!r.ok) return r;
+    if (r.value % P !== 0)
+      return { ok: false, error: `${label} 必須是 2016 的倍數（落在週期邊界）。` };
+    return r;
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const spec = root.dataset.spec as '9' | '8';
+    const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const tl = $('[data-vb-tl]');
+    const cnt = $<HTMLInputElement>('[data-vb-cnt]');
+    const cntErr = $('[data-vb-cnt-err]');
+    const nextBtn = $<HTMLButtonElement>('[data-vb-next]');
+    const msgEl = $('[data-vb-msg]');
+    const quick = $('[data-vb-quick]');
+    const thrBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-vb-thr]')];
+    const lotBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-vb-lot]')];
+    const inputs = [...root.querySelectorAll<HTMLInputElement>('[data-vb-f]')];
+
+    let thr = Number(thrBtns[0].dataset.vbThr);
+    let lot = false;
+    let params: Params9 | Params8 | null = null;
+    let hist: { s: S; c?: number }[] = [];
+    let state: S = 'DEFINED';
+    let msg = '';
+    let msgBad = false;
+
+    function readParams(): Params9 | Params8 | null {
+      const vals: Record<string, number> = {};
+      let bad = false;
+      for (const i of inputs) {
+        const k = i.dataset.vbF!;
+        const errEl = i.closest('label')!.nextElementSibling as HTMLElement;
+        const r: Parsed<number> =
+          spec === '9'
+            ? parseIntStrict(i.value, { min: 1, max: 100, label: '週期編號' })
+            : multiple(
+                i.value,
+                k === 'start'
+                  ? 'startheight'
+                  : k === 'timeout'
+                    ? 'timeoutheight'
+                    : 'minimum_activation_height'
+              );
+        if (!reflect(i, errEl, r)) bad = true;
+        else vals[k] = r.value;
+      }
+      if (bad) return null;
+      if (spec === '8') {
+        const ti = inputs.find((i) => i.dataset.vbF === 'timeout')!;
+        const errEl = ti.closest('label')!.nextElementSibling as HTMLElement;
+        const r: Parsed<number> =
+          vals.timeout >= vals.start + 2 * P
+            ? { ok: true, value: vals.timeout }
+            : { ok: false, error: 'timeoutheight 必須至少比 startheight 多 4032（兩個週期）。' };
+        if (!reflect(ti, errEl, r)) return null;
+        return { thr, lot, start: vals.start, timeout: vals.timeout, minact: vals.minact };
+      }
+      return { thr, s: vals.s, t: vals.t };
+    }
+
+    const counting = () => state === 'STARTED' || state === 'MUST_SIGNAL';
+    const terminal = () => state === 'ACTIVE' || state === 'FAILED';
+
+    function readCount(): Parsed<number> {
+      if (!counting()) return { ok: true, value: 0 };
+      const r = parseIntStrict(cnt.value, { min: 0, max: P, label: '信號數' });
+      if (!r.ok || state !== 'MUST_SIGNAL' || !params) return r;
+      if (r.value < params.thr)
+        return {
+          ok: false,
+          error: `MUST_SIGNAL 期間，一旦已有 ${P - params.thr} 塊沒設位元，之後不設位元的區塊一律無效；依規則的鏈上這個週期至少有 ${params.thr} 塊設了位元。`,
+        };
+      return r;
+    }
+
+    function reset() {
+      params = readParams();
+      hist = [];
+      state = 'DEFINED';
+      msgBad = false;
+      msg = params
+        ? spec === '9'
+          ? '週期 0 從創世區塊開始，依定義是 DEFINED。'
+          : '週期 0（高度 0–2015）：創世區塊依定義是 DEFINED。'
+        : '';
+      render();
+    }
+
+    function advance() {
+      if (!params || terminal()) return;
+      const c = readCount();
+      if (!c.ok) return;
+      const k = hist.length;
+      hist.push({ s: state, c: counting() ? c.value : undefined });
+      const [ns, m] =
+        spec === '9'
+          ? next9(state, k + 1, c.value, params as Params9)
+          : next8(state, (k + 1) * P, c.value, params as Params8);
+      state = ns;
+      msg = m;
+      msgBad = ns === 'FAILED';
+      render();
+    }
+
+    function render() {
+      thrBtns.forEach((b) =>
+        b.setAttribute('aria-pressed', String(Number(b.dataset.vbThr) === thr))
+      );
+      lotBtns.forEach((b) =>
+        b.setAttribute('aria-pressed', String((b.dataset.vbLot === 'true') === lot))
+      );
+      if (!params) {
+        tl.innerHTML = '';
+        $('[data-vb-now]').textContent = '—';
+        $('[data-vb-state]').textContent = '—';
+        cnt.disabled = true;
+        nextBtn.disabled = true;
+        msgEl.textContent = '—';
+        quick.innerHTML = '';
+        return;
+      }
+      const k = hist.length;
+      $('[data-vb-now]').textContent =
+        `週期 ${k}（高度 ${(k * P).toLocaleString('en-US')}–${(k * P + P - 1).toLocaleString('en-US')}）`;
+      $('[data-vb-state]').textContent = state;
+      cnt.disabled = !counting();
+      $('[data-vb-cnt-lab]').textContent = counting()
+        ? '這個週期有幾塊設了部署位元（0–2016）'
+        : terminal()
+          ? '已進入終態'
+          : `${state} 不計票`;
+      const t = params.thr;
+      quick.innerHTML = counting()
+        ? [0, t - 1, t, P]
+            .filter((v, i, a) => v >= 0 && a.indexOf(v) === i)
+            .map((v) => `<button type="button" class="v-btn" data-q="${v}">${v}</button>`)
+            .join('')
+        : '';
+      const c = readCount();
+      reflect(cnt, cntErr, c);
+      nextBtn.disabled = terminal() || !c.ok;
+      msgEl.innerHTML = `<span class="${msgBad ? 'vb-msg-bad' : ''}">${msg}</span>`;
+      const chips = [...hist, { s: state, c: undefined as number | undefined }];
+      tl.innerHTML = chips
+        .map((h, i) => {
+          const cls = [
+            'vb-chip',
+            i === chips.length - 1 ? 'now' : '',
+            h.s === 'ACTIVE' ? 'active' : '',
+            h.s === 'FAILED' ? 'failed' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          return `<li class="${cls}"><span>週期 ${i}</span><b>${h.s}</b>${h.c !== undefined ? `<span>${h.c} 塊信號</span>` : ''}</li>`;
+        })
+        .join('');
+    }
+
+    const onQuick = (e: Event) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-q]');
+      if (!b) return;
+      cnt.value = b.dataset.q!;
+      render();
+    };
+    const onThr = (e: Event) => {
+      thr = Number((e.currentTarget as HTMLElement).dataset.vbThr);
+      cnt.value = String(thr);
+      reset();
+    };
+    const onLot = (e: Event) => {
+      lot = (e.currentTarget as HTMLElement).dataset.vbLot === 'true';
+      reset();
+    };
+    const resetBtn = $('[data-vb-reset]');
+    nextBtn.addEventListener('click', advance);
+    resetBtn.addEventListener('click', reset);
+    cnt.addEventListener('input', render);
+    quick.addEventListener('click', onQuick);
+    thrBtns.forEach((b) => b.addEventListener('click', onThr));
+    lotBtns.forEach((b) => b.addEventListener('click', onLot));
+    inputs.forEach((i) => i.addEventListener('input', reset));
+    onTeardown(() => {
+      nextBtn.removeEventListener('click', advance);
+      resetBtn.removeEventListener('click', reset);
+      cnt.removeEventListener('input', render);
+      quick.removeEventListener('click', onQuick);
+      thrBtns.forEach((b) => b.removeEventListener('click', onThr));
+      lotBtns.forEach((b) => b.removeEventListener('click', onLot));
+      inputs.forEach((i) => i.removeEventListener('input', reset));
+    });
+    reset();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp2-vb]').forEach(mount)
+  );
+</script>

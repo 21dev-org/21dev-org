@@ -1,205 +1,155 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Bp2DerCheck from '@/components/doc/Bp2DerCheck.astro';
+
+// Two real signatures (DER + sighash byte) from the signed transaction at
+// bip-0143.mediawiki line 536 (bitcoin/bips@0eb2775); the rest are one-field edits of them.
+const A =
+  '304402206ac44d672dac41f9b00e28f4df20c52eeb087207e8d758d76d92c6fab3b73e2b0220367750dbbe19290069cba53d096f44530e4f98acaa594810388cf7409a1870ce01';
+const B =
+  '3045022100fbefd94bd0a488d50b79102b5dad4ab6ced30c4069f1eaa69a4b5a763414067e02203156c6a5c9cf88f91265f5a942e96213afae16d83321c8b31bb342142a14d16381';
+const rA = A.slice(8, 72);
+const sA = A.slice(76, 140);
+const rB = B.slice(8, 74);
+const sB = B.slice(78, 142);
+const presets = [
+  { name: '有效：71 bytes（BIP 143 範例）', hex: A },
+  { name: '有效：R 前面需要 0x00（BIP 143 範例）', hex: B },
+  { name: '有效：sighash 改成 0x00', hex: A.slice(0, -2) + '00' },
+  { name: '空簽章（長度 0）', hex: '' },
+  { name: '少了 sighash 位元組', hex: A.slice(0, -2) },
+  { name: '太長：74 bytes', hex: `30470223 0000${rB}0220${sB}81`.replace(' ', '') },
+  { name: '第一個 byte 是 0x31', hex: '31' + A.slice(2) },
+  { name: 'R 的長度欄位錯了', hex: A.slice(0, 6) + '21' + A.slice(8) },
+  { name: 'R 的型別不是 0x02', hex: A.slice(0, 4) + '03' + A.slice(6) },
+  { name: 'R 拿掉必要的 0x00（變負數）', hex: `30440220${rB.slice(2)}0220${sB}81` },
+  { name: 'R 多補一個 0x00', hex: `3045022100${rA}0220${sA}01` },
+  { name: 'S 變負數', hex: `30440220${rA}0220b6${sA.slice(2)}01` },
+  { name: 'S 多補一個 0x00', hex: `30450220${rA}022100${sA}01` },
+];
 ---
 
 <BipLayout number={66}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BIP-66 引入了一個新的共識規則，要求所有 ECDSA 簽章必須嚴格遵守 DER（Distinguished Encoding
-    Rules）編碼格式。 這修復了 OpenSSL 實現中的潛在安全漏洞，並確保所有節點對簽章驗證有一致的行為。
+  <TLDR tone="bitcoin">
+    <p>① 送進簽章檢查操作碼、要做 ECDSA 驗證的每個簽章，都必須是嚴格的 DER 編碼。</p>
+    <p>
+      ② 規則就是一個函式 <code>IsValidSignatureEncoding</code
+      >：檢查長度、型別、兩個整數的長度與最短編碼。
+    </p>
+    <p>③ 目的是讓共識規則不再取決於 OpenSSL 怎麼解析簽章，順帶減少交易延展性。</p>
+  </TLDR>
+
+  <h2>為什麼要嚴格 DER</h2>
+  <p>
+    當時的參考實作用 OpenSSL 驗證簽章，等於讓 OpenSSL 隱含地定義了區塊有效性規則。但 OpenSSL
+    不是為共識設計的，不保證各版本行為完全一致，而且這種變化真的發生過：OpenSSL 過去接受各種偏離 DER
+    標準的簽章，到 1.0.0p 與 1.0.1k 改為拒絕，讓一些節點拒絕了當時的鏈。
+  </p>
+  <p>
+    BIP 66 把有效簽章限制成 DER 標準規定的樣子，讓共識規則不依賴 OpenSSL 的簽章解析；想把 OpenSSL
+    從共識程式碼中完全移除，也必須先做這個改變。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">背景</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">OpenSSL 的問題</h3>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    早期比特幣使用 OpenSSL 庫來驗證 ECDSA 簽章。OpenSSL 對 DER 編碼的解析較為寬鬆，
-    接受多種非標準格式：
+  <h2>規則</h2>
+  <p>
+    送進 OP_CHECKSIG、OP_CHECKSIGVERIFY、OP_CHECKMULTISIG、OP_CHECKMULTISIGVERIFY 並做 ECDSA
+    驗證的每個簽章，都必須是嚴格 DER。這些操作碼從堆疊頂端往回逐對驗證公鑰與簽章：
   </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <h4 class="font-semibold text-[var(--text-primary)] mb-3">風險</h4>
-    <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-      <li>不同版本的 OpenSSL 可能對同一簽章有不同判斷</li>
-      <li>可能導致網路分裂（consensus failure）</li>
-      <li>攻擊者可利用此不一致性製造混亂</li>
-    </ul>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">DER 編碼規則</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">簽章結構</h3>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-ECDSA 簽章 DER 格式：
-┌──────────────────────────────────────────────────────┐
-│ 0x30 [total-len] 0x02 [r-len] [r] 0x02 [s-len] [s]   │
-└──────────────────────────────────────────────────────┘
-
-各欄位說明：
-• 0x30     : SEQUENCE 標記
-• total-len: 後續所有資料的長度
-• 0x02     : INTEGER 標記（r 值）
-• r-len    : r 值的長度
-• r        : r 值（big-endian，無前導零，除非需要避免負數）
-• 0x02     : INTEGER 標記（s 值）
-• s-len    : s 值的長度
-• s        : s 值（同上規則）</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">嚴格規則</h3>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-66 要求簽章必須滿足以下所有條件：
-  </p>
-
-  <div class="not-prose mb-8 space-y-3">
-    <div class="p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <span class="font-medium text-[var(--text-primary)]">1. 正確的標記</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2"
-        >— 必須以 0x30 開頭，r 和 s 必須以 0x02 開頭</span
-      >
-    </div>
-    <div class="p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <span class="font-medium text-[var(--text-primary)]">2. 正確的長度</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2"
-        >— 長度欄位必須準確反映實際資料長度</span
-      >
-    </div>
-    <div class="p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <span class="font-medium text-[var(--text-primary)]">3. 最小編碼</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2"
-        >— r 和 s 不能有多餘的前導零（除非最高位是 1）</span
-      >
-    </div>
-    <div class="p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <span class="font-medium text-[var(--text-primary)]">4. 正數表示</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2"
-        >— 如果 r 或 s 的最高位是 1，必須加 0x00 前綴避免被解讀為負數</span
-      >
-    </div>
-    <div class="p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <span class="font-medium text-[var(--text-primary)]">5. 非零值</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2">— r 和 s 不能是零</span>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">合法簽章範例</h3>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-合法簽章（71 bytes）：
-30 44                          // SEQUENCE, 長度 68
-   02 20                       // INTEGER, 長度 32
-      7a8e...（32 bytes r）
-   02 20                       // INTEGER, 長度 32
-      3b1c...（32 bytes s）
-01                             // SIGHASH_ALL
-
-不合法範例：
-• 30 45 02 21 00 7a8e... — r 有不必要的 0x00 前綴
-• 30 43 02 1f 7a8e...    — r 少了一個位元組（無效長度）
-• 30 44 02 20 00 00...   — r 以多個 0x00 開頭</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">部署方式</h2>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-66 使用區塊版本號進行軟分叉部署：
-  </p>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table class="w-full text-sm border-collapse" aria-label="BIP-66 軟分叉部署參數">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">參數</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">值</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">區塊版本</td>
-          <td class="p-3 font-mono">3（或更高）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">啟用閾值</td>
-          <td class="p-3">最近 1000 區塊中 750 個是 v3+</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">啟用區塊</td>
-          <td class="p-3 font-mono">363,725（2015-07-04）</td>
-        </tr>
-        <tr>
-          <td class="p-3">強制區塊</td>
-          <td class="p-3 font-mono">363,724 後的所有區塊</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">影響</h2>
-
-  <div class="not-prose mb-8 grid md:grid-cols-2 gap-4">
-    <div class="p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-      <h4 class="font-semibold text-green-600 dark:text-green-400 mb-2">好處</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>消除 OpenSSL 相關的共識風險</li>
-        <li>所有節點行為一致</li>
-        <li>為移除 OpenSSL 依賴鋪路</li>
-        <li>減少交易延展性</li>
-      </ul>
-    </div>
-    <div class="p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-      <h4 class="font-semibold text-yellow-600 dark:text-yellow-400 mb-2">注意事項</h4>
-      <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-        <li>舊版錢包可能生成非嚴格簽章</li>
-        <li>需要更新簽章生成代碼</li>
-        <li>不影響已確認的歷史交易</li>
-      </ul>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">後續發展</h2>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-66 是減少比特幣對 OpenSSL 依賴的重要一步。後續發展包括：
-  </p>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li><strong>libsecp256k1</strong>：Bitcoin Core 現在使用自己的 ECDSA 庫</li>
-    <li><strong>BIP-146</strong>：進一步限制簽章格式（低 S 值）</li>
-    <li><strong>Schnorr 簽章</strong>：BIP-340 引入更簡潔的簽章格式</li>
+  <ul>
+    <li>簽章沒通過 <code>IsValidSignatureEncoding</code>，<strong>整個腳本立刻失敗</strong>。</li>
+    <li>
+      簽章是有效的 DER、只是 ECDSA 驗證沒過，就照舊處理：操作碼推入 false
+      而不是讓腳本立刻失敗，有時會因此跳過後面的簽章，那些簽章也就不會被檢查編碼。
+    </li>
   </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">總結</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-66 是一個重要的安全性改進，確保所有節點對簽章驗證有相同的行為。
-    雖然對終端使用者透明，但它消除了一類潛在的共識失敗風險， 是比特幣協議穩健性的重要保障。
+  <p>
+    檢查的對象包含比特幣附加的 1 byte sighash 旗標，雖然它不屬於 DER，也不受這份 BIP 影響。長度為 0
+    的簽章不呼叫這個函式，留作「刻意無效的簽章」最簡短、最容易驗證的寫法。函式的格式說明：
+  </p>
+  <pre><code>{`0x30 [total-length] 0x02 [R-length] [R] 0x02 [S-length] [S] [sighash]`}</code></pre>
+  <ul>
+    <li><code>total-length</code>：後面所有內容的長度，不含 sighash。</li>
+    <li>
+      <code>R</code>、<code>S</code>：任意長度的大端序正整數，必須用最短編碼：開頭不能有
+      0x00，除非下一個 byte 的最高位元是 1（否則會被當成負數）。
+    </li>
+  </ul>
+  <Bp2DerCheck
+    presets={presets}
+    label="Fig. 1"
+    caption="檢查照 bip-0066.mediawiki（bitcoin/bips@0eb2775）的 IsValidSignatureEncoding 逐行執行，遇到第一個失敗就停。BIP 66 沒有附位元組層級的測試向量：兩個有效簽章取自 bip-0143.mediawiki 第 536 行那筆已簽名交易的見證資料，其餘範例是把它們改動一個欄位得到的，用來觸發各條檢查。"
+  />
+  <p>
+    檢查順序本身就是規格的一部分：例如「太長：74 bytes」那個範例同時也有多餘的
+    0x00，但它在第二條大小檢查就失敗了。只檢查編碼，不檢查 S 的大小；低 S 不在 BIP 66 的範圍內。
   </p>
 
-  <div
-    class="not-prose mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h4 class="font-semibold text-[var(--text-primary)] mb-2">延伸閱讀</h4>
-    <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-      <li>
-        <a
-          href="https://github.com/bitcoin-core/secp256k1"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >
-          libsecp256k1
-        </a>
-      </li>
-    </ul>
-  </div>
+  <h2>原文的 12 個例子</h2>
+  <p>
+    記號：P1、P2 是有效公鑰；S1、S2 是對應的有效簽章；S1'、S2' 是非 DER、但其他方面有效的簽章；F
+    是任何無效但符合 DER 的簽章（包括空字串 0）；F' 是無效又不符合 DER 的簽章。
+  </p>
+  <table>
+    <thead>
+      <tr><th>腳本</th><th>結果</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>S1' P1 CHECKSIG</code></td><td>失敗（<strong>改變</strong>）</td></tr>
+      <tr><td><code>S1' P1 CHECKSIG NOT</code></td><td>失敗（不變）</td></tr>
+      <tr><td><code>F P1 CHECKSIG</code></td><td>失敗（不變）</td></tr>
+      <tr><td><code>F P1 CHECKSIG NOT</code></td><td>可能成功（不變）</td></tr>
+      <tr><td><code>F' P1 CHECKSIG</code></td><td>失敗（不變）</td></tr>
+      <tr><td><code>F' P1 CHECKSIG NOT</code></td><td>失敗（<strong>改變</strong>）</td></tr>
+      <tr
+        ><td><code>0 S1' S2 2 P1 P2 2 CHECKMULTISIG</code></td><td>失敗（<strong>改變</strong>）</td
+        ></tr
+      >
+      <tr><td><code>0 S1' S2 2 P1 P2 2 CHECKMULTISIG NOT</code></td><td>失敗（不變）</td></tr>
+      <tr><td><code>0 F S2' 2 P1 P2 2 CHECKMULTISIG</code></td><td>失敗（不變）</td></tr>
+      <tr
+        ><td><code>0 F S2' 2 P1 P2 2 CHECKMULTISIG NOT</code></td><td
+          >失敗（<strong>改變</strong>）</td
+        ></tr
+      >
+      <tr><td><code>0 S1' F 2 P1 P2 2 CHECKMULTISIG</code></td><td>失敗（不變）</td></tr>
+      <tr><td><code>0 S1' F 2 P1 P2 2 CHECKMULTISIG NOT</code></td><td>可能成功（不變）</td></tr>
+    </tbody>
+  </table>
+  <p>
+    標「改變」的都是原本會成功、現在失敗的情況，沒有任何原本失敗的腳本變成功，這正是軟分叉需要的性質。最後一列可能成功，正是上一節說的情況：OP_CHECKMULTISIG
+    從堆疊頂端往回驗證，F 驗證失敗後，後面的 S1' 可能被跳過，也就不會被檢查編碼。
+  </p>
+
+  <h2>部署與相容性</h2>
+  <p>
+    BIP 66 沿用 <a href="https://github.com/bitcoin/bips/blob/master/bip-0034.mediawiki">BIP 34</a> 的雙門檻切換機制，門檻相同，版本改為
+    3：高度 H 的區塊若 <code>nVersion = 3</code>，而且前 1000 塊（H−1000 到 H−1）中至少 750 塊也是 <code
+      >nVersion = 3</code
+    >，新規則就對它生效；前 1000 塊中有 950 塊是 <code>nVersion = 3</code> 時，<code
+      >nVersion = 2</code
+    > 的區塊就無效，之後所有區塊都執行新規則。
+  </p>
+  <p>
+    參考客戶端從 v0.8.0 起就以轉發政策要求嚴格 DER，到 2015 年 1
+    月已很少有違反的交易被打包。任何不合規的簽章都能輕易轉成合規的，所以這個要求不會讓任何功能消失，還有減少交易延展性的好處（見
+    <a href="https://github.com/bitcoin/bips/blob/master/bip-0062.mediawiki">BIP 62</a
+    >）。這份文件是從先前的 BIP 62 提案中抽出來的。
+  </p>
+  <Callout type="info" title="事後揭露">
+    <p>
+      在全網採用並執行這份 BIP 之後，作者揭露：嚴格 DER 簽章間接修補了他先前發現的一個共識錯誤。
+    </p>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/script-validation">腳本驗證</a>：簽章檢查在腳本執行中的位置</li>
+    <li>
+      <a href="/tech/bitcoin-core/txid-malleability">TXID 延展性</a>：第三方不用私鑰就能改掉交易 ID
+      的幾種方式
+    </li>
+    <li><a href="/bips/bip-0340">BIP 340</a>：固定 64 bytes、規格完整的 Schnorr 簽章</li>
+  </ul>
 </BipLayout>

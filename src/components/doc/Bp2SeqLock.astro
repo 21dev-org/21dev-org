@@ -1,0 +1,478 @@
+---
+/**
+ * BIP 68 sequence-lock evaluator, a direct port of CalculateSequenceLocks and
+ * EvaluateSequenceLocks in bitcoin/bips @0eb2775 bip-0068.mediawiki:100–170:
+ *   enforce iff (uint32)nVersion >= 2 (the LOCKTIME_VERIFY_SEQUENCE flag is taken as set);
+ *   per input: bit 31 set → ignored; bit 22 set → time lock,
+ *     nMinTime = max(nMinTime, coinTime + ((seq & 0xffff) << 9) − 1),
+ *     coinTime = MTP of the block at height max(coinHeight − 1, 0);
+ *   else nMinHeight = max(nMinHeight, coinHeight + (seq & 0xffff) − 1);
+ *   the block fails if nMinHeight >= block.nHeight or nMinTime >= MTP(block.pprev).
+ * The encoder follows :242–250 (nSequence = n; nSequence = (1 << 22) | (t >> 9)).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface InputVals {
+  seq: string;
+  h: string;
+  t: string;
+}
+interface Preset {
+  name: string;
+  ver: string;
+  ins: InputVals[];
+  bh: string;
+  bt: string;
+  note?: string;
+}
+interface Props {
+  presets: Preset[];
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const { presets, label = '互動圖', title = '這筆交易能放進這個區塊嗎？', caption } = Astro.props;
+const p0 = presets[0];
+---
+
+<VizFrame label={label} title={title} hint="選情境 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp2-seq data-presets={JSON.stringify(presets)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="情境">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-sl-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-2 text-[13px] text-[var(--text-secondary)]" data-sl-note></p>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-3">
+      <div>
+        <label class="block">
+          <span class="sl-lab">交易 nVersion（有號 32 位元）</span>
+          <input
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            data-sl-f="ver"
+            value={p0.ver}
+            class="sl-in"
+          />
+        </label>
+        <p class="sl-err" hidden></p>
+      </div>
+      <div>
+        <label class="block">
+          <span class="sl-lab">候選區塊的高度</span>
+          <input
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            data-sl-f="bh"
+            value={p0.bh}
+            class="sl-in"
+          />
+        </label>
+        <p class="sl-err" hidden></p>
+      </div>
+      <div>
+        <label class="block">
+          <span class="sl-lab">候選區塊前一塊的 MTP（Unix 秒）</span>
+          <input
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            data-sl-f="bt"
+            value={p0.bt}
+            class="sl-in"
+          />
+        </label>
+        <p class="sl-err" hidden></p>
+      </div>
+    </div>
+
+    {
+      [0, 1].map((i) => (
+        <fieldset class="sl-input mt-3">
+          <legend class="sl-lab">輸入 {i}</legend>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label class="block">
+                <span class="sl-lab">nSequence（十進位或 0x）</span>
+                <input
+                  type="text"
+                  spellcheck="false"
+                  autocomplete="off"
+                  data-sl-f={`seq${i}`}
+                  value={p0.ins[i]?.seq ?? '0xffffffff'}
+                  class="sl-in"
+                />
+              </label>
+              <p class="sl-err" hidden />
+            </div>
+            <div>
+              <label class="block">
+                <span class="sl-lab">被花的輸出所在高度</span>
+                <input
+                  type="text"
+                  spellcheck="false"
+                  autocomplete="off"
+                  data-sl-f={`h${i}`}
+                  value={p0.ins[i]?.h ?? '0'}
+                  class="sl-in"
+                />
+              </label>
+              <p class="sl-err" hidden />
+            </div>
+            <div>
+              <label class="block">
+                <span class="sl-lab">那一塊前一塊的 MTP（Unix 秒）</span>
+                <input
+                  type="text"
+                  spellcheck="false"
+                  autocomplete="off"
+                  data-sl-f={`t${i}`}
+                  value={p0.ins[i]?.t ?? '0'}
+                  class="sl-in"
+                />
+              </label>
+              <p class="sl-err" hidden />
+            </div>
+          </div>
+        </fieldset>
+      ))
+    }
+
+    <ol class="mt-4 grid gap-1.5 !pl-0" data-sl-out aria-live="polite"></ol>
+
+    <details class="sl-enc mt-4 rounded-xl border border-[var(--border-default)] p-3">
+      <summary class="cursor-pointer text-sm font-semibold">把區塊數或秒數換成 nSequence</summary>
+      <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="單位">
+        <button type="button" class="v-btn" data-sl-unit="blocks" aria-pressed="true"
+          >區塊數（0–65,535）</button
+        >
+        <button type="button" class="v-btn" data-sl-unit="secs" aria-pressed="false"
+          >秒數（0–33,554,430）</button
+        >
+      </div>
+      <label class="mt-3 block max-w-[16rem]">
+        <span class="sl-lab">數值</span>
+        <input
+          type="text"
+          inputmode="numeric"
+          spellcheck="false"
+          autocomplete="off"
+          value="144"
+          data-sl-enc
+          class="sl-in"
+        />
+      </label>
+      <p class="sl-err" data-sl-enc-err hidden></p>
+      <p class="mt-2 font-mono text-[13px]" data-sl-enc-out>—</p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <button type="button" class="v-btn" data-sl-fill="0">填入輸入 0</button>
+        <button type="button" class="v-btn" data-sl-fill="1">填入輸入 1</button>
+      </div>
+    </details>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp2-seq] .sl-input {
+    border: 1px solid var(--border-default);
+    border-radius: 0.75rem;
+    padding: 0.5rem 0.75rem 0.75rem;
+    margin-inline: 0;
+    min-width: 0;
+  }
+  [data-bp2-seq] .sl-lab {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  [data-bp2-seq] .sl-in {
+    margin-top: 0.25rem;
+    height: 2.5rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    color: var(--text-primary);
+  }
+  [data-bp2-seq] .sl-in:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp2-seq] .sl-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp2-seq] .sl-err {
+    margin-top: 0.25rem;
+    font-size: 12px;
+    color: var(--danger-ink);
+  }
+  [data-bp2-seq] :global(.sl-step) {
+    display: grid;
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+  [data-bp2-seq] :global(.sl-step b) {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  [data-bp2-seq] :global(.sl-ico) {
+    font-weight: 700;
+    text-align: center;
+  }
+  [data-bp2-seq] :global(.sl-step.ok .sl-ico) {
+    color: var(--ok-ink);
+  }
+  [data-bp2-seq] :global(.sl-step.bad) {
+    border-color: var(--danger);
+  }
+  [data-bp2-seq] :global(.sl-step.bad .sl-ico) {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, reflect, DASH, type Parsed } from '@/lib/validate';
+
+  type Preset = {
+    name: string;
+    ver: string;
+    ins: { seq: string; h: string; t: string }[];
+    bh: string;
+    bt: string;
+    note?: string;
+  };
+  const U32 = 0xffffffff;
+  const DISABLE = 0x80000000;
+  const TYPE = 0x400000;
+  const MASK = 0xffff;
+
+  function parseU32(raw: string, label: string): Parsed<number> {
+    const t = raw.trim();
+    if (/^0x/i.test(t)) {
+      if (!/^0x[0-9a-f]{1,8}$/i.test(t))
+        return { ok: false, error: `${label}：0x 後面需要 1–8 個十六進位字元。` };
+      return { ok: true, value: parseInt(t.slice(2), 16) };
+    }
+    return parseIntStrict(t, { min: 0, max: U32, label });
+  }
+  const hx = (n: number) => '0x' + (n >>> 0).toString(16).padStart(8, '0');
+  const fmt = (n: number) => n.toLocaleString('en-US');
+  const step = (ok: boolean | null, html: string) =>
+    `<li class="sl-step ${ok === null ? '' : ok ? 'ok' : 'bad'}"><span class="sl-ico" aria-hidden="true">${ok === null ? '·' : ok ? '✓' : '✗'}</span><span>${html}</span></li>`;
+
+  function evaluate(v: Record<string, number>) {
+    const out: string[] = [];
+    const uver = v.ver >>> 0;
+    const enforce = uver >= 2;
+    out.push(
+      step(
+        null,
+        `nVersion ${v.ver} 轉成無號數是 <b>${fmt(uver)}</b>${enforce ? ' ≥ 2：套用 BIP 68。' : ' &lt; 2：不套用 BIP 68，nSequence 沒有相對時間鎖的意思。'}`
+      )
+    );
+    let nMinHeight = -1;
+    let nMinTime = -1;
+    if (enforce) {
+      for (const i of [0, 1]) {
+        const seq = v[`seq${i}`];
+        const h = v[`h${i}`];
+        const t = v[`t${i}`];
+        if (seq & DISABLE) {
+          out.push(step(null, `輸入 ${i}：${hx(seq)} 設了 bit 31，不是相對時間鎖，略過。`));
+          continue;
+        }
+        const n = seq & MASK;
+        if (seq & TYPE) {
+          const val = t + n * 512 - 1;
+          nMinTime = Math.max(nMinTime, val);
+          out.push(
+            step(
+              null,
+              `輸入 ${i}：${hx(seq)} 設了 bit 22，時間型 ${fmt(n)} × 512 = ${fmt(n * 512)} 秒。從 ${fmt(t)} 起算：${fmt(t)} + ${fmt(n * 512)} − 1 = <b>${fmt(val)}</b>`
+            )
+          );
+        } else {
+          const val = h + n - 1;
+          nMinHeight = Math.max(nMinHeight, val);
+          out.push(
+            step(
+              null,
+              `輸入 ${i}：${hx(seq)}，區塊型 ${fmt(n)} 塊。${fmt(h)} + ${fmt(n)} − 1 = <b>${fmt(val)}</b>`
+            )
+          );
+        }
+      }
+    }
+    out.push(
+      step(
+        null,
+        `合併成 nLockTime 語意（「最後一個不能收錄的」高度與時間）：nMinHeight = <b>${fmt(nMinHeight)}</b>，nMinTime = <b>${fmt(nMinTime)}</b>（−1 代表沒有限制）`
+      )
+    );
+    const hOk = !(nMinHeight >= v.bh);
+    const tOk = !(nMinTime >= v.bt);
+    out.push(
+      step(hOk, `高度：nMinHeight ${fmt(nMinHeight)} ${hOk ? '&lt;' : '≥'} 區塊高度 ${fmt(v.bh)}`)
+    );
+    out.push(
+      step(tOk, `時間：nMinTime ${fmt(nMinTime)} ${tOk ? '&lt;' : '≥'} 前一塊 MTP ${fmt(v.bt)}`)
+    );
+    out.push(
+      step(
+        hOk && tOk,
+        hOk && tOk
+          ? '<b>這個區塊可以收錄這筆交易。</b>'
+          : `<b>這個區塊不能收錄它。</b>${!hOk ? `最早要到高度 ${fmt(nMinHeight + 1)}。` : ''}${!tOk ? `前一塊的 MTP 要大於 ${fmt(nMinTime)}。` : ''}`
+      )
+    );
+    return { html: out.join(''), ok: hOk && tOk };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const inputs = [...root.querySelectorAll<HTMLInputElement>('[data-sl-f]')];
+    const byKey = (k: string) => inputs.find((i) => i.dataset.slF === k)!;
+    const out = root.querySelector<HTMLElement>('[data-sl-out]')!;
+    const note = root.querySelector<HTMLElement>('[data-sl-note]')!;
+    const presetBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-sl-preset]')];
+    const unitBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-sl-unit]')];
+    const fillBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-sl-fill]')];
+    const enc = root.querySelector<HTMLInputElement>('[data-sl-enc]')!;
+    const encErr = root.querySelector<HTMLElement>('[data-sl-enc-err]')!;
+    const encOut = root.querySelector<HTMLElement>('[data-sl-enc-out]')!;
+    let active = 0;
+    let unit: 'blocks' | 'secs' = 'blocks';
+    let encoded: number | null = null;
+
+    const parse = (k: string, raw: string): Parsed<number> => {
+      if (k === 'ver')
+        return parseIntStrict(raw, { min: -2147483648, max: 2147483647, label: 'nVersion' });
+      if (k.startsWith('seq')) return parseU32(raw, 'nSequence');
+      return parseIntStrict(raw, {
+        min: 0,
+        max: U32,
+        label: k.startsWith('h') || k === 'bh' ? '高度' : 'MTP',
+      });
+    };
+
+    const render = () => {
+      presetBtns.forEach((b) =>
+        b.setAttribute('aria-pressed', String(Number(b.dataset.slPreset) === active))
+      );
+      note.innerHTML = active >= 0 ? (presets[active].note ?? '') : '自訂輸入。';
+      const vals: Record<string, number> = {};
+      let bad = false;
+      for (const i of inputs) {
+        const r = parse(i.dataset.slF!, i.value);
+        if (!reflect(i, i.closest('label')!.nextElementSibling as HTMLElement, r)) bad = true;
+        else vals[i.dataset.slF!] = r.value;
+      }
+      if (bad) {
+        out.innerHTML = step(null, DASH);
+        root.dataset.result = '';
+        return;
+      }
+      const r = evaluate(vals);
+      out.innerHTML = r.html;
+      root.dataset.result = r.ok ? 'ok' : 'locked';
+    };
+
+    const renderEnc = () => {
+      unitBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.slUnit === unit)));
+      const r =
+        unit === 'blocks'
+          ? parseIntStrict(enc.value, { min: 0, max: 65535, label: '區塊數' })
+          : parseIntStrict(enc.value, { min: 0, max: 33554430, label: '秒數' });
+      reflect(enc, encErr, r);
+      fillBtns.forEach((b) => (b.disabled = !r.ok));
+      if (!r.ok) {
+        encOut.textContent = DASH;
+        encoded = null;
+        return;
+      }
+      if (unit === 'blocks') {
+        encoded = r.value;
+        encOut.textContent = `nSequence = ${r.value} = ${hx(r.value)}`;
+      } else {
+        encoded = (TYPE | (r.value >> 9)) >>> 0;
+        const back = (encoded & MASK) << 9;
+        encOut.textContent = `nSequence = (1 << 22) | (${r.value} >> 9) = ${hx(encoded)}，解回來是 ${fmt(back)} 秒${back !== r.value ? '（不足 512 秒的部分被捨去）' : ''}`;
+      }
+    };
+
+    const loadPreset = (i: number) => {
+      const p = presets[i];
+      active = i;
+      byKey('ver').value = p.ver;
+      byKey('bh').value = p.bh;
+      byKey('bt').value = p.bt;
+      [0, 1].forEach((k) => {
+        const x = p.ins[k] ?? { seq: '0xffffffff', h: '0', t: '0' };
+        byKey(`seq${k}`).value = x.seq;
+        byKey(`h${k}`).value = x.h;
+        byKey(`t${k}`).value = x.t;
+      });
+      render();
+    };
+
+    const onPreset = (e: Event) =>
+      loadPreset(Number((e.currentTarget as HTMLElement).dataset.slPreset));
+    const onEdit = () => {
+      active = -1;
+      render();
+    };
+    const onUnit = (e: Event) => {
+      unit = (e.currentTarget as HTMLElement).dataset.slUnit as 'blocks' | 'secs';
+      renderEnc();
+    };
+    const onFill = (e: Event) => {
+      if (encoded === null) return;
+      byKey(`seq${(e.currentTarget as HTMLElement).dataset.slFill}`).value = hx(encoded);
+      onEdit();
+    };
+    presetBtns.forEach((b) => b.addEventListener('click', onPreset));
+    inputs.forEach((i) => i.addEventListener('input', onEdit));
+    unitBtns.forEach((b) => b.addEventListener('click', onUnit));
+    fillBtns.forEach((b) => b.addEventListener('click', onFill));
+    enc.addEventListener('input', renderEnc);
+    onTeardown(() => {
+      presetBtns.forEach((b) => b.removeEventListener('click', onPreset));
+      inputs.forEach((i) => i.removeEventListener('input', onEdit));
+      unitBtns.forEach((b) => b.removeEventListener('click', onUnit));
+      fillBtns.forEach((b) => b.removeEventListener('click', onFill));
+      enc.removeEventListener('input', renderEnc);
+    });
+    loadPreset(0);
+    renderEnc();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp2-seq]').forEach(mount)
+  );
+</script>

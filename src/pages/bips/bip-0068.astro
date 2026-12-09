@@ -1,163 +1,207 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import Bp2SeqLock from '@/components/doc/Bp2SeqLock.astro';
+
+const T0 = '1700000000';
+const none = { seq: '0xffffffff', h: '0', t: '0' };
+const presets = [
+  {
+    name: '10 塊：還差一塊',
+    ver: '2',
+    ins: [{ seq: '10', h: '1000', t: T0 }, none],
+    bh: '1009',
+    bt: '1700006000',
+    note: '輸出在高度 1000 被挖出，鎖 10 塊：1000 + 10 − 1 = 1009 是「最後一個不能收錄」的高度，高度 1009 的區塊還不行。',
+  },
+  {
+    name: '10 塊：剛好可以',
+    ver: '2',
+    ins: [{ seq: '10', h: '1000', t: T0 }, none],
+    bh: '1010',
+    bt: '1700006600',
+    note: '同一筆交易放進高度 1010 的區塊就可以了。',
+  },
+  {
+    name: '時間型 2 × 512 秒',
+    ver: '2',
+    ins: [{ seq: '0x00400002', h: '1000', t: T0 }, none],
+    bh: '1003',
+    bt: '1700001024',
+    note: '從輸出所在區塊的前一塊 MTP 起算 1024 秒；前一塊的 MTP 必須「大於」起點 + 1024 − 1。這裡剛好等於 起點 + 1024，可以收錄。',
+  },
+  {
+    name: '兩個輸入取最嚴的',
+    ver: '2',
+    ins: [
+      { seq: '10', h: '1000', t: T0 },
+      { seq: '3', h: '1008', t: '1700004800' },
+    ],
+    bh: '1010',
+    bt: '1700006600',
+    note: '輸入 0 要到 1009 之後，輸入 1 要到 1010 之後；整筆交易取兩者較晚的，高度 1010 還不行。',
+  },
+  {
+    name: 'version 1',
+    ver: '1',
+    ins: [{ seq: '10', h: '1000', t: T0 }, none],
+    bh: '1001',
+    bt: '1700000600',
+    note: 'nVersion 小於 2，nSequence 不被當成相對時間鎖。',
+  },
+  {
+    name: 'nVersion = −1',
+    ver: '-1',
+    ins: [{ seq: '10', h: '1000', t: T0 }, none],
+    bh: '1001',
+    bt: '1700000600',
+    note: 'nVersion 是有號整數，但比較前先轉成無號數：−1 變成 4,294,967,295 ≥ 2，所以仍然套用 BIP 68。',
+  },
+  {
+    name: '設了 bit 31',
+    ver: '2',
+    ins: [{ seq: '0x8000000a', h: '1000', t: T0 }, none],
+    bh: '1001',
+    bt: '1700000600',
+    note: '最高位元設了，這個 nSequence 沒有共識上的意義，任何區塊都能收錄。',
+  },
+];
 ---
 
 <BipLayout number={68}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BIP-68 重新定義了交易輸入中 nSequence 欄位的語意，使其能夠表示相對時間鎖。
-    相對時間鎖允許輸出在被確認後的一定時間或區塊數之後才能被花費， 這與 CLTV
-    的「絕對時間鎖」形成互補。
+  <TLDR tone="bitcoin">
+    <p>
+      ① version ≥ 2 的交易，輸入的 nSequence
+      可以表示相對時間鎖：被花的輸出要先「放夠久」，這筆交易才能被挖出。
+    </p>
+    <p>② bit 31 設了就沒有相對鎖；bit 22 決定單位是區塊數還是 512 秒；只讀最低 16 位元。</p>
+    <p>
+      ③ 時間從被花輸出所在區塊的前一塊 MTP 起算，到候選區塊的前一塊 MTP；腳本裡可以用 BIP 112 的
+      OP_CHECKSEQUENCEVERIFY 要求它。
+    </p>
+  </TLDR>
+
+  <h2>重新利用 sequence 欄位</h2>
+  <p>
+    每個交易輸入都有一個 sequence 欄位。原本的想法似乎是：mempool 裡的交易可以用同一個輸入、更高的
+    sequence 來取代，並假設礦工會偏好較高的
+    sequence，即使較低的更有利可圖。這從沒被正確實作，而且只看利潤的礦工會完全打破這個假設。
+  </p>
+  <p>
+    交易的 nLockTime 讓交易在某個時間點之前無法被挖出；BIP 68 讓 nSequence
+    做相對的版本：直到被花的輸出達到一定的「年齡」（區塊數或時間）才能被挖出。原文說這能支援雙向付款通道，例如
+    HTLC 與 <a href="/bips/bip-0112">BIP 112</a> 裡的設計，而且不破壞既有功能，也為其他用途留下空間。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">動機</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    相對時間鎖是建構高級智能合約的關鍵功能，特別是對於：
-  </p>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">閃電網路</strong>：撤銷機制需要相對時間鎖</span
-      >
+  <h2>編碼</h2>
+  <p>只有 nVersion ≥ 2 的交易套用這些語意。BIP 68 只解讀 32 位元裡的三個部分：</p>
+  <ByteLayout
+    label="Fig. 1"
+    title="nSequence 的 32 個位元（由高到低）"
+    fields={[
+      {
+        name: 'bit 31',
+        bytes: 'var',
+        size: '1 bit',
+        desc: '停用旗標：設了就沒有共識意義，任何區塊都能收錄。',
+      },
+      { name: 'bit 30–23', bytes: 'var', size: '8 bits', desc: 'bit 31 沒設時完全沒有意義。' },
+      {
+        name: 'bit 22',
+        bytes: 'var',
+        size: '1 bit',
+        desc: '型別旗標：設了是以 512 秒為單位的時間，沒設是區塊數。',
+      },
+      {
+        name: 'bit 21–16',
+        bytes: 'var',
+        size: '6 bits',
+        desc: '未使用，留給將來以軟分叉提高精度或延長上限。',
+      },
+      {
+        name: 'bit 15–0',
+        bytes: 'var',
+        size: '16 bits',
+        desc: '鎖定的值：用 <code>0x0000ffff</code> 遮罩取出。',
+      },
+    ]}
+    total="32 bits"
+    caption="依 bitcoin/bips@0eb2775 的 bip-0068.mediawiki「Specification」與「Compatibility」。bit 22 剛好是 3 bytes 有號整數的最高位元，方便 OP_CHECKSEQUENCEVERIFY 以 3 bytes 的推入取得。"
+  />
+  <ul>
+    <li>
+      <strong>區塊數</strong>：值 n 表示交易可以放進被花輸出被挖出後第 n 塊，或之後的任何區塊；0
+      表示沒有限制。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">雙向支付通道</strong>：確保舊狀態可被懲罰</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">繼承合約</strong
-        >：資金在一段不活動期後轉移</span
-      >
+    <li>
+      <strong>時間</strong>：值 n 表示交易可以放進「產生時間」比輸出的挖出時間晚 512 × n
+      秒的區塊，或之後的任何區塊。輸出的挖出時間是挖出它那一塊的前一塊的
+      MTP；區塊的產生時間也是它前一塊的 MTP（MTP 依 BIP 113 的定義）。
     </li>
   </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">nSequence 位元結構</h2>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-位元 31:    停用標誌 (1 = 停用相對鎖定)
-位元 22:    類型標誌 (0 = 區塊, 1 = 時間)
-位元 0-15:  值 (區塊數或 512 秒單位)
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">解碼規則</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <div class="grid md:grid-cols-2 gap-4 text-sm">
-      <div>
-        <p class="font-semibold text-[var(--text-primary)] mb-2">區塊高度模式</p>
-        <p class="text-[var(--text-secondary)]">位元 22 = 0</p>
-        <p class="text-[var(--text-tertiary)]">值 = 區塊數量</p>
-        <p class="text-[var(--text-tertiary)]">範圍：1 ~ 65535 區塊</p>
-      </div>
-      <div>
-        <p class="font-semibold text-[var(--text-primary)] mb-2">時間模式</p>
-        <p class="text-[var(--text-secondary)]">位元 22 = 1</p>
-        <p class="text-[var(--text-tertiary)]">值 × 512 秒</p>
-        <p class="text-[var(--text-tertiary)]">範圍：~8.5 分鐘 ~ ~1 年</p>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    鎖定 144 區塊（約 1 天）
-  </h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <p class="text-[var(--text-secondary)]">nSequence = 0x00000090 (144 in hex)</p>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">鎖定 1 天（時間模式）</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <p class="text-[var(--text-secondary)]">nSequence = 0x004000A8</p>
-    <p class="text-[var(--text-tertiary)]"># 位元 22 = 1, 值 = 168 (168 × 512 秒 ≈ 24 小時)</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">CLTV vs CSV</h2>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="CLTV 與 CSV 時間鎖比較">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">CLTV (BIP-65)</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">CSV (BIP-68/112)</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">時間類型</td>
-          <td class="py-2">絕對時間</td>
-          <td class="py-2">相對時間</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">參考點</td>
-          <td class="py-2">固定區塊/時間</td>
-          <td class="py-2">輸入確認時間</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">用途</td>
-          <td class="py-2">到期日合約</td>
-          <td class="py-2">等待期合約</td>
-        </tr>
-        <tr>
-          <td class="py-2">閃電網路</td>
-          <td class="py-2">HTLC 超時</td>
-          <td class="py-2">撤銷機制</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">閃電網路應用</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    在閃電網路中，相對時間鎖用於懲罰機制：
+  <p>
+    選 512 秒（2<sup>9</sup>）是因為區塊大約每 600
+    秒一塊，這樣兩種單位用同樣的位元數能表示差不多長的時間；換算只要左移 9
+    位。原文的換算方式與範圍：
   </p>
-  <ol class="space-y-3 text-[var(--text-secondary)] mb-6 list-decimal list-inside">
-    <li>Alice 廣播舊的通道狀態</li>
-    <li>Bob 有一個相對時間鎖窗口期（例如 144 區塊）來檢測</li>
-    <li>在窗口期內，Bob 可以使用撤銷密鑰拿走所有資金</li>
-    <li>這確保了通道參與者不會作弊</li>
-  </ol>
+  <pre><code>{`// 0 <= nHeight <= 65,535 blocks (1.25 years)
+nSequence = nHeight;
+nHeight = nSequence & 0x0000ffff;
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0065"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-65</a
-        >：OP_CHECKLOCKTIMEVERIFY</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0112"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-112</a
-        >：OP_CHECKSEQUENCEVERIFY</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>BIP-113：Median Time Past</span>
+// 0 <= nTime < 33,554,431 seconds (1.06 years)
+nSequence = (1 << 22) | (nTime >> 9);
+nTime = (nSequence & 0x0000ffff) << 9;`}</code></pre>
+  <p>coinbase 交易的輸入不套用這些規則。</p>
+
+  <h2>怎麼判斷一個區塊能不能收錄</h2>
+  <p>
+    參考實作先算出整筆交易的兩個門檻，再拿候選區塊比較。它沿用
+    nLockTime「最後一個無效的高度或時間」的語意，所以每個輸入算出的值都減
+    1；每個輸入互相比較時取最大值，−1 代表沒有限制：
+  </p>
+  <pre><code>{`區塊型：nMinHeight = max(nMinHeight, 輸出高度 + n − 1)
+時間型：nMinTime   = max(nMinTime,   輸出高度前一塊的 MTP + n × 512 − 1)
+
+候選區塊無效，如果  nMinHeight >= 區塊高度  或  nMinTime >= 前一塊的 MTP`}</code></pre>
+  <Bp2SeqLock
+    presets={presets}
+    label="Fig. 2"
+    caption="計算照 bip-0068.mediawiki（bitcoin/bips@0eb2775）的 CalculateSequenceLocks 與 EvaluateSequenceLocks 逐行實作，假設 LOCKTIME_VERIFY_SEQUENCE 旗標已啟用。BIP 68 沒有附測試向量，情境裡的高度與時間是示範用的。下方的換算器照原文「Compatibility」一節的位元運算。"
+  />
+  <Callout type="info" title="版本號要當成無號數比較">
+    <p>
+      交易的 nVersion 是有號整數。參考實作特地先轉成無號數再和 2 比較，否則一半的 nVersion
+      範圍（負數）都不支援 BIP 68。
+    </p>
+  </Callout>
+  <p>
+    檢查 mempool 裡的交易能不能進下一個區塊時，參考實作用「目前高度 +
+    1」當候選高度，因為在區塊驗證時用的是正在驗證的那一塊的高度；還在 mempool
+    裡、尚未確認的輸入，假設會在下一個區塊被確認。
+  </p>
+
+  <h2>相容性與部署</h2>
+  <p>
+    當時 Bitcoin Core 參考客戶端對 sequence 的唯一用途，是用來停用交易的 nLockTime 檢查；BIP 68
+    保留了這個語意。bit 31 設了的時候，剩下的 31 位元都留給其他用途。
+  </p>
+  <p>
+    BIP 68 以 <a href="/bips/bip-0009">BIP 9</a> 的 version bits 部署，用 bit 0，必須與 <a
+      href="/bips/bip-0112">BIP 112</a
+    >、<a href="https://github.com/bitcoin/bips/blob/master/bip-0113.mediawiki">BIP 113</a> 一起部署。主網的
+    starttime 是 2016 年 5 月 1 日 00:00 UTC（1462060800），timeout 是 2017 年 5 月 1 日 00:00 UTC（1493596800）。BIP
+    9 附帶的部署清單記錄這個 <code>csv</code> 部署從主網高度 419328 起 ACTIVE。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/nsequence">nSequence</a>：這個欄位的各種用途</li>
+    <li><a href="/tech/bitcoin-core/op-csv">OP_CHECKSEQUENCEVERIFY</a>：在腳本裡要求相對時間鎖</li>
+    <li><a href="/tech/bitcoin-core/median-time-past">Median Time Past</a>：時間型鎖的時鐘</li>
+    <li>
+      <a href="/tech/bitcoin-core/timelock">時間鎖</a>：nLockTime、CLTV、CSV 與 BIP 68 的整體比較
     </li>
   </ul>
 </BipLayout>
