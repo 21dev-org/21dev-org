@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: '與 Thaddeus Dryja 共同撰寫閃電網路論文〈The Bitcoin Lightning Network〉。',
   summary:
-    'Joseph Poon 與 Thaddeus Dryja 共同撰寫了〈The Bitcoin Lightning Network: Scalable Off-Chain Instant Payments〉。2016 年 2 月他在 bitcoin-dev 郵件列表發表〈SIGHASH_NOINPUT in Segregated Witness〉，提議在 Segregated Witness 中加入不簽署輸入 txid/index 的新 SIGHASH 旗標。',
+    'Joseph Poon 與 Thaddeus Dryja 共同撰寫了〈The Bitcoin Lightning Network: Scalable Off-Chain Instant Payments〉。2016 年 2 月在 bitcoin-dev 郵件列表發表〈SIGHASH_NOINPUT in Segregated Witness〉，提議在 Segregated Witness 中加入不簽署輸入 txid/index 的新 SIGHASH 旗標。',
   roles: [
     {
       label: '〈The Bitcoin Lightning Network〉論文共同作者',

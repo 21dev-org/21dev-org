@@ -10,7 +10,7 @@ export const figure: Figure = {
   tagline:
     'Core Lightning 協定開發者（niftynei），提出閃電網路雙向注資與 liquidity ads 規範，Base58 創辦人。',
   summary:
-    'Lisa Neigut（niftynei）是 Blockstream 的 Core Lightning 協定開發者，也是比特幣工程學校 Base58 的創辦人，並主辦開發者研討會系列 bitcoin++。她在 BOLTs 提出雙向注資（dual-funding）流程，該 PR 於 2024 年併入規範，另提出 liquidity ads（option_will_fund）草案。2023 年 5 月至 2025 年 6 月曾任 OpenSats 董事會成員。',
+    'Lisa Neigut（niftynei）是 Blockstream 的 Core Lightning 協定開發者，也是 Base58 的創辦人，並主辦開發者研討會系列 bitcoin++。在 BOLTs 提出雙向注資（dual-funding）流程，該 PR 於 2024 年併入規範，另提出 liquidity ads（option_will_fund）草案。2023 年 5 月至 2025 年 6 月曾任 OpenSats 董事會成員。',
   roles: [
     {
       label: '創辦人',
@@ -53,7 +53,7 @@ export const figure: Figure = {
       date: '2019-06-29',
       kind: 'event',
       event:
-        'c-lightning 0.7.1 發布，版本說明稱 Lisa Neigut 為 C-Lightning 核心團隊成員，並由她為這一版命名。',
+        'c-lightning 0.7.1 發布，版本說明稱 Lisa Neigut 為 C-Lightning 核心團隊成員，並由 Lisa Neigut 為這一版命名。',
       source: {
         url: 'https://raw.githubusercontent.com/ElementsProject/lightning/master/CHANGELOG.md',
         quote: 'This release was named by (C-Lightning Core Team member) Lisa Neigut @niftynei.',

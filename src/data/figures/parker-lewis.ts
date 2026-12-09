@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'education',
   tagline: '比特幣文章系列《Gradually, Then Suddenly》作者，Zaprite 業務發展主管。',
   summary:
-    'Parker Lewis 2019 年在 Unchained 部落格發表《Gradually, Then Suddenly》系列文章，2022 年 12 月創辦同名的獨立刊物。2023 年他宣布與 Will Cole 一同加入 Zaprite 從事比特幣支付，現為 Zaprite 業務發展主管（Head of Business Development）；2025 年他與 TFTC 的 Marty Bent 推出 podcast《Center of Hash》。',
+    'Parker Lewis 2019 年在 Unchained 部落格發表《Gradually, Then Suddenly》系列文章，2022 年 12 月創辦同名的獨立刊物。2023 年宣布與 Will Cole 一同加入 Zaprite 從事比特幣支付，現為 Zaprite 業務發展主管（Head of Business Development）；2025 年與 TFTC 團隊及 Marty Bent 推出 podcast《Center of Hash》。',
   roles: [
     {
       label: '業務發展主管（Head of Business Development）',

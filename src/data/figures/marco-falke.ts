@@ -8,10 +8,10 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Bitcoin Core 貢獻者，2016 年獲任命為 Testing & QA 維護者。',
   summary:
-    'MarcoFalke（GitHub：maflcko）是 Bitcoin Core 的貢獻者，工作重心是測試框架與單元測試。2016 年 4 月 Bitcoin Core 宣布由他擔任 Testing & QA 維護者；Bitcoin Core 32.1 的版本說明仍以 maflcko 將他列入貢獻者名單。',
+    'MarcoFalke（GitHub：maflcko）是 Bitcoin Core 的貢獻者；2016 年 4 月的維護者公告提到，MarcoFalke 前一年的貢獻特別集中在測試框架與單元測試，並宣布由 MarcoFalke 擔任 Testing & QA 維護者。Bitcoin Core 32.1 的版本說明仍以 maflcko 列入貢獻者名單。',
   roles: [
     {
-      label: '貢獻者（測試框架與單元測試）',
+      label: '貢獻者',
       org: 'Bitcoin Core',
       source: {
         url: 'https://bitcoincore.org/en/blog/2016/04/14/maintainer/',

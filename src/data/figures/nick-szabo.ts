@@ -11,7 +11,7 @@ export const figure: Figure = {
   tagline:
     '1990 年代撰寫 smart contracts 系列文章，並在〈Bit Gold〉提出以工作量證明產生位元的 bit gold 構想。',
   summary:
-    'Nick Szabo 在 1990 年代撰寫〈Smart Contracts: Building Blocks for Digital Markets〉與〈The Idea of Smart Contracts〉等文章，討論把合約嵌入以數位方式控制的財產中。他在 2005 年的〈Bit Gold〉一文提出以工作量證明函數產生位元字串的 bit gold 構想，並在個人部落格 Unenumerated 撰寫貨幣與比特幣相關的文章。',
+    'Nick Szabo 在 1990 年代撰寫〈Smart Contracts: Building Blocks for Digital Markets〉與〈The Idea of Smart Contracts〉等文章，討論把合約嵌入以數位方式控制的財產中。2005 年的〈Bit Gold〉一文提出以工作量證明函數產生位元字串的 bit gold 構想；2011 年在個人部落格 Unenumerated 發表〈Bitcoin, what took ye so long?〉。',
   roles: [
     {
       label: 'bit gold 構想提出者',

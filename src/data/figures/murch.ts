@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'BIP 編輯之一、BIP 3（Updated BIP Process）作者，Bitcoin Stack Exchange 版主。',
   summary:
-    'Murch 是 BIP 3（Updated BIP Process）的作者，並名列 BIP 3 所記載的現任 BIP 編輯。他是 Bitcoin Stack Exchange 的版主，也在個人部落格撰寫 coin selection 等主題的文章；Bitcoin Core 0.17.0 的版本說明收錄了「Coin Selection with Murch’s algorithm」這項修改。',
+    'Murch 是 BIP 3（Updated BIP Process）的作者，並名列 BIP 3 所記載的現任 BIP 編輯。Murch 是 Bitcoin Stack Exchange 的版主，也在個人部落格撰寫 coin selection 等主題的文章；Bitcoin Core 0.17.0 的版本說明收錄了「Coin Selection with Murch’s algorithm」這項修改。',
   roles: [
     {
       label: 'BIP 編輯（BIP Editor）',

@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Compact Block Relay（BIP 152）作者，LDK lightning crate 的列名作者，多份 BIP 的作者。',
   summary:
-    'Matt Corallo（GitHub：TheBlueMatt）撰寫或共同撰寫了 BIP 21、37、152、353、54 等規範，其中 BIP 152 定義了 Compact Block Relay。他是 Lightning Development Kit（rust-lightning）lightning crate 列名的作者，並在 LDK 部落格撰文。bitcoinfibre.org 記載 FIBRE 網路是 Matt Corallo 的 Bitcoin Relay Network 的後繼者；Bitcoin Core 0.12.0 的記憶體池上限功能也列他為貢獻者之一。',
+    'Matt Corallo（GitHub：TheBlueMatt）撰寫或共同撰寫了 BIP 21、37、152、353、54 等規範，其中 BIP 152 定義了 Compact Block Relay。Matt Corallo 是 Lightning Development Kit（rust-lightning）lightning crate 列名的作者，並在 LDK 部落格撰文。bitcoinfibre.org 記載 FIBRE 網路是 Matt Corallo 的 Bitcoin Relay Network 的後繼者；Bitcoin Core 0.12.0 的記憶體池上限功能也列 Matt Corallo 為貢獻者之一。',
   roles: [
     {
       label: 'lightning crate 列名作者',

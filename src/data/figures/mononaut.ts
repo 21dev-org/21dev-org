@@ -8,9 +8,9 @@ export const figure: Figure = {
   name: 'mononaut',
   pseudonymous: true,
   group: 'wallet',
-  tagline: 'mempool 開源專案的核心貢獻者，個人網站列出 Bitfeed 等專案。',
+  tagline: 'mempool 開源專案的核心貢獻者，向 mempool 提出預估區塊視覺化等 pull request。',
   summary:
-    'mononaut 以化名活動，名列 mempool 開源專案的核心貢獻者，向 mempool 提出了預估區塊視覺化、Mempool Goggles 等功能的 pull request。他的個人網站 Monospace 列出 Bitfeed 等專案。',
+    'mononaut 以化名活動，名列 mempool 開源專案的核心貢獻者。曾向 mempool 提出預估區塊視覺化（#1774）、Mempool Goggles 圖示與說明（#4506），以及〈standardize v30 op_return policy〉（#6095）等 pull request。',
   roles: [
     {
       label: '核心貢獻者',
@@ -18,15 +18,6 @@ export const figure: Figure = {
       source: {
         url: 'https://mempool.space/api/v1/contributors',
         quote: '"name":"mononaut","core_constributor":true',
-        fetched,
-      },
-    },
-    {
-      label: '個人網站 Monospace 列出的專案：Bitfeed 等',
-      org: 'Monospace',
-      source: {
-        url: 'https://monospace.live/',
-        quote: 'Documenting the voyages of Mononaut. Projects Bitfeed',
         fetched,
       },
     },

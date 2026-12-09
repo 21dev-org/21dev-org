@@ -7,9 +7,10 @@ export const figure: Figure = {
   slug: 'matt-odell',
   name: 'Matt Odell',
   group: 'education',
-  tagline: '比特幣與自由科技播客 Citadel Dispatch 的主持人，Ten31 合夥人，創辦 Bitcoin Park。',
+  tagline:
+    '2020 年 12 月在 Citadel Dispatch 第一集與來賓對談；OpenSats 的介紹寫到 Matt Odell 是 Ten31 合夥人，並創辦了 Bitcoin Park。',
   summary:
-    'Matt Odell（ODELL）主持比特幣與自由科技節目 Citadel Dispatch，第一集於 2020 年 12 月播出。OpenSats 網站上的個人介紹寫到他是比特幣創投 Ten31 的合夥人，並在納許維爾創辦了以教育與社群為主的 Bitcoin Park。',
+    'Citadel Dispatch 第一集〈CD1: Self Custody〉於 2020 年 12 月播出，由 Matt Odell（ODELL）與 Rodolfo Novak、Evan Kaloudis 對談。OpenSats 網站上的個人介紹寫到 Matt Odell 是創投 Ten31 的合夥人，並在納許維爾創辦了以教育與社群為主的 Bitcoin Park。',
   roles: [
     {
       label: 'Citadel Dispatch 節目主持',

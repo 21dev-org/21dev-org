@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'business',
   tagline: 'Castle Island Ventures 普通合夥人，Coin Metrics 共同創辦人。',
   summary:
-    'Nic Carter 是創投公司 Castle Island Ventures 的普通合夥人（general partner），也是 Coin Metrics 的共同創辦人，並共同主持 On The Brink podcast。他與人合著〈Bitcoin Net Zero〉及比特幣挖礦作為電網彈性負載的報告，並在 Substack 撰寫量子運算與比特幣的系列文章。',
+    'Nic Carter 是創投公司 Castle Island Ventures 的普通合夥人（general partner），也是 Coin Metrics 的共同創辦人，並共同主持 On The Brink podcast。與人合著〈Bitcoin Net Zero〉及比特幣挖礦作為電網彈性負載的報告，並在 Substack 撰寫量子運算與比特幣的系列文章。',
   roles: [
     {
       label: '普通合夥人（general partner）',

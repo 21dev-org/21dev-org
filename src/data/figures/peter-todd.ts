@@ -12,7 +12,7 @@ export const figure: Figure = {
   tagline:
     '應用密碼學顧問，OpenTimestamps 作者，BIP 65（OP_CHECKLOCKTIMEVERIFY）與 BIP 125（Opt-in RBF）作者之一。',
   summary:
-    'Peter Todd 在 GitHub 上自稱應用密碼學顧問。他撰寫了 BIP 65（OP_CHECKLOCKTIMEVERIFY），並是 BIP 9、BIP 111 與 BIP 125（Opt-in Full Replace-by-Fee Signaling）的作者之一。2016 年他發布了以比特幣區塊鏈做時間戳證明的 OpenTimestamps，並在個人網站撰寫 full-RBF 等主題的文章。',
+    'Peter Todd 在 GitHub 上自稱應用密碼學顧問。撰寫了 BIP 65（OP_CHECKLOCKTIMEVERIFY），並是 BIP 9、BIP 111 與 BIP 125（Opt-in Full Replace-by-Fee Signaling）的作者之一。2016 年發布了以比特幣區塊鏈做時間戳證明的 OpenTimestamps，並在個人網站撰寫 full-RBF 等主題的文章。',
   roles: [
     {
       label: '應用密碼學顧問（Applied Cryptography Consultant）',

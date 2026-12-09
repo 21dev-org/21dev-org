@@ -7,9 +7,9 @@ export const figure: Figure = {
   slug: 'martti-malmi',
   name: 'Martti Malmi',
   group: 'pioneer',
-  tagline: '2009–2011 年參與比特幣開發，Bitcoin 0.2 的 Linux 版本由他移植。',
+  tagline: '2009–2011 年參與比特幣開發，移植了 Bitcoin 0.2 的 Linux 版本。',
   summary:
-    'Martti Malmi 在 2009–2011 年間參與比特幣工作。Satoshi Nakamoto 在 2009 年 11 月表示他的 Linux 移植已併入主程式碼分支；12 月的 Bitcoin 0.2 發布公告列出由他開發的新功能，包括系統匣、開機自動啟動、Windows 安裝程式與 Linux 版本。',
+    'Martti Malmi 在 2009–2011 年間參與比特幣工作。Satoshi Nakamoto 在 2009 年 11 月表示 Martti 的 Linux 移植已併入主程式碼分支；12 月的 Bitcoin 0.2 發布公告列出由 Martti Malmi 開發的新功能，包括系統匣、開機自動啟動、Windows 安裝程式與 Linux 版本。',
   roles: [
     {
       label: '比特幣開發',

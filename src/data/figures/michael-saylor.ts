@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'business',
   tagline: 'Strategy（前身 MicroStrategy）創辦人暨執行董事長，撰文倡議 Bitcoin Standard。',
   summary:
-    'Michael Saylor 是 Strategy 的創辦人暨執行董事長，這家公司在 2025 年由 MicroStrategy 更名為 Strategy。他在個人網站自述倡議 Bitcoin Standard，並發表〈The Four Ideologies of Bitcoin〉、〈Bitcoin Evolves by Not Changing〉等談比特幣的文章。',
+    'Michael Saylor 是 Strategy 的創辦人暨執行董事長，這家公司在 2025 年由 MicroStrategy 更名為 Strategy。Michael Saylor 在個人網站自述倡議 Bitcoin Standard，並發表〈The Four Ideologies of Bitcoin〉、〈Bitcoin Evolves by Not Changing〉等談比特幣的文章。',
   roles: [
     {
       label: '創辦人暨執行董事長',
@@ -58,7 +58,7 @@ export const figure: Figure = {
       date: '2026-06-05',
       kind: 'publication',
       event:
-        '發表〈The Four Ideologies of Bitcoin〉，把比特幣社群分為 Maximalist、Capitalist、Technologist、Fundamentalist 四種主張。',
+        '發表〈The Four Ideologies of Bitcoin〉，把比特幣社群分為 Maximalist、Capitalist、Technologist、Fundamentalist 四種意識形態。',
       source: {
         url: `${ARTICLES}/the-four-ideologies-of-bitcoin`,
         quote:

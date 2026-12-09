@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: '專注閃電網路安全與穩定性的軟體工程師，公開多篇 LND、CLN、LDK、Eclair 漏洞分析。',
   summary:
-    'Matt Morehouse 是致力改善比特幣閃電網路的軟體工程師，目前專注於網路的安全性與穩定性，2023 年獲得 OpenSats 的長期支持（LTS）資助。他在個人網站發表 LND、Core Lightning、LDK、Eclair 等實作的漏洞分析，近期把大部分時間投入閃電網路實作的模糊測試工具 smite。',
+    'Matt Morehouse 是致力改善比特幣閃電網路的軟體工程師，目前專注於網路的安全性與穩定性，2023 年獲得 OpenSats 的長期支持（LTS）資助。在個人網站發表 LND、Core Lightning、LDK、Eclair 等實作的漏洞分析，2026 年 9 月的文章說明自前一年 12 月起把大部分時間投入閃電網路實作的模糊測試工具 smite。',
   roles: [
     {
       label: '閃電網路軟體工程師（安全性與穩定性）',
@@ -26,7 +26,7 @@ export const figure: Figure = {
     {
       date: '2023-08-23',
       kind: 'publication',
-      event: '發表〈DoS: Fake Lightning Channels〉，分析閃電網路中以大量假通道發動的 DoS 攻擊。',
+      event: '發表〈DoS: Fake Lightning Channels〉，分析閃電網路中以假通道發動的 DoS 攻擊。',
       source: {
         url: `${SITE}/lightning/fake-channel-dos/`,
         quote: 'Technical analysis of the fake channel DoS vector in the Lightning Network',
@@ -48,7 +48,7 @@ export const figure: Figure = {
       date: '2023-12-08',
       kind: 'publication',
       event:
-        '發表〈Invoice Parsing Bugs in CLN〉，說明由 Niklas Gögge 撰寫、經他強化的模糊測試在 CLN 發現的多個 invoice 解析錯誤。',
+        '發表〈Invoice Parsing Bugs in CLN〉，說明由 Niklas Gögge 撰寫、經 Matt Morehouse 強化的模糊測試在 CLN 發現的多個 invoice 解析錯誤。',
       source: {
         url: `${SITE}/lightning/cln-invoice-parsing/`,
         quote:
@@ -96,7 +96,7 @@ export const figure: Figure = {
       date: '2026-09-24',
       kind: 'work',
       event:
-        '發表〈Fuzzing Lightning with smite〉，說明他自前一年 12 月起把大部分時間投入閃電網路實作的模糊測試工具 smite。',
+        '發表〈Fuzzing Lightning with smite〉，說明自前一年 12 月起把大部分時間投入閃電網路實作的模糊測試工具 smite。',
       source: {
         url: `${SITE}/lightning/fuzzing-lightning-with-smite/`,
         quote:

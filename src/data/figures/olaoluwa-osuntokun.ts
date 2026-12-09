@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: 'Lightning Labs 共同創辦人兼 CTO，BIP 157/158 作者之一，現任 BIP 編輯之一。',
   summary:
-    'Olaoluwa Osuntokun（GitHub：Roasbeef）是 Lightning Labs 的共同創辦人兼 CTO。他是 BIP 157（Client Side Block Filtering）與 BIP 158（Compact Block Filters for Light Clients）的作者之一，也撰寫了 Taproot Assets Protocol 的規格草案，並名列 BIP 3 所記載的現任 BIP 編輯。',
+    'Olaoluwa Osuntokun（GitHub：Roasbeef）是 Lightning Labs 的共同創辦人兼 CTO。Olaoluwa Osuntokun 是 BIP 157（Client Side Block Filtering）與 BIP 158（Compact Block Filters for Light Clients）的作者之一，也撰寫了 Taproot Assets Protocol 的規格草案，並名列 BIP 3 所記載的現任 BIP 編輯。',
   roles: [
     {
       label: '共同創辦人兼 CTO',

@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'wallet',
   tagline: 'SatoshiLabs 共同創辦人，參與 Trezor 硬體錢包，BIP 39、BIP 44 等錢包標準的作者之一。',
   summary:
-    'Pavol Rusnak 是 SatoshiLabs 的共同創辦人，該公司推出 Trezor 硬體錢包；他在個人網站的專案列表中列出 Trezor（2012 年至今）。他是 BIP 39（助記詞）、BIP 43、BIP 44 與 BIP 84 等確定性錢包標準的作者或作者之一。',
+    'Pavol Rusnak 是 SatoshiLabs 的共同創辦人，該公司推出 Trezor 硬體錢包；個人網站的專案列表中列出 Trezor（2012 年至今）。也是 BIP 39（助記詞）、BIP 43、BIP 44 與 BIP 84 等確定性錢包標準的作者或作者之一。',
   roles: [
     {
       label: '共同創辦人',

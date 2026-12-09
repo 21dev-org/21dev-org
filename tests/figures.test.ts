@@ -33,6 +33,14 @@ describe('notable-figure data', () => {
       });
       for (const l of figure.links) expect(l.url).toMatch(/^https:\/\//);
       for (const w of figure.works ?? []) expect(w.url).toMatch(/^https:\/\//);
+      // No guessed pronouns in our own prose (quotes are verbatim and exempt).
+      const prose = [
+        figure.tagline,
+        figure.summary,
+        ...figure.roles.flatMap((r) => [r.label, r.org ?? '']),
+        ...figure.timeline.map((t) => t.event),
+      ];
+      for (const text of prose) expect(text, `${slug}: pronoun`).not.toMatch(/(^|[^其])[他她]/);
     });
   }
 });

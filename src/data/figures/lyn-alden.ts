@@ -8,9 +8,10 @@ export const figure: Figure = {
   slug: 'lyn-alden',
   name: 'Lyn Alden',
   group: 'education',
-  tagline: '總體經濟分析師與作家，從貨幣史與總經角度撰寫比特幣分析，著有《Broken Money》。',
+  tagline:
+    '2016 年創立研究公司 Lyn Alden Investment Strategy，著有《Broken Money》，並擔任創投 Ego Death Capital 的 general partner。',
   summary:
-    'Lyn Alden 於 2016 年創立研究公司 Lyn Alden Investment Strategy，文章涵蓋貨幣政策、總體經濟與比特幣。2020 年她發表〈3 Reasons I’m Investing in Bitcoin〉，2023 年出版談貨幣演進的《Broken Money》。她也是創投 Ego Death Capital 的 general partner，並自 2025 年起擔任 Bakkt 董事。',
+    'Lyn Alden 於 2016 年創立研究公司 Lyn Alden Investment Strategy。2020 年發表〈3 Reasons I’m Investing in Bitcoin〉，2023 年出版《Broken Money》。Lyn Alden 也是創投 Ego Death Capital 的 general partner，並自 2025 年起擔任 Bakkt 董事。',
   roles: [
     {
       label: '創辦人',
@@ -128,7 +129,7 @@ export const figure: Figure = {
     {
       date: '2023-08',
       kind: 'publication',
-      event: '出版《Broken Money》，從技術角度談貨幣的過去、現在與未來。',
+      event: '出版《Broken Money》。',
       source: {
         url: 'https://www.lynalden.com/broken-money/',
         quote: 'I’m excited to announce that my new book, Broken Money, is now available.',

@@ -6,9 +6,10 @@ export const figure: Figure = {
   slug: 'joost-jager',
   name: 'Joost Jager',
   group: 'lightning',
-  tagline: '閃電網路開發者，長期參與 LND，開發節點防護工具 CircuitBreaker。',
+  tagline:
+    '閃電網路開發者，2023 年自述過去幾年大量參與 LND 開發；開發節點防護工具 CircuitBreaker。',
   summary:
-    'Joost Jager 是閃電網路開發者，多年參與 LND 的開發。2022 年他在 Lightning-Dev 郵件列表介紹自己的專案 CircuitBreaker，用來限制節點替各個對等節點轉發的待決 HTLC 數量；2023 年他在 Bitcoin-Dev 郵件列表徵求對以 Nostr 轉發交易這個構想的意見。',
+    'Joost Jager 在 2023 年的 Bitcoin Optech podcast 自述主要是閃電網路開發者，過去幾年大量參與 LND 的開發。2022 年在 Lightning-Dev 郵件列表介紹自己的專案 CircuitBreaker，用來限制節點替各個對等節點轉發的待決 HTLC 數量；2023 年在 Bitcoin-Dev 郵件列表徵求對以 Nostr 轉發交易這個構想的意見。',
   roles: [
     {
       label: 'LND 開發者',
@@ -26,7 +27,7 @@ export const figure: Figure = {
       date: '2022-12-14',
       kind: 'work',
       event:
-        'Bitcoin Optech 週報報導他在 Lightning-Dev 郵件列表介紹自己的專案 CircuitBreaker：與 LND 相容，限制替各對等節點轉發的待決 HTLC 數量。',
+        'Bitcoin Optech 週報報導 Joost Jager 在 Lightning-Dev 郵件列表介紹自己的專案 CircuitBreaker：與 LND 相容，限制替各對等節點轉發的待決 HTLC 數量。',
       source: {
         url: 'https://bitcoinops.org/en/newsletters/2022/12/14/',
         quote:
@@ -49,7 +50,7 @@ export const figure: Figure = {
       date: '2023-05-31',
       kind: 'publication',
       event:
-        'Bitcoin Optech 週報報導他在 Bitcoin-Dev 郵件列表徵求對 Ben Carman 以 Nostr 轉發交易構想的意見。',
+        'Bitcoin Optech 週報報導 Joost Jager 在 Bitcoin-Dev 郵件列表徵求對 Ben Carman 以 Nostr 轉發交易構想的意見。',
       source: {
         url: 'https://bitcoinops.org/en/newsletters/2023/05/31/',
         quote:

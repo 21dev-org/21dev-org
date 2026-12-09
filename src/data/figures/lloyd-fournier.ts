@@ -8,7 +8,7 @@ export const figure: Figure = {
   group: 'wallet',
   tagline: '密碼學家，Frostsnap 共同創辦人兼 CTO。',
   summary:
-    'Lloyd Fournier（GitHub：LLFourn）是 Frostsnap 的共同創辦人兼 CTO 與密碼學家，也是 Frostsnap 軟體的原始開發者之一；作品包括 Rust 密碼學函式庫 secp256kfun。他曾在 Scaling Bitcoin 2019 發表以 oblivious transfer 實作 scriptless lotteries 的簡報，並在 Financial Crypto 2020 以海報分析 Taproot 在 generic group model 下的雜湊函數需求。',
+    'Lloyd Fournier（GitHub：LLFourn）是 Frostsnap 的共同創辦人兼 CTO 與密碼學家，也是 Frostsnap 軟體的原始開發者之一；作品包括 Rust 密碼學函式庫 secp256kfun。曾在 Scaling Bitcoin 2019 發表以 oblivious transfer 實作 scriptless lotteries 的簡報，並在 Financial Crypto 2020 以海報分析 Taproot 在 generic group model 下的雜湊函數需求。',
   roles: [
     {
       label: '共同創辦人、CTO 兼密碼學家',
