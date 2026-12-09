@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bips, type BIP } from '../src/data/bips';
+import { bips, bipFiles, type BIP } from '../src/data/bips';
 
 describe('bips', () => {
   it('should have BIP entries', () => {
@@ -32,15 +32,7 @@ describe('bips', () => {
   });
 
   it('should have valid status values', () => {
-    const validStatuses: BIP['status'][] = [
-      'Draft',
-      'Proposed',
-      'Final',
-      'Active',
-      'Replaced',
-      'Rejected',
-      'Withdrawn',
-    ];
+    const validStatuses: BIP['status'][] = ['Draft', 'Complete', 'Deployed', 'Closed'];
 
     bips.forEach((bip) => {
       expect(validStatuses).toContain(bip.status);
@@ -48,12 +40,7 @@ describe('bips', () => {
   });
 
   it('should have valid type values', () => {
-    const validTypes: BIP['type'][] = [
-      'Standards Track',
-      'Informational',
-      'Process',
-      'Applications',
-    ];
+    const validTypes: BIP['type'][] = ['Specification', 'Informational', 'Process'];
 
     bips.forEach((bip) => {
       expect(validTypes).toContain(bip.type);
@@ -82,11 +69,23 @@ describe('bips', () => {
     }
   });
 
-  it('should have valid created date format when specified', () => {
+  it('should have valid assigned date format when specified', () => {
     const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
     bips.forEach((bip) => {
-      if (bip.created) {
-        expect(bip.created).toMatch(dateRegex);
+      if (bip.assigned) {
+        expect(bip.assigned).toMatch(dateRegex);
+      }
+    });
+  });
+
+  it('points every BIP at a mediawiki or md file and resolves replacement links', () => {
+    bips.forEach((bip) => {
+      expect(bip.file).toBe(
+        `bip-${String(bip.number).padStart(4, '0')}.${bip.file.split('.').pop()}`
+      );
+      expect(['mediawiki', 'md']).toContain(bip.file.split('.').pop());
+      for (const n of bip.proposedReplacement ?? []) {
+        expect(bips.some((b) => b.number === n) || n in bipFiles).toBe(true);
       }
     });
   });
