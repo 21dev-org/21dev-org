@@ -2,7 +2,7 @@ import type { Figure } from './types';
 
 const fetched = '2026-12-09';
 const WORK = 'https://wuille.net/work/';
-const CHAINCODE = 'https://chaincode.com/team';
+const CHAINCODE = 'https://web.archive.org/web/20261208204850/https://chaincode.com/team';
 
 export const figure: Figure = {
   slug: 'pieter-wuille',
