@@ -1,7 +1,17 @@
 ---
+/**
+ * Notable-figure page. New pages pass only `slug`; everything renders from
+ * src/data/figures/<slug>.ts. Legacy pages (not yet migrated) still pass
+ * name/description/... and their own markup in the slot.
+ */
 import BaseLayout from './BaseLayout.astro';
 import Header from '@/components/layout/Header.astro';
 import Footer from '@/components/layout/Footer.astro';
+import Breadcrumb from '@/components/ui/Breadcrumb.astro';
+import Callout from '@/components/ui/Callout.astro';
+import FigTimeline from '@/components/doc/FigTimeline.astro';
+import { getFigure, bipsBy, currentRole, figures } from '@/lib/figures';
+import { bips as sitePages } from '@/data/bips';
 import {
   generatePersonSchema,
   generateProfilePageSchema,
@@ -9,62 +19,225 @@ import {
 } from '@/utils/schema';
 
 interface Props {
-  name: string;
+  slug?: string;
+  name?: string;
   title?: string;
-  description: string;
+  description?: string;
   ogImage?: string;
   jobTitle?: string;
   sameAs?: string[];
   knowsAbout?: string[];
 }
 
-const {
-  name,
-  title,
-  description,
-  ogImage,
-  jobTitle,
-  sameAs = [],
-  knowsAbout = ['Bitcoin', 'Cryptocurrency', 'Blockchain'],
-} = Astro.props;
+const p = Astro.props;
+const fig = p.slug ? getFigure(p.slug) : undefined;
+if (p.slug && !fig) throw new Error(`notable figure data not found: ${p.slug}`);
 
-const pageTitle = title || name;
+const name = fig?.name ?? p.name ?? '';
+const description = fig?.tagline ?? p.description ?? '';
+const role = fig ? currentRole(fig) : undefined;
+const jobTitle = fig
+  ? role
+    ? [role.label, role.org].filter(Boolean).join('，')
+    : undefined
+  : p.jobTitle;
+const sameAs = fig ? fig.links.map((l) => l.url) : (p.sameAs ?? []);
+const knowsAbout = fig?.knowsAbout ?? p.knowsAbout ?? ['Bitcoin', 'Cryptocurrency', 'Blockchain'];
 const url = Astro.url.pathname;
 
-// Generate Person Schema
-const personSchema = generatePersonSchema({
-  name,
-  description,
-  url,
-  jobTitle,
-  sameAs,
-  knowsAbout,
-});
+const schemas = [
+  generatePersonSchema({ name, description, url, jobTitle, sameAs, knowsAbout }),
+  generateProfilePageSchema({ name, description, url, jobTitle, sameAs, knowsAbout }),
+  generateBreadcrumbSchema([
+    { name: '首頁', url: '/' },
+    { name: '重要人物', url: '/notable-figures/' },
+    { name },
+  ]),
+];
 
-// Generate ProfilePage Schema
-const profilePageSchema = generateProfilePageSchema({
-  name,
-  description,
-  url,
-  jobTitle,
-  sameAs,
-  knowsAbout,
-});
-
-// Generate Breadcrumb Schema
-const breadcrumbSchema = generateBreadcrumbSchema([
-  { name: '首頁', url: '/' },
-  { name: '重要人物', url: '/notable-figures/' },
-  { name: name },
-]);
-
-const schemas = [personSchema, profilePageSchema, breadcrumbSchema];
+const myBips = fig ? bipsBy(fig) : [];
+const hasPage = new Set(sitePages.map((b) => b.number));
+const pad = (n: number) => String(n).padStart(4, '0');
+const period = (since?: string, until?: string) =>
+  since ? `${since}–${until ?? '今'}` : until ? `至 ${until}` : '';
+const host = (u: string) => {
+  try {
+    return new URL(u).hostname.replace(/^www\./, '');
+  } catch {
+    return u;
+  }
+};
+const i = fig ? figures.findIndex((f) => f.slug === fig.slug) : -1;
+const prev = i > 0 ? figures[i - 1] : undefined;
+const next = i >= 0 && i < figures.length - 1 ? figures[i + 1] : undefined;
 ---
 
-<BaseLayout title={pageTitle} description={description} ogImage={ogImage} schemas={schemas}>
+<BaseLayout title={p.title || name} description={description} ogImage={p.ogImage} schemas={schemas}>
   <Header />
   <main id="main-content" class="figure-page">
-    <slot />
+    {
+      fig ? (
+        <>
+          <section class="page-hero py-14 md:py-20">
+            <div class="container-wide">
+              <Breadcrumb
+                items={[{ label: '重要人物', href: '/notable-figures/' }, { label: fig.name }]}
+              />
+              <div class="flex items-start gap-5">
+                <div
+                  class="grid h-16 w-16 shrink-0 place-items-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] font-mono text-2xl text-[var(--accent-ink)] md:h-20 md:w-20"
+                  aria-hidden="true"
+                >
+                  {fig.name.slice(0, 1)}
+                </div>
+                <div class="min-w-0">
+                  <h1 class="text-4xl font-bold tracking-tight text-[var(--text-primary)] md:text-5xl">
+                    {fig.name}
+                  </h1>
+                  <p class="mt-3 max-w-2xl text-lg text-[var(--text-secondary)]">{fig.tagline}</p>
+                  {role && (
+                    <p class="mt-3 text-sm text-[var(--text-secondary)]">
+                      {[role.label, role.org].filter(Boolean).join(' · ')}
+                      <span class="text-[var(--text-secondary)]">
+                        （{role.source.fetched} 查證）
+                      </span>
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="pb-20">
+            <div class="container-wide">
+              <div class="prose prose-lg mx-auto max-w-[42rem]">
+                {fig.pseudonymous && (
+                  <Callout type="info" title="化名">
+                    <p>這個人以化名公開活動。本頁只記錄其公開的工作，不推測真實身分。</p>
+                  </Callout>
+                )}
+                <p>{fig.summary}</p>
+
+                <h2>角色</h2>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>角色</th>
+                      <th>期間</th>
+                      <th>出處</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fig.roles.map((r) => (
+                      <tr>
+                        <td>{[r.label, r.org].filter(Boolean).join('，')}</td>
+                        <td class="whitespace-nowrap">{period(r.since, r.until) || '—'}</td>
+                        <td>
+                          <a href={r.source.url} target="_blank" rel="noopener noreferrer">
+                            {host(r.source.url)}
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <FigTimeline entries={fig.timeline} label="Fig. 1" title={`${fig.name} 的時間線`} />
+
+                {myBips.length > 0 && (
+                  <>
+                    <h2>撰寫的 BIP</h2>
+                    <p>依 bitcoin/bips 各 BIP 的作者欄位自動列出（共 {myBips.length} 份）。</p>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>BIP</th>
+                          <th>標題</th>
+                          <th>狀態</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {myBips.map((b) => (
+                          <tr>
+                            <td class="whitespace-nowrap">
+                              <a
+                                href={
+                                  hasPage.has(b.n)
+                                    ? `/bips/bip-${pad(b.n)}`
+                                    : `https://github.com/bitcoin/bips/blob/master/${b.file}`
+                                }
+                              >
+                                {b.n}
+                              </a>
+                            </td>
+                            <td>{b.title}</td>
+                            <td>{b.status}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                )}
+
+                {fig.works && fig.works.length > 0 && (
+                  <>
+                    <h2>作品</h2>
+                    <ul>
+                      {fig.works.map((w) => (
+                        <li>
+                          <a href={w.url} target="_blank" rel="noopener noreferrer">
+                            {w.title}
+                          </a>
+                          {w.year && `（${w.year}）`}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+
+                <h2>連結</h2>
+                <ul>
+                  {fig.links.map((l) => (
+                    <li>
+                      <a href={l.url} target="_blank" rel="noopener noreferrer">
+                        {l.label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {(prev || next) && (
+                <nav
+                  class="mx-auto mt-14 grid max-w-[42rem] gap-4 sm:grid-cols-2"
+                  aria-label="上一位／下一位"
+                >
+                  {prev ? (
+                    <a href={`/notable-figures/${prev.slug}`} class="card card-hover group p-5">
+                      <span class="text-xs text-[var(--text-secondary)]">← 上一位</span>
+                      <span class="mt-1 block font-semibold">{prev.name}</span>
+                    </a>
+                  ) : (
+                    <span />
+                  )}
+                  {next && (
+                    <a
+                      href={`/notable-figures/${next.slug}`}
+                      class="card card-hover card-glow group p-5 text-right"
+                    >
+                      <span class="text-xs text-[var(--text-secondary)]">下一位 →</span>
+                      <span class="mt-1 block font-semibold">{next.name}</span>
+                    </a>
+                  )}
+                </nav>
+              )}
+            </div>
+          </section>
+        </>
+      ) : (
+        <slot />
+      )
+    }
   </main>
   <Footer />
 </BaseLayout>
