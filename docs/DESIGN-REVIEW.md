@@ -78,7 +78,7 @@
 
 | NS1 | Nostr 改版：75 頁依 nips@7b2b4633 重寫（試改 4 頁審查 1 major／7 minor 後才量產）；改寫前抽出的保留組 12 頁首評：**0 major／3 minor**／8 nit | keys、nip-57、nip-58、nip-72 9.51 | 審查者以獨立 Python 重算所有 id、簽章、zap 收據、參與證明，全部相符。3 個 minor 已修（relay-setup 漏列 EVENT／NOTICE、手機表格方法名斷字、參與證明檢查器默默去空白）。依規則仍未達標（保留組仍有 minor），但為各輪最佳首評 |
 
-| LN1 | Lightning 規格稽核（BOLTs@1914628、bLIPs@ca04f37、LUDs@913c49e，約 1,580 個說法、93 列問題全修）＋ 77 頁步驟圖顏色稽核；修正前抽出的保留組 12 頁首評：**0 major／7 minor**／9 nit | channel-reserve、offers-refunds 9.44 | 7 個 minor 已修（粉塵與 Lightning Address 計算器默默修正輸入、手機表格識別碼斷字、LND zero-conf 版本 0.15.1、已消失的 lspd、LSPS1 閃電付款為 hold invoice、程式碼區塊當清單）。依規則未達標 |
+| LN1 | Lightning 規格稽核（BOLTs@1914628、bLIPs@ca04f37、LUDs@913c49e，約 1,580 個說法、93 列問題已處理：1 列判定稽核本身有誤、數列部分採用；約 15 個重建的步驟流程只有修正者自查，保留組未涵蓋）＋ 77 頁步驟圖顏色稽核；修正前抽出的保留組 12 頁首評：**0 major／7 minor**／9 nit | channel-reserve、offers-refunds 9.44 | 7 個 minor 已修（粉塵與 Lightning Address 計算器默默修正輸入、手機表格識別碼斷字、LND zero-conf 版本 0.15.1、已消失的 lspd、LSPS1 閃電付款為 hold invoice、程式碼區塊當清單）。依規則未達標 |
 
 **評分規則（BC11 起）**：不設預設分數，每項分數都要附證據；「達標」定義為：全新保留組的第一次審查沒有任何高於 nit 等級的問題。各輪新保留組的首評分數：BC7 9.37、BC8 9.20、BC9 9.45、BC10 ≈ 9.45、BC11 9.41、BC12 9.51。
 
