@@ -16,11 +16,13 @@ export const figure: Figure = {
     {
       label: '共同創辦人',
       org: '2140',
+      current: true,
       source: { url: TEAM, quote: 'Josie Co-founder, Bitcoin Core Contributor', fetched },
     },
     {
       label: '貢獻者',
       org: 'Bitcoin Core',
+      current: true,
       source: { url: TEAM, quote: 'Josie Co-founder, Bitcoin Core Contributor', fetched },
     },
   ],

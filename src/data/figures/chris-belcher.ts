@@ -15,6 +15,7 @@ export const figure: Figure = {
     {
       label: '實作者',
       org: 'Teleport Transactions',
+      asOf: '2021-02-17',
       source: {
         url: `${ML}msg09449.html`,
         quote: "For the last few months I've been working on implementing this project.",

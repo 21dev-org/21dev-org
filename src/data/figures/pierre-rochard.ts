@@ -17,6 +17,7 @@ export const figure: Figure = {
     {
       label: '董事會 Treasurer',
       org: 'Satoshi Nakamoto Institute',
+      asOf: '2016-11-26',
       source: {
         url: 'https://web.archive.org/web/20161126155259/http://nakamotoinstitute.org/about/',
         quote:

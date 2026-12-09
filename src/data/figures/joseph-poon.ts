@@ -16,6 +16,7 @@ export const figure: Figure = {
     {
       label: '〈The Bitcoin Lightning Network〉論文共同作者',
       org: 'Lightning Network',
+      asOf: '2015-08-24',
       source: {
         url: `${BIPS}/bip-0106.mediawiki`,
         quote:

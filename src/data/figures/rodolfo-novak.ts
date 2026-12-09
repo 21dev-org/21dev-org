@@ -9,17 +9,17 @@ export const figure: Figure = {
   name: 'Rodolfo Novak',
   group: 'wallet',
   tagline:
-    'Coinkite 的 Rodolfo Novak（NVK），2019 年以執行長身分受訪談 Coldcard 硬體錢包；BIP 129（BSMS）共同作者之一。',
+    '2019 年以 Coinkite 執行長暨共同創辦人身分上 Stephan Livera Podcast 談 Coldcard 硬體錢包；BIP 129（BSMS）共同作者之一。',
   summary:
-    'Rodolfo Novak（網路上常用 NVK）在 2019 年的 Stephan Livera Podcast 中以 Coinkite 執行長身分談 Coldcard 硬體錢包。也是 BIP 129（Bitcoin Secure Multisig Setup，安全設定多簽錢包的流程）的共同作者之一。',
+    'Rodolfo Novak 在 2019 年的 Stephan Livera Podcast（該集標題為〈Coldcard by Coinkite with NVK〉）中被介紹為 Coinkite 的執行長暨共同創辦人，並談 Coldcard 硬體錢包。也是 BIP 129（Bitcoin Secure Multisig Setup，安全設定多簽錢包的流程）的共同作者之一。',
   roles: [
     {
-      label: 'BIP 129（Bitcoin Secure Multisig Setup）共同作者',
-      org: 'Bitcoin Improvement Proposals',
+      label: '執行長暨共同創辦人（CEO and Co-founder）',
+      org: 'Coinkite',
+      asOf: '2019-08-24',
       source: {
-        url: `${BIPS}/bip-0129.mediawiki`,
-        quote:
-          'Title: Bitcoin Secure Multisig Setup (BSMS) Authors: Hugo Nguyen Peter Gray Marko Bencun Aaron Chen Rodolfo Novak',
+        url: 'https://stephanlivera.com/episode/101/',
+        quote: 'Rodolfo Novak, the CEO and co- Co-founder of Coinkite',
         fetched,
       },
     },

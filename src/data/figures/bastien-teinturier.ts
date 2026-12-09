@@ -12,8 +12,9 @@ export const figure: Figure = {
     'Bastien Teinturier（t-bast）2019 年在 lightning-dev 發表 trampoline onion routing 的規範提案；2021 年以 ACINQ 成員身分在 podcast 談閃電網路隱私，2023 年以 ACINQ CTO 的身分受訪談 Phoenix 錢包。Bastien Teinturier 也是 BIP 353（DNS Payment Instructions）的共同作者。',
   roles: [
     {
-      label: 'CTO（2023 年受訪時）',
+      label: 'CTO',
       org: 'ACINQ',
+      asOf: '2023-09-17',
       source: {
         url: 'https://stephanlivera.com/episode/513/',
         quote:

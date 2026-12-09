@@ -6,13 +6,15 @@ export const figure: Figure = {
   slug: 'jack-dorsey',
   name: 'Jack Dorsey',
   group: 'business',
-  tagline: 'Block 的 Block Head 兼董事長，資助 Btrust、OpenSats 與礦池 OCEAN 等比特幣專案。',
+  tagline:
+    '2025 年時為 Block 的 Block Head 兼董事長，曾資助 Btrust、OpenSats 與礦池 OCEAN 等比特幣專案。',
   summary:
-    'Jack Dorsey 在 Block 的新聞稿中的職稱是「Block Head and Chairman」。2021 年與 Jay-Z 捐贈比特幣成立 Btrust，用以支持比特幣開源開發；2023 年 Jack Dorsey 的慈善計畫 #startsmall 捐款給 OpenSats，同年 Jack Dorsey 領投了支持比特幣礦池 OCEAN 的種子輪。',
+    'Jack Dorsey 在 Block 2025 年 2 月的新聞稿中的職稱是「Block Head and Chairman」。2021 年與 Jay-Z 捐贈比特幣成立 Btrust，用以支持比特幣開源開發；2023 年 Jack Dorsey 的慈善計畫 #startsmall 捐款給 OpenSats，同年 Jack Dorsey 領投了支持比特幣礦池 OCEAN 的種子輪。',
   roles: [
     {
       label: 'Block Head 兼董事長',
       org: 'Block',
+      asOf: '2025-02-06',
       source: {
         url: 'https://www.silicon.co.uk/press-release/block-names-anthony-eisen-co-founder-of-afterpay-and-ceo-of-reshop-to-board-of-directors',
         quote: 'said Jack Dorsey, Block Head and Chairman.',

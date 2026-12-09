@@ -9,25 +9,14 @@ export const figure: Figure = {
   name: 'Giacomo Zucco',
   group: 'education',
   tagline:
-    '比特幣教育者、創業者與投資人，參與 RGB Protocol Association、LNP/BP Association 等機構。',
+    '比特幣教育者、創業者與投資人，在演講與訪談中談 RGB，2017 年撰文說明支持以 BIP148 與 UASF 啟用 SegWit。',
   summary:
-    'Giacomo Zucco 自稱「Bitcoin educator, entrepreneur and investor」，以董事、投資人、顧問或教授等身分參與 Plan ₿ Foundation、RGB Protocol Association、LNP/BP Association 等多個機構。個人網站整理的演講與訪談包括 Breaking Bitcoin 2017 的〈Bitcoin and Banks〉、談 RGB 的 Podcast，以及 Baltic Honeybadger 2025 的〈RGB live on mainnet〉訪談；2017 年撰文說明支持 BIP148 與 UASF 啟用 SegWit 的理由。',
+    'Giacomo Zucco 在個人網站自稱「Bitcoin educator, entrepreneur and investor」。個人網站整理的演講與訪談包括 Breaking Bitcoin 2017 的〈Bitcoin and Banks〉、談 RGB 的 Podcast，以及 Baltic Honeybadger 2025 的〈RGB live on mainnet〉訪談；2017 年撰文說明支持 BIP148 與 UASF 啟用 SegWit 的理由。',
   roles: [
     {
       label: '比特幣教育者、創業者與投資人',
       current: true,
       source: { url: SITE, quote: 'Bitcoin educator, entrepreneur and investor', fetched },
-    },
-    {
-      label: '董事、在地主管、投資人、顧問或教授（未逐一區分各機構的角色）',
-      org: 'Plan ₿ Foundation、RGB Protocol Association、LNP/BP Association 等',
-      current: true,
-      source: {
-        url: SITE,
-        quote:
-          'I am involved as a board member, local director, investor, advisor or professor in the following entities: Plan ₿ Foundation , Plan ₿ Network SA , OCEAN , Bull Bitcoin Switzerland , Breez , Ark Labs , LTNG Ventures , Enclavia , xsats , Satsback , Geyser , Relai , Debifi , BitVault , RGB Protocol Association , LNP/BP Association',
-        fetched,
-      },
     },
   ],
   timeline: [

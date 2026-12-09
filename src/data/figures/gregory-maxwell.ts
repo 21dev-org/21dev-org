@@ -4,6 +4,7 @@ const fetched = '2026-12-09';
 const BIPS =
   'https://raw.githubusercontent.com/bitcoin/bips/0eb2775bd8fffe05fabc61a6a263db0f9f503a1a';
 const CT = 'https://elementsproject.org/features/confidential-transactions/investigation';
+const CT_2019 = `https://web.archive.org/web/20190524035801/${CT}`;
 const REL012 = 'https://bitcoincore.org/en/releases/0.12.0/';
 
 export const figure: Figure = {
@@ -11,13 +12,14 @@ export const figure: Figure = {
   name: 'Gregory Maxwell',
   group: 'core',
   tagline:
-    'Bitcoin Core 貢獻者，Confidential Transactions 研究的主持人，BIP 9 與 BIP 173 的共同作者。',
+    '曾為 Bitcoin Core 貢獻程式碼，Elements 專案頁面（2019 年存檔）列為 Confidential Transactions 研究主持人，BIP 9 與 BIP 173 的共同作者。',
   summary:
-    'Gregory Maxwell（GitHub：gmaxwell）為 Bitcoin Core 貢獻程式碼，例如 0.12.0 版收錄的多項 P2P 與錢包修改。Elements 專案的 Confidential Transactions 研究頁面將 Gregory Maxwell 列為主持人（Principal Investigator）；Gregory Maxwell 也是 BIP 9（Version bits with timeout and delay）與 BIP 173（Base32 address format for native v0-16 witness outputs）的共同作者，並名列〈Bulletproofs〉與〈Simple Schnorr Multi-Signatures with Applications to Bitcoin〉兩篇論文的作者。',
+    'Gregory Maxwell（GitHub：gmaxwell）曾為 Bitcoin Core 貢獻程式碼，例如 2016 年 0.12.0 版收錄的多項 P2P 與錢包修改。Elements 專案的 Confidential Transactions 研究頁面（2019 年的存檔）將 Gregory Maxwell 列為主持人（Principal Investigator）；Gregory Maxwell 也是 BIP 9（Version bits with timeout and delay）與 BIP 173（Base32 address format for native v0-16 witness outputs）的共同作者，並名列〈Bulletproofs〉與〈Simple Schnorr Multi-Signatures with Applications to Bitcoin〉兩篇論文的作者。',
   roles: [
     {
       label: '貢獻者',
       org: 'Bitcoin Core',
+      asOf: '2016-02-23',
       source: {
         url: REL012,
         quote:
@@ -28,8 +30,9 @@ export const figure: Figure = {
     {
       label: 'Confidential Transactions 研究主持人（Principal Investigator）',
       org: 'Elements Project',
+      asOf: '2019-05-24',
       source: {
-        url: CT,
+        url: CT_2019,
         quote: 'Confidential Transactions - Investigation Principal Investigator: Gregory Maxwell',
         fetched,
       },

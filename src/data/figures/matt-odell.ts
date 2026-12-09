@@ -2,19 +2,21 @@ import type { Figure } from './types';
 
 const fetched = '2026-12-09';
 const OPENSATS = 'https://opensats.org/about/odell';
+const TEN31 = 'https://ten31.xyz/';
 
 export const figure: Figure = {
   slug: 'matt-odell',
   name: 'Matt Odell',
   group: 'education',
   tagline:
-    '2020 年 12 月在 Citadel Dispatch 第一集與來賓對談；OpenSats 的介紹寫到 Matt Odell 是 Ten31 合夥人，並創辦了 Bitcoin Park。',
+    '2020 年 12 月在 Citadel Dispatch 第一集與來賓對談；Ten31 的 Managing Partner，Bitcoin Park 共同創辦人。',
   summary:
-    'Citadel Dispatch 第一集〈CD1: Self Custody〉於 2020 年 12 月播出，由 Matt Odell（ODELL）與 Rodolfo Novak、Evan Kaloudis 對談。OpenSats 網站上的個人介紹寫到 Matt Odell 是創投 Ten31 的合夥人，並在納許維爾創辦了以教育與社群為主的 Bitcoin Park。',
+    'Citadel Dispatch 第一集〈CD1: Self Custody〉於 2020 年 12 月播出，由 Matt Odell（ODELL）與 Rodolfo Novak、Evan Kaloudis 對談。Ten31 網站的團隊介紹將 Matt Odell 列為 Managing Partner，以及 Bitcoin Park 的共同創辦人。',
   roles: [
     {
       label: 'Citadel Dispatch 節目主持',
       org: 'Citadel Dispatch',
+      asOf: '2020-12-24',
       source: {
         url: 'https://serve.podhome.fm/rss/c90e609a-df1e-596a-bd5e-57bcc8aad6cc',
         quote: 'Join Matt Odell as he sits down with Rodolfo Novak and Evan Kaloudis.',
@@ -22,17 +24,18 @@ export const figure: Figure = {
       },
     },
     {
-      label: '合夥人（Partner）',
+      label: 'Managing Partner',
       org: 'Ten31',
-      source: { url: OPENSATS, quote: 'He is a Partner at Ten31 VC', fetched },
+      current: true,
+      source: { url: TEN31, quote: 'Matt Odell Managing Partner', fetched },
     },
     {
-      label: '創辦',
+      label: '共同創辦人',
       org: 'Bitcoin Park',
+      current: true,
       source: {
-        url: OPENSATS,
-        quote:
-          'Recently he launched Bitcoin Park in Nashville, a campus focused on in person education and community development.',
+        url: TEN31,
+        quote: 'Matt Odell Managing Partner Co-founder, OpenSats and Bitcoin Park.',
         fetched,
       },
     },

@@ -26,7 +26,15 @@ describe('notable-figure data', () => {
       expect(figure.summary.length).toBeGreaterThan(20);
       expect(figure.roles.length).toBeGreaterThan(0);
       expect(figure.timeline.length).toBeGreaterThan(0);
-      figure.roles.forEach((r, i) => checkSource(r.source, `${slug} role ${i}`));
+      figure.roles.forEach((r, i) => {
+        checkSource(r.source, `${slug} role ${i}`);
+        // Every role says when: a start, an end, current, ended, or the date of its source.
+        expect(
+          Boolean(r.since || r.until || r.current || r.ended || r.asOf),
+          `${slug} role ${i} (${r.label}) has no date or status`
+        ).toBe(true);
+        if (r.asOf) expect(r.asOf).toMatch(/^\d{4}(-\d\d){0,2}$/);
+      });
       figure.timeline.forEach((t, i) => {
         expect(t.date, `${slug} timeline ${i} date`).toMatch(/^\d{4}(-\d\d){0,2}$/);
         checkSource(t.source, `${slug} timeline ${i}`);

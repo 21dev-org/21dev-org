@@ -14,6 +14,7 @@ export const figure: Figure = {
   roles: [
     {
       label: '〈The Bullish Case for Bitcoin〉作者',
+      asOf: '2018-02-26',
       source: {
         url: NI,
         quote:

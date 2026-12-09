@@ -11,11 +11,12 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: 'Lightning Labs 的閃電網路基礎設施工程師，BIP 322 作者之一。',
   summary:
-    'Oliver Gugger（GitHub：guggero）在個人網站上表示自己在 Lightning Labs 擔任閃電網路基礎設施工程師。目前 BIP 322（Generic Signed Message Format）的作者欄列有 Oliver Gugger 與 Karl-Johan Alm；個人網站也列出 2018 年以閃電網路與比特幣密碼學為題的演講。',
+    'Oliver Gugger（GitHub：guggero）在個人網站上表示自己在 Lightning Labs 擔任閃電網路基礎設施工程師。2026 年 12 月的 BIP 322（Generic Signed Message Format）的作者欄列有 Oliver Gugger 與 Karl-Johan Alm；個人網站也列出 2018 年以閃電網路與比特幣密碼學為題的演講。',
   roles: [
     {
       label: '閃電網路基礎設施工程師（lightning infrastructure engineer）',
       org: 'Lightning Labs',
+      current: true,
       source: {
         url: SITE,
         quote:
@@ -26,6 +27,7 @@ export const figure: Figure = {
     {
       label: 'BIP 322（Generic Signed Message Format）作者之一',
       org: 'Bitcoin Improvement Proposals',
+      asOf: fetched,
       source: {
         url: `${BIPS}/bip-0322.mediawiki`,
         quote: 'Title: Generic Signed Message Format Authors: Karl-Johan Alm Oliver Gugger',

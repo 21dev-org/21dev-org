@@ -23,6 +23,7 @@ export const figure: Figure = {
     },
     {
       label: '導師（Chaincode Labs Lightning Residency、Summer of Bitcoin）',
+      asOf: '2024-01-24',
       source: {
         url: OPENSATS,
         quote: 'mentoring at Chaincode Labs Lightning Residency , and Summer of Bitcoin',

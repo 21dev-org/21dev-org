@@ -15,6 +15,7 @@ export const figure: Figure = {
   roles: [
     {
       label: 'b-money 提出者',
+      asOf: '2026-12-09',
       source: {
         url: HOME,
         quote:
@@ -25,6 +26,7 @@ export const figure: Figure = {
     {
       label: 'Crypto++ 發行套件版權人（Compilation Copyright）',
       org: 'Crypto++',
+      asOf: '2019',
       source: {
         url: 'https://raw.githubusercontent.com/weidai11/cryptopp/master/License.txt',
         quote: 'Compilation Copyright (c) 1995-2019 by Wei Dai.',

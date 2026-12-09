@@ -10,13 +10,14 @@ export const figure: Figure = {
   name: 'Nicolas Dorier',
   group: 'wallet',
   tagline:
-    'BIP 78（Payjoin）作者，在 GitHub 與官方部落格發布 BTCPay Server 新版本，NBitcoin NuGet 套件擁有者。',
+    'BIP 78（Payjoin）作者，2026 年在 GitHub 發布 BTCPay Server 新版本，NBitcoin NuGet 套件擁有者。',
   summary:
-    'Nicolas Dorier 撰寫了 BIP 78（A Simple Payjoin Proposal），目前 BIP 68（相對時間鎖）的作者欄也列有 Nicolas Dorier。Nicolas Dorier 在 GitHub 上發布 BTCPay Server 的新版本，也在 BTCPay Server 部落格署名發布版本公告；.NET 比特幣函式庫 NBitcoin 的 NuGet 套件擁有者也是 Nicolas Dorier。',
+    'Nicolas Dorier 撰寫了 BIP 78（A Simple Payjoin Proposal），2026 年 12 月的 BIP 68（相對時間鎖）作者欄也列有 Nicolas Dorier。Nicolas Dorier 在 GitHub 上發布 BTCPay Server 的新版本（例如 2026 年 10 月的 v2.4.7），也在 BTCPay Server 部落格署名發布版本公告；.NET 比特幣函式庫 NBitcoin 的 NuGet 套件擁有者也是 Nicolas Dorier。',
   roles: [
     {
       label: '版本發布者（GitHub releases）',
       org: 'BTCPay Server',
+      asOf: '2026-10-29',
       source: {
         url: 'https://github.com/btcpayserver/btcpayserver/releases/tag/v2.4.7',
         quote: 'NicolasDorier released this',
@@ -26,6 +27,7 @@ export const figure: Figure = {
     {
       label: 'NBitcoin NuGet 套件擁有者',
       org: 'NBitcoin',
+      current: true,
       source: {
         url: 'https://www.nuget.org/packages/NBitcoin',
         quote: 'Owners Contact owners → NicolasDorier',
@@ -35,6 +37,7 @@ export const figure: Figure = {
     {
       label: 'BIP 68（Relative lock-time using consensus-enforced sequence numbers）作者之一',
       org: 'Bitcoin Improvement Proposals',
+      asOf: fetched,
       source: {
         url: `${BIPS}/bip-0068.mediawiki`,
         quote: 'Authors: Mark Friedenbach BtcDrak Nicolas Dorier kinoshitajona',

@@ -13,6 +13,7 @@ export const figure: Figure = {
   roles: [
     {
       label: '比特幣與閃電網路研究、寫作',
+      current: true,
       source: {
         url: 'https://zmnscpxj.github.io/about.html',
         quote: 'my work on Bitcoin and the Lightning Network',

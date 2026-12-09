@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: 'Lightning Labs 共同創辦人兼 CEO。',
   summary:
-    'Elizabeth Stark 是閃電網路公司 Lightning Labs 的共同創辦人兼 CEO。曾在 Stanford 與 Yale 任教。2016 年為 Coin Center 撰寫閃電網路的介紹文章，該文的作者介紹稱 Elizabeth Stark 為 Coin Center Fellow。2025 年 1 月，Elizabeth Stark 與 Tether CEO Paolo Ardoino 在薩爾瓦多宣布 Tether 將把 USDT 帶到比特幣與閃電網路。',
+    'Elizabeth Stark 是閃電網路公司 Lightning Labs 的共同創辦人兼 CEO。曾在 Stanford 與 Yale 任教。2016 年為 Coin Center 撰寫閃電網路的介紹文章，該文的作者介紹稱 Elizabeth Stark 為 Coin Center Fellow。2025 年 1 月，Elizabeth Stark 在 Lightning Labs 部落格署名宣布 Tether 將把 USDT 帶到比特幣，支援鏈上交易與閃電網路。',
   roles: [
     {
       label: '共同創辦人兼 CEO',
@@ -25,6 +25,7 @@ export const figure: Figure = {
     {
       label: 'Fellow',
       org: 'Coin Center',
+      asOf: '2016-09-15',
       source: {
         url: CC,
         quote:
@@ -59,11 +60,11 @@ export const figure: Figure = {
       date: '2025-01-30',
       kind: 'event',
       event:
-        '與 Tether CEO Paolo Ardoino 在薩爾瓦多的舞台上宣布 Tether 將把 USDT 帶到比特幣與閃電網路。',
+        '在 Lightning Labs 部落格署名宣布 Tether 將把 USDT 帶到比特幣，支援鏈上交易與閃電網路。',
       source: {
         url: TETHER,
         quote:
-          'Lightning Labs CEO Elizabeth Stark and Tether CEO Paolo Ardoino made this announcement on stage in El Salvador today.',
+          'Elizabeth Stark January 30, 2025 Today we are excited to announce that Tether is bringing USDT to bitcoin , with both on-chain transactions and Lightning Network support.',
         fetched,
       },
     },

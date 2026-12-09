@@ -8,13 +8,15 @@ export const figure: Figure = {
   slug: 'thestack',
   name: 'Sebastian Falbesoner',
   group: 'core',
-  tagline: 'Bitcoin Core 貢獻者，Silent Payments（BIP 352）與 DLEQ 證明（BIP 374）的共同作者。',
+  tagline:
+    '曾為 Bitcoin Core 貢獻修改（2021 年版本說明收錄），Silent Payments（BIP 352）與 DLEQ 證明（BIP 374）的共同作者。',
   summary:
-    'Sebastian Falbesoner（GitHub：theStack）是 Bitcoin Core 的貢獻者，Bitcoin Core 0.21.0 的版本說明收錄了其修正 SQLite 檔案檢查越界讀取的修改。與 josibake、Ruben Somsen 共同撰寫 Silent Payments 規範（BIP 352），並與 Andrew Toth、Ruben Somsen 共同撰寫 Discrete Log Equality Proofs（BIP 374）。2026 年 8 月在 bitcoindev 郵件列表發布 libsecp256k1 v0.8.0 的發布公告。',
+    'Sebastian Falbesoner（GitHub：theStack）曾為 Bitcoin Core 貢獻修改，2021 年 1 月發布的 Bitcoin Core 0.21.0 版本說明收錄了其修正 SQLite 檔案檢查越界讀取的修改。與 josibake、Ruben Somsen 共同撰寫 Silent Payments 規範（BIP 352），並與 Andrew Toth、Ruben Somsen 共同撰寫 Discrete Log Equality Proofs（BIP 374）。2026 年 8 月在 bitcoindev 郵件列表發布 libsecp256k1 v0.8.0 的發布公告。',
   roles: [
     {
       label: '貢獻者',
       org: 'Bitcoin Core',
+      asOf: '2021-01-14',
       source: {
         url: 'https://bitcoincore.org/en/releases/0.21.0/',
         quote: '#20216 Fix buffer over-read in SQLite file magic check (theStack)',
@@ -24,6 +26,7 @@ export const figure: Figure = {
     {
       label: 'BIP 352（Silent Payments）共同作者',
       org: 'Bitcoin Improvement Proposals',
+      asOf: fetched,
       source: {
         url: `${BIPS}/bip-0352.mediawiki`,
         quote: 'Title: Silent Payments Authors: josibake Ruben Somsen Sebastian Falbesoner',

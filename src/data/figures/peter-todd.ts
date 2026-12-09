@@ -26,6 +26,7 @@ export const figure: Figure = {
     {
       label: 'OpenTimestamps 作者',
       org: 'OpenTimestamps',
+      asOf: '2016-09-15',
       source: {
         url: OTS,
         quote: "project of mine, OpenTimestamps , and it's ready for a public alpha release",

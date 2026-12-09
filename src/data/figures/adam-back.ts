@@ -25,6 +25,7 @@ export const figure: Figure = {
     {
       label: 'Hashcash 發明者',
       org: 'Hashcash',
+      asOf: '2026-12-09',
       source: {
         url: BS,
         quote: 'Dr. Adam Back invented Hashcash, the proof-of-work algorithm used by bitcoin',

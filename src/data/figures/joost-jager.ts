@@ -7,13 +7,14 @@ export const figure: Figure = {
   name: 'Joost Jager',
   group: 'lightning',
   tagline:
-    '閃電網路開發者，2023 年自述過去幾年大量參與 LND 開發；開發節點防護工具 CircuitBreaker。',
+    '2023 年自述主要是閃電網路開發者、過去幾年大量參與 LND 開發；2022 年介紹自己的節點防護工具 CircuitBreaker。',
   summary:
     'Joost Jager 在 2023 年的 Bitcoin Optech podcast 自述主要是閃電網路開發者，過去幾年大量參與 LND 的開發。2022 年在 Lightning-Dev 郵件列表介紹自己的專案 CircuitBreaker，用來限制節點替各個對等節點轉發的待決 HTLC 數量；2023 年在 Bitcoin-Dev 郵件列表徵求對以 Nostr 轉發交易這個構想的意見。',
   roles: [
     {
       label: 'LND 開發者',
       org: 'LND',
+      asOf: '2023-06-01',
       source: {
         url: 'https://bitcoinops.org/en/podcast/2023/06/01/',
         quote:

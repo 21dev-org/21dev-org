@@ -14,6 +14,7 @@ export const figure: Figure = {
     {
       label: '創辦人',
       org: 'Xapo',
+      since: '2013',
       source: {
         url: XAPO,
         quote:

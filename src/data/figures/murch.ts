@@ -26,6 +26,7 @@ export const figure: Figure = {
     {
       label: '版主（Moderator）',
       org: 'Bitcoin Stack Exchange',
+      current: true,
       source: {
         url: 'https://bitcoin.stackexchange.com/users/5406/murch',
         quote: 'Murch Moderator',

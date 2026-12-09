@@ -15,8 +15,9 @@ export const figure: Figure = {
     {
       label: 'Nostr 構想的最初描述刊於 fiatjaf.com',
       org: 'Nostr',
+      asOf: '2024-01-13',
       source: {
-        url: 'https://raw.githubusercontent.com/nostr-protocol/nostr/master/README.md',
+        url: 'https://github.com/nostr-protocol/nostr/commit/b0058defecb0ff4c4f2d2f645076d1016bc752fe.patch',
         quote: 'The initial description of the idea can be found at https://fiatjaf.com/nostr.html',
         fetched,
       },

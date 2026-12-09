@@ -30,7 +30,8 @@ export const figure: Figure = {
       source: { url: SITE, quote: 'He was formerly the Head of Marketing at Kraken', fetched },
     },
     {
-      label: '創業者（Interchange 由 Kraken 收購、ZeroBlock 由 Blockchain.com 收購）',
+      label: '加密貨幣連續創業者',
+      current: true,
       source: {
         url: SITE,
         quote:

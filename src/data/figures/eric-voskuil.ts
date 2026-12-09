@@ -24,6 +24,7 @@ export const figure: Figure = {
     },
     {
       label: '《Cryptoeconomics》作者',
+      asOf: '2020',
       source: {
         url: 'https://cryptoecon.org/',
         quote: 'Content is based on Cryptoeconomics by Eric Voskuil',

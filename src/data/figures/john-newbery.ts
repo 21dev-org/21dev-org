@@ -8,10 +8,9 @@ export const figure: Figure = {
   slug: 'john-newbery',
   name: 'John Newbery',
   group: 'core',
-  tagline:
-    '前 Bitcoin Core 貢獻者，曾任職 Chaincode Labs，2020 年成立 Brink，主持或創辦 Bitcoin Optech、PR Review Club 等計畫。',
+  tagline: '前 Bitcoin Core 貢獻者，曾任職 Chaincode Labs，2020 年成立 Brink。',
   summary:
-    'John Newbery 多年從事 Bitcoin Core 與其他比特幣開源專案。曾任職 Chaincode Labs，2020 年成立資助比特幣開源開發的 Brink；主持或創辦的計畫包括 Bitcoin Optech、BitDevs Socratic Meetups、Chaincode Residencies 與 Bitcoin Core PR Review Club。',
+    'John Newbery 多年從事 Bitcoin Core 與其他比特幣開源專案。曾任職 Chaincode Labs，2020 年成立資助比特幣開源開發的 Brink。',
   roles: [
     {
       label: 'Bitcoin Core 與比特幣開源專案貢獻者',
@@ -43,17 +42,6 @@ export const figure: Figure = {
         url: ABOUT,
         quote:
           'I was employed at Chaincode Labs and then set up Brink in 2020, raising over $4 million to support open source Bitcoin development.',
-        fetched,
-      },
-    },
-    {
-      label: '主持人或創辦人（原文未逐一區分）',
-      org: 'Bitcoin Optech、BitDevs Socratic Meetups、Chaincode Residencies、Bitcoin Core PR Review Club',
-      ended: true,
-      source: {
-        url: ABOUT,
-        quote:
-          'Over the years, I ran or founded several initatives, including: Bitcoin Optech : helping Bitcoin businesses adopt scaling technologies and bridging the gap between the Bitcoin open source community and enterprises using Bitcoin. BitDevs Socratic Meetups ( NY and London ) : providing spaces for Bitcoin developers and enthusiasts to meet and discuss Bitcoin development. Chaincode Residencies : mentoring and onboarding newer Bitcoin developers. The Bitcoin Core PR Review Club : helping newer contributors learn about the Bitcoin Core review process.',
         fetched,
       },
     },
@@ -105,6 +93,13 @@ export const figure: Figure = {
     },
   ],
   works: [
+    { title: 'Bitcoin Optech', url: 'https://bitcoinops.org', kind: 'site' },
+    { title: 'BitDevs Socratic Meetups（NY）', url: 'https://bitdevs.org/', kind: 'site' },
+    {
+      title: 'BitDevs Socratic Meetups（London）',
+      url: 'https://londonbitdevs.org/',
+      kind: 'site',
+    },
     { title: 'Bitcoin Core PR Review Club', url: 'https://bitcoincore.reviews/', kind: 'site' },
   ],
   links: [

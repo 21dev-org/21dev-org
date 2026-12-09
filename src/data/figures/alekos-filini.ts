@@ -8,7 +8,7 @@ export const figure: Figure = {
   slug: 'alekos-filini',
   name: 'Alekos Filini',
   group: 'wallet',
-  tagline: 'Bitcoin Dev Kit（BDK）與 Magical Bitcoin 的發起人，現經營比特幣硬體公司 TwentyTwo。',
+  tagline: '發起了 Bitcoin Dev Kit（BDK）與 Magical Bitcoin，現經營比特幣硬體公司 TwentyTwo。',
   summary:
     'Alekos Filini 發起了 Bitcoin Dev Kit（BDK）與 Magical Bitcoin 兩個專案，並曾任職於 Blockstream 與 BHB Network。2021 年以 Kraken 支持的 Brink 受資助者身分在 Brink 部落格撰文介紹 BDK。目前經營為比特幣打造硬體裝置的公司 TwentyTwo。',
   roles: [
@@ -26,6 +26,7 @@ export const figure: Figure = {
     {
       label: 'Bitcoin Dev Kit（BDK）與 Magical Bitcoin 發起人',
       org: 'Bitcoin Dev Kit',
+      ended: true,
       source: {
         url: ABOUT,
         quote: 'Previously, I started the Bitcoin Dev Kit (BDK) and Magical Bitcoin projects',

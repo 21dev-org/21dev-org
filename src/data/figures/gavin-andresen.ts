@@ -30,6 +30,7 @@ export const figure: Figure = {
     {
       label: 'Chief Scientist',
       org: 'Bitcoin Foundation',
+      asOf: '2014-06-17',
       source: {
         url: `${ML}/CABsx9T2+_tLOPELm+K54D=6SNkHg1ZeO_T1jSM=CQZYJKGODFw@mail.gmail.com/`,
         quote: 'Gavin Andresen Chief Scientist, Bitcoin Foundation',
@@ -39,9 +40,11 @@ export const figure: Figure = {
     {
       label: 'BIP 16（Pay to Script Hash）作者',
       org: 'Bitcoin Improvement Proposals',
+      asOf: '2012-01-03',
       source: {
         url: `${BIPS}/bip-0016.mediawiki`,
-        quote: 'Title: Pay to Script Hash Authors: Gavin Andresen',
+        quote:
+          'Title: Pay to Script Hash Authors: Gavin Andresen Status: Deployed Type: Specification Assigned: 2012-01-03',
         fetched,
       },
     },

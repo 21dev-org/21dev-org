@@ -8,13 +8,14 @@ export const figure: Figure = {
   slug: 'ben-arc',
   name: 'Ben Arc',
   group: 'lightning',
-  tagline: 'LNbits 的創辦人，作品包括閃電網路銷售終端 M5StackSats 與 DIY 比特幣硬體錢包 Bowser。',
+  tagline: '創辦了 LNbits，作品包括閃電網路銷售終端 M5StackSats 與 DIY 比特幣硬體錢包 Bowser。',
   summary:
-    'Ben Arc 是 LNbits 的創辦人：專案始於 2019 年，公司成立於 2022 年。2022 年 Stephan Livera Podcast 以「Bitcoin hardware maker」介紹 Ben Arc，節目談到 LNbits 專案的起源。GitHub（arcbtc）上的作品包括閃電網路銷售終端 M5StackSats 與 DIY 比特幣硬體錢包 Bowser。',
+    'Ben Arc 創辦了 LNbits：專案始於 2019 年，公司成立於 2022 年。2022 年 Stephan Livera Podcast 以「Bitcoin hardware maker」介紹 Ben Arc，節目談到 LNbits 專案的起源。GitHub（arcbtc）上的作品包括閃電網路銷售終端 M5StackSats 與 DIY 比特幣硬體錢包 Bowser。',
   roles: [
     {
       label: '創辦人',
       org: 'LNbits',
+      asOf: '2022-08-18',
       source: {
         url: 'https://stephanlivera.com/episode/407/',
         quote: 'Ben Arc, Bitcoin hardware maker and founder of LNbits',

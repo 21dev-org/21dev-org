@@ -15,6 +15,7 @@ export const figure: Figure = {
     {
       label: '作者',
       org: 'Mastering Bitcoin',
+      asOf: '2026-12-09',
       source: {
         url: ABOUT,
         quote: 'He wrote and co-authored the best-selling technical books Mastering Bitcoin',

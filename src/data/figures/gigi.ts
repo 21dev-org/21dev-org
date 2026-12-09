@@ -25,6 +25,7 @@ export const figure: Figure = {
     {
       label: '作者',
       org: '21 Lessons',
+      current: true,
       source: { url: OS, quote: 'Gigi is the author of 21 Lessons', fetched },
     },
   ],

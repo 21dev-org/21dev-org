@@ -14,6 +14,7 @@ export const figure: Figure = {
   roles: [
     {
       label: '比特幣白皮書作者',
+      asOf: '2008-10-31',
       source: {
         url: 'https://nakamotoinstitute.org/library/bitcoin/',
         quote: 'Bitcoin: A Peer-to-Peer Electronic Cash System Satoshi Nakamoto October 31, 2008',
@@ -22,9 +23,11 @@ export const figure: Figure = {
     },
     {
       label: 'Bitcoin 最初程式碼的作者與發布者',
+      asOf: '2008-11-15',
       source: {
         url: `${SNI}/code/`,
-        quote: 'the first three available Bitcoin codebases written by Satoshi Nakamoto',
+        quote:
+          'the first three available Bitcoin codebases written by Satoshi Nakamoto. Version control and releases from v0.1.5 onward can be viewed in the Bitcoin GitHub repository . Bitcoin Pre-Release Date November 15, 2008',
         fetched,
       },
     },

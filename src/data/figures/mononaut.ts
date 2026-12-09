@@ -15,6 +15,7 @@ export const figure: Figure = {
     {
       label: '核心貢獻者',
       org: 'mempool',
+      current: true,
       source: {
         url: 'https://mempool.space/api/v1/contributors',
         quote: '"name":"mononaut","core_constributor":true',

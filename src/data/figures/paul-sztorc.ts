@@ -26,6 +26,7 @@ export const figure: Figure = {
     {
       label: 'Truthcoin（後更名 Hivemind）專案作者',
       org: 'Truthcoin / Hivemind',
+      current: true,
       source: {
         url: TC,
         quote: 'my project has changed its name to Hivemind and found a new home',

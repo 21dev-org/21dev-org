@@ -14,6 +14,7 @@ export const figure: Figure = {
   roles: [
     {
       label: 'AMP（Atomic Multi-Path Payments）共同提出者',
+      asOf: '2018-02-05',
       source: {
         url: `${ML}msg00256.html`,
         quote:

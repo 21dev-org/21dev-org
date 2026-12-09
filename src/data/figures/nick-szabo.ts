@@ -16,6 +16,7 @@ export const figure: Figure = {
     {
       label: 'bit gold 構想提出者',
       org: 'Bit gold',
+      asOf: '2005-12-29',
       source: {
         url: `${NI}/bit-gold/`,
         quote:
@@ -26,6 +27,7 @@ export const figure: Figure = {
     {
       label: '部落格 Unenumerated 作者',
       org: 'Unenumerated',
+      asOf: '2011-05-28',
       source: {
         url: `${BLOG}/2011/05/bitcoin-what-took-ye-so-long.html`,
         quote: 'Posted by Nick Szabo',

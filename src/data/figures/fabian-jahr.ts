@@ -4,7 +4,8 @@ const fetched = '2026-12-09';
 const BIPS =
   'https://raw.githubusercontent.com/bitcoin/bips/0eb2775bd8fffe05fabc61a6a263db0f9f503a1a';
 const BRINK = 'https://brink.dev/blog/2023/05/04/fabian-jahr/';
-const SPONSORS = 'https://github.com/sponsors/fjahr';
+const SPONSORS_2022 =
+  'https://web.archive.org/web/20221206090554/https://github.com/sponsors/fjahr';
 const REL22 = 'https://bitcoincore.org/en/releases/22.0/';
 
 export const figure: Figure = {
@@ -12,16 +13,18 @@ export const figure: Figure = {
   name: 'Fabian Jahr',
   group: 'core',
   tagline:
-    'Bitcoin Core 貢獻者，coinstatsindex 作者，Testnet4（BIP 94）與多份簽章聚合 BIP 的作者。',
+    '2019 年起為 Bitcoin Core 貢獻程式碼，coinstatsindex 作者，Testnet4（BIP 94）與多份簽章聚合 BIP 的作者。',
   summary:
     'Fabian Jahr（GitHub：fjahr）2019 年在 Chaincode Summer Residency 期間開始為 Bitcoin Core 貢獻程式碼，coinstatsindex 收錄於 Bitcoin Core 22.0。Fabian Jahr 撰寫了定義 Testnet4 的 BIP 94，以及 BIP 459、460 等簽章聚合相關的 BIP，並合著 BIP 95 與 BIP 458。2023 年加入 Brink 成為受資助開發者（remote grantee）。',
   roles: [
     {
-      label: '獨立貢獻者',
+      label: '貢獻者',
       org: 'Bitcoin Core',
+      since: '2019',
       source: {
-        url: SPONSORS,
-        quote: 'I am Fabian and I am an independent contributor to Bitcoin Core.',
+        url: BRINK,
+        quote:
+          'I first contributed to Bitcoin Core in 2019 while participating in the Chaincode Summer Residency.',
         fetched,
       },
     },
@@ -39,8 +42,9 @@ export const figure: Figure = {
     {
       label: '主辦人',
       org: 'Berlin Socratic Seminar',
+      asOf: '2022-12-06',
       source: {
-        url: SPONSORS,
+        url: SPONSORS_2022,
         quote: 'I organize and co-host the Berlin Socratic Seminar on a monthly basis',
         fetched,
       },

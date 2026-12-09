@@ -7,9 +7,9 @@ export const figure: Figure = {
   name: 'Alex Bosworth',
   group: 'lightning',
   tagline:
-    'Lightning Labs 的 Head of Lightning Liquidity，在 GitHub 上擁有 LND 工具 Balance of Satoshis 的儲存庫。',
+    'Lightning Labs 的 Head of Lightning Liquidity，署名發表 Lightning Loop 的 Alpha 與 Beta 公告。',
   summary:
-    'Alex Bosworth 在 Lightning Labs 擔任 Head of Lightning Liquidity。Lightning Loop 的 Alpha（2019）與 Beta（2020）公告由 Alex Bosworth 署名；Beta 公告把 Loop 稱為閃電網路的 on and off ramp。Alex Bosworth 的 GitHub 帳號下有 LND 工具 Balance of Satoshis（bos）的儲存庫。',
+    'Alex Bosworth 在 Lightning Labs 擔任 Head of Lightning Liquidity。Lightning Loop 的 Alpha（2019）與 Beta（2020）公告由 Alex Bosworth 署名；Beta 公告把 Loop 稱為閃電網路的 on and off ramp。2026 年時 Alex Bosworth 的 GitHub 帳號下有 LND 工具 Balance of Satoshis（bos）的儲存庫。',
   roles: [
     {
       label: 'Head of Lightning Liquidity',
@@ -24,6 +24,7 @@ export const figure: Figure = {
     {
       label: 'Balance of Satoshis（bos）儲存庫擁有者',
       org: 'Balance of Satoshis',
+      asOf: '2026-12-09',
       source: {
         url: 'https://github.com/alexbosworth/balanceofsatoshis',
         quote:

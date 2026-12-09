@@ -8,13 +8,15 @@ export const figure: Figure = {
   slug: 'vasil-dimov',
   name: 'Vasil Dimov',
   group: 'core',
-  tagline: 'Bitcoin Core 貢獻者，完成 BIP 155（addrv2）實作並升級到 Tor v3，也加入 I2P 支援。',
+  tagline:
+    '曾為 Bitcoin Core 貢獻修改，完成 BIP 155（addrv2）實作並升級到 Tor v3，也加入 I2P 支援。',
   summary:
-    'Vasil Dimov（GitHub：vasild）是 Bitcoin Core 的貢獻者。Bitcoin Core 0.21.0 收錄了其讓 CNetAddr 支援 ADDRv2 序列化，以及完成 BIP 155 實作並升級到 Tor v3 的修改；Bitcoin Core 22.0 收錄了其透過 I2P SAM 加入 I2P 支援的修改。',
+    'Vasil Dimov（GitHub：vasild）曾為 Bitcoin Core 貢獻修改。Bitcoin Core 0.21.0 收錄了其讓 CNetAddr 支援 ADDRv2 序列化，以及完成 BIP 155 實作並升級到 Tor v3 的修改；Bitcoin Core 22.0 收錄了其透過 I2P SAM 加入 I2P 支援的修改。',
   roles: [
     {
       label: '貢獻者',
       org: 'Bitcoin Core',
+      asOf: '2021-09-13',
       source: {
         url: R220,
         quote: '#20685 Add I2P support using I2P SAM (vasild)',

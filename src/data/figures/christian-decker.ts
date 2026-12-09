@@ -7,13 +7,15 @@ export const figure: Figure = {
   slug: 'christian-decker',
   name: 'Christian Decker',
   group: 'lightning',
-  tagline: 'eltoo 更新機制與 BIP 118 的作者之一，列名 Core Lightning 多個模組的程式碼負責人。',
+  tagline:
+    'eltoo 更新機制與 BIP 118 的作者之一，2026 年時列名 Core Lightning 多個模組的程式碼負責人。',
   summary:
-    'Christian Decker 與 Roger Wattenhofer 發表了比特幣網路資訊傳播、交易延展性與 duplex micropayment channels 等論文，博士論文為〈On the Scalability and Security of Bitcoin〉。2018 年 Christian Decker 在 Blockstream 部落格發表 eltoo 更新機制，2021 年發表 Greenlight 服務；也列名 Core Lightning 多個模組的程式碼負責人，並撰寫 BIP 118 與 BIP 140。',
+    'Christian Decker 與 Roger Wattenhofer 發表了比特幣網路資訊傳播、交易延展性與 duplex micropayment channels 等論文，博士論文為〈On the Scalability and Security of Bitcoin〉。2018 年 Christian Decker 在 Blockstream 部落格發表 eltoo 更新機制，2021 年發表 Greenlight 服務；2026 年時也列名 Core Lightning 多個模組的程式碼負責人，並撰寫 BIP 118 與 BIP 140。',
   roles: [
     {
       label: '程式碼負責人（cln-grpc、cln-rpc 等模組）',
       org: 'Core Lightning',
+      asOf: '2026-12-09',
       source: {
         url: 'https://raw.githubusercontent.com/ElementsProject/lightning/master/.github/CODEOWNERS',
         quote: 'cln-grpc/ @cdecker cln-rpc/ @cdecker',

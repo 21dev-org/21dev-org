@@ -9,13 +9,15 @@ export const figure: Figure = {
   slug: 'matt-corallo',
   name: 'Matt Corallo',
   group: 'core',
-  tagline: 'Compact Block Relay（BIP 152）作者，LDK lightning crate 的列名作者，多份 BIP 的作者。',
+  tagline:
+    'Compact Block Relay（BIP 152）作者，LDK lightning crate 的 Cargo.toml（2026 年）列名作者，多份 BIP 的作者。',
   summary:
-    'Matt Corallo（GitHub：TheBlueMatt）撰寫或共同撰寫了 BIP 21、37、152、353、54 等規範，其中 BIP 152 定義了 Compact Block Relay。Matt Corallo 是 Lightning Development Kit（rust-lightning）lightning crate 列名的作者，並在 LDK 部落格撰文。bitcoinfibre.org 記載 FIBRE 網路是 Matt Corallo 的 Bitcoin Relay Network 的後繼者；Bitcoin Core 0.12.0 的記憶體池上限功能也列 Matt Corallo 為貢獻者之一。',
+    'Matt Corallo（GitHub：TheBlueMatt）撰寫或共同撰寫了 BIP 21、37、152、353、54 等規範，其中 BIP 152 定義了 Compact Block Relay。Lightning Development Kit（rust-lightning）lightning crate 的 Cargo.toml（2026 年）將 Matt Corallo 列為作者，Matt Corallo 也在 LDK 部落格撰文。bitcoinfibre.org 記載 FIBRE 網路是 Matt Corallo 的 Bitcoin Relay Network 的後繼者；Bitcoin Core 0.12.0 的記憶體池上限功能也列 Matt Corallo 為貢獻者之一。',
   roles: [
     {
       label: 'lightning crate 列名作者',
       org: 'Lightning Development Kit（rust-lightning）',
+      asOf: '2026-12-09',
       source: {
         url: 'https://raw.githubusercontent.com/lightningdevkit/rust-lightning/879f2bf38dbda52e2b720fa320fbf1a6a68f4f4f/lightning/Cargo.toml',
         quote: 'name = "lightning" version = "0.3.0+git" authors = ["Matt Corallo"]',
@@ -24,6 +26,7 @@ export const figure: Figure = {
     },
     {
       label: 'Bitcoin Relay Network（FIBRE 的前身）',
+      ended: true,
       source: {
         url: 'https://bitcoinfibre.org/',
         quote: 'Built as the successor to Matt Corallo’s Bitcoin Relay Network',

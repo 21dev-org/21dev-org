@@ -17,6 +17,7 @@ export const figure: Figure = {
     {
       label: '創辦人',
       org: 'DigiCash',
+      asOf: '2026-12-09',
       source: {
         url: HOME,
         quote:
@@ -27,6 +28,7 @@ export const figure: Figure = {
     {
       label: '創辦人',
       org: 'International Association for Cryptologic Research（IACR）',
+      asOf: '2026-12-09',
       source: {
         url: HOME,
         quote: 'David is the founder of the International Association for Cryptologic Research',

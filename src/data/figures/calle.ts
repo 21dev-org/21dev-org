@@ -9,13 +9,14 @@ export const figure: Figure = {
   name: 'Calle',
   pseudonymous: true,
   group: 'privacy',
-  tagline: '以化名 Calle 活動，ecash 協議 Cashu 的創建者。',
+  tagline: '以化名 Calle 活動，創建了 ecash 協議 Cashu。',
   summary:
-    'Calle 是 Cashu 協議的創建者；Cashu 以注重隱私的方式在比特幣閃電網路上提供小額支付。Calle 多次在 podcast 說明 ecash 與 Cashu 的運作與隱私特性，2026 年介紹開源比特幣支付終端 Numopay。作品包括 Cashu 協議規範 NUTs，以及兼具錢包與 mint 的 Nutshell。',
+    'Calle 創建了 Cashu 協議；Cashu 以注重隱私的方式在比特幣閃電網路上提供小額支付。Calle 多次在 podcast 說明 ecash 與 Cashu 的運作與隱私特性，2026 年介紹開源比特幣支付終端 Numopay。作品包括 Cashu 協議規範 NUTs，以及兼具錢包與 mint 的 Nutshell。',
   roles: [
     {
       label: '創建者',
       org: 'Cashu',
+      asOf: '2024-09-24',
       source: { url: TIP, quote: 'Calle, the creator of Cashu Protocol', fetched },
     },
   ],

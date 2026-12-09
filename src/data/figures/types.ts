@@ -30,6 +30,8 @@ export interface Role {
   ended?: true;
   /** the source says, in the present tense on a page the person or org maintains, that this role is current */
   current?: true;
+  /** YYYY[-MM[-DD]]: the date of the source that states the role, when neither start nor status is known */
+  asOf?: string;
   source: Source;
 }
 

@@ -8,11 +8,12 @@ export const figure: Figure = {
   group: 'wallet',
   tagline: '密碼學家，Frostsnap 共同創辦人兼 CTO。',
   summary:
-    'Lloyd Fournier（GitHub：LLFourn）是 Frostsnap 的共同創辦人兼 CTO 與密碼學家，也是 Frostsnap 軟體的原始開發者之一；作品包括 Rust 密碼學函式庫 secp256kfun。曾在 Scaling Bitcoin 2019 發表以 oblivious transfer 實作 scriptless lotteries 的簡報，並在 Financial Crypto 2020 以海報分析 Taproot 在 generic group model 下的雜湊函數需求。',
+    'Lloyd Fournier（GitHub：LLFourn）是 Frostsnap 的共同創辦人兼 CTO 與密碼學家；Frostsnap 的 README 將 Lloyd Fournier 列為軟體的原始開發者之一；作品包括 Rust 密碼學函式庫 secp256kfun。曾在 Scaling Bitcoin 2019 發表以 oblivious transfer 實作 scriptless lotteries 的簡報，並在 Financial Crypto 2020 以海報分析 Taproot 在 generic group model 下的雜湊函數需求。',
   roles: [
     {
       label: '共同創辦人、CTO 兼密碼學家',
       org: 'Frostsnap',
+      current: true,
       source: {
         url: 'https://frostsnap.com/',
         quote: 'Lloyd Fournier CTO & Cryptographer Cofounder',
@@ -22,8 +23,9 @@ export const figure: Figure = {
     {
       label: 'Frostsnap 軟體原始開發者之一',
       org: 'Frostsnap',
+      asOf: '2025-06-17',
       source: {
-        url: 'https://raw.githubusercontent.com/frostsnap/frostsnap/master/README.md',
+        url: 'https://github.com/frostsnap/frostsnap/commit/5c5f0ff18d3e35d2e3e38e68c7d5d15faadfe06a.patch',
         quote:
           'This software was originally built by @musdom, @LLFOURN, @nickfarrow, and @evanlinjin as part of the Frostsnap team.',
         fetched,

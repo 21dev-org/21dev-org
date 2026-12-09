@@ -10,9 +10,9 @@ export const figure: Figure = {
   name: 'Jeremy Rubin',
   group: 'core',
   tagline:
-    'BIP 119（CHECKTEMPLATEVERIFY）作者，Sapio 智能合約框架開發者，MIT DCI 與 Scaling Bitcoin 共同創辦人。',
+    'BIP 119（CHECKTEMPLATEVERIFY）作者，Sapio 智能合約框架開發者，曾共同創辦 MIT DCI 與 Scaling Bitcoin。',
   summary:
-    'Jeremy Rubin 撰寫 BIP 119（CHECKTEMPLATEVERIFY），並與 Brandon Black 共同撰寫 BIP 348（CHECKSIGFROMSTACK）與 BIP 349（OP_INTERNALKEY），也撰寫 BIP 449（OP_TWEAKADD）。Jeremy Rubin 開發多交易比特幣智能合約框架 Sapio，共同創辦 MIT Digital Currency Initiative 與 Scaling Bitcoin，2015 年擔任 Scaling Bitcoin 蒙特婁會議的議程主席；目前在打造 Char Network。',
+    'Jeremy Rubin 撰寫 BIP 119（CHECKTEMPLATEVERIFY），並與 Brandon Black 共同撰寫 BIP 348（CHECKSIGFROMSTACK）與 BIP 349（OP_INTERNALKEY），也撰寫 BIP 449（OP_TWEAKADD）。Jeremy Rubin 開發多交易比特幣智能合約框架 Sapio，曾共同創辦 MIT Digital Currency Initiative 與 Scaling Bitcoin，2015 年擔任 Scaling Bitcoin 蒙特婁會議的議程主席；目前在打造 Char Network。',
   roles: [
     {
       label: '打造 Char Network（比特幣 Layer 2 的去中心化共享排序器）',
@@ -27,11 +27,13 @@ export const figure: Figure = {
     {
       label: '共同創辦人',
       org: 'MIT Digital Currency Initiative',
+      asOf: fetched,
       source: { url: SITE, quote: 'Co-Founded the MIT Digital Currency Initiative .', fetched },
     },
     {
       label: '共同創辦人',
       org: 'Scaling Bitcoin',
+      asOf: fetched,
       source: { url: SITE, quote: 'Co-Founded Scaling Bitcoin .', fetched },
     },
   ],

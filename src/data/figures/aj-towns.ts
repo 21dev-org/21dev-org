@@ -14,6 +14,7 @@ export const figure: Figure = {
     {
       label: 'Taproot 規範共同作者',
       org: 'BIP 341、BIP 342',
+      asOf: '2026-12-09',
       source: {
         url: 'https://wuille.net/work/',
         quote:
