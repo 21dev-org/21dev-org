@@ -11,12 +11,12 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Drivechain 提案者，BIP 300 與 BIP 301 作者之一，Truthcoin／Hivemind 專案作者。',
   summary:
-    'Paul Sztorc 在 2015 年的部落格文章中提出名為 Drivechain 的側鏈雙向錨定方案，並與 CryptAxe 合著 BIP 300（Hashrate Escrows）與 BIP 301（Blind Merged Mining）。Paul Sztorc 的專案 Truthcoin 後更名為 Hivemind；LayerTwo Labs 的團隊頁將 Paul Sztorc 列為 Owner。',
+    'Paul Sztorc 在 2015 年的部落格文章中提出名為 Drivechain 的側鏈雙向錨定方案，並與 CryptAxe 合著 BIP 300（Hashrate Escrows）與 BIP 301（Blind Merged Mining）。Paul Sztorc 的專案 Truthcoin 後更名為 Hivemind；LayerTwo Labs 網站的團隊頁列出 Paul Sztorc，標示為 Owner、Software developer。',
   roles: [
     {
-      label: 'Owner、軟體開發者',
+      label: '團隊頁列名（Owner、Software developer）',
       org: 'LayerTwo Labs',
-      current: true,
+      asOf: fetched,
       source: {
         url: 'https://www.layertwolabs.com/team',
         quote: 'Paul Sztorc @ psztorc Owner Software developer',
@@ -26,7 +26,7 @@ export const figure: Figure = {
     {
       label: 'Truthcoin（後更名 Hivemind）專案作者',
       org: 'Truthcoin / Hivemind',
-      current: true,
+      asOf: fetched,
       source: {
         url: TC,
         quote: 'my project has changed its name to Hivemind and found a new home',

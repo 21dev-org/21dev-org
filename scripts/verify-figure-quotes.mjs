@@ -60,8 +60,29 @@ function viaCurl(url, prev) {
   }
 }
 
+// PDFs: download with curl, extract text with pdftotext (poppler)
+function viaPdf(url) {
+  try {
+    const buf = execFileSync('curl', ['-sSL', '--max-time', '60', '--', url], {
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    const t = execFileSync('pdftotext', ['-', '-'], {
+      input: buf,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return { ok: true, status: 200, text: norm(t) };
+  } catch (e) {
+    return { ok: false, status: String(e.message || e), text: '' };
+  }
+}
+
 const cache = new Map();
 async function page(url) {
+  if (/\.pdf($|[?#])/i.test(url)) {
+    if (!cache.has(url)) cache.set(url, Promise.resolve(viaPdf(url)));
+    return cache.get(url);
+  }
   if (!cache.has(url)) {
     cache.set(
       url,

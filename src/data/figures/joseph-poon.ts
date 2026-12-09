@@ -1,8 +1,6 @@
 import type { Figure } from './types';
 
 const fetched = '2026-12-09';
-const BIPS =
-  'https://raw.githubusercontent.com/bitcoin/bips/0eb2775bd8fffe05fabc61a6a263db0f9f503a1a';
 const LIST = 'https://www.mail-archive.com/bitcoin-dev@lists.linuxfoundation.org';
 
 export const figure: Figure = {
@@ -16,16 +14,26 @@ export const figure: Figure = {
     {
       label: '〈The Bitcoin Lightning Network〉論文共同作者',
       org: 'Lightning Network',
-      asOf: '2015-08-24',
+      asOf: '2016-01-14',
       source: {
-        url: `${BIPS}/bip-0106.mediawiki`,
+        url: 'https://lightning.network/lightning-network-paper.pdf',
         quote:
-          'The Bitcoin Lightning Network: Scalable Off-Chain Instant Payments] - by Joseph Poon & Thaddeus Dryja',
+          'The Bitcoin Lightning Network: Scalable Off-Chain Instant Payments Joseph Poon Thaddeus Dryja',
         fetched,
       },
     },
   ],
   timeline: [
+    {
+      date: '2016-01-14',
+      kind: 'publication',
+      event: '與 Thaddeus Dryja 合著的閃電網路論文發布 DRAFT Version 0.5.9.2。',
+      source: {
+        url: 'https://lightning.network/lightning-network-paper.pdf',
+        quote: 'January 14, 2016 DRAFT Version 0.5.9.2',
+        fetched,
+      },
+    },
     {
       date: '2015-08-09',
       kind: 'publication',
