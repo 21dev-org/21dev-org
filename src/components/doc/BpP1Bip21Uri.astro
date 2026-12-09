@@ -1,0 +1,385 @@
+---
+/**
+ * bitcoin: URI reader under BIP 21 or BIP 321 rules (bitcoin/bips @0eb2775).
+ * Parsed by hand — split on the first ':', the first '?', each '&', and the
+ * first '=' — so nothing is normalised the way URL/URLSearchParams would ('+' stays '+').
+ * Rules:
+ *   both: scheme case-insensitive (21:60, 321:59); amount = *digit ["." *digit]
+ *         (21:52, 321:50); unknown req- key invalidates the URI (21:91, 321:129);
+ *         other unknown keys are ignored; query chars must be percent-encoded (21:42).
+ *   21:   keys case-sensitive (21:60); address = *base58 (21:49).
+ *   321:  keys case-insensitive (321:59); address base58 / bech32 / bech32m / empty,
+ *         empty only with a payment instruction (321:47, 65); label, message, pop
+ *         at most once (321:61) and amount at most once (examples 321:202–206);
+ *         bc / tb values must carry that HRP (321:192, 211–212); pop handling (321:92–98).
+ * Addresses are classified by character set only: the BIP's own examples are
+ * intentionally invalid (21:109, 321:145). Nothing is opened, linked or fetched.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Preset {
+  uri: string;
+  label: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  groups: { name: string; presets: Preset[] }[];
+  initial?: string;
+}
+const {
+  label = '互動圖',
+  title = '這個 bitcoin: URI 要付給誰？',
+  caption,
+  groups,
+  initial,
+} = Astro.props;
+const first = initial ?? groups[0]?.presets[0]?.uri ?? '';
+---
+
+<VizFrame label={label} title={title} hint="選範例 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp-p1-uri data-init={first}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="依哪一份規格解讀">
+      <button type="button" class="v-btn" data-bu-mode="21" aria-pressed="true">依 BIP 21</button>
+      <button type="button" class="v-btn" data-bu-mode="321" aria-pressed="false">依 BIP 321</button
+      >
+    </div>
+    <label class="mt-4 block">
+      <span class="v-label">原文範例</span>
+      <select
+        data-bu-pick
+        class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 text-sm text-[var(--text-primary)]"
+      >
+        {
+          groups.map((g) => (
+            <optgroup label={g.name}>
+              {g.presets.map((p) => (
+                <option value={p.uri}>{p.label}</option>
+              ))}
+            </optgroup>
+          ))
+        }
+        <option value="" disabled>（自訂）</option>
+      </select>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">URI</span>
+      <textarea
+        rows="3"
+        spellcheck="false"
+        autocomplete="off"
+        data-bu-in
+        class="bu-in mt-1.5 font-mono text-[13px]"></textarea>
+    </label>
+    <p class="bu-err mt-1.5 text-[12px]" data-bu-err hidden></p>
+
+    <p class="mt-4 text-sm font-semibold" aria-live="polite" data-bu-verdict>—</p>
+    <ul class="bu-notes mt-2 grid gap-1 text-[13px]" data-bu-notes></ul>
+    <dl
+      class="mt-3 grid gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4"
+      data-bu-out
+    >
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp-p1-uri] .bu-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    resize: vertical;
+  }
+  [data-bp-p1-uri] .bu-in:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp-p1-uri] .bu-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp-p1-uri] .bu-err {
+    color: var(--danger-ink);
+  }
+  [data-bp-p1-uri] :global(.bu-row) {
+    display: grid;
+    gap: 0.25rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp-p1-uri] :global(.bu-row) {
+      grid-template-columns: 8rem minmax(0, 1fr);
+    }
+  }
+  [data-bp-p1-uri] :global(.bu-row dt) {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-tertiary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp-p1-uri] :global(.bu-row dd) {
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp-p1-uri] :global(.bu-val) {
+    font-family: var(--font-mono);
+    word-break: break-all;
+  }
+  [data-bp-p1-uri] :global(.bu-muted) {
+    color: var(--text-tertiary);
+  }
+  [data-bp-p1-uri] :global(.bu-ok) {
+    color: var(--ok-ink);
+  }
+  [data-bp-p1-uri] :global(.bu-bad) {
+    color: var(--danger-ink);
+  }
+  [data-bp-p1-uri] :global(.bu-notes li) {
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp-p1-uri] :global(.bu-notes li.bu-bad) {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, type Parsed } from '@/lib/validate';
+
+  type Mode = '21' | '321';
+  type Note = { bad: boolean; text: string };
+  type Row = { k: string; v: string; d: string };
+  type Result = { verdict: 'valid' | 'invalid' | 'nopay'; notes: Note[]; rows: Row[] };
+
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const QCHAR = /^(?:[A-Za-z0-9\-._~!$'()*+,;:@/?]|%[0-9A-Fa-f]{2})*$/;
+  const BASE58 = /^[1-9A-HJ-NP-Za-km-z]+$/;
+  const BECH32 = /^([a-z]{1,83})1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{6,}$/;
+  const KNOWN: Record<Mode, string[]> = {
+    '21': ['amount', 'label', 'message'],
+    '321': ['amount', 'label', 'message', 'pop', 'lightning', 'lno', 'pay', 'sp', 'bc', 'tb'],
+  };
+  const INSTR = ['lightning', 'lno', 'pay', 'sp', 'bc', 'tb'];
+  const INSTR_NAME: Record<string, string> = {
+    lightning: 'BOLT 11 發票',
+    lno: 'BOLT 12 offer',
+    pay: 'BIP 351 私密付款地址',
+    sp: 'BIP 352 靜默付款地址',
+    bc: '主網 SegWit 地址（以 HRP 當鍵）',
+    tb: '測試網 SegWit 地址（以 HRP 當鍵）',
+  };
+  const BLOCKED = ['http', 'https', 'file', 'javascript', 'mailto'];
+
+  function bech32Hrp(s: string): string | null {
+    if (s !== s.toLowerCase() && s !== s.toUpperCase()) return null;
+    const m = BECH32.exec(s.toLowerCase());
+    return m ? m[1] : null;
+  }
+
+  function read(raw: string, mode: Mode): Parsed<Result> {
+    const s = raw.trim();
+    if (s === '') return { ok: false, error: '請輸入一個 bitcoin: URI。' };
+    if (!/^bitcoin:/i.test(s)) return { ok: false, error: '開頭必須是 bitcoin:（大小寫不拘）。' };
+    const rest = s.slice(8);
+    const qi = rest.indexOf('?');
+    const addr = qi < 0 ? rest : rest.slice(0, qi);
+    const query = qi < 0 ? null : rest.slice(qi + 1);
+    const notes: Note[] = [];
+    const rows: Row[] = [];
+    const bad = (text: string) => notes.push({ bad: true, text });
+    const info = (text: string) => notes.push({ bad: false, text });
+    let nopay = false;
+
+    // address
+    if (addr === '') {
+      rows.push({ k: '地址', v: '<span class="bu-muted">（空）</span>', d: '' });
+    } else {
+      const hrp = bech32Hrp(addr);
+      const kind = hrp ? `bech32／bech32m（HRP ${esc(hrp)}）` : BASE58.test(addr) ? 'base58' : '';
+      if (!kind) bad('地址含有 base58 與 bech32 都不允許的字元。');
+      else if (mode === '21' && hrp)
+        bad('BIP 21 的文法只允許 base58 地址；bech32／bech32m 地址是 BIP 321 才寫進規格的。');
+      rows.push({ k: '地址', v: `<span class="bu-val">${esc(addr)}</span>`, d: kind || '—' });
+    }
+
+    // query
+    const count: Record<string, number> = {};
+    let instructions = 0;
+    const instrKeys: string[] = [];
+    let pop: { prefix: string; req: boolean } | null = null;
+    for (const part of query === null ? [] : query.split('&')) {
+      if (part === '') continue;
+      const eq = part.indexOf('=');
+      const rawKey = eq < 0 ? part : part.slice(0, eq);
+      const rawVal = eq < 0 ? '' : part.slice(eq + 1);
+      if (rawKey === '') {
+        bad(`參數「${esc(part)}」沒有鍵。`);
+        continue;
+      }
+      if (!QCHAR.test(rawKey) || !QCHAR.test(rawVal.replace(/=/g, ''))) {
+        bad(`參數「${esc(part)}」含有必須先百分比編碼的字元。`);
+        continue;
+      }
+      if (rawVal.includes('='))
+        info(
+          `「${esc(rawKey)}」的值裡還有 =：文法的 qchar 不含 =，但 BIP 321 自己的 pop 範例就這樣寫；這裡照第一個 = 切開。`
+        );
+      let val: string;
+      try {
+        val = decodeURIComponent(rawVal);
+      } catch {
+        bad(`「${esc(rawKey)}」的值百分比編碼錯誤（不是有效的 UTF-8）。`);
+        continue;
+      }
+      const key = mode === '321' ? rawKey.toLowerCase() : rawKey;
+      const req = key.startsWith('req-');
+      const base = req ? key.slice(4) : key;
+      const known = KNOWN[mode].includes(base);
+      const shown = `<span class="bu-val">${esc(val) || '<span class="bu-muted">（空）</span>'}</span>`;
+      if (!known) {
+        if (req) {
+          bad(`不認得必要參數「${esc(rawKey)}」：整個 URI 必須視為無效。`);
+          rows.push({
+            k: esc(rawKey),
+            v: shown,
+            d: '<span class="bu-bad">不認得的必要參數</span>',
+          });
+        } else {
+          rows.push({ k: esc(rawKey), v: shown, d: '<span class="bu-muted">不認得，忽略</span>' });
+        }
+        continue;
+      }
+      count[base] = (count[base] ?? 0) + 1;
+      let d = '';
+      if (base === 'amount') {
+        if (!/^\d*(\.\d*)?$/.test(rawVal))
+          bad(`金額「${esc(rawVal)}」不合文法：只能是數字，用一個 . 分隔小數。`);
+        else d = `${esc(rawVal) || '（空）'} BTC`;
+      } else if (base === 'label') d = '收款方名稱';
+      else if (base === 'message') d = '給付款人看的說明';
+      else if (base === 'pop') {
+        const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(val)?.[1]?.toLowerCase() ?? '';
+        const blocked = BLOCKED.includes(scheme);
+        pop = blocked ? null : { prefix: val, req };
+        d = blocked
+          ? req
+            ? '<span class="bu-bad">req-pop 指向會開瀏覽器的 scheme：錢包不得付款</span>'
+            : '<span class="bu-bad">指向會開瀏覽器的 scheme：照常付款，但不得開啟</span>'
+          : '付款完成後要開啟的回呼前綴';
+        if (blocked && req) nopay = true;
+      } else if (INSTR.includes(base)) {
+        instructions++;
+        instrKeys.push(base);
+        d = INSTR_NAME[base];
+        if ((base === 'bc' || base === 'tb') && bech32Hrp(val) !== base)
+          bad(`「${esc(rawKey)}」的值必須是 HRP 為 ${base} 的地址。`);
+      }
+      rows.push({ k: esc(rawKey), v: shown, d });
+    }
+
+    if (mode === '321') {
+      for (const k of ['label', 'message', 'pop'])
+        if ((count[k] ?? 0) > 1) bad(`「${k}」出現了 ${count[k]} 次：最多只能一次。`);
+      if ((count.amount ?? 0) > 1)
+        bad(
+          `amount 出現了 ${count.amount} 次：BIP 321 的無效範例列出重複的 amount（即使數值相同）。`
+        );
+      if (addr === '' && instructions === 0) bad('地址留空時，至少要有一個查詢參數提供付款指示。');
+      if (pop && !nopay && !notes.some((n) => n.bad)) {
+        const cbs = [
+          ...(addr ? ['onchain=&lt;完整交易 hex&gt;'] : []),
+          ...[...new Set(instrKeys)].map((k) => `${k}=&lt;付款資訊&gt;`),
+        ];
+        cbs.forEach((c) =>
+          info(
+            `付款後開啟（只顯示，不會開啟）：<span class="bu-val">${esc(pop!.prefix)}${c}</span>`
+          )
+        );
+      }
+    } else if (addr === '') {
+      info(
+        'BIP 21 的文法（*base58）允許零個字元的地址，但沒有說明這時付給誰；BIP 321 才把空地址列為新增並規定用法。'
+      );
+    }
+
+    const anyBad = notes.some((n) => n.bad);
+    return {
+      ok: true,
+      value: { verdict: nopay ? 'nopay' : anyBad ? 'invalid' : 'valid', notes, rows },
+    };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLTextAreaElement>('[data-bu-in]')!;
+    const err = root.querySelector<HTMLElement>('[data-bu-err]')!;
+    const pick = root.querySelector<HTMLSelectElement>('[data-bu-pick]')!;
+    const verdict = root.querySelector<HTMLElement>('[data-bu-verdict]')!;
+    const notesEl = root.querySelector<HTMLElement>('[data-bu-notes]')!;
+    const out = root.querySelector<HTMLElement>('[data-bu-out]')!;
+    const modes = [...root.querySelectorAll<HTMLButtonElement>('[data-bu-mode]')];
+    let mode: Mode = '21';
+    input.value = root.dataset.init ?? '';
+
+    const render = () => {
+      modes.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.buMode === mode)));
+      const v = input.value.trim();
+      pick.value = [...pick.options].some((o) => o.value === v && v !== '') ? v : '';
+      const r = read(input.value, mode);
+      reflect(input, err, r);
+      if (!r.ok) {
+        verdict.textContent = '—';
+        notesEl.innerHTML = '';
+        out.innerHTML = '<p class="bu-muted text-sm">—</p>';
+        root.dataset.verdict = '';
+        return;
+      }
+      const { verdict: vd, notes, rows } = r.value;
+      root.dataset.verdict = vd;
+      verdict.innerHTML =
+        vd === 'valid'
+          ? `<span class="bu-ok">依 BIP ${mode}：有效</span>`
+          : vd === 'nopay'
+            ? `<span class="bu-bad">依 BIP ${mode}：錢包不得付款</span>`
+            : `<span class="bu-bad">依 BIP ${mode}：整個 URI 無效</span>`;
+      notesEl.innerHTML = notes
+        .map((n) => `<li class="${n.bad ? 'bu-bad' : ''}">${n.bad ? '✗ ' : '· '}${n.text}</li>`)
+        .join('');
+      out.innerHTML = rows
+        .map(
+          (x) =>
+            `<div class="bu-row"><dt>${x.k}</dt><dd>${x.v}${x.d ? `<br><span class="bu-muted">${x.d}</span>` : ''}</dd></div>`
+        )
+        .join('');
+    };
+    const onPick = () => {
+      if (pick.value) input.value = pick.value;
+      render();
+    };
+    const onMode = (e: Event) => {
+      mode = (e.currentTarget as HTMLElement).dataset.buMode as Mode;
+      render();
+    };
+    input.addEventListener('input', render);
+    pick.addEventListener('change', onPick);
+    modes.forEach((b) => b.addEventListener('click', onMode));
+    onTeardown(() => {
+      input.removeEventListener('input', render);
+      pick.removeEventListener('change', onPick);
+      modes.forEach((b) => b.removeEventListener('click', onMode));
+    });
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp-p1-uri]').forEach(mount)
+  );
+</script>

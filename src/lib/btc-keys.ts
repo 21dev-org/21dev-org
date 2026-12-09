@@ -289,6 +289,8 @@ export function segwitAddress(hrp: string, version: number, program: Uint8Array)
 /* ---------- Taproot (BIP-341 key-path only, no script tree) ---------- */
 /** lift_x: even-Y point with this x coordinate */
 export function liftX(x: bigint): Pt {
+  // BIP-340 lift_x: fail if x ≥ p
+  if (x < 0n || x >= P) throw new Error('x not in field');
   const c = md(x * x * x + 7n);
   let y = 1n;
   let b = c;

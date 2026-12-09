@@ -1,132 +1,191 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import BpP1SchnorrVerify, { type Vector } from '@/components/doc/BpP1SchnorrVerify.astro';
+// byte-identical copy of bip-0340/test-vectors.csv at bitcoin/bips@0eb2775
+import csv from '../../../tests/fixtures/bip340-vectors.csv?raw';
+
+const vectors: Vector[] = csv
+  .trim()
+  .split('\n')
+  .slice(1)
+  .map((line) => {
+    const [index, , pk, , msg, sig, ok, ...comment] = line.trim().split(',');
+    return { index: Number(index), pk, msg, sig, ok: ok === 'TRUE', comment: comment.join(',') };
+  });
+const v1 = vectors[1];
+const sp = (h: string) => h.toLowerCase().replace(/(..)(?!$)/g, '$1 ');
 ---
 
 <BipLayout number={340}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    本文件提出了一種基於 secp256k1 橢圓曲線的 Schnorr 數位簽章標準。 Schnorr 簽章相比比特幣原有的
-    ECDSA 簽章具有多項優勢， 包括更好的效率、更簡單的多重簽名實現和改進的隱私性。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 簽章固定 64 bytes（<code>r ‖ s</code>），公鑰 32 bytes，驗證式是
+      <code>s⋅G = R + e⋅P</code>，<code>e</code> 是對 <code>r ‖ pk ‖ m</code> 的標籤雜湊。
+    </p>
+    <p>② 驗證演算法逐位元組規定清楚，任何人都做不出「有的驗證者接受、有的拒絕」的簽章。</p>
+    <p>③ 線性讓多方能共同為公鑰總和產生一個簽章（例如 MuSig2），也讓批次驗證成為可能。</p>
+  </TLDR>
+
+  <h2>為什麼不沿用 ECDSA</h2>
+  <p>
+    比特幣原本用 secp256k1 上的 ECDSA。BIP-340 沿用同一條曲線與
+    SHA256，所以金鑰的產生方式不變，也不引入新的密碼學假設；換掉的是簽章方案本身與它的編碼：
+  </p>
+  <table>
+    <thead>
+      <tr><th>性質</th><th>ECDSA</th><th>BIP-340 Schnorr</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>安全證明</td>
+        <td>已知最好的結果依賴較強的假設</td>
+        <td>在隨機預言模型下、假設 ECDLP 困難時，可證明強不可偽造（SUF-CMA）</td>
+      </tr>
+      <tr>
+        <td>可塑性</td>
+        <td>第三方不需私鑰就能把有效簽章改成另一個有效簽章</td>
+        <td>SUF-CMA 意味著不可塑</td>
+      </tr>
+      <tr>
+        <td>簽章編碼</td>
+        <td>DER，長度不固定，最長 72 bytes</td>
+        <td>固定 64 bytes</td>
+      </tr>
+      <tr>
+        <td>公鑰編碼</td>
+        <td>壓縮格式 33 bytes</td>
+        <td>32 bytes（只有 x 座標）</td>
+      </tr>
+      <tr>
+        <td>批次驗證</td>
+        <td>不加額外見證資料就無法比逐一驗證更快</td>
+        <td>支援，可大幅加速</td>
+      </tr>
+      <tr>
+        <td>線性</td>
+        <td>—</td>
+        <td>多方可產生一個對公鑰總和有效的簽章</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    另一個目標是「完整規定」：共識系統要求驗證演算法在位元組層級毫無歧義。ECDSA 的 DER
+    解析沒有精確規格，曾讓比特幣需要
+    <a href="/bips/bip-0066">BIP-66</a> 來補救。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼使用 Schnorr？</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">1. 線性性</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Schnorr 簽章的數學特性使其具有「線性性」，這意味著多個簽章可以聚合為一個簽章。
-    這對於多重簽名和閾值簽名方案特別有用。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">2. 可證明安全性</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Schnorr 簽章在隨機預言機模型下具有可證明的安全性， 而 ECDSA 的安全證明較為複雜。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">3. 效率</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Schnorr 簽章驗證比 ECDSA 更快，特別是在批量驗證多個簽章時。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">技術規範</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">公鑰格式</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">BIP-340 使用僅 x 坐標的公鑰格式：</p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>公鑰長度：32 字節（僅 x 坐標）</span>
+  <h2>三個設計選擇</h2>
+  <ul>
+    <li>
+      <strong>公開 R，而不是 e</strong>：簽章是 <code>(R, s)</code>，滿足
+      <code>s⋅G = R + hash(R ‖ m)⋅P</code>。雜湊裡沒有橢圓曲線運算，所以能批次驗證。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>假設 y 坐標總是偶數</span>
+    <li>
+      <strong>把公鑰放進雜湊（key prefixing）</strong>：挑戰值改成
+      <code>hash(R ‖ P ‖ m)</code>。否則第三方能把公鑰 <code>P</code> 的簽章，改成加法微調後的公鑰
+      <code>P + a⋅G</code> 的簽章；BIP-32 非強化推導與 Taproot 都靠這種微調產生金鑰。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>相比 ECDSA 的 33 字節壓縮公鑰節省 1 字節</span>
+    <li>
+      <strong>只存 x 座標，約定 y 為偶數</strong>：公鑰與 <code>R</code> 都只編碼 x，得到 32 bytes 公鑰與
+      64 bytes 簽章。x-only 公鑰等同於前綴 <code>0x02</code> 的壓縮公鑰；既有的 33 bytes 壓縮公鑰去掉第一個位元組即可轉換。
     </li>
   </ul>
+  <p>
+    所有雜湊都是<strong>標籤雜湊</strong>：<code
+      >hash<sub>name</sub>(x) = SHA256(SHA256(tag) ‖ SHA256(tag) ‖ x)</code
+    >。不同用途的雜湊用不同標籤，這裡的 nonce 推導就不會在別的方案裡被意外重用而洩漏私鑰。
+  </p>
+  <ByteLayout
+    label="Fig. 1"
+    title={`原文測試向量 #${v1.index} 的簽章：64 bytes`}
+    fields={[
+      {
+        name: 'r',
+        bytes: 32,
+        desc: '<code>r = bytes(R)</code>：nonce 點 R 的 x 座標。R 的 y 必須是偶數，驗證時重算的 R 也要符合。',
+        hex: sp(v1.sig.slice(0, 64)),
+      },
+      {
+        name: 's',
+        bytes: 32,
+        desc: '<code>s = (k + e⋅d) mod n</code>。驗證時 <code>s ≥ n</code> 直接判定失敗。',
+        hex: sp(v1.sig.slice(64)),
+      },
+    ]}
+    total="共 64 bytes；對應公鑰 32 bytes"
+    caption={`位元組取自 bip-0340/test-vectors.csv 第 #${v1.index} 列（公鑰 <code>${v1.pk.toLowerCase().slice(0, 16)}…</code>）。`}
+  />
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">簽章格式</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">Schnorr 簽章由兩部分組成：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-secondary)]">簽章 = (r, s)</p>
-    <p class="text-[var(--text-secondary)]">r: 32 字節（臨時公鑰的 x 坐標）</p>
-    <p class="text-[var(--text-secondary)]">s: 32 字節（簽章證明）</p>
-    <p class="text-[var(--text-secondary)]">總計: 64 字節</p>
-  </div>
+  <h2>簽章與驗證</h2>
+  <p>簽章需要私鑰 <code>sk</code>、訊息 <code>m</code> 與 32 bytes 輔助隨機資料 <code>a</code>：</p>
+  <pre><code>{`d' = int(sk)；d' = 0 或 d' ≥ n 就失敗
+P  = d'⋅G；P 的 y 是奇數就改用 d = n − d'
+t  = bytes(d) XOR hash_BIP0340/aux(a)
+k' = int(hash_BIP0340/nonce(t ‖ bytes(P) ‖ m)) mod n；k' = 0 就失敗
+R  = k'⋅G；R 的 y 是奇數就改用 k = n − k'
+e  = int(hash_BIP0340/challenge(bytes(R) ‖ bytes(P) ‖ m)) mod n
+sig = bytes(R) ‖ bytes((k + e⋅d) mod n)`}</code></pre>
+  <p>
+    驗證只用公開資料，共七步，任何一步失敗就整個失敗。下圖照原文步驟逐一執行，預設載入原文附的測試向量；結果由站內的
+    BIP-340 實作算出，它通過全部 19 列向量。
+  </p>
+  <BpP1SchnorrVerify
+    label="Fig. 2"
+    vectors={vectors}
+    caption="向量取自 bitcoin/bips@0eb2775 的 bip-0340/test-vectors.csv。下拉選單裡的說明是原文的 comment 欄，描述向量「怎麼造出來」；實際在哪一步失敗以上面的步驟為準，例如 #11 的 r 不是曲線上的 x 座標，但單一驗證不會對 r 做 lift_x，它是在最後一步 x(R) ≠ r 失敗。"
+  />
+  <p>
+    失敗的向量各自瞄準一個容易寫錯的地方：#5、#14 的公鑰無法 lift_x（後者 x 大於等於 p）；#9、#10 讓 <code
+      >R</code
+    > 成為無窮遠點；#12、#13 的 r、s 剛好等於 p、n；#15 到 #18 的訊息長度分別是 0、1、17、100 bytes。
+  </p>
+  <Callout type="warning" title="nonce 不能被預測">
+    <p>
+      <code>a</code> 應該在簽章當下取新的隨機值；沒有亂數時可用不重複的計數器，甚至 32 個零 byte；除了旁通道攻擊之外，安全性不依賴這個亂數的品質。自行改用其他
+      nonce 產生方式時，它必須是攻擊者完全無法預測的 32 bytes。多簽方案（例如 MuSig2）不能使用上面這種確定性的
+      nonce。
+    </p>
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">關鍵優勢</h2>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <div>
-        <strong class="text-[var(--text-primary)]">簽章聚合 (MuSig)</strong>
-        <p class="text-sm mt-1">多個參與者可以產生一個與單一簽章無法區分的聚合簽章</p>
-      </div>
+  <h2>訊息長度與領域分隔</h2>
+  <p>
+    早期版本要求訊息剛好 32 bytes，呼叫端必須先雜湊；2023 年 4
+    月起改為接受任意長度的訊息。訊息很長時，仍建議先雜湊再簽，因為簽章要對訊息做兩次雜湊。
+  </p>
+  <p>
+    同一把金鑰若可能用在不同場合，應用程式要確保一個場合的簽章不會在另一個場合被當成有效（例如簽過的文字訊息不能被當成比特幣交易）。BIP-340
+    建議二擇一：
+  </p>
+  <ul>
+    <li>
+      用 <code>hash<sub>name</sub></code> 預先雜湊，<code>name</code> 唯一標示場合（得到 32 bytes）；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <div>
-        <strong class="text-[var(--text-primary)]">批量驗證</strong>
-        <p class="text-sm mt-1">一次驗證多個簽章比逐個驗證更快</p>
-      </div>
+    <li>在訊息前加一個唯一標示場合的 33 bytes 字串。</li>
+  </ul>
+  <p>兩種做法產生的訊息長度不同（32 與至少 33 bytes），彼此不會碰撞。</p>
+
+  <h2>線性帶來的應用</h2>
+  <ul>
+    <li>
+      <strong>多簽與門檻簽章</strong>：用 <a href="/bips/bip-0327">MuSig2（BIP-327）</a>
+      這類互動協議，多方把公鑰聚合成一把，共同產生一個簽章；對驗證者來說與一般簽章沒有差別。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <div>
-        <strong class="text-[var(--text-primary)]">適配器簽章</strong>
-        <p class="text-sm mt-1">支持更複雜的智能合約和原子交換</p>
-      </div>
+    <li>
+      <strong>適配器簽章</strong>：簽章者把 nonce 偏移一個已知點 <code>T = t⋅G</code>
+      而不偏移 <code>s</code>；得知正確簽章就等於得知 <code>t</code
+      >，可用來做原子交換，交易在鏈上看起來和單簽交易一樣。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <div>
-        <strong class="text-[var(--text-primary)]">更小的鏈上足跡</strong>
-        <p class="text-sm mt-1">多重簽名交易看起來與普通交易相同</p>
-      </div>
-    </li>
+    <li><strong>盲簽章</strong>：簽章者在不知道訊息與簽章的情況下替別人簽名。</li>
   </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">MuSig 多重簽名</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Schnorr 的線性特性使得 MuSig 協議成為可能。在 MuSig 中， n
-    個參與者可以一起產生一個看起來像單一簽章的聚合簽章：
-  </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>所有參與者的公鑰聚合為一個公鑰</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>所有參與者的簽章聚合為一個簽章</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>外部觀察者無法判斷這是單簽還是多簽</span>
-    </li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 Taproot 的關係</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BIP-340 是 Taproot 升級的三個 BIP 之一：
-  </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">BIP-340</strong>：Schnorr 簽章標準（本 BIP）</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">BIP-341</strong>：Taproot 花費規則</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">BIP-342</strong>：Tapscript 驗證</span>
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/schnorr">Schnorr Signatures</a>：比特幣裡的簽章與驗證流程</li>
+    <li><a href="/tech/bitcoin-core/x-only-pubkeys">x-only 公鑰</a>：為什麼 32 bytes 就夠</li>
+    <li><a href="/tech/bitcoin-core/tagged-hashes">標籤雜湊</a>：BIP0340/challenge 等標籤怎麼算</li>
+    <li><a href="/tech/bitcoin-core/musig2">MuSig2</a>：用 Schnorr 線性做金鑰聚合</li>
   </ul>
 </BipLayout>

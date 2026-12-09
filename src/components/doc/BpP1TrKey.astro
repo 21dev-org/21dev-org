@@ -1,0 +1,321 @@
+---
+/**
+ * tr(KEY) and tr(KEY, pk(KEY2)) → scriptPubKey, per bip-0386.mediawiki
+ * lines 57–61 and 68–73 (bitcoin/bips @0eb2775). Keys are hex only: a 64-char
+ * x-only key (line 82) or a 66-char compressed key, which is converted by
+ * dropping its first byte (line 78). Uncompressed 04… keys are rejected
+ * (lines 78, 105). The single-leaf tree uses leaf version 0xc0 and the script
+ * <32-byte key> OP_CHECKSIG; its TapLeaf hash is the merkle root (BIP 341).
+ * Defaults are the BIP's test vectors at lines 88–89 and 96–97.
+ * The bc1p address is BIP 350 bech32m encoding, not part of BIP 386.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Preset {
+  name: string;
+  key: string;
+  leaf?: string;
+  expect?: string;
+  note: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: Preset[];
+}
+const { label = '互動圖', title = 'tr() 算出的輸出腳本', caption, presets } = Astro.props;
+const inputCls =
+  'mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="選範例 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp-p1-tr data-presets={JSON.stringify(presets)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-tk-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-tk-note></p>
+
+    <div class="mt-4 grid gap-3">
+      <label class="block">
+        <span class="v-label">KEY：內部公鑰（64 字元 x-only，或 66 字元壓縮公鑰）</span>
+        <textarea data-tk-key rows="2" class={inputCls} spellcheck="false" autocomplete="off"
+        ></textarea>
+        <span class="tk-err mt-1 block text-[12px]" hidden></span>
+      </label>
+      <label class="flex min-h-10 items-center gap-2 text-sm text-[var(--text-secondary)]">
+        <input type="checkbox" data-tk-tree class="h-5 w-5" />
+        加上腳本樹：一片 <code>pk(KEY2)</code> 葉子
+      </label>
+      <label class="block" data-tk-leafwrap hidden>
+        <span class="v-label">KEY2：葉子裡的公鑰</span>
+        <textarea data-tk-leaf rows="2" class={inputCls} spellcheck="false" autocomplete="off"
+        ></textarea>
+        <span class="tk-err mt-1 block text-[12px]" hidden></span>
+      </label>
+    </div>
+
+    <p
+      class="mt-4 break-all rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)]"
+      data-tk-desc
+    >
+    </p>
+
+    <dl
+      class="mt-3 grid gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4"
+      aria-live="polite"
+    >
+      <div class="tk-row"><dt>internal_key</dt><dd data-tk-p>—</dd></div>
+      <div class="tk-row"><dt>merkle_root</dt><dd data-tk-root>—</dd></div>
+      <div class="tk-row"><dt>output_key</dt><dd data-tk-q>—</dd></div>
+      <div class="tk-row"><dt>scriptPubKey</dt><dd data-tk-spk>—</dd></div>
+      <div class="tk-row"><dt>地址</dt><dd data-tk-addr>—</dd></div>
+      <div class="tk-row"><dt>原文預期</dt><dd data-tk-expect>—</dd></div>
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp-p1-tr] textarea {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    resize: vertical;
+  }
+  [data-bp-p1-tr] [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp-p1-tr] .tk-err {
+    color: var(--danger-ink);
+  }
+  [data-bp-p1-tr] .tk-row {
+    display: grid;
+    gap: 0.25rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp-p1-tr] .tk-row {
+      grid-template-columns: 7.5rem minmax(0, 1fr);
+    }
+  }
+  [data-bp-p1-tr] .tk-row dt {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+  [data-bp-p1-tr] .tk-row dd {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp-p1-tr] :global(.tk-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp-p1-tr] :global(.tk-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-bp-p1-tr] :global(.tk-muted) {
+    color: var(--text-tertiary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { G, N, P, pointAdd, pointMul, big32, toBig, segwitAddress } from '@/lib/btc-keys';
+  import { sha256Sync, hexToBytes, bytesToHex, utf8 } from '@/lib/sha256';
+  import { reflect, type Parsed } from '@/lib/validate';
+
+  type Preset = { name: string; key: string; leaf?: string; expect?: string; note: string };
+  type Pt = { x: bigint; y: bigint };
+
+  const md = (a: bigint, m: bigint) => ((a % m) + m) % m;
+  function powmod(b: bigint, e: bigint, m: bigint) {
+    let r = 1n;
+    b = md(b, m);
+    while (e > 0n) {
+      if (e & 1n) r = (r * b) % m;
+      b = (b * b) % m;
+      e >>= 1n;
+    }
+    return r;
+  }
+  const tagged = (tag: string, msg: Uint8Array) => {
+    const t = sha256Sync(utf8(tag));
+    const b = new Uint8Array(64 + msg.length);
+    b.set(t, 0);
+    b.set(t, 32);
+    b.set(msg, 64);
+    return sha256Sync(b);
+  };
+  const cat = (...a: Uint8Array[]) => {
+    const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0));
+    let i = 0;
+    for (const x of a) {
+      o.set(x, i);
+      i += x.length;
+    }
+    return o;
+  };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  function liftX(x: bigint): Pt | null {
+    if (x >= P) return null;
+    const c = md(x * x * x + 7n, P);
+    const y = powmod(c, (P + 1n) / 4n, P);
+    if (md(y * y, P) !== c) return null;
+    return { x, y: y & 1n ? P - y : y };
+  }
+
+  /** A tr() key expression in hex → x-only 32 bytes (as hex). */
+  function parseKey(raw: string, label: string): Parsed<string> {
+    const s = raw.trim();
+    if (s === '') return { ok: false, error: `請輸入${label}。` };
+    if (!/^[0-9a-f]+$/i.test(s))
+      return {
+        ok: false,
+        error: `${label}只接受十六進位（這張圖不解析 WIF 或 xpub）。`,
+      };
+    let x: string;
+    if (s.length === 130 && /^04/.test(s))
+      return {
+        ok: false,
+        error: '未壓縮公鑰（04 開頭）不能用在 tr() 裡；原文把它列為無效描述符。',
+      };
+    if (s.length === 66) {
+      if (!/^0[23]/.test(s)) return { ok: false, error: '66 字元的壓縮公鑰必須以 02 或 03 開頭。' };
+      x = s.slice(2);
+    } else if (s.length === 64) {
+      x = s;
+    } else
+      return {
+        ok: false,
+        error: `${label}需要 64 字元（x-only）或 66 字元（壓縮公鑰），目前 ${s.length} 個。`,
+      };
+    if (!liftX(toBig(hexToBytes(x))))
+      return { ok: false, error: `${label}不是 secp256k1 上任何點的 x 座標。` };
+    return { ok: true, value: x.toLowerCase() };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const keyIn = q<HTMLTextAreaElement>('[data-tk-key]');
+    const leafIn = q<HTMLTextAreaElement>('[data-tk-leaf]');
+    const tree = q<HTMLInputElement>('[data-tk-tree]');
+    const leafWrap = q<HTMLElement>('[data-tk-leafwrap]');
+    const note = q<HTMLElement>('[data-tk-note]');
+    const desc = q<HTMLElement>('[data-tk-desc]');
+    const out = {
+      p: q<HTMLElement>('[data-tk-p]'),
+      root: q<HTMLElement>('[data-tk-root]'),
+      q: q<HTMLElement>('[data-tk-q]'),
+      spk: q<HTMLElement>('[data-tk-spk]'),
+      addr: q<HTMLElement>('[data-tk-addr]'),
+      expect: q<HTMLElement>('[data-tk-expect]'),
+    };
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-tk-preset]')];
+    const errOf = (el: HTMLElement) => el.parentElement!.querySelector<HTMLElement>('.tk-err');
+    let current = 0;
+
+    const render = () => {
+      leafWrap.hidden = !tree.checked;
+      const matches = (x: Preset) =>
+        keyIn.value.trim() === x.key &&
+        tree.checked === !!x.leaf &&
+        (!x.leaf || leafIn.value.trim() === x.leaf);
+      if (!matches(presets[current])) {
+        const m = presets.findIndex(matches);
+        if (m >= 0) current = m;
+      }
+      const pr = presets[current];
+      const same = matches(pr);
+      btns.forEach((b, i) => b.setAttribute('aria-pressed', String(same && i === current)));
+      note.innerHTML = same ? pr.note : '已修改：下面的輸出依你輸入的金鑰即時計算。';
+      desc.textContent = `tr(${keyIn.value.trim() || 'KEY'}${tree.checked ? `,pk(${leafIn.value.trim() || 'KEY2'})` : ''})`;
+
+      const rk = parseKey(keyIn.value, 'KEY');
+      const okK = reflect(keyIn, errOf(keyIn), rk);
+      let rl: Parsed<string> = { ok: true, value: '' };
+      if (tree.checked) {
+        rl = parseKey(leafIn.value, 'KEY2');
+        reflect(leafIn, errOf(leafIn), rl);
+      } else {
+        reflect(leafIn, errOf(leafIn), { ok: true, value: '' });
+      }
+      const dash = () => {
+        Object.values(out).forEach((el) => (el.textContent = '—'));
+        if (same && pr.expect === undefined)
+          out.expect.innerHTML = '<span class="tk-ok">原文列為無效，這裡也拒絕</span>';
+      };
+      if (!okK || !rk.ok || !rl.ok) return dash();
+
+      const Pk = liftX(toBig(hexToBytes(rk.value)))!;
+      let data = big32(Pk.x);
+      let rootHex = '';
+      if (tree.checked) {
+        // pk(KEY2) in tapscript: <32-byte key> OP_CHECKSIG, leaf version 0xc0
+        const script = cat(new Uint8Array([0x20]), hexToBytes(rl.value), new Uint8Array([0xac]));
+        const leaf = tagged('TapLeaf', cat(new Uint8Array([0xc0, script.length]), script));
+        rootHex = bytesToHex(leaf);
+        data = cat(data, leaf);
+      }
+      const t = toBig(tagged('TapTweak', data));
+      if (t >= N) return dash();
+      const Q = pointAdd(Pk, pointMul(t, G));
+      if (!Q) return dash();
+      const qx = big32(Q.x);
+      const spk = '5120' + bytesToHex(qx);
+      out.p.textContent = rk.value;
+      out.root.innerHTML = tree.checked
+        ? esc(rootHex) + ' <span class="tk-muted">（只有一片葉子：就是它的 TapLeaf 雜湊）</span>'
+        : '<span class="tk-muted">（沒有：只雜湊 bytes(internal_key)）</span>';
+      out.q.textContent = bytesToHex(qx);
+      out.spk.innerHTML = `<strong>51 20</strong> ${esc(bytesToHex(qx))}`;
+      out.addr.textContent = segwitAddress('bc', 1, qx);
+      out.expect.innerHTML =
+        same && pr.expect
+          ? spk === pr.expect
+            ? `<span class="tk-ok">一致</span>：${esc(pr.expect)}`
+            : `<span class="tk-bad">不一致</span>：原文是 ${esc(pr.expect)}`
+          : '<span class="tk-muted">（不是原文的向量）</span>';
+    };
+
+    const load = (i: number) => {
+      current = i;
+      const pr = presets[i];
+      keyIn.value = pr.key;
+      tree.checked = !!pr.leaf;
+      leafIn.value = pr.leaf ?? (leafIn.value || presets.find((x) => x.leaf)?.leaf || '');
+      render();
+    };
+    const onBtn = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.tkPreset));
+    btns.forEach((b) => b.addEventListener('click', onBtn));
+    [keyIn, leafIn].forEach((el) => el.addEventListener('input', render));
+    tree.addEventListener('change', render);
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onBtn));
+      [keyIn, leafIn].forEach((el) => el.removeEventListener('input', render));
+      tree.removeEventListener('change', render);
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp-p1-tr]').forEach(mount)
+  );
+</script>
