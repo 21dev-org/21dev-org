@@ -76,7 +76,6 @@ export const figure: Figure = {
         fetched,
       },
     },
-    },
     {
       date: '2014-08-28',
       kind: 'event',
