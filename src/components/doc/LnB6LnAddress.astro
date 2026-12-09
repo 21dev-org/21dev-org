@@ -30,7 +30,7 @@ const examples = [
   title={title}
   hint="輸入地址或網址"
   tone="bitcoin"
-  caption="規則依 LUD-16 與 LUD-01：使用者名稱只允許 <code>a-z0-9-_.</code>（服務支援時可加 <code>+tag</code>），<code>@domain</code> 可視為 <code>_@domain</code>。最後一個範例是 LUD-01 文件中的網址，編碼結果應與該文件的範例一致。本工具只在瀏覽器內計算，不會發出任何請求。"
+  caption="規則依 LUD-16 與 LUD-01：使用者名稱只允許 <code>a-z0-9-_.</code>（服務支援時可加 <code>+tag</code>），<code>@domain</code> 可視為 <code>_@domain</code>。網址須為 https，onion 網域可用 http。最後一個範例是 LUD-01 文件中的網址，編碼結果應與該文件的範例一致。本工具只在瀏覽器內計算，不會發出任何請求。"
 >
   <div data-lnb6-addr>
     <div class="flex flex-wrap gap-2">
@@ -51,7 +51,7 @@ const examples = [
         value={initial}
         data-in
         aria-label="Lightning Address 或網址"
-        class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+        class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none aria-[invalid=true]:border-[var(--danger)]"
       />
     </label>
     <ol class="mt-4 space-y-2" data-steps aria-live="polite"></ol>
@@ -102,35 +102,69 @@ const examples = [
     s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
   type Step = { title: string; body: string; tone?: 'ok' | 'bad' };
+  const bad = (title: string, body: string): Step[] => [{ title, body, tone: 'bad' }];
+
+  // Hostname syntax (not a LUD rule): dot-separated labels of a-z 0-9 -,
+  // each 1–63 chars, no leading/trailing hyphen, at least two labels.
+  const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
+  const hostError = (host: string): string | null => {
+    if (host === '') return '缺少網域。';
+    const labels = host.toLowerCase().split('.');
+    if (labels.length < 2)
+      return `<code>${esc(host)}</code> 不是完整網域（例如 <code>example.com</code>）。`;
+    if (!labels.every((l) => LABEL.test(l)))
+      return `<code>${esc(host)}</code> 不是合法網域：每段只能含 <code>a-z</code>、<code>0-9</code>、<code>-</code>，不可為空，也不可以 <code>-</code> 開頭或結尾。`;
+    return null;
+  };
+  const USER = /^[a-z0-9\-_.]+$/;
+
+  function resolveUrl(s: string): Step[] {
+    let u: URL;
+    try {
+      u = new URL(s);
+    } catch {
+      return bad('網址無法解析', `<code>${esc(s)}</code> 不是有效的網址。`);
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:')
+      return bad(
+        '不支援的協定',
+        `LNURL 只能是 <code>https://</code> 或 onion 的 <code>http://</code>（LUD-01）。`
+      );
+    const hErr = hostError(u.hostname);
+    if (hErr) return bad('網域不合法', hErr);
+    if (u.port) return bad('網址不合規', '本工具不處理帶連接埠的網址。');
+    const onion = u.hostname.endsWith('.onion');
+    if (u.protocol === 'http:' && !onion)
+      return bad(
+        '一般網路必須用 https',
+        'LUD-01 只接受兩種形式：一般網路的 <code>https://</code>（不可自簽憑證），或 onion 的 <code>http://</code>。'
+      );
+    return [
+      {
+        title: '這是一般網址',
+        body: 'LNURL 就是把 HTTPS（或 onion 的 HTTP）網址以 bech32 編碼，hrp 為 <code>lnurl</code>。',
+      },
+      {
+        title: 'bech32 編碼（QR code 建議大寫）',
+        body: `<span class="font-mono text-xs break-all">${lnurlEncode(s)}</span>`,
+      },
+      {
+        title: '錢包解碼後',
+        body: '若網址帶 <code>tag</code> 參數（例如 <code>tag=login</code>），依該 tag 處理；否則先 GET，回應的 JSON 裡會有 <code>tag</code>。',
+      },
+    ];
+  }
 
   function resolve(raw: string): Step[] {
     const s = raw.trim();
-    if (/^https?:\/\//i.test(s)) {
-      return [
-        {
-          title: '這是一般網址',
-          body: 'LNURL 就是把 HTTPS（或 onion 的 HTTP）網址以 bech32 編碼，hrp 為 <code>lnurl</code>。',
-        },
-        {
-          title: 'bech32 編碼（QR code 建議大寫）',
-          body: `<span class="font-mono text-xs break-all">${lnurlEncode(s)}</span>`,
-        },
-        {
-          title: '錢包解碼後',
-          body: '若網址帶 <code>tag</code> 參數（例如 <code>tag=login</code>），依該 tag 處理；否則先 GET，回應的 JSON 裡會有 <code>tag</code>。',
-        },
-      ];
-    }
-    const m = /^([^@\s]*)@([^@\s]+)$/.exec(s);
-    if (!m)
-      return [
-        {
-          title: '格式不符',
-          body: '請輸入 <code>user@domain</code> 或以 https:// 開頭的網址。',
-          tone: 'bad',
-        },
-      ];
+    if (s === '') return bad('尚未輸入', '請輸入 <code>user@domain</code> 或 https 網址。');
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return resolveUrl(s);
+    const m = /^([^@\s]*)@([^@\s]*)$/.exec(s);
+    if (!m) return bad('格式不符', '請輸入 <code>user@domain</code> 或以 https:// 開頭的網址。');
     let [, user, domain] = m;
+    const hErr = hostError(domain);
+    if (hErr) return bad('網域不合法', hErr);
+    domain = domain.toLowerCase();
     const steps: Step[] = [];
     if (user === '') {
       user = '_';
@@ -139,13 +173,21 @@ const examples = [
         body: '<code>@domain</code> 可視為 <code>_@domain</code>（錢包與服務可選擇是否支援）。',
       });
     }
-    const base = user.split('+')[0];
-    const tag = user.includes('+') ? user.slice(user.indexOf('+') + 1) : '';
-    const okUser = /^[a-z0-9\-_.]+$/.test(base) && (tag === '' || /^[a-z0-9\-_.]+$/.test(tag));
-    if (!okUser) {
+    const plus = user.indexOf('+');
+    const base = plus < 0 ? user : user.slice(0, plus);
+    const tag = plus < 0 ? null : user.slice(plus + 1);
+    if (!USER.test(base)) {
       steps.push({
         title: '使用者名稱不合規',
-        body: `<code>${esc(user)}</code> 含有不允許的字元。LUD-16 只允許小寫 <code>a-z</code>、<code>0-9</code>、<code>-</code>、<code>_</code>、<code>.</code>（以及服務支援時的 <code>+</code>）——比 email 嚴格，<strong>不接受大寫</strong>。`,
+        body: `<code>${esc(base || '（空白）')}</code> ${base ? '含有不允許的字元' : '不可為空'}。LUD-16 只允許小寫 <code>a-z</code>、<code>0-9</code>、<code>-</code>、<code>_</code>、<code>.</code>（以及服務支援時的 <code>+</code>）——比 email 嚴格，<strong>不接受大寫</strong>。`,
+        tone: 'bad',
+      });
+      return steps;
+    }
+    if (tag !== null && !USER.test(tag)) {
+      steps.push({
+        title: 'tag 不合規',
+        body: `<code>+</code> 後面的 tag ${tag ? `<code>${esc(tag)}</code> 含有不允許的字元` : '不可為空'}；tag 同樣只允許 <code>a-z0-9-_.</code>。`,
         tone: 'bad',
       });
       return steps;
@@ -156,7 +198,7 @@ const examples = [
         body: `<code>+${esc(tag)}</code> 會原樣放進路徑；服務應去掉它、照常處理，並可在 metadata 加 <code>text/tag</code>。`,
       });
     }
-    const onion = /\.onion$/i.test(domain);
+    const onion = domain.endsWith('.onion');
     const url = `${onion ? 'http' : 'https'}://${domain}/.well-known/lnurlp/${user}`;
     steps.push({
       title: '錢包發出 GET',
@@ -178,12 +220,16 @@ const examples = [
     root.dataset.ready = '1';
     const inp = root.querySelector<HTMLInputElement>('[data-in]')!;
     const list = root.querySelector<HTMLElement>('[data-steps]')!;
+    list.id ||= `lnb6-steps-${Math.random().toString(36).slice(2, 9)}`;
+    inp.setAttribute('aria-describedby', list.id);
     const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-ex]')];
     const render = () => {
       btns.forEach((b) =>
         b.setAttribute('aria-pressed', String(b.dataset.ex === inp.value.trim()))
       );
-      list.innerHTML = resolve(inp.value)
+      const steps = resolve(inp.value);
+      inp.setAttribute('aria-invalid', String(steps.some((x) => x.tone === 'bad')));
+      list.innerHTML = steps
         .map(
           (s, i) =>
             `<li class="flex gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3" style="border-left:3px solid ${s.tone === 'bad' ? 'var(--danger)' : 'var(--accent)'}"><span class="v-stat text-[11px] text-[var(--text-tertiary)]">${String(i + 1).padStart(2, '0')}</span><div class="min-w-0 text-sm leading-relaxed text-[var(--text-secondary)]"><strong class="text-[var(--text-primary)]">${s.title}</strong><br>${s.body}</div></li>`

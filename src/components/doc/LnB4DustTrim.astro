@@ -28,18 +28,51 @@ const field =
 >
   <div data-dusttrim>
     <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <label class="block">
-        <span class="v-label">HTLC 金額（sats）</span>
-        <input type="number" min="0" step="1" value={amountSat} data-amt class={field} />
-      </label>
-      <label class="block">
-        <span class="v-label">承諾交易費率（sat/vB）</span>
-        <input type="number" min="1" step="1" value={feerate} data-fee class={field} />
-      </label>
-      <label class="block">
-        <span class="v-label">dust_limit_satoshis</span>
-        <input type="number" min="0" step="1" value={dustLimit} data-dust class={field} />
-      </label>
+      <div>
+        <label class="block">
+          <span class="v-label">HTLC 金額（sats）</span>
+          <input
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            value={amountSat}
+            data-amt
+            class={field}
+          />
+        </label>
+        <p class="dt-err mt-1 text-[12px]" data-err="amt" hidden></p>
+      </div>
+      <div>
+        <label class="block">
+          <span class="v-label">承諾交易費率（sat/vB）</span>
+          <input
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            value={feerate}
+            data-fee
+            class={field}
+          />
+        </label>
+        <p class="dt-err mt-1 text-[12px]" data-err="fee" hidden></p>
+      </div>
+      <div>
+        <label class="block">
+          <span class="v-label">dust_limit_satoshis</span>
+          <input
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            value={dustLimit}
+            data-dust
+            class={field}
+          />
+        </label>
+        <p class="dt-err mt-1 text-[12px]" data-err="dust" hidden></p>
+        <p class="dt-warn mt-1 text-[12px] leading-snug" data-warn hidden>
+          注意：低於 354 sats。依 BOLT 2，收到 <code>open_channel</code> 的一方必須讓這條通道失敗；下方仍照算。
+        </p>
+      </div>
       <label class="block">
         <span class="v-label">通道類型</span>
         <select data-type class={field}>
@@ -79,7 +112,25 @@ const field =
   </div>
 </VizFrame>
 
+<style>
+  [data-dusttrim] .dt-err {
+    color: var(--danger-ink);
+  }
+  [data-dusttrim] .dt-warn {
+    color: var(--text-secondary);
+    border-left: 3px solid var(--danger);
+    padding-left: 0.5rem;
+  }
+  [data-dusttrim] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+</style>
+
 <script>
+  import { parseIntStrict, parseNumberStrict, reflect, DASH } from '@/lib/validate';
+
+  const MAX_SAT = 2_100_000_000_000_000;
+
   function mount(root: HTMLElement) {
     if (root.dataset.ready) return;
     root.dataset.ready = '1';
@@ -88,27 +139,56 @@ const field =
     const fee = q<HTMLInputElement>('[data-fee]');
     const dust = q<HTMLInputElement>('[data-dust]');
     const type = q<HTMLSelectElement>('[data-type]');
+    const warn = q<HTMLElement>('[data-warn]');
     const W = { offered: 663, received: 703 } as const;
+    const cards = (['offered', 'received'] as const).map((k) => {
+      const card = q<HTMLElement>(`[data-card="${k}"]`);
+      return {
+        k,
+        verdict: card.querySelector<HTMLElement>('[data-verdict]')!,
+        detail: card.querySelector<HTMLElement>('[data-detail]')!,
+        bar: card.querySelector<HTMLElement>('[data-bar]')!,
+        line: card.querySelector<HTMLElement>('[data-line]')!,
+      };
+    });
 
     const render = () => {
-      const a = Math.max(0, Number(amt.value) || 0);
-      const perKw = Math.max(1, Number(fee.value) || 1) * 250;
-      const d = Math.max(0, Number(dust.value) || 0);
+      const ra = parseIntStrict(amt.value, { min: 0, max: MAX_SAT, label: '這筆 HTLC 金額' });
+      const rf = parseNumberStrict(fee.value, { min: 0, max: 1_000_000, label: '費率' });
+      const rd = parseIntStrict(dust.value, {
+        min: 0,
+        max: MAX_SAT,
+        label: '粉塵門檻（dust limit）',
+      });
+      const okA = reflect(amt, q('[data-err="amt"]'), ra);
+      const okF = reflect(fee, q('[data-err="fee"]'), rf);
+      const okD = reflect(dust, q('[data-err="dust"]'), rd);
+      warn.hidden = !(rd.ok && rd.value < 354);
+      if (!(okA && okF && okD && ra.ok && rf.ok && rd.ok)) {
+        cards.forEach((c) => {
+          c.verdict.textContent = DASH;
+          c.verdict.style.color = '';
+          c.detail.textContent = DASH;
+          c.bar.style.width = '0%';
+          c.line.hidden = true;
+        });
+        return;
+      }
+      const a = ra.value;
+      const perKw = rf.value * 250;
+      const d = rd.value;
       const anchors = type.value === 'anchors';
-      (['offered', 'received'] as const).forEach((k) => {
-        const card = q<HTMLElement>(`[data-card="${k}"]`);
+      cards.forEach(({ k, verdict, detail, bar, line }) => {
         const txFee = anchors ? 0 : Math.floor((perKw * W[k]) / 1000);
         const threshold = d + txFee;
         const trimmed = a < threshold;
-        const verdict = card.querySelector<HTMLElement>('[data-verdict]')!;
         verdict.textContent = trimmed ? '修剪：不出現在鏈上' : '保留：成為獨立輸出';
         verdict.style.color = trimmed ? 'var(--danger-ink)' : 'var(--ok-ink)';
-        card.querySelector<HTMLElement>('[data-detail]')!.textContent =
-          `門檻 = ${d.toLocaleString()} + ${txFee.toLocaleString()}（${anchors ? 'anchor：0' : `${k === 'offered' ? 'HTLC-timeout' : 'HTLC-success'} 手續費`}）= ${threshold.toLocaleString()} sats`;
+        detail.textContent = `門檻 = ${d.toLocaleString()} + ${txFee.toLocaleString()}（${anchors ? 'anchor：0' : `${k === 'offered' ? 'HTLC-timeout' : 'HTLC-success'} 手續費`}）= ${threshold.toLocaleString()} sats`;
         const scale = Math.max(a, threshold) * 1.25 || 1;
-        card.querySelector<HTMLElement>('[data-bar]')!.style.width = `${(a / scale) * 100}%`;
-        card.querySelector<HTMLElement>('[data-line]')!.style.left =
-          `${(threshold / scale) * 100}%`;
+        bar.style.width = `${(a / scale) * 100}%`;
+        line.hidden = false;
+        line.style.left = `${(threshold / scale) * 100}%`;
       });
     };
     root.addEventListener('input', render);
