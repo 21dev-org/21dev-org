@@ -7,9 +7,9 @@ export const figure: Figure = {
   slug: 'wences-casares',
   name: 'Wences Casares',
   group: 'business',
-  tagline: 'Xapo 的創辦人；依 Xapo 官網，Xapo 於 2013 年為以比特幣保護畢生積蓄而成立。',
+  tagline: '比特幣公司 Xapo 的創辦人。',
   summary:
-    'Wences Casares 是 Xapo 的創辦人。依 Xapo Bank 官網的公司沿革，Xapo 於 2013 年成立，源自他在阿根廷經歷惡性通膨的經驗，目的是以比特幣保護人們的畢生積蓄。',
+    'Wences Casares 是 Xapo 的創辦人。Xapo Bank 官網的公司沿革記載，Xapo 於 2013 年成立，目的是以比特幣保護人們的畢生積蓄。',
   roles: [
     {
       label: '創辦人',

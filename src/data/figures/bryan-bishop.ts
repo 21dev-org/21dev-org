@@ -8,7 +8,7 @@ export const figure: Figure = {
   group: 'education',
   tagline: '過去在比特幣技術演講現場手打逐字稿（kanzure），也提出並實作預簽交易式的比特幣金庫。',
   summary:
-    'Bryan Bishop（kanzure）過去會在比特幣技術演講現場同步打逐字稿，Bitcoin Transcripts 記載他一人完成了 900 多份。2019 年他在 bitcoin-dev 提出不需軟分叉的預簽交易金庫（pre-signed vaults），2020 年發布了相應的開源原型。',
+    'Bryan Bishop（kanzure）過去會在比特幣技術演講現場同步打逐字稿，Bitcoin Transcripts 記載 Bryan Bishop 一人完成了 900 多份。2019 年在 bitcoin-dev 提出不需軟分叉的預簽交易金庫（pre-signed vaults），2020 年發布了相應的開源原型。',
   roles: [
     {
       label: '比特幣技術演講逐字稿記錄者',

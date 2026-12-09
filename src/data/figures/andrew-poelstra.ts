@@ -8,12 +8,12 @@ export const figure: Figure = {
   name: 'Andrew Poelstra',
   group: 'core',
   tagline:
-    'MuSig 與 Bulletproofs 論文及 Miniscript（BIP 379）的共同作者，最早開始以 Rust 實作比特幣。',
+    'MuSig 與 Bulletproofs 論文及 Miniscript（BIP 379）的共同作者，以最早開始用 Rust 實作比特幣而為人所知。',
   summary:
-    'Andrew Poelstra 於 2011 年加入比特幣社群，最早開始以 Rust 實作比特幣，並為 libsecp256k1 貢獻程式碼。2023 年 Blockstream 介紹研究團隊時，他的職稱是 Director of Research。他與他人共同發表 Bulletproofs（2017）與 MuSig（2018）論文，也是 Miniscript 規範（BIP 379）的共同作者之一。',
+    'Blockstream 部落格 2023 年介紹研究團隊時寫到，Andrew Poelstra 於 2011 年加入比特幣社群，以最早開始用 Rust 實作比特幣、並為 libsecp256k1 貢獻程式碼而為人所知，當時職稱是 Director of Research。Andrew Poelstra 是 Bulletproofs（2017）與 MuSig（2018）論文的共同作者，也是 Miniscript 規範（BIP 379）的共同作者之一。',
   roles: [
     {
-      label: '最早開始以 Rust 實作比特幣',
+      label: '以最早開始用 Rust 實作比特幣而為人所知',
       source: {
         url: BSR,
         quote:
@@ -26,7 +26,8 @@ export const figure: Figure = {
     {
       date: '2023-02-23',
       kind: 'role',
-      event: 'Blockstream 部落格介紹研究團隊時，列他為 Director of Research。',
+      event:
+        'Blockstream 部落格介紹研究團隊時，列出 Andrew Poelstra 的職稱為 Director of Research。',
       source: { url: BSR, quote: 'Andrew Poelstra, Director of Research', fetched },
     },
     {

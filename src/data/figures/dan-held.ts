@@ -11,7 +11,7 @@ export const figure: Figure = {
   tagline:
     '加密貨幣產業行銷顧問，曾任 Kraken 行銷主管，在個人部落格發表〈Planting Bitcoin〉等比特幣文章。',
   summary:
-    'Dan Held 曾任交易所 Kraken 的行銷主管，創業的 Interchange 與 ZeroBlock 分別由 Kraken 與 Blockchain.com 收購。他在個人部落格發表〈PoW is Efficient〉與〈Planting Bitcoin〉系列等文章，目前也擔任多家交易所、錢包與基礎設施公司的行銷顧問。',
+    'Dan Held 曾任交易所 Kraken 的行銷主管，創業的 Interchange 與 ZeroBlock 分別由 Kraken 與 Blockchain.com 收購。Dan Held 在個人部落格發表〈PoW is Efficient〉與〈Planting Bitcoin〉系列等文章；個人網站寫到目前也擔任多家交易所、錢包與基礎設施公司的行銷顧問。',
   roles: [
     {
       label: '行銷顧問（交易所、錢包、基礎設施公司與協議）',

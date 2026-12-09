@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'business',
   tagline: 'JAN3 執行長，2017 年加入 Blockstream 擔任 Chief Strategy Officer。',
   summary:
-    'Samson Mow 是 JAN3 的執行長（Chief Executive Officer）。他在 2013 年從一篇 TechCrunch 文章認識比特幣，2017 年 4 月在 Blockstream 部落格宣布加入該公司擔任 Chief Strategy Officer。',
+    'Samson Mow 是 JAN3 的執行長（Chief Executive Officer）。2013 年從一篇 TechCrunch 文章認識比特幣，2017 年 4 月在 Blockstream 部落格宣布加入該公司擔任 Chief Strategy Officer。',
   roles: [
     {
       label: '執行長（Chief Executive Officer）',

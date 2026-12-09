@@ -12,7 +12,7 @@ export const figure: Figure = {
   tagline:
     'Chaincode Labs 共同創辦人，sendheaders、WTXID 交易中繼等 BIP 的作者，與 sipa 共同提出 cluster mempool 設計。',
   summary:
-    'Suhas Daftuar（GitHub：sdaftuar）在 2014 年共同創辦 Chaincode Labs。他撰寫了 BIP 130（sendheaders）、BIP 90（Buried Deployments）與 BIP 339（WTXID 交易中繼）等規範。2023 年起他與 sipa 提出新的 mempool 設計（cluster mempool），實作的 PR #33629 於 2025 年 11 月合併進 Bitcoin Core。',
+    'Suhas Daftuar（GitHub：sdaftuar）在 2014 年共同創辦 Chaincode Labs。撰寫了 BIP 130（sendheaders）、BIP 90（Buried Deployments）與 BIP 339（WTXID 交易中繼）等規範。2023 年起與 sipa 提出新的 mempool 設計（cluster mempool），實作的 PR #33629 於 2025 年 11 月合併進 Bitcoin Core。',
   roles: [
     {
       label: '共同創辦人',
@@ -42,7 +42,8 @@ export const figure: Figure = {
       event: '撰寫的 BIP 130（sendheaders message）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0130.mediawiki`,
-        quote: 'Title: sendheaders message Authors: Suhas Daftuar',
+        quote:
+          'Title: sendheaders message Authors: Suhas Daftuar Status: Deployed Type: Specification Assigned: 2015-05-08',
         fetched,
       },
     },
@@ -62,7 +63,8 @@ export const figure: Figure = {
       event: '撰寫的 BIP 339（WTXID-based transaction relay）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0339.mediawiki`,
-        quote: 'Title: WTXID-based transaction relay Authors: Suhas Daftuar',
+        quote:
+          'Title: WTXID-based transaction relay Authors: Suhas Daftuar Status: Deployed Type: Specification Assigned: 2020-02-03',
         fetched,
       },
     },
@@ -70,7 +72,7 @@ export const figure: Figure = {
       date: '2023-05-16',
       kind: 'work',
       event:
-        '在 Bitcoin Core 的 GitHub 開立 issue〈Proposal for a new mempool design〉（#27677），整理他與 sipa 重新設計 mempool 的構想。',
+        '在 Bitcoin Core 的 GitHub 開立 issue〈Proposal for a new mempool design〉（#27677），整理與 sipa 重新設計 mempool 的構想。',
       source: {
         url: 'https://github.com/bitcoin/bitcoin/issues/27677',
         quote:
@@ -92,7 +94,7 @@ export const figure: Figure = {
     {
       date: '2025-11-25',
       kind: 'work',
-      event: '他的 Cluster mempool PR（#33629）由 fanquake 合併進 Bitcoin Core。',
+      event: '提交的 Cluster mempool PR（#33629）由 fanquake 合併進 Bitcoin Core。',
       source: {
         url: 'https://github.com/bitcoin/bitcoin/pull/33629',
         quote:

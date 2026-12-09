@@ -29,7 +29,8 @@ export const figure: Figure = {
       event: '撰寫的 BIP 177（Redefine Bitcoin’s Base Unit）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0177.mediawiki`,
-        quote: "Title: Redefine Bitcoin's Base Unit Authors: John Carvalho",
+        quote:
+          "Title: Redefine Bitcoin's Base Unit Authors: John Carvalho Status: Draft Type: Informational Assigned: 2025-04-23",
         fetched,
       },
     },

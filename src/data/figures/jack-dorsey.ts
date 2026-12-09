@@ -8,7 +8,7 @@ export const figure: Figure = {
   group: 'business',
   tagline: 'Block 的 Block Head 兼董事長，資助 Btrust、OpenSats 與礦池 OCEAN 等比特幣專案。',
   summary:
-    'Jack Dorsey 在 2025 年 Block 的新聞稿中的職稱是「Block Head and Chairman」。2021 年他與 Jay-Z 捐贈比特幣成立 Btrust，用以支持比特幣開源開發；2023 年他的慈善計畫 #startsmall 捐款給 OpenSats，同年他領投了支持比特幣礦池 OCEAN 的種子輪。',
+    'Jack Dorsey 在 Block 的新聞稿中的職稱是「Block Head and Chairman」。2021 年與 Jay-Z 捐贈比特幣成立 Btrust，用以支持比特幣開源開發；2023 年 Jack Dorsey 的慈善計畫 #startsmall 捐款給 OpenSats，同年 Jack Dorsey 領投了支持比特幣礦池 OCEAN 的種子輪。',
   roles: [
     {
       label: 'Block Head 兼董事長',

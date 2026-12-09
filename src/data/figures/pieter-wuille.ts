@@ -9,9 +9,9 @@ export const figure: Figure = {
   name: 'Pieter Wuille',
   group: 'core',
   tagline:
-    'Bitcoin Core 長期貢獻者，SegWit、Bech32、Taproot 等 BIP 的作者之一，libsecp256k1 作者。',
+    '2011 年起為 Bitcoin Core 貢獻程式碼，SegWit、Bech32、Taproot 等 BIP 的作者之一，libsecp256k1 作者。',
   summary:
-    'Pieter Wuille 自 2011 年起為 Bitcoin Core 貢獻程式碼，撰寫或共同撰寫了 BIP 32、SegWit（BIP 141/143/144）、Bech32、Taproot（BIP 340–342）與 Output Script Descriptors 等規範。他也是橢圓曲線函式庫 libsecp256k1 的作者，並參與 Miniscript 的設計。目前在 Chaincode Labs 從事比特幣研究與開發，曾是 Blockstream 的共同創辦人。',
+    'Pieter Wuille 自 2011 年起為 Bitcoin Core 貢獻程式碼，撰寫或共同撰寫了 BIP 32、SegWit（BIP 141/143/144）、Bech32、Taproot（BIP 340–342）與 Output Script Descriptors 等規範。也是橢圓曲線函式庫 libsecp256k1 的作者，以及 Miniscript 規範（BIP 379）的共同作者之一。目前在 Chaincode Labs 從事比特幣研究與開發，曾是 Blockstream 的共同創辦人。',
   roles: [
     {
       label: '比特幣研究與開發',
@@ -87,7 +87,7 @@ export const figure: Figure = {
       event: '與 Adam Back 等人共同創立 Blockstream。',
       source: {
         url: 'https://blockstream.com/about',
-        quote: 'Founded by Adam Back, Erik Svenson, Pieter Wuille, and others.',
+        quote: '2014 Founded by Adam Back, Erik Svenson, Pieter Wuille, and others.',
         fetched,
       },
     },
@@ -126,7 +126,7 @@ export const figure: Figure = {
     {
       date: '2020',
       kind: 'publication',
-      event: '提出 Bech32m 位址格式（BIP 350），用於 SegWit v1 以上的位址。',
+      event: '提出 Bech32m 位址格式（BIP 350）。',
       source: {
         url: WORK,
         quote: 'BIP 350, Bech32m address format — Pieter Wuille, 2020.',

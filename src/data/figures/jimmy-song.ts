@@ -9,9 +9,10 @@ export const figure: Figure = {
   slug: 'jimmy-song',
   name: 'Jimmy Song',
   group: 'education',
-  tagline: '比特幣開發者與教育者，《Programming Bitcoin》作者，BIP 176（Bits Denomination）作者。',
+  tagline:
+    '《Programming Bitcoin》等比特幣書籍的作者，Programming Blockchain 研討會講師，BIP 176（Bits Denomination）作者。',
   summary:
-    'Jimmy Song 是比特幣開發者、教育者與作家，著有 O’Reilly 出版的《Programming Bitcoin》等五本比特幣書籍，主持 Bitcoin Fixes This podcast，撰寫 Bitcoin Tech Talk 電子報，並開設 Programming Blockchain 研討會。他曾任 Armory Technologies 工程副總裁與 Paxos 首席架構師，撰寫 BIP 176，並與 Justus Ranvier 共同撰寫 BIP 80、81。',
+    'Jimmy Song 著有 O’Reilly 出版的《Programming Bitcoin》等五本比特幣書籍，主持 Bitcoin Fixes This podcast，撰寫 Bitcoin Tech Talk 電子報，並開設 Programming Blockchain 研討會。曾任 Armory Technologies 工程副總裁與 Paxos 首席架構師，撰寫 BIP 176，並與 Justus Ranvier 共同撰寫 BIP 80。',
   roles: [
     {
       label: '作者、主持人（Bitcoin Fixes This podcast）與電子報作者（Bitcoin Tech Talk）',
@@ -64,7 +65,7 @@ export const figure: Figure = {
       source: {
         url: `${BIPS}/bip-0080.mediawiki`,
         quote:
-          'Title: Hierarchy for Non-Colored Voting Pool Deterministic Multisig Wallets Authors: Justus Ranvier Jimmy Song',
+          'Title: Hierarchy for Non-Colored Voting Pool Deterministic Multisig Wallets Authors: Justus Ranvier Jimmy Song Status: Closed Type: Informational Assigned: 2014-08-11',
         fetched,
       },
     },
@@ -84,7 +85,8 @@ export const figure: Figure = {
       event: '撰寫的 BIP 176（Bits Denomination）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0176.mediawiki`,
-        quote: 'Title: Bits Denomination Authors: Jimmy Song',
+        quote:
+          'Title: Bits Denomination Authors: Jimmy Song Comments-Summary: No comments yet. Comments-URI: https://github.com/bitcoin/bips/wiki/Comments:BIP-0176 Status: Complete Type: Informational Assigned: 2017-12-12',
         fetched,
       },
     },

@@ -8,12 +8,12 @@ export const figure: Figure = {
   pseudonymous: true,
   group: 'nostr',
   tagline:
-    'Nostr 儲存庫 README 指出 Nostr 構想的最初描述在他的網站 fiatjaf.com；他也在 nostr 與 LNURL 規範（lnurl/luds）儲存庫提交程式碼。',
+    'Nostr 儲存庫 README 指出 Nostr 構想的最初描述在 fiatjaf.com；fiatjaf 也在 nostr 與 LNURL 規範（lnurl/luds）儲存庫提交程式碼。',
   summary:
-    'fiatjaf 以化名活動。Nostr 儲存庫的 README 指出，這個協議構想的最初描述在 fiatjaf.com；2020 年 11 月，他在 nostr 儲存庫提交了基本的 relay 伺服器程式碼與說明構想的 README。2021 年 7 月，他在 LNURL 規範文件儲存庫 lnurl/luds 提交了名為 initial 的 commit。',
+    'Nostr 儲存庫的 README 指出，這個協議構想的最初描述在 fiatjaf.com；2020 年 11 月，fiatjaf 在 nostr 儲存庫提交了基本的 relay 伺服器程式碼與說明構想的 README。2021 年 7 月，fiatjaf 在 LNURL 規範文件儲存庫 lnurl/luds 提交了名為 initial 的 commit。',
   roles: [
     {
-      label: 'Nostr 構想的最初描述者',
+      label: 'Nostr 構想的最初描述刊於 fiatjaf.com',
       org: 'Nostr',
       source: {
         url: 'https://raw.githubusercontent.com/nostr-protocol/nostr/master/README.md',

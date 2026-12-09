@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'education',
   tagline: '《21 Lessons》與〈Bitcoin Is Time〉作者，OpenSats 總裁兼執行長。',
   summary:
-    'Gigi 是《21 Lessons》的作者，〈Bitcoin Is Time〉則是他撰寫中的《21 Ways》的一章。他擔任 OpenSats 的總裁兼執行長（President & Executive Director），2019 年與共同主持人創辦德語比特幣 Podcast「Einundzwanzig」，2023 年發起面向自由科技開發者的 Sovereign Engineering。',
+    'Gigi 是《21 Lessons》的作者，2021 年的〈Bitcoin Is Time〉一文寫明它是當時撰寫中的《21 Ways》的一章。Gigi 擔任 OpenSats 的總裁兼執行長（President & Executive Director），2019 年與共同主持人創辦德語比特幣 Podcast「Einundzwanzig」，2023 年發起面向自由科技開發者的 Sovereign Engineering。',
   roles: [
     {
       label: '總裁兼執行長（President & Executive Director）',
@@ -43,7 +43,7 @@ export const figure: Figure = {
     {
       date: '2021-01-14',
       kind: 'publication',
-      event: '發表〈Bitcoin Is Time〉，這是他撰寫中的《21 Ways》的一章。',
+      event: '發表〈Bitcoin Is Time〉，文中寫明這是當時撰寫中的《21 Ways》的一章。',
       source: {
         url: 'https://dergigi.com/2021/01/14/bitcoin-is-time/',
         quote: 'Bitcoin Is Time is a chapter of my upcoming book 21 Ways .',

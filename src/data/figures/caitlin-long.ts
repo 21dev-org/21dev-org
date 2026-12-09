@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'business',
   tagline: 'Custodia Bank 創辦人兼 CEO，曾任懷俄明州區塊鏈工作小組成員。',
   summary:
-    'Caitlin Long 自 2012 年接觸比特幣，2018–2019 年獲州長任命參與懷俄明州區塊鏈工作小組，2019 年撰文解讀懷俄明州通過的 13 項區塊鏈相關法律。她自 2020 年起擔任 Custodia Bank 創辦人兼 CEO，2023 年在懷俄明大學發表講座〈The Engineering of Bitcoin〉。',
+    'Caitlin Long 自 2012 年接觸比特幣，2018–2019 年獲州長任命參與懷俄明州區塊鏈工作小組，2019 年撰文解讀懷俄明州通過的 13 項區塊鏈相關法律。Caitlin Long 自 2020 年起擔任 Custodia Bank 創辦人兼 CEO，2023 年在懷俄明大學發表講座〈The Engineering of Bitcoin〉。',
   roles: [
     {
       label: '創辦人兼 CEO',

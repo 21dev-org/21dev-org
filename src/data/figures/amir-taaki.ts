@@ -11,7 +11,7 @@ export const figure: Figure = {
   tagline:
     'BIP 1（BIP Purpose and Guidelines）與 2011–2013 年多份早期 BIP 的作者，名列 Dark Wallet 作者檔。',
   summary:
-    'Amir Taaki 撰寫了定義 BIP 流程的 BIP 1（BIP Purpose and Guidelines，2011），以及 2011–2013 年間的多份早期 BIP，例如 BIP 15（Aliases）、BIP 33（Stratized Nodes）與 BIP 60。他也名列比特幣錢包 Dark Wallet 的作者檔，角色是「Bitcoin expert」。',
+    'Amir Taaki 撰寫了 BIP 1（BIP Purpose and Guidelines，2011），以及 2011–2013 年間的多份早期 BIP，例如 BIP 15（Aliases）、BIP 33（Stratized Nodes）與 BIP 60。Dark Wallet 專案的作者檔也列有 Amir Taaki，角色是「Bitcoin expert」。',
   roles: [
     {
       label: 'BIP 1 作者',
@@ -36,7 +36,7 @@ export const figure: Figure = {
     {
       date: '2011-09-19',
       kind: 'publication',
-      event: '撰寫的 BIP 1（BIP Purpose and Guidelines）獲指派編號，定義 BIP 的用途與流程。',
+      event: '撰寫的 BIP 1（BIP Purpose and Guidelines）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0001.mediawiki`,
         quote: 'Title: BIP Purpose and Guidelines Authors: Amir Taaki',

@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'business',
   tagline: 'Ego Death Capital 創始合夥人，《The Price of Tomorrow》作者。',
   summary:
-    'Jeff Booth 是 Ego Death Capital 的創始合夥人，著有《The Price of Tomorrow》。2020 年他在 Stephan Livera Podcast 上談比特幣與通縮的未來。',
+    'Jeff Booth 是 Ego Death Capital 的創始合夥人，著有《The Price of Tomorrow》。2020 年 Jeff Booth 在 Stephan Livera Podcast 上談比特幣與通縮的未來。',
   roles: [
     {
       label: '創始合夥人（founding partner）',

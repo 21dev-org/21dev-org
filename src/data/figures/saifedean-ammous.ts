@@ -10,7 +10,7 @@ export const figure: Figure = {
   tagline:
     '《The Bitcoin Standard》與《The Fiat Standard》作者，主持 The Bitcoin Standard Podcast。',
   summary:
-    'Saifedean Ammous 著有 2018 年出版、探討貨幣史與比特幣經濟論證的《The Bitcoin Standard》，以及 2021 年的《The Fiat Standard》。他主持 The Bitcoin Standard Podcast，並開設關於比特幣、貨幣與經濟學的錄製課程。',
+    'Saifedean Ammous 著有 2018 年出版、探討貨幣史與比特幣經濟論證的《The Bitcoin Standard》，以及 2021 年的《The Fiat Standard》。目前主持 The Bitcoin Standard Podcast，並開設關於比特幣、貨幣與經濟學的錄製課程。',
   roles: [
     {
       label: '主持人',

@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'BIP 324（v2 P2P 加密傳輸協定）的共同作者，Bitcoin Core 貢獻者。',
   summary:
-    'Dhruv Mehta（GitHub：dhruv）與 Tim Ruffing、Jonas Schnelli、Pieter Wuille 共同撰寫 BIP 324（Version 2 P2P Encrypted Transport Protocol），並在 2022 年於郵件列表邀請社群審查更新後的提案；Bitcoin Core 26.0 加入了 BIP 324 v2 傳輸協定的實驗性支援。他也為 Bitcoin Core 貢獻程式碼，例如 22.0 版收錄的移除 RewindBlockIndex 邏輯。',
+    'Dhruv Mehta（GitHub：dhruv）與 Tim Ruffing、Jonas Schnelli、Pieter Wuille 共同撰寫 BIP 324（Version 2 P2P Encrypted Transport Protocol），並在 2022 年於郵件列表邀請社群審查更新後的提案；Bitcoin Core 26.0 加入了 BIP 324 v2 傳輸協定的實驗性支援。Dhruv Mehta 也為 Bitcoin Core 貢獻程式碼，例如 22.0 版收錄的移除 RewindBlockIndex 邏輯。',
   roles: [
     {
       label: 'BIP 324 共同作者',
@@ -36,7 +36,7 @@ export const figure: Figure = {
     {
       date: '2021-09-13',
       kind: 'work',
-      event: 'Bitcoin Core 22.0 發布，收錄他移除 RewindBlockIndex 邏輯的修改（#21009）。',
+      event: 'Bitcoin Core 22.0 發布，收錄 dhruv 移除 RewindBlockIndex 邏輯的修改（#21009）。',
       source: {
         url: 'https://bitcoincore.org/en/releases/22.0/',
         quote: '#21009 Remove RewindBlockIndex logic (dhruv)',
@@ -51,7 +51,7 @@ export const figure: Figure = {
       source: {
         url: 'https://mailing-list.bitcoindevs.xyz/bitcoindev/56677685-619a-691f-d5bc-54b69fdb6ed2@bip324.com/',
         quote:
-          'We have refreshed the proposal for BIP324, a new bitcoin P2P protocol featuring opportunistic encryption',
+          "We have refreshed the proposal for BIP324, a new bitcoin P2P protocol featuring opportunistic encryption, a mild bandwidth reduction, and the ability to negotiate upgrades before exchanging application messages. We'd like to invite community members to review the BIP[1] and the related Bitcoin Core code[2].",
         fetched,
       },
     },

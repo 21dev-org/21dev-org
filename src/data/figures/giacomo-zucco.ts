@@ -11,7 +11,7 @@ export const figure: Figure = {
   tagline:
     '比特幣教育者、創業者與投資人，參與 RGB Protocol Association、LNP/BP Association 等機構。',
   summary:
-    'Giacomo Zucco 自稱「Bitcoin educator, entrepreneur and investor」，以董事、投資人、顧問或教授等身分參與 Plan ₿ Foundation、RGB Protocol Association、LNP/BP Association 等多個機構。他在個人網站整理的演講與訪談包括 Breaking Bitcoin 2017 的〈Bitcoin and Banks〉、談 RGB 的 Podcast，以及 Baltic Honeybadger 2025 的〈RGB live on mainnet〉訪談；2017 年他撰文說明自己支持 BIP148 與 UASF 啟用 SegWit 的理由。',
+    'Giacomo Zucco 自稱「Bitcoin educator, entrepreneur and investor」，以董事、投資人、顧問或教授等身分參與 Plan ₿ Foundation、RGB Protocol Association、LNP/BP Association 等多個機構。個人網站整理的演講與訪談包括 Breaking Bitcoin 2017 的〈Bitcoin and Banks〉、談 RGB 的 Podcast，以及 Baltic Honeybadger 2025 的〈RGB live on mainnet〉訪談；2017 年撰文說明支持 BIP148 與 UASF 啟用 SegWit 的理由。',
   roles: [
     {
       label: '比特幣教育者、創業者與投資人',
@@ -35,7 +35,7 @@ export const figure: Figure = {
       date: '2017-06-15',
       kind: 'publication',
       event:
-        '發表〈SPLIT: Thoughts on BIP148, UASF, SegWit, Bitcoin, Life, the Universe and Everything〉，說明他為何支持以 BIP148 與 UASF 啟用 SegWit。',
+        '發表〈SPLIT: Thoughts on BIP148, UASF, SegWit, Bitcoin, Life, the Universe and Everything〉，說明為何支持以 BIP148 與 UASF 啟用 SegWit。',
       source: {
         url: CONTENT,
         quote:

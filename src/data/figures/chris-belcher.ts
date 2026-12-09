@@ -8,17 +8,16 @@ export const figure: Figure = {
   name: 'Chris Belcher',
   group: 'privacy',
   tagline:
-    '比特幣隱私開發者，2015 年發布 JoinMarket，之後設計並實作 CoinSwap 軟體 Teleport Transactions。',
+    '2015 年宣布 CoinJoin 市場 JoinMarket，之後設計 CoinSwap 實作並開發 Teleport Transactions。',
   summary:
-    'Chris Belcher 在 2015 年發布 CoinJoin 市場 JoinMarket，2019 年提出以 fidelity bond 提升 JoinMarket 抵抗女巫攻擊的設計。2020 年起他發表 CoinSwap 實作設計，開發 Teleport Transactions 並在 2022 年發布 alpha 版。他也撰寫了 BIP 46 與 BIP 326，並寫了 Electrum Personal Server。',
+    'Chris Belcher 在 2015 年宣布 CoinJoin 市場 JoinMarket，2019 年提出以 fidelity bond 提升 JoinMarket 抵抗女巫攻擊的設計。2020 年在 bitcoin-dev 發表 CoinSwap 實作設計，2021 年介紹 CoinSwap 實作 Teleport Transactions，2022 年發布第一個 alpha 版。作品還有 Electrum Personal Server，並撰寫了 BIP 46 與 BIP 326。',
   roles: [
     {
-      label: '開發者',
+      label: '實作者',
       org: 'Teleport Transactions',
       source: {
-        url: `${ML}msg11040.html`,
-        quote:
-          'My aim is that the Teleport project will develop into a practical and secure project on the bitcoin mainnet',
+        url: `${ML}msg09449.html`,
+        quote: "For the last few months I've been working on implementing this project.",
         fetched,
       },
     },
@@ -27,7 +26,7 @@ export const figure: Figure = {
     {
       date: '2015-01-09',
       kind: 'work',
-      event: '發布 CoinJoin 市場 JoinMarket。',
+      event: '宣布 CoinJoin 市場 JoinMarket。',
       source: {
         url: 'https://bitcoinops.org/en/topics/coinjoin/',
         quote:

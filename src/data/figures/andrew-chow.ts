@@ -12,7 +12,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Bitcoin Core 與 HWI 維護者，PSBT（BIP 174）作者，專注於錢包功能。',
   summary:
-    'Ava Chow（GitHub：achow101）是 Bitcoin Core 與 Hardware Wallet Interface（HWI）的維護者，目前任職於 Blockstream，工作重心是錢包功能與不同錢包軟體之間的互通。她撰寫了 PSBT 格式（BIP 174）與 PSBT 第 2 版（BIP 370），並與 Pieter Wuille 撰寫 Output Script Descriptors 系列規範（BIP 380–387）。',
+    'Ava Chow（GitHub：achow101）是 Bitcoin Core 與 Hardware Wallet Interface（HWI）的維護者，目前任職於 Blockstream，工作重心是錢包功能與不同錢包軟體之間的互通。Ava Chow 撰寫了 PSBT 格式（BIP 174）與 PSBT 第 2 版（BIP 370），並與 Pieter Wuille 撰寫 Output Script Descriptors 系列規範（BIP 380–387）。',
   roles: [
     {
       label: '維護者',

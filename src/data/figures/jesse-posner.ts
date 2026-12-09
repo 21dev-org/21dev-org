@@ -11,11 +11,12 @@ export const figure: Figure = {
   group: 'core',
   tagline: '開發相容 BIP 340 的 FROST 門檻 Schnorr 簽章，BIP 89（Chain Code Delegation）共同作者。',
   summary:
-    'Jesse Posner 在 2021 年以 Brink 受資助開發者的身分，計畫在 secp256k1-zkp 上以 C 實作相容比特幣的 FROST 門檻簽章，並向 secp256k1-zkp 提出 FROST 的 pull request。他也撰寫了相容 BIP 340 的 FROST Python 參考實作，並與 Jurvis Tan 共同撰寫 BIP 89（Chain Code Delegation）。',
+    'Jesse Posner 在 2021 年以 Brink 受資助開發者的身分，計畫在 secp256k1-zkp 上以 C 實作相容比特幣的 FROST 門檻簽章，並向 secp256k1-zkp 提出 FROST 的 pull request。Jesse Posner 也撰寫了相容 BIP 340 的 FROST Python 參考實作，並與 Jurvis Tan 共同撰寫 BIP 89（Chain Code Delegation）。',
   roles: [
     {
       label: '受資助開發者（Brink Grantee，2021 年）',
       org: 'Brink',
+      ended: true,
       source: {
         url: BRINK,
         quote: 'JESSE POSNER Brink Grantee @jesseposner Posted on 15 April 2021',
@@ -40,7 +41,8 @@ export const figure: Figure = {
       event: '與 Jurvis Tan 共同撰寫的 BIP 89（Chain Code Delegation）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0089.mediawiki`,
-        quote: 'Title: Chain Code Delegation Authors: Jesse Posner Jurvis Tan',
+        quote:
+          'Title: Chain Code Delegation Authors: Jesse Posner Jurvis Tan Comments-Summary: No comments yet. Comments-URI: https://github.com/bitcoin/bips/wiki/Comments:BIP-0089 Status: Deployed Type: Specification Assigned: 2025-12-03',
         fetched,
       },
     },

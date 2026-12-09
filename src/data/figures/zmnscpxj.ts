@@ -1,7 +1,6 @@
 import type { Figure } from './types';
 
 const fetched = '2026-12-09';
-const CLBOSS_README = 'https://raw.githubusercontent.com/ZmnSCPxj/clboss/master/README.md';
 
 export const figure: Figure = {
   slug: 'zmnscpxj',
@@ -10,7 +9,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: '以化名活動的比特幣與閃電網路研究者，CLBOSS 的原作者。',
   summary:
-    'ZmnSCPxj 自稱「a randomly-generated Internet person」，在 lightning-dev 等郵件列表與個人網站上發表通道工廠、閃電網路拓撲、CoinJoin 與 CoinSwap 等主題的技術文章。他撰寫了 Core Lightning 的自動節點管理外掛 CLBOSS，並維護到 2025 年移交給新的維護者。',
+    'ZmnSCPxj 在 lightning-dev 郵件列表與個人網站上發表通道工廠、閃電網路拓撲與 CoinJoin 等主題的技術文章，也是 Core Lightning 自動節點管理器 CLBOSS 的原作者，維護到 2025 年移交給新的維護者。',
   roles: [
     {
       label: '比特幣與閃電網路研究、寫作',
@@ -25,8 +24,8 @@ export const figure: Figure = {
       org: 'CLBOSS',
       until: '2025',
       source: {
-        url: CLBOSS_README,
-        quote: 'This repository was originally created and maintained by',
+        url: 'https://github.com/ZmnSCPxj/clboss',
+        quote: 'This repository was originally created and maintained by ZmnSCPxj.',
         fetched,
       },
     },
@@ -60,7 +59,8 @@ export const figure: Figure = {
         '在 lightning-dev 回覆〈Eltoo in a tree〉，討論通道工廠與 eltoo（Decker-Russell-Osuntokun）的關係。',
       source: {
         url: 'https://www.mail-archive.com/lightning-dev@lists.linuxfoundation.org/msg01214.html',
-        quote: 'It is likely that channel factories of some form will be created after we can',
+        quote:
+          'It is likely that channel factories of some form will be created after we can get Decker-Russell-Osuntokun',
         fetched,
       },
     },
@@ -92,7 +92,8 @@ export const figure: Figure = {
       event: '在 lightning-dev 建議新版 gossip 協議預先支援由通道工廠承載的公開通道。',
       source: {
         url: 'https://www.mail-archive.com/lightning-dev@lists.linuxfoundation.org/msg02730.html',
-        quote: 'If we are going to switch to a new gossip version, should we prepare now for',
+        quote:
+          'If we are going to switch to a new gossip version, should we prepare now for published channels that are backed by channel factories?',
         fetched,
       },
     },

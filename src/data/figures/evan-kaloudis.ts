@@ -8,7 +8,7 @@ export const figure: Figure = {
   group: 'wallet',
   tagline: '比特幣與閃電網路行動錢包 ZEUS 的創辦人。',
   summary:
-    'Evan Kaloudis 是行動錢包 ZEUS 的創辦人，ZEUS 的授權檔將 2019 年的著作權列在他名下。他在自己的 GitHub Sponsors 頁面表示主要從事 ZEUS 的開發，也在 ZEUS 部落格撰寫版本公告，例如 2023 年的 ZEUS v0.8.0。',
+    'Evan Kaloudis 是行動錢包 ZEUS 的創辦人，ZEUS 的授權檔將 2019 年的著作權列在 Evan Kaloudis 名下。Evan Kaloudis 在自己的 GitHub Sponsors 頁面表示主要從事 ZEUS 的開發，也在 ZEUS 部落格撰寫版本公告，例如 2023 年的 ZEUS v0.8.0。',
   roles: [
     {
       label: '創辦人',
@@ -56,7 +56,7 @@ export const figure: Figure = {
     {
       date: '2025-12-01',
       kind: 'event',
-      event: '以 ZEUS 創辦人身分接受 Bitcoin News 訪談。',
+      event: 'ZEUS 部落格發文，介紹 ZEUS 創辦人 Evan Kaloudis 近期接受 Bitcoin News 的訪談。',
       source: {
         url: 'https://zeusln.com/blog/zeus-lightning-wallet-featured-in-bitcoin-news-interview/',
         quote: 'ZEUS founder Evan Kaloudis recently sat down with Bitcoin News',
@@ -67,6 +67,8 @@ export const figure: Figure = {
   works: [{ title: 'ZEUS', url: 'https://github.com/ZeusLN/zeus', kind: 'software' }],
   links: [
     { label: 'GitHub（kaloudis）', url: 'https://github.com/kaloudis' },
+    { label: 'X（@evankaloudis）', url: 'https://x.com/evankaloudis' },
+    { label: 'ZEUS 官網 zeusln.com', url: 'https://zeusln.com' },
     { label: 'ZEUS 部落格作者頁', url: 'https://zeusln.com/blog/author/evan/', archive: true },
   ],
   knowsAbout: ['Bitcoin', 'Lightning Network', 'Mobile wallets', 'LND', 'Core Lightning'],

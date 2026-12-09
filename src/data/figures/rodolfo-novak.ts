@@ -11,7 +11,7 @@ export const figure: Figure = {
   tagline:
     'Coinkite 的 Rodolfo Novak（NVK），2019 年以執行長身分受訪談 Coldcard 硬體錢包；BIP 129（BSMS）共同作者之一。',
   summary:
-    'Rodolfo Novak（網路上常用 NVK）在 2019 年的 Stephan Livera Podcast 中以 Coinkite 執行長身分談 Coldcard 硬體錢包。他是 BIP 129（Bitcoin Secure Multisig Setup，安全設定多簽錢包的流程）的共同作者之一。',
+    'Rodolfo Novak（網路上常用 NVK）在 2019 年的 Stephan Livera Podcast 中以 Coinkite 執行長身分談 Coldcard 硬體錢包。也是 BIP 129（Bitcoin Secure Multisig Setup，安全設定多簽錢包的流程）的共同作者之一。',
   roles: [
     {
       label: 'BIP 129（Bitcoin Secure Multisig Setup）共同作者',
@@ -28,7 +28,8 @@ export const figure: Figure = {
     {
       date: '2016-08-21',
       kind: 'event',
-      event: 'Coinkite 部落格刊出 The Bitcoin Game podcast 對他的訪談，談 Coinkite 的早期歷史。',
+      event:
+        'Coinkite 部落格刊出 The Bitcoin Game podcast 對 Rodolfo Novak 的訪談，談 Coinkite 的早期歷史。',
       source: {
         url: 'https://blog.coinkite.com/the-bitcoin-game-interview/',
         quote:

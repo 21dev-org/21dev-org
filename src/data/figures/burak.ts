@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: '比特幣第二層協議 Ark 的原始提出者。',
   summary:
-    'Burak 在 2023 年 5 月於 bitcoin-dev 郵件列表公開比特幣第二層協議 Ark 的設計。Ark 協議官方文件記載此協議最初由他在 bitcoin-dev 發表。',
+    'Burak 在 2023 年 5 月於 bitcoin-dev 郵件列表公開比特幣第二層協議 Ark 的設計。Ark 協議官方網站記載此協議最初由 Burak 以 TBDXXX 之名在 bitcoin-dev 發表，之後才命名為 Ark。',
   roles: [
     {
       label: 'Ark 協議原始提出者',

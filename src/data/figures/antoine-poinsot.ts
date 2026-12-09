@@ -10,9 +10,9 @@ export const figure: Figure = {
   name: 'Antoine Poinsot',
   group: 'core',
   tagline:
-    '在 Chaincode Labs 從事比特幣安全研究的開發者，BIP 54（Consensus Cleanup）作者，曾發起 Liana 錢包。',
+    '在 Chaincode Labs 從事比特幣工作、主要是安全相關主題，BIP 54（Consensus Cleanup）作者，曾發起並維護 Liana 錢包。',
   summary:
-    'Antoine Poinsot 在 Chaincode Labs 從事比特幣工作，主要是安全相關主題，並參與處理 Bitcoin Core 的漏洞回報。他撰寫了 BIP 54（Consensus Cleanup），也是 Miniscript（BIP 379）的共同作者之一。此前他共同創辦 Wizardsardine，實作多方保管的比特幣金庫 Revault，並發起、維護 Liana 錢包。',
+    'Antoine Poinsot 在 Chaincode Labs 從事比特幣工作，主要是安全相關主題，並參與處理 Bitcoin Core 的漏洞回報。Antoine Poinsot 撰寫了 BIP 54（Consensus Cleanup），也是 Miniscript（BIP 379）的共同作者之一。此前共同創辦 Wizardsardine，實作多方保管的比特幣金庫 Revault，並發起、維護 Liana 錢包。',
   roles: [
     {
       label: '比特幣開發（安全相關主題）',
@@ -87,16 +87,6 @@ export const figure: Figure = {
       },
     },
     {
-      date: '2024',
-      kind: 'publication',
-      event: '公開 btcd 的鏈分裂漏洞 CVE-2024-38365。',
-      source: {
-        url: SITE,
-        quote: 'CVE-2024-38365 - chain split vulnerability in btcd',
-        fetched,
-      },
-    },
-    {
       date: '2025-04-11',
       kind: 'publication',
       event: '撰寫的軟分叉提案 BIP 54（Consensus Cleanup）獲指派編號。',
@@ -106,18 +96,18 @@ export const figure: Figure = {
         fetched,
       },
     },
-    {
-      date: '2025',
-      kind: 'publication',
-      event: '公開 Bitcoin Core 可被反覆拖延數秒的漏洞 CVE-2025-46598。',
-      source: {
-        url: SITE,
-        quote: 'CVE-2025-46598 - Bitcoin Core could be repeatedly stalled for multiple seconds',
-        fetched,
-      },
-    },
   ],
   works: [
+    {
+      title: 'CVE-2024-38365：btcd 的鏈分裂漏洞',
+      url: 'https://www.cve.org/CVERecord?id=CVE-2024-38365',
+      kind: 'article',
+    },
+    {
+      title: 'CVE-2025-46598：Bitcoin Core 可被反覆拖延數秒',
+      url: 'https://www.cve.org/CVERecord?id=CVE-2025-46598',
+      kind: 'article',
+    },
     { title: 'Liana', url: 'https://github.com/wizardsardine/liana', kind: 'software' },
     {
       title: 'BIP 54: Consensus Cleanup',

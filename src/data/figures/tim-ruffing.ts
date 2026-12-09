@@ -13,7 +13,7 @@ export const figure: Figure = {
   tagline:
     'libsecp256k1 維護者之一，Schnorr 簽名（BIP 340）、MuSig2（BIP 327）與 BIP 324 加密傳輸協定的共同作者。',
   summary:
-    'Tim Ruffing 是密碼學函式庫 libsecp256k1 的維護者之一，並在 bitcoindev 郵件列表發布 libsecp256k1 新版本的公告。他與 Pieter Wuille、Jonas Nick 共同撰寫 Schnorr 簽名規範 BIP 340，與 Jonas Nick、Yannick Seurin 發表 MuSig2 論文，並共同撰寫 MuSig2 的 BIP 327、v2 P2P 加密傳輸協定 BIP 324 與簽名半聚合 BIP 458。',
+    'Tim Ruffing 是密碼學函式庫 libsecp256k1 的維護者之一，並在 bitcoindev 郵件列表發布 libsecp256k1 新版本的公告。與 Pieter Wuille、Jonas Nick 共同撰寫 Schnorr 簽名規範 BIP 340，與 Jonas Nick、Yannick Seurin 發表 MuSig2 論文，並共同撰寫 MuSig2 的 BIP 327、v2 P2P 加密傳輸協定 BIP 324 與簽名半聚合 BIP 458。',
   roles: [
     {
       label: '維護者',
@@ -25,11 +25,13 @@ export const figure: Figure = {
       },
     },
     {
-      label: 'MuSig2 論文共同作者（署名單位 Blockstream）',
+      label: 'Cryptographic Engineer',
       org: 'Blockstream',
+      current: true,
       source: {
-        url: MUSIG2,
-        quote: 'Jonas Nick , Blockstream Tim Ruffing , Blockstream Yannick Seurin , ANSSI',
+        url: 'https://blog.blockstream.com/blockstream-research-brings-libsecp256k1-zkp-back-up-to-speed/',
+        quote:
+          'Jonas Nick (Director of Research) and Tim Ruffing (Cryptographic Engineer) are maintainers of the library that secures the Bitcoin mainnet.',
         fetched,
       },
     },
@@ -39,11 +41,11 @@ export const figure: Figure = {
       date: '2019-03-08',
       kind: 'publication',
       event:
-        'BIP 324（Version 2 P2P Encrypted Transport Protocol）獲指派編號，他與 Dhruv Mehta、Jonas Schnelli、Pieter Wuille 同列作者。',
+        'BIP 324（Version 2 P2P Encrypted Transport Protocol）獲指派編號，與 Dhruv Mehta、Jonas Schnelli、Pieter Wuille 同列作者。',
       source: {
         url: `${BIPS}/bip-0324.mediawiki`,
         quote:
-          'Title: Version 2 P2P Encrypted Transport Protocol Authors: Dhruv Mehta Tim Ruffing Jonas Schnelli Pieter Wuille',
+          'Title: Version 2 P2P Encrypted Transport Protocol Authors: Dhruv Mehta Tim Ruffing Jonas Schnelli Pieter Wuille Status: Deployed Type: Specification Assigned: 2019-03-08',
         fetched,
       },
     },
@@ -78,7 +80,7 @@ export const figure: Figure = {
       source: {
         url: `${BIPS}/bip-0327.mediawiki`,
         quote:
-          'Title: MuSig2 for BIP340-compatible Multi-Signatures Authors: Jonas Nick Tim Ruffing Elliott Jin',
+          'Title: MuSig2 for BIP340-compatible Multi-Signatures Authors: Jonas Nick Tim Ruffing Elliott Jin Status: Deployed Type: Informational Assigned: 2022-03-22',
         fetched,
       },
     },
@@ -110,7 +112,7 @@ export const figure: Figure = {
       source: {
         url: `${BIPS}/bip-0458.mediawiki`,
         quote:
-          'Title: Half-Aggregation of BIP 340 Signatures Authors: Tim Ruffing Jonas Nick Fabian Jahr',
+          'Title: Half-Aggregation of BIP 340 Signatures Authors: Tim Ruffing Jonas Nick Fabian Jahr Status: Draft Type: Specification Assigned: 2026-07-02',
         fetched,
       },
     },

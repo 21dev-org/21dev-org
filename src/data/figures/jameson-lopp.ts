@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'wallet',
   tagline: 'Casa 共同創辦人兼資安長，BIP 361 作者之一。',
   summary:
-    'Jameson Lopp 是 Casa 的共同創辦人兼資安長（Chief Security Officer），也擔任 CCSS 與 AnchorWatch 的顧問。BIP 94（Testnet 4）的動機一節引用了他在郵件列表上的貼文，他也是 BIP 361（Post Quantum Migration and Legacy Signature Sunset）的作者之一。',
+    'Jameson Lopp 是 Casa 的共同創辦人兼資安長（Chief Security Officer），也擔任 CCSS 與 AnchorWatch 的顧問。BIP 94（Testnet 4）的動機一節引用了 Jameson Lopp 在郵件列表上的貼文；Jameson Lopp 也是 BIP 361（Post Quantum Migration and Legacy Signature Sunset）的作者之一。',
   roles: [
     {
       label: '共同創辦人兼資安長（Chief Security Officer）',
@@ -53,7 +53,7 @@ export const figure: Figure = {
       source: {
         url: `${BIPS}/bip-0361.mediawiki`,
         quote:
-          'Title: Post Quantum Migration and Legacy Signature Sunset Authors: Jameson Lopp Christian Papathanasiou',
+          'Title: Post Quantum Migration and Legacy Signature Sunset Authors: Jameson Lopp Christian Papathanasiou Ian Smith Joe Ross Steve Vaile Pierre-Luc Dallaire-Demers Status: Draft Type: Informational Assigned: 2026-02-11',
         fetched,
       },
     },

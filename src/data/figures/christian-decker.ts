@@ -7,10 +7,9 @@ export const figure: Figure = {
   slug: 'christian-decker',
   name: 'Christian Decker',
   group: 'lightning',
-  tagline:
-    '比特幣與閃電網路研究者，eltoo 與 SIGHASH_ANYPREVOUT（BIP 118）作者之一，Core Lightning 開發者。',
+  tagline: 'eltoo 更新機制與 BIP 118 的作者之一，列名 Core Lightning 多個模組的程式碼負責人。',
   summary:
-    'Christian Decker 與 Roger Wattenhofer 發表了比特幣網路資訊傳播、交易延展性與 duplex micropayment channels 等論文，博士論文為〈On the Scalability and Security of Bitcoin〉。2018 年他在 Blockstream 部落格發表 eltoo 更新機制，2021 年發表 Greenlight 服務；他也列名 Core Lightning 多個模組的程式碼負責人，也是 BIP 118 與 BIP 140 的作者。',
+    'Christian Decker 與 Roger Wattenhofer 發表了比特幣網路資訊傳播、交易延展性與 duplex micropayment channels 等論文，博士論文為〈On the Scalability and Security of Bitcoin〉。2018 年 Christian Decker 在 Blockstream 部落格發表 eltoo 更新機制，2021 年發表 Greenlight 服務；也列名 Core Lightning 多個模組的程式碼負責人，並撰寫 BIP 118 與 BIP 140。',
   roles: [
     {
       label: '程式碼負責人（cln-grpc、cln-rpc 等模組）',
@@ -62,21 +61,23 @@ export const figure: Figure = {
     {
       date: '2018-04-30',
       kind: 'publication',
-      event: '在 Blockstream 部落格發表 eltoo：一種給第二層協議的簡化狀態更新機制。',
+      event:
+        '在 Blockstream 部落格署名發表〈eltoo: A Simplified Update Mechanism for Lightning and Off-Chain Contracts〉。',
       source: {
         url: 'https://blog.blockstream.com/en-eltoo-next-lightning/',
         quote:
-          'Today, we’re excited to release our latest research paper on a new, simplified, update mechanism for layer 2 protocols, called eltoo',
+          'eltoo: A Simplified Update Mechanism for Lightning and Off-Chain Contracts Christian Decker Apr 30, 2018',
         fetched,
       },
     },
     {
       date: '2021-07-21',
       kind: 'work',
-      event: '在 Blockstream 部落格發表閃電網路服務 Greenlight。',
+      event: '在 Blockstream 部落格署名發表閃電網路服務 Greenlight 的公告。',
       source: {
         url: 'https://blog.blockstream.com/en-greenlight-by-blockstream-lightning-made-easy',
-        quote: 'Today we’re excited to unveil Greenlight, our latest Lightning Network service.',
+        quote:
+          'Greenlight by Blockstream: Lightning Made Easy Christian Decker Jul 21, 2021 Return to blog Today we’re excited to unveil Greenlight, our latest Lightning Network service.',
         fetched,
       },
     },

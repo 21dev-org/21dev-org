@@ -11,9 +11,9 @@ export const figure: Figure = {
   name: 'Gregory Maxwell',
   group: 'core',
   tagline:
-    'Bitcoin Core 貢獻者，Confidential Transactions 研究的主持人，BIP 9、Bech32（BIP 173）的共同作者。',
+    'Bitcoin Core 貢獻者，Confidential Transactions 研究的主持人，BIP 9 與 BIP 173 的共同作者。',
   summary:
-    'Gregory Maxwell（GitHub：gmaxwell）為 Bitcoin Core 貢獻程式碼，例如 0.12.0 版收錄的多項 P2P 與錢包修改。他是 Elements 專案 Confidential Transactions 研究的主持人（Principal Investigator），也是 BIP 9（version bits）與 BIP 173（Bech32 位址格式）的共同作者，並名列 Bulletproofs 與 MuSig 論文的作者。',
+    'Gregory Maxwell（GitHub：gmaxwell）為 Bitcoin Core 貢獻程式碼，例如 0.12.0 版收錄的多項 P2P 與錢包修改。Elements 專案的 Confidential Transactions 研究頁面將 Gregory Maxwell 列為主持人（Principal Investigator）；Gregory Maxwell 也是 BIP 9（Version bits with timeout and delay）與 BIP 173（Base32 address format for native v0-16 witness outputs）的共同作者，並名列〈Bulletproofs〉與〈Simple Schnorr Multi-Signatures with Applications to Bitcoin〉兩篇論文的作者。',
   roles: [
     {
       label: '貢獻者',
@@ -51,7 +51,8 @@ export const figure: Figure = {
     {
       date: '2016-02-23',
       kind: 'work',
-      event: 'Bitcoin Core 0.12.0 發布，收錄他在剪枝模式下免重新掃描匯入錢包金鑰的修改（#6645）。',
+      event:
+        'Bitcoin Core 0.12.0 發布，收錄 Gregory Maxwell 在剪枝模式下免重新掃描匯入錢包金鑰的修改（#6645）。',
       source: {
         url: REL012,
         quote:
@@ -62,11 +63,12 @@ export const figure: Figure = {
     {
       date: '2017-03-20',
       kind: 'publication',
-      event: '與 Pieter Wuille 合著的 BIP 173（Bech32 位址格式）獲指派編號。',
+      event:
+        '與 Pieter Wuille 合著的 BIP 173（Base32 address format for native v0-16 witness outputs）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0173.mediawiki`,
         quote:
-          'Title: Base32 address format for native v0-16 witness outputs Authors: Pieter Wuille Greg Maxwell',
+          'Title: Base32 address format for native v0-16 witness outputs Authors: Pieter Wuille Greg Maxwell Comments-Summary: No comments yet. Comments-URI: https://github.com/bitcoin/bips/wiki/Comments:BIP-0173 Status: Deployed Type: Informational Assigned: 2017-03-20',
         fetched,
       },
     },

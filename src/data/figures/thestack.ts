@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Bitcoin Core 貢獻者，Silent Payments（BIP 352）與 DLEQ 證明（BIP 374）的共同作者。',
   summary:
-    'Sebastian Falbesoner（GitHub：theStack）是 Bitcoin Core 的貢獻者，Bitcoin Core 0.21.0 的版本說明收錄了其修正 SQLite 檔案檢查越界讀取的修改。與 Josie Baker、Ruben Somsen 共同撰寫 Silent Payments 規範（BIP 352），並與 Andrew Toth、Ruben Somsen 共同撰寫 Discrete Log Equality Proofs（BIP 374）。2026 年 8 月在 bitcoindev 郵件列表發布 libsecp256k1 v0.8.0 的發布公告。',
+    'Sebastian Falbesoner（GitHub：theStack）是 Bitcoin Core 的貢獻者，Bitcoin Core 0.21.0 的版本說明收錄了其修正 SQLite 檔案檢查越界讀取的修改。與 josibake、Ruben Somsen 共同撰寫 Silent Payments 規範（BIP 352），並與 Andrew Toth、Ruben Somsen 共同撰寫 Discrete Log Equality Proofs（BIP 374）。2026 年 8 月在 bitcoindev 郵件列表發布 libsecp256k1 v0.8.0 的發布公告。',
   roles: [
     {
       label: '貢獻者',
@@ -48,7 +48,8 @@ export const figure: Figure = {
       event: '與 josibake、Ruben Somsen 共同撰寫的 BIP 352（Silent Payments）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0352.mediawiki`,
-        quote: 'Title: Silent Payments Authors: josibake Ruben Somsen Sebastian Falbesoner',
+        quote:
+          'Title: Silent Payments Authors: josibake Ruben Somsen Sebastian Falbesoner Status: Complete Type: Specification Assigned: 2023-03-09',
         fetched,
       },
     },
@@ -60,7 +61,7 @@ export const figure: Figure = {
       source: {
         url: `${BIPS}/bip-0374.mediawiki`,
         quote:
-          'Title: Discrete Log Equality Proofs Authors: Andrew Toth Ruben Somsen Sebastian Falbesoner',
+          'Title: Discrete Log Equality Proofs Authors: Andrew Toth Ruben Somsen Sebastian Falbesoner Status: Draft Type: Specification Assigned: 2024-12-26',
         fetched,
       },
     },

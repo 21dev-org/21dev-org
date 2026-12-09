@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: 'Lightning Labs 共同創辦人兼 CEO。',
   summary:
-    'Elizabeth Stark 是閃電網路公司 Lightning Labs 的共同創辦人兼 CEO。她曾在 Stanford 與 Yale 任教，並是 Coin Center 的 Fellow，2016 年為 Coin Center 撰寫閃電網路的介紹文章。2025 年 1 月，她與 Tether CEO Paolo Ardoino 在薩爾瓦多宣布 Tether 將把 USDT 帶到比特幣與閃電網路。',
+    'Elizabeth Stark 是閃電網路公司 Lightning Labs 的共同創辦人兼 CEO。曾在 Stanford 與 Yale 任教。2016 年為 Coin Center 撰寫閃電網路的介紹文章，該文的作者介紹稱 Elizabeth Stark 為 Coin Center Fellow。2025 年 1 月，Elizabeth Stark 與 Tether CEO Paolo Ardoino 在薩爾瓦多宣布 Tether 將把 USDT 帶到比特幣與閃電網路。',
   roles: [
     {
       label: '共同創辦人兼 CEO',

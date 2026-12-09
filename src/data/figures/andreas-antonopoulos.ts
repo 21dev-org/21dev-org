@@ -7,9 +7,10 @@ export const figure: Figure = {
   slug: 'andreas-antonopoulos',
   name: 'Andreas M. Antonopoulos',
   group: 'education',
-  tagline: '比特幣教育者與作家，《Mastering Bitcoin》與《Mastering the Lightning Network》的作者。',
+  tagline:
+    '技術書《Mastering Bitcoin》與《Mastering the Lightning Network》的作者，曾任 Let’s Talk Bitcoin podcast 固定主持人。',
   summary:
-    'Andreas M. Antonopoulos 撰寫了技術書《Mastering Bitcoin》（2023 年出版第三版），並與 Olaoluwa Osuntokun、Rene Pickhardt 合著《Mastering the Lightning Network》（2021）。他曾任尼科西亞大學 Introduction to Digital Currencies 課程的 teaching fellow，也曾是 Let’s Talk Bitcoin podcast 的固定主持人。他的網站說他在 2013 年提出「not your keys, not your coins」一語，並在 2025 年退出公開生活。',
+    'Andreas M. Antonopoulos 撰寫了技術書《Mastering Bitcoin》（2023 年出版第三版），並與 Olaoluwa Osuntokun、Rene Pickhardt 合著《Mastering the Lightning Network》（2021）。Andreas M. Antonopoulos 曾任尼科西亞大學 Introduction to Digital Currencies 課程的 teaching fellow，也曾是 Let’s Talk Bitcoin podcast 的固定主持人。本人網站寫到，2013 年提出「not your keys, not your coins」一語，2025 年退出公開生活。',
   roles: [
     {
       label: '作者',

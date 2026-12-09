@@ -7,9 +7,10 @@ export const figure: Figure = {
   slug: 'conner-fromknecht',
   name: 'Conner Fromknecht',
   group: 'lightning',
-  tagline: '閃電網路開發者，與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。',
+  tagline:
+    '在 lightning-dev 參與閃電網路協議設計，與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。',
   summary:
-    'Conner Fromknecht 在 lightning-dev 郵件列表上參與閃電網路協議設計：2018 年提出 Sphinx 洋蔥封包的線性建構演算法，並與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。2019 年他討論 eltoo 下 watchtower 的設計，2020 年在 lightning-dev 揭露 lnd 的 CVE-2020-26896 細節。',
+    'Conner Fromknecht 在 lightning-dev 郵件列表上參與閃電網路協議設計：2018 年提出 Sphinx 洋蔥封包的線性建構演算法，並與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。2019 年討論 eltoo 下 watchtower 的設計，2020 年在 lightning-dev 發表〈CVE-2020-26896: LND Invoice Preimage Extraction〉。',
   roles: [
     {
       label: 'AMP（Atomic Multi-Path Payments）共同提出者',
@@ -59,10 +60,10 @@ export const figure: Figure = {
     {
       date: '2020-10-20',
       kind: 'publication',
-      event: '在 lightning-dev 揭露 lnd 漏洞 CVE-2020-26896 的細節。',
+      event: '在 lightning-dev 發表〈CVE-2020-26896: LND Invoice Preimage Extraction〉。',
       source: {
         url: `${ML}msg02110.html`,
-        quote: 'Today we are writing to disclose the details of CVE-2020-26896',
+        quote: 'CVE-2020-26896: LND Invoice Preimage Extraction Conner Fromknecht Tue, 20 Oct 2020',
         fetched,
       },
     },

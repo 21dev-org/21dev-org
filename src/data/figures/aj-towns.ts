@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Taproot 規範 BIP 341、342 的共同作者之一，撰寫多份 BIP，並在部落格討論軟分叉啟用。',
   summary:
-    'Anthony Towns（GitHub：ajtowns）與 Pieter Wuille、Jonas Nick 共同撰寫 Taproot 規範 BIP 341 與 BIP 342。2020 至 2021 年間，他在個人部落格發表多篇談軟分叉與 Taproot 啟用方式的文章；2026 年，他撰寫的 BIP 434（Peer Feature Negotiation）獲指派編號。',
+    'Anthony Towns（GitHub：ajtowns）與 Pieter Wuille、Jonas Nick 共同撰寫 Taproot 規範 BIP 341 與 BIP 342。2020 至 2021 年間，Anthony Towns 在個人部落格發表多篇談軟分叉與 Taproot 啟用的文章；2026 年撰寫的 BIP 434（Peer Feature Negotiation）獲指派編號。',
   roles: [
     {
       label: 'Taproot 規範共同作者',
@@ -57,8 +57,7 @@ export const figure: Figure = {
     {
       date: '2021-05-18',
       kind: 'publication',
-      event:
-        '在個人部落格發表〈Sturm und drang und taproot activation〉，回顧 Taproot 啟用的討論。',
+      event: '在個人部落格發表〈Sturm und drang und taproot activation〉。',
       source: {
         url: `${BLOG}/2021/05/18/sturm-und-drang-und-taproot-activation`,
         quote:

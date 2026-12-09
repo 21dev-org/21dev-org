@@ -15,8 +15,8 @@ export const figure: Figure = {
     {
       label: '比特幣白皮書作者',
       source: {
-        url: `${SNI}/emails/cryptography/1/`,
-        quote: "I've been working on a new electronic cash system that's fully",
+        url: 'https://nakamotoinstitute.org/library/bitcoin/',
+        quote: 'Bitcoin: A Peer-to-Peer Electronic Cash System Satoshi Nakamoto October 31, 2008',
         fetched,
       },
     },

@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'wallet',
   tagline: 'Bitcoin Dev Kit（BDK）與 Magical Bitcoin 的發起人，現經營比特幣硬體公司 TwentyTwo。',
   summary:
-    'Alekos Filini 發起了 Bitcoin Dev Kit（BDK）與 Magical Bitcoin 兩個專案，並曾任職於 Blockstream 與 BHB Network。2021 年他獲得由 Kraken 支持的 Brink 資助並撰文介紹 BDK。他目前經營為比特幣打造硬體裝置的公司 TwentyTwo。',
+    'Alekos Filini 發起了 Bitcoin Dev Kit（BDK）與 Magical Bitcoin 兩個專案，並曾任職於 Blockstream 與 BHB Network。2021 年以 Kraken 支持的 Brink 受資助者身分在 Brink 部落格撰文介紹 BDK。目前經營為比特幣打造硬體裝置的公司 TwentyTwo。',
   roles: [
     {
       label: '經營者',
@@ -58,7 +58,8 @@ export const figure: Figure = {
       event: '以 Brink 受資助者身分在 Brink 部落格撰文介紹 Bitcoin Dev Kit，資助由 Kraken 支持。',
       source: {
         url: 'https://brink.dev/blog/2021/04/08/bitcoin-dev-kit/',
-        quote: 'Alekos’s grant is generously supported by Kraken.',
+        quote:
+          'Alekos Filini on Bitcoin Dev Kit ALEKOS FILINI Brink Grantee @afilini Posted on 8 April 2021 Alekos’s grant is generously supported by Kraken.',
         fetched,
       },
     },

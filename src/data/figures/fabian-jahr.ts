@@ -14,7 +14,7 @@ export const figure: Figure = {
   tagline:
     'Bitcoin Core 貢獻者，coinstatsindex 作者，Testnet4（BIP 94）與多份簽章聚合 BIP 的作者。',
   summary:
-    'Fabian Jahr（GitHub：fjahr）2019 年在 Chaincode Summer Residency 期間開始為 Bitcoin Core 貢獻程式碼，他的 coinstatsindex 收錄於 Bitcoin Core 22.0。他撰寫了定義 Testnet4 的 BIP 94，以及 BIP 459、460 等簽章聚合相關的 BIP，並合著 BIP 95 與 BIP 458。2023 年起他獲得 Brink 的開發者資助。',
+    'Fabian Jahr（GitHub：fjahr）2019 年在 Chaincode Summer Residency 期間開始為 Bitcoin Core 貢獻程式碼，coinstatsindex 收錄於 Bitcoin Core 22.0。Fabian Jahr 撰寫了定義 Testnet4 的 BIP 94，以及 BIP 459、460 等簽章聚合相關的 BIP，並合著 BIP 95 與 BIP 458。2023 年加入 Brink 成為受資助開發者（remote grantee）。',
   roles: [
     {
       label: '獨立貢獻者',
@@ -82,7 +82,7 @@ export const figure: Figure = {
     {
       date: '2021-09-13',
       kind: 'work',
-      event: 'Bitcoin Core 22.0 發布，收錄他的 coinstatsindex（#19521）。',
+      event: 'Bitcoin Core 22.0 發布，收錄 fjahr 的 coinstatsindex（#19521）。',
       source: {
         url: REL22,
         quote: '#19521 Coinstats Index (fjahr)',
@@ -116,7 +116,8 @@ export const figure: Figure = {
       event: '與 Pol Espinasa 合著的 BIP 95（Testnet 5）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0095.md`,
-        quote: 'Title: Testnet 5 Authors: Pol Espinasa Fabian Jahr',
+        quote:
+          'Title: Testnet 5 Authors: Pol Espinasa Fabian Jahr Status: Deployed Type: Specification Assigned: 2026-06-22',
         fetched,
       },
     },
@@ -128,7 +129,7 @@ export const figure: Figure = {
       source: {
         url: `${BIPS}/bip-0458.mediawiki`,
         quote:
-          'Title: Half-Aggregation of BIP 340 Signatures Authors: Tim Ruffing Jonas Nick Fabian Jahr',
+          'Title: Half-Aggregation of BIP 340 Signatures Authors: Tim Ruffing Jonas Nick Fabian Jahr Status: Draft Type: Specification Assigned: 2026-07-02',
         fetched,
       },
     },

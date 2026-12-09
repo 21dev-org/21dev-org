@@ -9,9 +9,9 @@ export const figure: Figure = {
   name: 'Hal Finney',
   deceased: true,
   group: 'pioneer',
-  tagline: '密碼龐克、PGP 早期開發者，RPOW 作者，比特幣第一筆交易的接收者。',
+  tagline: 'PGP 早期開發者，參與 Cypherpunks，RPOW 作者，比特幣第一筆交易的接收者。',
   summary:
-    'Hal Finney 是 Cypherpunks 的早期成員，曾參與 PGP 早期版本的開發，並在 2004 年推出以 hashcash 為基礎的 RPOW（Reusable Proofs of Work）。2008 年中本聰在密碼學郵件列表發表比特幣論文後，他是少數正面回應的人；比特幣 v0.1 發布後他隨即執行軟體，回報 bug，並收到中本聰作為測試發送的 10 枚比特幣。',
+    'Hal Finney 從 PGP 早期版本開始投入密碼學，是 PGP Corporation 的首批員工，同時參與 Cypherpunks；2004 年推出以 hashcash 為基礎的 RPOW（Reusable Proofs of Work）。2008 年在密碼學郵件列表回應中本聰的比特幣論文，認為這是很有前景的構想；中本聰發布第一版軟體後隨即執行，收到中本聰作為測試發送的 10 枚比特幣，並在之後幾天回報 bug。',
   roles: [
     {
       label: 'PGP 開發者、首批員工',
@@ -19,7 +19,8 @@ export const figure: Figure = {
       ended: true,
       source: {
         url: ME,
-        quote: 'When Phil decided to start PGP Corporation, I was one of the first hires.',
+        quote:
+          'I got my start in crypto working on an early version of PGP, working closely with Phil Zimmermann. When Phil decided to start PGP Corporation, I was one of the first hires. I would work on PGP until my retirement. At the same time, I got involved with the Cypherpunks.',
         fetched,
       },
     },
@@ -34,7 +35,7 @@ export const figure: Figure = {
     {
       date: '2004-08-15',
       kind: 'work',
-      event: '邀請郵件列表成員試用他以 hashcash 為基礎的 RPOW 伺服器 rpow.net。',
+      event: '邀請郵件列表成員試用自己以 hashcash 為基礎的 RPOW 伺服器 rpow.net。',
       source: {
         url: 'https://nakamotoinstitute.org/library/rpow/',
         quote:
@@ -53,26 +54,28 @@ export const figure: Figure = {
       },
     },
     {
-      date: '2009-01',
+      date: '2009-01-10',
       kind: 'event',
-      event: '執行 Bitcoin v0.1，收到中本聰作為測試發送的 10 枚比特幣，即比特幣第一筆交易。',
+      event: '在 cryptography 郵件列表回覆中本聰的 Bitcoin v0.1 發布公告，表示期待試用。',
       source: {
-        url: ME,
+        url: 'https://www.metzdowd.com/pipermail/cryptography/2009-January/015004.html',
         quote:
-          'I was the recipient of the first bitcoin transaction, when Satoshi sent ten coins to me as a test.',
-        fetched,
+          'Congratulations to Satoshi on this first alpha release.  I am looking forward to trying it out.',
+        fetched: '2026-12-09',
       },
     },
     {
       date: '2013-03-19',
       kind: 'publication',
-      event: '發表回顧文章〈Bitcoin and Me〉，記述他參與比特幣早期的經過。',
+      event:
+        '發表〈Bitcoin and Me〉，回憶中本聰發布第一版軟體後隨即執行、收到中本聰作為測試發送的 10 枚比特幣（第一筆比特幣交易），並在之後幾天回報 bug。',
       source: {
         url: ME,
         quote:
-          'I thought I’d write about the last four years, an eventful time for Bitcoin and me.',
+          'When Satoshi announced the first release of the software, I grabbed it right away. I think I was the first person besides Satoshi to run bitcoin. I mined block 70-something, and I was the recipient of the first bitcoin transaction, when Satoshi sent ten coins to me as a test. I carried on an email conversation with Satoshi over the next few days, mostly me reporting bugs and him fixing them.',
         fetched,
       },
+    },
     },
     {
       date: '2014-08-28',

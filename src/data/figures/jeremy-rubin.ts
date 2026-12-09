@@ -12,7 +12,7 @@ export const figure: Figure = {
   tagline:
     'BIP 119（CHECKTEMPLATEVERIFY）作者，Sapio 智能合約框架開發者，MIT DCI 與 Scaling Bitcoin 共同創辦人。',
   summary:
-    'Jeremy Rubin 撰寫 BIP 119（CHECKTEMPLATEVERIFY），並與 Brandon Black 共同撰寫 BIP 348（CHECKSIGFROMSTACK）與 BIP 349（OP_INTERNALKEY），也撰寫 BIP 449（OP_TWEAKADD）。他開發多交易比特幣智能合約框架 Sapio，共同創辦 MIT Digital Currency Initiative 與 Scaling Bitcoin，2015 年擔任 Scaling Bitcoin 蒙特婁會議的議程主席；目前在打造 Char Network。',
+    'Jeremy Rubin 撰寫 BIP 119（CHECKTEMPLATEVERIFY），並與 Brandon Black 共同撰寫 BIP 348（CHECKSIGFROMSTACK）與 BIP 349（OP_INTERNALKEY），也撰寫 BIP 449（OP_TWEAKADD）。Jeremy Rubin 開發多交易比特幣智能合約框架 Sapio，共同創辦 MIT Digital Currency Initiative 與 Scaling Bitcoin，2015 年擔任 Scaling Bitcoin 蒙特婁會議的議程主席；目前在打造 Char Network。',
   roles: [
     {
       label: '打造 Char Network（比特幣 Layer 2 的去中心化共享排序器）',
@@ -53,7 +53,8 @@ export const figure: Figure = {
       event: '撰寫的 BIP 119（CHECKTEMPLATEVERIFY）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0119.mediawiki`,
-        quote: 'Title: CHECKTEMPLATEVERIFY Authors: Jeremy Rubin',
+        quote:
+          'Title: CHECKTEMPLATEVERIFY Authors: Jeremy Rubin Status: Draft Type: Specification Assigned: 2020-01-06',
         fetched,
       },
     },
@@ -74,7 +75,8 @@ export const figure: Figure = {
       event: '與 Brandon Black 共同撰寫的 BIP 349（OP_INTERNALKEY）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0349.md`,
-        quote: 'Title: OP_INTERNALKEY Authors: Brandon Black Jeremy Rubin',
+        quote:
+          'Title: OP_INTERNALKEY Authors: Brandon Black Jeremy Rubin Status: Draft Type: Specification Assigned: 2024-11-14',
         fetched,
       },
     },
@@ -84,7 +86,8 @@ export const figure: Figure = {
       event: '與 Brandon Black 共同撰寫的 BIP 348（CHECKSIGFROMSTACK）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0348.md`,
-        quote: 'Title: CHECKSIGFROMSTACK Authors: Brandon Black Jeremy Rubin',
+        quote:
+          'Title: CHECKSIGFROMSTACK Authors: Brandon Black Jeremy Rubin Status: Draft Type: Specification Assigned: 2024-11-26',
         fetched,
       },
     },
@@ -94,7 +97,8 @@ export const figure: Figure = {
       event: '撰寫的 BIP 449（OP_TWEAKADD）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0449.md`,
-        quote: 'Title: OP_TWEAKADD - x-only key tweak addition Authors: Jeremy Rubin',
+        quote:
+          'Title: OP_TWEAKADD - x-only key tweak addition Authors: Jeremy Rubin Status: Draft Type: Specification Assigned: 2026-03-05',
         fetched,
       },
     },

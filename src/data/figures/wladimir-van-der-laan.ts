@@ -43,8 +43,7 @@ export const figure: Figure = {
       event: 'Gavin Andresen 在比特幣基金會部落格宣布由 van der Laan 接任 Bitcoin Core 維護者。',
       source: {
         url: HANDOVER,
-        quote:
-          'Bitcoin Core Maintainer: Wladimir van der Laan by Gavin Andresen, Chief Scientist, April 7, 2014',
+        quote: 'He has agreed to take over for me as the "Bitcoin Core Maintainer."',
         fetched,
       },
     },
@@ -54,7 +53,8 @@ export const figure: Figure = {
       event: '撰寫的 BIP 155（addrv2 message）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0155.mediawiki`,
-        quote: 'Title: addrv2 message Authors: Wladimir J. van der Laan',
+        quote:
+          'Title: addrv2 message Authors: Wladimir J. van der Laan Status: Deployed Type: Specification Assigned: 2019-02-27',
         fetched,
       },
     },
@@ -73,6 +73,7 @@ export const figure: Figure = {
   links: [
     { label: 'GitHub（laanwj）', url: 'https://github.com/laanwj' },
     { label: '個人部落格', url: 'https://laanwj.github.io/' },
+    { label: 'Bluesky（@mara.x0f.nl）', url: 'https://bsky.app/profile/mara.x0f.nl' },
   ],
   knowsAbout: ['Bitcoin', 'Bitcoin Core', 'P2P network', 'Open source maintenance'],
 };

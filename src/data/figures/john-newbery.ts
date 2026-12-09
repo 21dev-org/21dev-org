@@ -11,7 +11,7 @@ export const figure: Figure = {
   tagline:
     '前 Bitcoin Core 貢獻者，曾任職 Chaincode Labs，2020 年成立 Brink，主持或創辦 Bitcoin Optech、PR Review Club 等計畫。',
   summary:
-    'John Newbery 多年從事 Bitcoin Core 與其他比特幣開源專案。他曾任職 Chaincode Labs，2020 年成立資助比特幣開源開發的 Brink；他主持或創辦的計畫包括 Bitcoin Optech、BitDevs Socratic Meetups、Chaincode Residencies 與 Bitcoin Core PR Review Club。',
+    'John Newbery 多年從事 Bitcoin Core 與其他比特幣開源專案。曾任職 Chaincode Labs，2020 年成立資助比特幣開源開發的 Brink；主持或創辦的計畫包括 Bitcoin Optech、BitDevs Socratic Meetups、Chaincode Residencies 與 Bitcoin Core PR Review Club。',
   roles: [
     {
       label: 'Bitcoin Core 與比特幣開源專案貢獻者',
@@ -47,8 +47,8 @@ export const figure: Figure = {
       },
     },
     {
-      label:
-        '主持或創辦的計畫：Bitcoin Optech、BitDevs Socratic Meetups、Chaincode Residencies、Bitcoin Core PR Review Club',
+      label: '主持人或創辦人（原文未逐一區分）',
+      org: 'Bitcoin Optech、BitDevs Socratic Meetups、Chaincode Residencies、Bitcoin Core PR Review Club',
       ended: true,
       source: {
         url: ABOUT,
