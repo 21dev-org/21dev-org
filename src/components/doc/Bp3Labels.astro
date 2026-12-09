@@ -1,0 +1,307 @@
+---
+/**
+ * BIP 329 label export checker (bip-0329.mediawiki). One JSON object per line
+ * (lines 40–46); type / ref / label / origin / spendable (lines 49–68, 107–110);
+ * ref format per type (lines 70–105); importing rules: unknown types ignored (126),
+ * labels over a suggested 255 characters may be truncated (119); "false" as a string is
+ * not a boolean (184–189); the optional additional fields of lines 142–180 are recognised.
+ * Default text: the BIP's own example export, lines 132–139.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Preset {
+  name: string;
+  text: string;
+  note: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: Preset[];
+}
+const { label = '互動圖', title = '檢查一份標籤匯出檔', caption, presets } = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="選範例 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp3-lb data-presets={JSON.stringify(presets)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-lb-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-lb-note></p>
+    <label class="mt-3 block">
+      <span class="v-label">JSON Lines（一行一筆紀錄）</span>
+      <textarea
+        data-lb-in
+        rows="8"
+        spellcheck="false"
+        autocomplete="off"
+        wrap="off"
+        class="lb-in mt-1.5 font-mono text-[12px]"></textarea>
+      <span class="lb-err mt-1 block text-[12px]" hidden></span>
+    </label>
+    <p class="mt-4 text-sm font-semibold" aria-live="polite" data-lb-verdict>—</p>
+    <ol class="mt-3 grid gap-2" data-lb-rows></ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp3-lb] .lb-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    color: var(--text-primary);
+    resize: vertical;
+    overflow-x: auto;
+  }
+  [data-bp3-lb] .lb-in:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp3-lb] .lb-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp3-lb] .lb-err {
+    color: var(--danger-ink);
+  }
+  [data-bp3-lb] :global(.lb-row) {
+    border: 1px solid var(--border-default);
+    border-radius: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--surface-elevated);
+    display: grid;
+    gap: 0.2rem;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+  [data-bp3-lb] :global(.lb-row.bad) {
+    border-color: var(--danger);
+  }
+  [data-bp3-lb] :global(.lb-head) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.6rem;
+    align-items: baseline;
+  }
+  [data-bp3-lb] :global(.lb-type) {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+  [data-bp3-lb] :global(.lb-ref) {
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp3-lb] :global(.lb-row ul) {
+    margin: 0;
+    padding-left: 1.1rem;
+  }
+  [data-bp3-lb] :global(.lb-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp3-lb] :global(.lb-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-bp3-lb] :global(.lb-muted) {
+    color: var(--text-tertiary);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect } from '@/lib/validate';
+  import { addressToSpk } from './Bp3Msg';
+  import { parseXKey } from './Bp3Hd';
+
+  type Preset = { name: string; text: string; note: string };
+  type Status = 'ok' | 'bad' | 'ignored';
+  const TYPES = ['tx', 'addr', 'pubkey', 'input', 'output', 'xpub', 'spscan'];
+  const EXTRA: Record<string, string[]> = {
+    tx: ['height', 'time', 'fee', 'value', 'rate'],
+    addr: ['keypath', 'heights'],
+    input: ['keypath', 'value', 'fmv', 'height', 'time'],
+    output: ['keypath', 'value', 'fmv', 'height', 'time'],
+  };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const cut = (s: string) => (s.length > 46 ? s.slice(0, 34) + '…' + s.slice(-8) : s);
+  const TXID = /^[0-9a-fA-F]{64}$/;
+
+  function checkRef(type: string, ref: string): string | null {
+    switch (type) {
+      case 'tx':
+        return TXID.test(ref) ? null : 'tx 的 ref 必須是十六進位的 txid（64 個字元）。';
+      case 'input':
+      case 'output': {
+        const m = /^([0-9a-fA-F]{64}):(0|[1-9]\d*)$/.exec(ref);
+        return m ? null : `${type} 的 ref 必須是「txid:索引」，例如 …aafd:0。`;
+      }
+      case 'addr': {
+        const a = addressToSpk(ref);
+        return a.ok ? null : `addr 的 ref 不是有效的 base58 或 bech32 地址：${a.error}`;
+      }
+      case 'pubkey': {
+        if (!/^([0-9a-fA-F]{2})+$/.test(ref)) return 'pubkey 的 ref 必須是十六進位。';
+        const n = ref.length / 2;
+        return [32, 33, 65].includes(n)
+          ? null
+          : `pubkey 必須是 32、33 或 65 bytes，這裡是 ${n} bytes。`;
+      }
+      case 'xpub': {
+        const r = parseXKey(ref);
+        if (!r.ok) return `不是有效的擴展公鑰：${r.error}`;
+        return r.x.isPriv ? '這是擴展「私鑰」：BIP-329 沒有定義任何私鑰類型。' : null;
+      }
+      case 'spscan':
+        return /^t?spscan1/.test(ref)
+          ? null
+          : 'spscan 的 ref 應以 spscan1 開頭（BIP-392 的金鑰表達式）。';
+    }
+    return null;
+  }
+
+  function checkLine(raw: string) {
+    const bad: string[] = [];
+    const info: string[] = [];
+    let obj: unknown;
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return { status: 'bad' as Status, type: '?', ref: '', bad: ['不是有效的 JSON。'], info };
+    }
+    if (typeof obj !== 'object' || obj === null || Array.isArray(obj))
+      return {
+        status: 'bad' as Status,
+        type: '?',
+        ref: '',
+        bad: ['每一行必須是一個 JSON 物件。'],
+        info,
+      };
+    const o = obj as Record<string, unknown>;
+    const type = typeof o.type === 'string' ? o.type : '';
+    const ref = typeof o.ref === 'string' ? o.ref : '';
+    if (!('type' in o)) bad.push('缺少 type。');
+    else if (typeof o.type !== 'string') bad.push('type 必須是字串。');
+    if (!('ref' in o)) bad.push('缺少 ref。');
+    else if (typeof o.ref !== 'string') bad.push('ref 必須是字串。');
+    if (type && !TYPES.includes(type))
+      return {
+        status: 'ignored' as Status,
+        type,
+        ref,
+        bad,
+        info: [`原文沒有定義「${type}」這種類型：匯入的錢包應該忽略這筆紀錄。`],
+      };
+    if (type && ref) {
+      const e = checkRef(type, ref);
+      if (e) bad.push(e);
+    }
+    if ('label' in o) {
+      if (typeof o.label !== 'string') bad.push('label 必須是字串。');
+      else if ([...o.label].length > 255)
+        info.push(
+          `label 有 ${[...o.label].length} 個字元，超過建議的 255：匯入的錢包可能截斷，並應提醒使用者。`
+        );
+    } else info.push('沒有 label：匯入的錢包不應更動原本的標籤。');
+    if ('origin' in o) {
+      if (typeof o.origin !== 'string') bad.push('origin 必須是字串。');
+      else if (/[xtyzuv]pub[1-9A-HJ-NP-Za-km-z]{20,}|#/.test(o.origin))
+        bad.push('origin 只能有金鑰來源資訊，不能含真正的金鑰、子路徑或校驗碼。');
+    }
+    if ('spendable' in o) {
+      if (type !== 'output') bad.push('spendable 只能出現在 type 為 output 的紀錄。');
+      if (o.spendable === 'false' || o.spendable === 'true')
+        bad.push(`spendable 寫成了字串 "${o.spendable}"：要寫不加引號的 true／false。`);
+      else if (typeof o.spendable !== 'boolean') bad.push('spendable 必須是 true 或 false。');
+    }
+    const known = ['type', 'ref', 'label', 'origin', 'spendable'];
+    const extra = Object.keys(o).filter((k) => !known.includes(k));
+    const allowed = EXTRA[type] ?? [];
+    const addl = extra.filter((k) => allowed.includes(k));
+    const other = extra.filter((k) => !allowed.includes(k));
+    if (addl.length) info.push(`附加欄位：${addl.join('、')}（原文「Additional Fields」一節）。`);
+    if (other.length) info.push(`原文沒有為 ${type || '這種紀錄'} 定義的鍵：${other.join('、')}。`);
+    return { status: (bad.length ? 'bad' : 'ok') as Status, type, ref, bad, info };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const input = root.querySelector<HTMLTextAreaElement>('[data-lb-in]')!;
+    const err = root.querySelector<HTMLElement>('.lb-err');
+    const note = root.querySelector<HTMLElement>('[data-lb-note]')!;
+    const verdict = root.querySelector<HTMLElement>('[data-lb-verdict]')!;
+    const rows = root.querySelector<HTMLElement>('[data-lb-rows]')!;
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-lb-preset]')];
+
+    const render = () => {
+      const pi = presets.findIndex((p) => p.text === input.value);
+      btns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === pi)));
+      note.innerHTML = pi >= 0 ? presets[pi].note : '自訂內容：逐行即時檢查。';
+      const text = input.value.replace(/\n$/, '');
+      if (text.trim() === '') {
+        reflect(input, err, { ok: false, error: '請貼上至少一行 JSON。' });
+        verdict.textContent = '—';
+        rows.innerHTML = '';
+        return;
+      }
+      reflect(input, err, { ok: true, value: text });
+      const lines = text.split('\n');
+      const res = lines.map((l) =>
+        l.trim() === ''
+          ? {
+              status: 'bad' as Status,
+              type: '?',
+              ref: '',
+              bad: ['空行：每一行都必須是一個 JSON 物件。'],
+              info: [] as string[],
+            }
+          : checkLine(l.replace(/\r$/, ''))
+      );
+      const n = (s: Status) => res.filter((r) => r.status === s).length;
+      verdict.innerHTML = `${lines.length} 行：<span class="lb-ok">${n('ok')} 筆可匯入</span>${n('ignored') ? `、<span class="lb-muted">${n('ignored')} 筆會被忽略</span>` : ''}${n('bad') ? `、<span class="lb-bad">${n('bad')} 筆有錯</span>` : ''}`;
+      rows.innerHTML = res
+        .map(
+          (r, i) =>
+            `<li class="lb-row${r.status === 'bad' ? ' bad' : ''}"><span class="lb-head"><span>第 ${i + 1} 行</span><span class="lb-type">${esc(r.type)}</span>${r.ref ? `<span class="lb-ref">${esc(cut(r.ref))}</span>` : ''}<span class="${r.status === 'ok' ? 'lb-ok' : r.status === 'bad' ? 'lb-bad' : 'lb-muted'}">${r.status === 'ok' ? '✓ 可匯入' : r.status === 'bad' ? '✗ 有錯' : '略過'}</span></span>${r.bad.length || r.info.length ? `<ul>${[...r.bad.map((b) => `<li class="lb-bad">${esc(b)}</li>`), ...r.info.map((x) => `<li>${esc(x)}</li>`)].join('')}</ul>` : ''}</li>`
+        )
+        .join('');
+    };
+
+    const onBtn = (e: Event) => {
+      input.value = presets[Number((e.currentTarget as HTMLElement).dataset.lbPreset)].text;
+      render();
+    };
+    btns.forEach((b) => b.addEventListener('click', onBtn));
+    input.addEventListener('input', render);
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onBtn));
+      input.removeEventListener('input', render);
+    });
+    input.value = presets[0].text;
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp3-lb]').forEach(mount)
+  );
+</script>

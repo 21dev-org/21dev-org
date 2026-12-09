@@ -1,293 +1,180 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Bp3PsbtParse, { type PsbtPreset } from '@/components/doc/Bp3PsbtParse.astro';
+// extracted by script from bip-0370.mediawiki at bitcoin/bips@0eb2775 (lines 302–507)
+import fx from '../../../tests/fixtures/bip370-vectors.json';
+
+const order = ['locktime', 'valid', 'invalid'];
+const groupOf = (g: string) => (g.startsWith('locktime:') ? 'locktime' : g);
+const vecs = [...fx.vectors].sort(
+  (a, b) =>
+    order.indexOf(groupOf(a.group)) - order.indexOf(groupOf(b.group)) ||
+    Number(a.hexLine) - Number(b.hexLine)
+);
+const presets: PsbtPreset[] = vecs.map((v) => {
+  const line = Number(v.hexLine);
+  const g = groupOf(v.group);
+  const lockRaw = g === 'locktime' ? v.group.slice('locktime:'.length) : undefined;
+  const short = (s: string) => (s.length > 64 ? s.slice(0, 62) + '…' : s);
+  return {
+    label: `第 ${line} 行${v.case ? ' · ' + short(v.case) : ''}`,
+    group: g,
+    hex: v.hex,
+    line,
+    expect: g === 'invalid' ? 'invalid' : 'valid',
+    note: v.case ?? '',
+    ...(lockRaw !== undefined ? { lock: lockRaw === 'none' ? null : Number(lockRaw) } : {}),
+  };
+});
+const groups = [
+  { id: 'locktime', name: '決定鎖定時間（第 461–507 行）' },
+  { id: 'valid', name: '有效的 PSBTv2' },
+  { id: 'invalid', name: '無效的 PSBTv2' },
+];
 ---
 
 <BipLayout number={370}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    PSBT v2 是對 BIP-174 (PSBT v0) 的重大改進。它重新設計了 PSBT 的結構，
-    使其更適合多方交易構建協議，如 CoinJoin 和交互式交易構建。
+  <TLDR tone="bitcoin">
+    <p>① PSBT 版本 0 的全域未簽名交易一旦建立就不能改，無法再加入新的輸入或輸出。</p>
+    <p>② 版本 2 拿掉全域未簽名交易，把交易版本、鎖定時間、每個輸入與輸出的欄位都放進各自的 map。</p>
+    <p>③ 新增建構者（Constructor）角色與可修改旗標，鎖定時間則由各輸入的需求推算出來。</p>
+  </TLDR>
+
+  <h2>版本 0 的限制</h2>
+  <p>
+    <a href="/bips/bip-0174">BIP-174</a> 的 PSBT 版本 0 把整筆未簽名交易放在全域 map 裡，這筆交易固定不能改，所以無法再加入輸入或輸出。PSBT
+    版本 2（PSBTv2）就是要解決這個問題。
+  </p>
+  <p>
+    附帶的好處是：某個輸入或輸出的所有資訊，都在它自己的 input map 或 output map 裡。版本 0
+    要從兩個地方拼湊：該輸入／輸出的 map，以及全域的未簽名交易。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">PSBT v0 的限制</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">原始 PSBT 格式存在一些限制：</p>
-
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">不可修改</strong
-        >：創建後無法添加/移除輸入輸出</span
+  <h2>新的欄位</h2>
+  <p>
+    PSBTv2 只規定新欄位，以及哪些欄位必須有、哪些不能有：<code>PSBT_GLOBAL_UNSIGNED_TX</code> 在版本 2
+    必須排除；<code>PSBT_GLOBAL_VERSION</code>
+    必須存在並設為 2。版本 1 被跳過，因為版本 0 在口頭上常被叫做「版本 1」，為了避免混淆。
+  </p>
+  <table>
+    <thead><tr><th>map</th><th>欄位</th><th>版本 2</th></tr></thead>
+    <tbody>
+      <tr><td>全域</td><td><code>PSBT_GLOBAL_TX_VERSION</code>（0x02）</td><td>必須有</td></tr>
+      <tr
+        ><td>全域</td><td><code>PSBT_GLOBAL_FALLBACK_LOCKTIME</code>（0x03）</td><td>可以有</td></tr
       >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">完整交易必須存在</strong
-        >：全域欄位包含完整的未簽章交易</span
+      <tr>
+        <td>全域</td><td
+          ><code>PSBT_GLOBAL_INPUT_COUNT</code>（0x04）、<code>PSBT_GLOBAL_OUTPUT_COUNT</code
+          >（0x05）</td
+        ><td>必須有</td>
+      </tr>
+      <tr><td>全域</td><td><code>PSBT_GLOBAL_TX_MODIFIABLE</code>（0x06）</td><td>可以有</td></tr>
+      <tr>
+        <td>輸入</td><td
+          ><code>PSBT_IN_PREVIOUS_TXID</code>（0x0e）、<code>PSBT_IN_OUTPUT_INDEX</code>（0x0f）</td
+        ><td>必須有</td>
+      </tr>
+      <tr>
+        <td>輸入</td><td
+          ><code>PSBT_IN_SEQUENCE</code>（0x10）、<code>PSBT_IN_REQUIRED_TIME_LOCKTIME</code
+          >（0x11）、<code>PSBT_IN_REQUIRED_HEIGHT_LOCKTIME</code>（0x12）</td
+        ><td>可以有</td>
+      </tr>
+      <tr
+        ><td>輸出</td><td
+          ><code>PSBT_OUT_AMOUNT</code>（0x03）、<code>PSBT_OUT_SCRIPT</code>（0x04）</td
+        ><td>必須有</td></tr
       >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">角色混淆</strong>：Creator 和 Updater
-        角色難以分離</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">多方困難</strong>：不適合 CoinJoin
-        等需要動態構建的協議</span
-      >
-    </li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">v2 的關鍵改進</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">1. 交易欄位分散存儲</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    v2 不再在全域區域存儲完整的未簽章交易。相反，交易的各個部分（版本、locktime、輸入、輸出）
-    分別存儲在各自的區域，允許獨立修改。
+    </tbody>
+  </table>
+  <p>
+    <code>PSBT_GLOBAL_TX_MODIFIABLE</code> 是 8 位元的旗標：bit 0 表示可以增刪輸入，bit 1 表示可以增刪輸出，bit
+    2 表示交易裡有 SIGHASH_SINGLE 簽章，它對應的輸入與輸出必須保持配對。時間鎖定欄位也有範圍：以時間戳表示的必須
+    ≥ 500000000，以高度表示的必須大於 0 且小於 500000000。
   </p>
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-xs overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"
-      set:html={`
-PSBT v0 結構：
-├── Global
-│   ├── PSBT_GLOBAL_UNSIGNED_TX (完整交易)
-│   └── ...
-├── Inputs[...]
-└── Outputs[...]
-
-PSBT v2 結構：
-├── Global
-│   ├── PSBT_GLOBAL_TX_VERSION
-│   ├── PSBT_GLOBAL_FALLBACK_LOCKTIME
-│   ├── PSBT_GLOBAL_INPUT_COUNT
-│   ├── PSBT_GLOBAL_OUTPUT_COUNT
-│   └── ...
-├── Inputs[...]
-│   ├── PSBT_IN_PREVIOUS_TXID
-│   ├── PSBT_IN_OUTPUT_INDEX
-│   ├── PSBT_IN_SEQUENCE
-│   └── ...
-└── Outputs[...]
-    ├── PSBT_OUT_AMOUNT
-    ├── PSBT_OUT_SCRIPT
-    └── ...`}
-    />
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">2. 可修改狀態</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    新增 <code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded"
-      >PSBT_GLOBAL_TX_MODIFIABLE</code
-    > 欄位， 明確指示 PSBT 是否可以被修改。這允許 Constructor 角色動態添加輸入和輸出。
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">可修改標誌</p>
-    <div class="grid md:grid-cols-3 gap-4 text-sm">
-      <div>
-        <p class="font-mono text-bitcoin-500">Bit 0</p>
-        <p class="text-[var(--text-secondary)]">可添加輸入</p>
-      </div>
-      <div>
-        <p class="font-mono text-bitcoin-500">Bit 1</p>
-        <p class="text-[var(--text-secondary)]">可添加輸出</p>
-      </div>
-      <div>
-        <p class="font-mono text-bitcoin-500">Bit 2</p>
-        <p class="text-[var(--text-secondary)]">有 SIGHASH_SINGLE</p>
-      </div>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">3. 新角色：Constructor</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    v2 引入 Constructor 角色，負責添加輸入和輸出。這與 Updater（添加簽章資訊）明確分離。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">v2 角色模型</h2>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="PSBT v0 與 v2 角色模型比較">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">角色</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">v0</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">v2</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-semibold">Creator</td>
-          <td class="py-2">創建完整交易框架</td>
-          <td class="py-2">創建空 PSBT（只有版本）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-semibold">Constructor</td>
-          <td class="py-2 text-[var(--text-tertiary)]">不存在</td>
-          <td class="py-2 text-green-500">添加輸入和輸出</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-semibold">Updater</td>
-          <td class="py-2">添加所有資訊</td>
-          <td class="py-2">只添加簽章所需資訊</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-semibold">Signer</td>
-          <td class="py-2">簽章</td>
-          <td class="py-2">簽章（相同）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-semibold">Combiner</td>
-          <td class="py-2">合併</td>
-          <td class="py-2">合併（相同）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-semibold">Finalizer</td>
-          <td class="py-2">完成</td>
-          <td class="py-2">完成（相同）</td>
-        </tr>
-        <tr>
-          <td class="py-2 font-semibold">Extractor</td>
-          <td class="py-2">提取</td>
-          <td class="py-2">提取（相同）</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">多方交易構建</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    PSBT v2 特別適合需要多方參與的協議：
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">CoinJoin 示例</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <ol class="space-y-2 text-sm text-[var(--text-secondary)]">
-      <li>1. 協調者創建空 PSBT v2</li>
-      <li>2. 參與者 A 作為 Constructor 添加自己的輸入和輸出</li>
-      <li>3. 參與者 B 添加自己的輸入和輸出</li>
-      <li>4. 參與者 C 添加自己的輸入和輸出</li>
-      <li>5. 協調者鎖定 PSBT（設置不可修改）</li>
-      <li>6. 每個參與者作為 Signer 簽署自己的輸入</li>
-      <li>7. 合併、完成、廣播</li>
-    </ol>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">新增全域欄位</h2>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="PSBT v2 新增全域欄位">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">欄位</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">說明</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-xs">PSBT_GLOBAL_TX_VERSION</td>
-          <td class="py-2">交易版本號</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-xs">PSBT_GLOBAL_FALLBACK_LOCKTIME</td>
-          <td class="py-2">預設 locktime</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-xs">PSBT_GLOBAL_INPUT_COUNT</td>
-          <td class="py-2">輸入數量</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-xs">PSBT_GLOBAL_OUTPUT_COUNT</td>
-          <td class="py-2">輸出數量</td>
-        </tr>
-        <tr>
-          <td class="py-2 font-mono text-xs">PSBT_GLOBAL_TX_MODIFIABLE</td>
-          <td class="py-2">可修改標誌</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">新增輸入/輸出欄位</h2>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="PSBT v2 新增輸入輸出欄位">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">欄位</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">類型</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">說明</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-xs">PSBT_IN_PREVIOUS_TXID</td>
-          <td class="py-2">Input</td>
-          <td class="py-2">前序交易 ID</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-xs">PSBT_IN_OUTPUT_INDEX</td>
-          <td class="py-2">Input</td>
-          <td class="py-2">前序輸出索引</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-xs">PSBT_IN_SEQUENCE</td>
-          <td class="py-2">Input</td>
-          <td class="py-2">nSequence 值</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-xs">PSBT_OUT_AMOUNT</td>
-          <td class="py-2">Output</td>
-          <td class="py-2">輸出金額（聰）</td>
-        </tr>
-        <tr>
-          <td class="py-2 font-mono text-xs">PSBT_OUT_SCRIPT</td>
-          <td class="py-2">Output</td>
-          <td class="py-2">輸出腳本</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">向後相容</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    PSBT v2 與 v0 不直接相容。轉換規則如下：
-  </p>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>v0 可以轉換為 v2（分解未簽章交易）</li>
-    <li>v2 可以轉換為 v0（重建未簽章交易，僅當不可修改時）</li>
-    <li>版本號存儲在 PSBT_GLOBAL_VERSION 欄位</li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0174"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-174</a
-        >：PSBT v0（原始格式）</span
-      >
+  <h2>決定鎖定時間</h2>
+  <p>沒有全域交易之後，交易的 nLockTime 要從欄位推算：</p>
+  <ol>
+    <li>
+      沒有任何輸入指定 <code>REQUIRED_TIME_LOCKTIME</code> 或 <code>REQUIRED_HEIGHT_LOCKTIME</code
+      >：用 <code>PSBT_GLOBAL_FALLBACK_LOCKTIME</code>，沒有就是 0；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>BIP-371：Taproot PSBT 欄位</span>
+    <li>
+      有輸入指定時：只看這些輸入，選它們<strong>都有</strong
+      >的那一種（沒指定的輸入、兩種都指定的輸入，兩種都接受）；
     </li>
+    <li>取該種類的最大值；</li>
+    <li>
+      兩種都可行時（有輸入兩種都指定），必須選高度：簽署者的簽章會承諾鎖定時間，選錯交易就無效，而比特幣的時間單位本來就是區塊高度。
+    </li>
+  </ol>
+  <p>
+    鎖定時間也決定 PSBTv2 的唯一識別：用 PSBT 裡的資訊組出未簽名交易、計算
+    txid。因為更新者與合併者可以改 sequence，這筆交易的 sequence 一律設為
+    0，鎖定時間則照上面的方式算。
+  </p>
+  <Bp3PsbtParse
+    label="Fig. 1"
+    presets={presets}
+    groups={groups}
+    caption="向量取自 bitcoin/bips@0eb2775 的 bip-0370.mediawiki 第 302–507 行。10 個鎖定時間向量算出的 nLockTime 都與原文一致（包括兩種都可行時選高度、以及沒有共同類型而無法決定的情況）；14 個有效 PSBTv2 都能解析；24 個無效 PSBTv2 都被擋下，並指出違反的規則與原文行號。"
+  />
+
+  <h2>角色的變化</h2>
+  <table>
+    <thead><tr><th>角色</th><th>版本 2 的規定</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>建立者</td><td
+          >建立 0 個輸入、0 個輸出的 PSBT，版本設為 2，並應設定 fallback
+          鎖定時間。要交給別人加輸入輸出時，必須有 <code>TX_MODIFIABLE</code> 並設好旗標，交易版本至少為
+          2</td
+        >
+      </tr>
+      <tr>
+        <td>建構者（新）</td><td
+          >依可修改旗標加入輸入與輸出，同步更新輸入／輸出計數；新輸入的時間鎖類型與既有輸入不相容，或在已有簽章時會改變交易的鎖定時間，就不得加入</td
+        >
+      </tr>
+      <tr><td>更新者</td><td>可以設定 sequence</td></tr>
+      <tr>
+        <td>簽署者</td><td
+          >簽完要更新可修改旗標：簽章不用 ANYONECANPAY 就關掉「可增刪輸入」；不用 SIGHASH_NONE
+          就關掉「可增刪輸出」；用了 SIGHASH_SINGLE 就設「有 SIGHASH_SINGLE」</td
+        >
+      </tr>
+      <tr>
+        <td>輸入最終化者</td><td
+          >清理已最終化的輸入時，必須保留前一筆 txid、輸出索引、sequence 與兩個鎖定時間欄位</td
+        >
+      </tr>
+      <tr><td>交易萃取者</td><td>用 PSBTv2 的欄位組出交易，鎖定時間照前一節決定</td></tr>
+    </tbody>
+  </table>
+  <Callout type="info" title="原文的欄位名稱不一致">
+    <p>
+      BIP-370 的建構者一節把輸出欄位寫成 PSBT_OUT_VALUE、PSBT_OUT_OUTPUT_SCRIPT，時間鎖寫成
+      …_TIMELOCK；欄位表裡的名稱是 PSBT_OUT_AMOUNT、PSBT_OUT_SCRIPT 與
+      …_LOCKTIME。本頁一律用欄位表的名稱。
+    </p>
+  </Callout>
+
+  <h2>相容性</h2>
+  <p>
+    PSBTv2 與版本 0 共用 BIP-174 的通用格式，版本 0 的解析器只要支援新欄位就能解析版本 2。但兩者因為 <code
+      >PSBT_GLOBAL_VERSION</code
+    >
+    而互不相容，這是刻意的，為的是在版本 2 拿掉全域未簽名交易。要轉回版本 0，可以用版本 2 的欄位組出未簽名交易。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/psbt">PSBT</a>：Bitcoin Core 的 PSBT RPC</li>
+    <li><a href="/tech/bitcoin-core/timelock">時間鎖</a>：nLockTime 的高度與時間戳</li>
+    <li><a href="/tech/bitcoin-core/coinjoin">CoinJoin</a>：多方各自加入輸入與輸出的交易</li>
   </ul>
 </BipLayout>

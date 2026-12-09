@@ -1,0 +1,257 @@
+---
+/**
+ * BIP 322 "simple" signature verifier (bip-0322.mediawiki):
+ *  message_hash = sha256_tag("BIP0322-signed-message", m) (lines 148–151),
+ *  to_spend / to_sign virtual transactions (lines 134–163), then checks the witness
+ *  stack against message_challenge for P2WPKH, standard P2WSH multisig and P2TR key path.
+ *  Anything else ends as "inconclusive" (line 251). Engine: ./Bp3Msg.ts.
+ * Presets: bip-0322/basic-test-vectors.json (tests/fixtures/bip322-basic-test-vectors.json).
+ * Private keys in that file are never shown.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+export interface MsgPreset {
+  label: string;
+  group: 'hash' | 'simple' | 'error';
+  message: string;
+  address: string;
+  signature: string;
+  note: string;
+  /** tx_hashes vectors */
+  expect?: { message_hash: string; to_spend: string; to_sign: string };
+  /** simple → valid, error → invalid */
+  verdict?: 'valid' | 'invalid';
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: MsgPreset[];
+}
+const { label = '互動圖', title = '驗證一個 BIP-322 簡單簽章', caption, presets } = Astro.props;
+const GROUP = { hash: '雜湊與 txid', simple: '有效的簡單簽章', error: '應該無效的簽章' } as const;
+const inputCls =
+  'mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="選向量 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp3-msg data-presets={JSON.stringify(presets)}>
+    <label class="block">
+      <span class="v-label">原文測試向量</span>
+      <select
+        data-mg-pick
+        class="mt-1.5 h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 text-sm text-[var(--text-primary)]"
+      >
+        {
+          (['hash', 'simple', 'error'] as const).map((g) => (
+            <optgroup label={GROUP[g]}>
+              {presets
+                .map((p, i) => ({ p, i }))
+                .filter(({ p }) => p.group === g)
+                .map(({ p, i }) => (
+                  <option value={i}>{p.label}</option>
+                ))}
+            </optgroup>
+          ))
+        }
+        <option value="-1" disabled>（自訂）</option>
+      </select>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">訊息（照原樣，不加長度前綴）</span>
+      <textarea data-mg-msg rows="2" class={inputCls} spellcheck="false" autocomplete="off"
+      ></textarea>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">地址</span>
+      <input data-mg-addr type="text" class={inputCls} spellcheck="false" autocomplete="off" />
+      <span class="mg-err mt-1 block text-[12px]" hidden></span>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">簽章（smp／ful／pof 前綴 + Base64）</span>
+      <textarea data-mg-sig rows="3" class={inputCls} spellcheck="false" autocomplete="off"
+      ></textarea>
+    </label>
+
+    <p class="mt-4 text-sm font-semibold" aria-live="polite" data-mg-verdict>—</p>
+    <p class="mt-1 text-[13px] text-[var(--text-secondary)]" data-mg-expect></p>
+    <ol class="mt-3 grid gap-2" data-mg-steps></ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp3-msg] textarea,
+  [data-bp3-msg] input {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp3-msg] textarea {
+    resize: vertical;
+  }
+  [data-bp3-msg] [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp3-msg] .mg-err {
+    color: var(--danger-ink);
+  }
+  [data-bp3-msg] :global(.mg-step) {
+    display: grid;
+    gap: 0.15rem;
+    border: 1px solid var(--border-default);
+    border-radius: 0.6rem;
+    padding: 0.45rem 0.7rem;
+    background: var(--surface-elevated);
+  }
+  @media (min-width: 640px) {
+    [data-bp3-msg] :global(.mg-step) {
+      grid-template-columns: 10rem minmax(0, 1fr);
+      gap: 0.75rem;
+    }
+  }
+  [data-bp3-msg] :global(.mg-step.bad) {
+    border-color: var(--danger);
+  }
+  [data-bp3-msg] :global(.mg-step b) {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+  [data-bp3-msg] :global(.mg-step span) {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp3-msg] :global(.mg-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp3-msg] :global(.mg-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-bp3-msg] :global(.mg-muted) {
+    color: var(--text-tertiary);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect } from '@/lib/validate';
+  import { verify, addressToSpk } from './Bp3Msg';
+
+  type Preset = {
+    label: string;
+    group: 'hash' | 'simple' | 'error';
+    message: string;
+    address: string;
+    signature: string;
+    note: string;
+    expect?: { message_hash: string; to_spend: string; to_sign: string };
+    verdict?: 'valid' | 'invalid';
+  };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const NAME = { valid: '有效', invalid: '無效', inconclusive: '無法判斷（inconclusive）' };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const pick = q<HTMLSelectElement>('[data-mg-pick]');
+    const msg = q<HTMLTextAreaElement>('[data-mg-msg]');
+    const addr = q<HTMLInputElement>('[data-mg-addr]');
+    const sig = q<HTMLTextAreaElement>('[data-mg-sig]');
+    const err = root.querySelector<HTMLElement>('.mg-err');
+    const verdict = q<HTMLElement>('[data-mg-verdict]');
+    const expect = q<HTMLElement>('[data-mg-expect]');
+    const steps = q<HTMLElement>('[data-mg-steps]');
+    let current = -1;
+
+    const render = () => {
+      const same = (p: Preset) =>
+        p.message === msg.value && p.address === addr.value && p.signature === sig.value;
+      // keep the picked vector when several share the same fields (e.g. the empty-signature error)
+      const idx = current >= 0 && same(presets[current]) ? current : presets.findIndex(same);
+      current = idx;
+      pick.value = String(idx);
+      const pr = idx >= 0 ? presets[idx] : null;
+      const a = addressToSpk(addr.value);
+      reflect(addr, err, a.ok ? { ok: true, value: a } : { ok: false, error: a.error });
+      if (!a.ok) {
+        verdict.textContent = '—';
+        expect.textContent = '';
+        steps.innerHTML = '';
+        return;
+      }
+      const r = verify(msg.value, addr.value, sig.value);
+      const want: Record<string, string> = pr?.expect
+        ? {
+            message_hash: pr.expect.message_hash,
+            'to_spend txid': pr.expect.to_spend,
+            'to_sign txid': pr.expect.to_sign,
+          }
+        : {};
+      let hashChecked = 0;
+      let hashOk = 0;
+      steps.innerHTML = r.steps
+        .map((s) => {
+          let tail = '';
+          if (want[s.label] !== undefined) {
+            hashChecked++;
+            if (want[s.label] === s.value) {
+              hashOk++;
+              tail = ' <span class="mg-ok">✓ 與原文一致</span>';
+            } else tail = ` <span class="mg-bad">✗ 原文是 ${esc(want[s.label])}</span>`;
+          }
+          return `<li class="mg-step${s.ok === false ? ' bad' : ''}"><b>${esc(s.label)}</b><span>${esc(s.value)}${tail}</span></li>`;
+        })
+        .join('');
+      const noSig = pr?.group === 'hash' && sig.value.trim() === '';
+      verdict.innerHTML = noSig
+        ? '<span class="mg-muted">沒有簽章</span>：這組向量只檢查訊息雜湊與兩筆虛擬交易的 txid。'
+        : `<span class="${r.verdict === 'valid' ? 'mg-ok' : r.verdict === 'invalid' ? 'mg-bad' : 'mg-muted'}">${NAME[r.verdict]}</span>${r.verdict === 'valid' ? '（簡單格式：T = 0、S = 0）' : ''}：${esc(r.reason)}`;
+      if (pr) {
+        const parts = [`原文向量：${esc(pr.note)}`];
+        if (pr.expect)
+          parts.push(
+            hashOk === hashChecked
+              ? `<span class="mg-ok">${hashOk} / ${hashChecked} 個值一致</span>`
+              : `<span class="mg-bad">${hashChecked - hashOk} 個值不一致</span>`
+          );
+        if (pr.verdict)
+          parts.push(
+            `應該是${NAME[pr.verdict]} ${pr.verdict === r.verdict ? '<span class="mg-ok">（這裡一致）</span>' : '<span class="mg-bad">（這裡不一致）</span>'}`
+          );
+        expect.innerHTML = parts.join(' · ');
+      } else expect.textContent = '自訂輸入：不與原文比對。';
+    };
+
+    const load = (i: number) => {
+      const p = presets[i];
+      current = i;
+      msg.value = p.message;
+      addr.value = p.address;
+      sig.value = p.signature;
+      render();
+    };
+    const onPick = () => {
+      const i = Number(pick.value);
+      if (i >= 0) load(i);
+    };
+    pick.addEventListener('change', onPick);
+    [msg, addr, sig].forEach((e) => e.addEventListener('input', render));
+    onTeardown(() => {
+      pick.removeEventListener('change', onPick);
+      [msg, addr, sig].forEach((e) => e.removeEventListener('input', render));
+    });
+    load(presets.findIndex((p) => p.group === 'simple'));
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp3-msg]').forEach(mount)
+  );
+</script>

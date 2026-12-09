@@ -1,0 +1,437 @@
+---
+/**
+ * BIP 32 key-tree walker. Seed (BIP 32 test vectors 1–4, bip-0032.mediawiki
+ * lines 218–287) or a BIP 39 mnemonic (BIP 84 test vector, bip-0084.mediawiki
+ * lines 69–90) → master key (32:148–152) → CKDpriv down the path (32:74–81).
+ * Every level is serialized (32:130–138) with the version bytes the page passes
+ * in, compared with the vector's expected strings, and — for non-hardened steps —
+ * re-derived from the parent xpub alone with CKDpub (32:87–94) to show both agree.
+ * Engine: ./Bp3Hd.ts. Mnemonics are never editable here; seeds are, with a warning.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+export interface Expect {
+  pub?: string;
+  prv?: string;
+  wif?: string;
+  pubkey?: string;
+  address?: string;
+}
+export interface HdPreset {
+  name: string;
+  seed?: string;
+  mnemonic?: string;
+  passphrase?: string;
+  path: string;
+  expect: Record<string, Expect>;
+  note: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: HdPreset[];
+  versions: { pub: number; prv: number; pubName: string; prvName: string };
+  leaf?: 'p2wpkh';
+}
+const {
+  label = '互動圖',
+  title = '從種子一路推到子金鑰',
+  caption,
+  presets,
+  versions,
+  leaf,
+} = Astro.props;
+const mnemonicMode = presets.some((p) => p.mnemonic);
+const inputCls =
+  'mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="選向量 · 可改路徑" caption={caption} tone="bitcoin">
+  <div
+    data-bp3-hd
+    data-presets={JSON.stringify(presets)}
+    data-versions={JSON.stringify(versions)}
+    data-leaf={leaf ?? ''}
+  >
+    <div class="flex flex-wrap gap-2" role="group" aria-label="測試向量">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-hd-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-hd-note></p>
+
+    <div class="mt-4 grid gap-3">
+      {
+        mnemonicMode ? (
+          <div>
+            <span class="v-label">助記詞（BIP 測試向量，不可編輯）</span>
+            <p class="hd-ro mt-1.5" data-hd-mnemonic />
+            <span class="v-label mt-2 block">密語（passphrase）</span>
+            <p class="hd-ro mt-1.5" data-hd-pass />
+          </div>
+        ) : (
+          <label class="block">
+            <span class="v-label">種子 S（十六進位，128–512 位元）</span>
+            <textarea
+              data-hd-seed
+              rows="2"
+              class={inputCls}
+              spellcheck="false"
+              autocomplete="off"
+            />
+            <span class="hd-err mt-1 block text-[12px]" hidden />
+            <span class="mt-1 block text-[12px] text-[var(--text-tertiary)]">
+              這裡只放 BIP 的公開測試向量。不要貼上真正的種子：任何人拿到它就能推出所有私鑰。
+            </span>
+          </label>
+        )
+      }
+      <label class="block">
+        <span class="v-label">路徑（' 或 H 表示強化）</span>
+        <input data-hd-path type="text" class={inputCls} spellcheck="false" autocomplete="off" />
+        <span class="hd-err mt-1 block text-[12px]" hidden></span>
+      </label>
+    </div>
+
+    <p class="mt-4 text-sm font-semibold" aria-live="polite" data-hd-summary>—</p>
+    <ol class="mt-2 grid gap-2" data-hd-rows></ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp3-hd] textarea,
+  [data-bp3-hd] input {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp3-hd] textarea {
+    resize: vertical;
+  }
+  [data-bp3-hd] [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp3-hd] .hd-err {
+    color: var(--danger-ink);
+  }
+  [data-bp3-hd] .hd-ro {
+    border-radius: 0.75rem;
+    border: 1px dashed var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp3-hd] :global(.hd-row) {
+    border: 1px solid var(--border-default);
+    border-radius: 0.75rem;
+    background: var(--surface-elevated);
+  }
+  [data-bp3-hd] :global(.hd-row > summary) {
+    cursor: pointer;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    align-items: center;
+    padding: 0.6rem 0.85rem;
+    min-height: 2.75rem;
+    font-size: 13px;
+  }
+  [data-bp3-hd] :global(.hd-row dl) {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0 0.85rem 0.85rem;
+  }
+  [data-bp3-hd] :global(.hd-kv) {
+    display: grid;
+    gap: 0.15rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp3-hd] :global(.hd-kv) {
+      grid-template-columns: 7.5rem minmax(0, 1fr);
+      gap: 0.75rem;
+    }
+  }
+  [data-bp3-hd] :global(.hd-kv dt) {
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+  [data-bp3-hd] :global(.hd-kv dd) {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp3-hd] :global(.hd-path) {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp3-hd] :global(.hd-tag) {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  [data-bp3-hd] :global(.hd-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp3-hd] :global(.hd-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-bp3-hd] :global(.hd-muted) {
+    color: var(--text-tertiary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, type Parsed } from '@/lib/validate';
+  import { bytesToHex } from '@/lib/sha256';
+  import {
+    masterFromSeed,
+    mnemonicToSeed,
+    ckdPriv,
+    ckdPub,
+    neuter,
+    serializeX,
+    parsePath,
+    fmtPath,
+    fingerprint,
+    serP,
+    wif,
+    p2wpkh,
+    HARD,
+    type XKey,
+  } from './Bp3Hd';
+
+  type Expect = { pub?: string; prv?: string; wif?: string; pubkey?: string; address?: string };
+  type Preset = {
+    name: string;
+    seed?: string;
+    mnemonic?: string;
+    passphrase?: string;
+    path: string;
+    expect: Record<string, Expect>;
+    note: string;
+  };
+  type Versions = { pub: number; prv: number; pubName: string; prvName: string };
+
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  function parseSeed(raw: string): Parsed<Uint8Array> {
+    const s = raw.trim();
+    if (s === '') return { ok: false, error: '請輸入種子。' };
+    if (!/^[0-9a-f]+$/i.test(s)) return { ok: false, error: '種子只能包含 0–9、a–f。' };
+    if (s.length % 2) return { ok: false, error: '十六進位字元數必須是偶數。' };
+    if (s.length < 32 || s.length > 128)
+      return {
+        ok: false,
+        error: `種子必須在 128–512 位元（32–128 個十六進位字元）之間，目前 ${s.length * 4} 位元。`,
+      };
+    return { ok: true, value: Uint8Array.from(s.match(/../g)!.map((x) => parseInt(x, 16))) };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const V = JSON.parse(root.dataset.versions!) as Versions;
+    const leaf = root.dataset.leaf;
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
+    const seedIn = q<HTMLTextAreaElement>('[data-hd-seed]');
+    const pathIn = q<HTMLInputElement>('[data-hd-path]')!;
+    const note = q<HTMLElement>('[data-hd-note]')!;
+    const rows = q<HTMLElement>('[data-hd-rows]')!;
+    const summary = q<HTMLElement>('[data-hd-summary]')!;
+    const mnEl = q<HTMLElement>('[data-hd-mnemonic]');
+    const passEl = q<HTMLElement>('[data-hd-pass]');
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-hd-preset]')];
+    const errOf = (el: HTMLElement) => el.parentElement!.querySelector<HTMLElement>('.hd-err');
+    let current = 0;
+    let token = 0;
+    const seedCache = new Map<string, Uint8Array>();
+
+    const keyOfPath = (p: string) => {
+      const r = parsePath(p);
+      return r.ok ? r.value.join('/') : p;
+    };
+
+    const render = async () => {
+      const my = ++token;
+      const pr = presets[current];
+      const seedSame =
+        !seedIn || seedIn.value.trim().toLowerCase() === (pr.seed ?? '').toLowerCase();
+      btns.forEach((b, i) => b.setAttribute('aria-pressed', String(seedSame && i === current)));
+      note.innerHTML = seedSame
+        ? pr.note
+        : '已修改種子：下面依你輸入的值即時計算，不再與原文比對。';
+
+      const rp = parsePath(pathIn.value);
+      reflect(pathIn, errOf(pathIn), rp);
+      let seed: Uint8Array;
+      if (seedIn) {
+        const rs = parseSeed(seedIn.value);
+        reflect(seedIn, errOf(seedIn), rs);
+        if (!rs.ok || !rp.ok) {
+          rows.innerHTML = '';
+          summary.textContent = '—';
+          return;
+        }
+        seed = rs.value;
+      } else {
+        if (!rp.ok) {
+          rows.innerHTML = '';
+          summary.textContent = '—';
+          return;
+        }
+        const k = `${pr.mnemonic}\u0000${pr.passphrase ?? ''}`;
+        if (!seedCache.has(k))
+          seedCache.set(k, await mnemonicToSeed(pr.mnemonic!, pr.passphrase ?? ''));
+        seed = seedCache.get(k)!;
+      }
+      const path = rp.value;
+      const m = await masterFromSeed(seed);
+      if (my !== token) return;
+      if (!m.ok) {
+        summary.innerHTML = `<span class="hd-bad">${esc(m.error)}</span>`;
+        rows.innerHTML = '';
+        return;
+      }
+      const expectBy = new Map<string, Expect>();
+      if (seedSame) for (const [p, e] of Object.entries(pr.expect)) expectBy.set(keyOfPath(p), e);
+
+      const chain: { key: XKey; via: string; pubSame?: boolean }[] = [
+        { key: m.key, via: 'master' },
+      ];
+      for (const i of path) {
+        const par = chain[chain.length - 1].key;
+        const r = await ckdPriv(par, i);
+        if (!r.ok) {
+          summary.innerHTML = `<span class="hd-bad">${esc(r.error)}</span>`;
+          break;
+        }
+        let pubSame: boolean | undefined;
+        if (i < HARD) {
+          const rpub = await ckdPub(neuter(par), i);
+          pubSame = rpub.ok && rpub.key.pub.x === r.key.pub.x && rpub.key.pub.y === r.key.pub.y;
+        }
+        chain.push({ key: r.key, via: i >= HARD ? 'hard' : 'normal', pubSame });
+      }
+      if (my !== token) return;
+
+      let checked = 0;
+      let matched = 0;
+      const html: string[] = [];
+      chain.forEach((c, d) => {
+        const ix = path.slice(0, d);
+        const pathStr = fmtPath(ix);
+        const exp = expectBy.get(ix.join('/'));
+        const xpub = serializeX(c.key, V.pub, false);
+        const xprv = serializeX(c.key, V.prv, true);
+        let rowChecked = 0;
+        let rowBad = 0;
+        const cmp = (got: string, want?: string) => {
+          if (want === undefined) return '';
+          checked++;
+          rowChecked++;
+          if (got === want) {
+            matched++;
+            return ' <span class="hd-ok">✓ 與原文一致</span>';
+          }
+          rowBad++;
+          return ` <span class="hd-bad">✗ 原文是 ${esc(want)}</span>`;
+        };
+        const kv = (k: string, v: string) => `<div class="hd-kv"><dt>${k}</dt><dd>${v}</dd></div>`;
+        const items = [
+          kv(V.pubName, esc(xpub) + cmp(xpub, exp?.pub)),
+          kv(V.prvName, esc(xprv) + cmp(xprv, exp?.prv)),
+          kv('chain code', bytesToHex(c.key.chain)),
+          kv(
+            '深度／父指紋／索引',
+            `${c.key.depth} ／ ${bytesToHex(c.key.parentFp)} ／ 0x${c.key.index.toString(16).padStart(8, '0')}`
+          ),
+          kv('自己的指紋', bytesToHex(fingerprint(c.key))),
+        ];
+        if (d > 0)
+          items.push(
+            kv(
+              '只用父 xpub？',
+              c.via === 'hard'
+                ? '<span class="hd-muted">不行：強化推導的 HMAC 輸入含父私鑰（CKDpub 對強化索引回傳失敗）</span>'
+                : c.pubSame
+                  ? '<span class="hd-ok">可以</span>：CKDpub(父 xpub) 算出同一把公鑰'
+                  : '<span class="hd-bad">不一致</span>'
+            )
+          );
+        if (leaf && d === chain.length - 1 && d > 0) {
+          const pk = bytesToHex(serP(c.key.pub));
+          const w = wif(c.key.priv!);
+          const a = p2wpkh(c.key.pub);
+          items.push(kv('公鑰', esc(pk) + cmp(pk, exp?.pubkey)));
+          items.push(kv('私鑰（WIF）', esc(w) + cmp(w, exp?.wif)));
+          items.push(kv('P2WPKH 地址', esc(a) + cmp(a, exp?.address)));
+        }
+        const tag =
+          d === 0
+            ? '主金鑰：HMAC-SHA512("Bitcoin seed", S)'
+            : c.via === 'hard'
+              ? '強化：HMAC(c, 0x00‖k‖i)'
+              : '一般：HMAC(c, K‖i)';
+        const status = rowChecked
+          ? rowBad
+            ? '<span class="hd-bad">✗ 與原文不同</span>'
+            : `<span class="hd-ok">✓ ${rowChecked} 個值與原文一致</span>`
+          : '';
+        html.push(
+          `<li><details class="hd-row"${d === chain.length - 1 ? ' open' : ''}><summary><span class="hd-path">${esc(pathStr)}</span><span class="hd-tag">${tag}</span>${status}</summary><dl>${items.join('')}</dl></details></li>`
+        );
+      });
+      rows.innerHTML = html.join('');
+      summary.innerHTML = checked
+        ? matched === checked
+          ? `<span class="hd-ok">${matched} / ${checked} 個值與原文向量一致</span>`
+          : `<span class="hd-bad">${checked - matched} / ${checked} 個值與原文不同</span>`
+        : '<span class="hd-muted">這條路徑沒有原文向量可比對，數值依輸入即時計算。</span>';
+    };
+
+    const load = (i: number) => {
+      current = i;
+      const pr = presets[i];
+      if (seedIn) seedIn.value = pr.seed ?? '';
+      if (mnEl) mnEl.textContent = pr.mnemonic ?? '';
+      if (passEl) passEl.textContent = pr.passphrase ? pr.passphrase : '（空字串）';
+      pathIn.value = pr.path;
+      void render();
+    };
+    const onBtn = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.hdPreset));
+    const onIn = () => void render();
+    btns.forEach((b) => b.addEventListener('click', onBtn));
+    seedIn?.addEventListener('input', onIn);
+    pathIn.addEventListener('input', onIn);
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onBtn));
+      seedIn?.removeEventListener('input', onIn);
+      pathIn.removeEventListener('input', onIn);
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp3-hd]').forEach(mount)
+  );
+</script>

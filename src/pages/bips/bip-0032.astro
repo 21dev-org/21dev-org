@@ -1,119 +1,230 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Bp3HdDerive, { type HdPreset } from '@/components/doc/Bp3HdDerive.astro';
+import Bp3XkeyCheck from '@/components/doc/Bp3XkeyCheck.astro';
+// extracted by script from bip-0032.mediawiki at bitcoin/bips@0eb2775 (lines 216–308)
+import tv from '../../../tests/fixtures/bip32-vectors.json';
+
+const notes: Record<number, string> = {
+  1: '原文測試向量 1（第 218–238 行）：16 bytes 的種子，路徑交錯強化與一般推導，最後一層的索引是 1000000000。',
+  2: '原文測試向量 2（第 240–260 行）：64 bytes 的種子，用到最大的一般索引 2147483647 再強化（即 2³¹−1 + 2³¹）。',
+  3: '原文測試向量 3（第 262–272 行）：檢查推導時有沒有保留前導零（原文引用 bitcore-lib#47、bip39#58）。',
+  4: '原文測試向量 4（第 274–287 行）：同樣檢查前導零，這次發生在強化推導的私鑰上（原文引用 btcutil#172）。',
+};
+const presets: HdPreset[] = tv.vectors.map((v) => ({
+  name: `向量 ${v.tv}`,
+  seed: v.seed,
+  path: v.chains[v.chains.length - 1].path,
+  expect: Object.fromEntries(v.chains.map((c) => [c.path, { pub: c.pub, prv: c.prv }])),
+  note: notes[v.tv],
+}));
+
+const zh: Record<string, string> = {
+  'pubkey version / prvkey mismatch': '公鑰版本配私鑰資料',
+  'prvkey version / pubkey mismatch': '私鑰版本配公鑰資料',
+  'invalid pubkey prefix 04': '公鑰前綴 04',
+  'invalid prvkey prefix 04': '私鑰前綴 04',
+  'invalid pubkey prefix 01': '公鑰前綴 01',
+  'invalid prvkey prefix 01': '私鑰前綴 01',
+  'zero depth with non-zero parent fingerprint': '深度 0 但父指紋非 0',
+  'zero depth with non-zero index': '深度 0 但索引非 0',
+  'unknown extended key version': '不認得的版本',
+  'private key 0 not in 1..n-1': '私鑰為 0',
+  'private key n not in 1..n-1': '私鑰等於 n',
+  'invalid checksum': '校驗碼錯誤',
+};
+const seen: Record<string, number> = {};
+const invalid = tv.invalid.map((x) => {
+  const base =
+    zh[x.reason] ?? (x.reason.startsWith('invalid pubkey 02') ? '公鑰不在曲線上' : x.reason);
+  seen[base] = (seen[base] ?? 0) + 1;
+  return {
+    key: x.key,
+    label: `${base}（${x.key.slice(0, 4)}）${seen[base] > 1 ? ' #' + seen[base] : ''}`,
+    expect: x.reason,
+    line: x.line,
+  };
+});
+const m1 = tv.vectors[0].chains[0];
+const groups = [
+  { name: '測試向量 5：無效的擴展金鑰', presets: invalid },
+  {
+    name: '測試向量 1：有效的主金鑰',
+    presets: [
+      { key: m1.pub, label: '向量 1 的 m（xpub）', expect: '', line: m1.line + 1 },
+      { key: m1.prv, label: '向量 1 的 m（xprv）', expect: '', line: m1.line + 2 },
+    ],
+  },
+];
 ---
 
 <BipLayout number={32}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    本文件描述了階層式確定性錢包（或稱 "HD 錢包"）：一種可以與多個系統部分或全部共享的錢包，
-    每個系統可以獨立地支出或不支出比特幣。
-  </p>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    該規範旨在為確定性錢包設定標準，使其可以在不同的客戶端之間互換使用。 這讓使用者可以使用任何
-    BIP-32 兼容的錢包軟體來管理他們的比特幣。
-  </p>
+  <TLDR tone="bitcoin">
+    <p>① 一個種子用 HMAC-SHA512 推出主金鑰，再一層層推出一整棵金鑰樹，只要備份種子一次。</p>
+    <p>② 一般推導只用父公鑰就能推出子公鑰；強化推導需要父私鑰，用來隔開帳戶。</p>
+    <p>③ 擴展金鑰序列化成 78 bytes 再做 Base58Check，主網以 xpub、xprv 開頭。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">動機</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    比特幣參考客戶端使用隨機生成的密鑰。為了避免地址重用的不良做法，
-    使用者被建議為每筆交易生成新的接收地址。這意味著錢包需要定期備份， 以確保所有密鑰都被保存。
+  <h2>擴展金鑰：金鑰加上 chain code</h2>
+  <p>
+    原本的參考客戶端隨機產生金鑰；為了不必每筆交易後都備份，預設先在金鑰池裡放 100
+    把備用金鑰。決定性錢包不需要這麼頻繁地備份，還能在不揭露私鑰的情況下算出公鑰：例如讓網店伺服器替每張訂單產生新地址，伺服器卻拿不到花費用的私鑰。BIP-32
+    再把單一條金鑰鏈擴充成一棵樹，讓錢包可以只分享其中一部分。
   </p>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    階層式確定性錢包通過從單一種子派生所有密鑰來解決這個問題。
-    使用者只需要備份一次種子，就可以恢復所有派生的密鑰。
+  <p>
+    為了讓子金鑰不只取決於金鑰本身，每把私鑰與公鑰都額外帶 32 bytes 的 <strong>chain code</strong
+    >：擴展私鑰寫成
+    <code>(k, c)</code>，擴展公鑰寫成 <code>(K, c)</code>，<code>K = point(k)</code>，兩者共用同一個
+    chain code。每把擴展金鑰有 2<sup>31</sup> 個一般子金鑰（索引 0 到 2<sup>31</sup>−1）與 2<sup
+      >31</sup
+    > 個強化子金鑰（2<sup>31</sup> 到 2<sup>32</sup>−1）；<code>i<sub>H</sub></code> 代表 <code
+      >i + 2<sup>31</sup></code
+    >。
   </p>
+  <p>主金鑰從種子產生，種子長度在 128 到 512 位元之間（建議 256 位元）：</p>
+  <pre><code>{`I  = HMAC-SHA512(Key = "Bitcoin seed", Data = S)
+IL = I 的前 32 bytes → 主私鑰；IR = 後 32 bytes → 主 chain code
+parse256(IL) 為 0 或 ≥ n 時，主金鑰無效`}</code></pre>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">密鑰派生</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-32 定義了一個密鑰派生函數，可以從父密鑰派生子密鑰。這個過程是：
+  <h2>子金鑰推導：一般與強化</h2>
+  <p>
+    子金鑰一樣用 HMAC-SHA512 算出，key 是父 chain code，差別在 data 放什麼。I
+    的前半加到父私鑰上（mod n）得到子私鑰，後半成為子 chain code：
   </p>
+  <table>
+    <thead>
+      <tr><th></th><th>一般（i &lt; 2<sup>31</sup>）</th><th>強化（i ≥ 2<sup>31</sup>）</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>HMAC 的 data</td>
+        <td><code>ser<sub>P</sub>(K<sub>par</sub>) ‖ ser<sub>32</sub>(i)</code></td>
+        <td><code>0x00 ‖ ser<sub>256</sub>(k<sub>par</sub>) ‖ ser<sub>32</sub>(i)</code></td>
+      </tr>
+      <tr>
+        <td>只用父公鑰算子公鑰（CKDpub）</td>
+        <td>可以：<code>K<sub>i</sub> = point(I<sub>L</sub>) + K<sub>par</sub></code></td>
+        <td>不行，回傳失敗</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <code>parse<sub>256</sub>(I<sub>L</sub>) ≥ n</code> 或結果為 0（公鑰則是無窮遠點）時，這個索引無效，改用下一個；機率低於
+    2<sup>127</sup> 分之一。從公鑰推出私鑰則不可能。下圖照原文的四組測試向量一路推導，每一層都與原文的
+    xpub、xprv 比對；一般推導的那幾層，另外只用父 xpub 重算一次，結果相同。
+  </p>
+  <Bp3HdDerive
+    label="Fig. 1"
+    presets={presets}
+    versions={{
+      pub: 0x0488b21e,
+      prv: 0x0488ade4,
+      pubName: 'ext pub（xpub）',
+      prvName: 'ext prv（xprv）',
+    }}
+    caption="種子與預期值取自 bitcoin/bips@0eb2775 的 bip-0032.mediawiki 測試向量 1–4。HMAC-SHA512 由瀏覽器的 WebCrypto 計算，橢圓曲線運算由站內的 secp256k1 實作完成；四組向量共 17 層，每層的 xpub 與 xprv 都與原文一致。這些都是公開的測試向量，絕不能拿來收款。"
+  />
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">擴展密鑰</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    普通的比特幣密鑰對由一個私鑰和對應的公鑰組成。BIP-32 引入了「擴展密鑰」的概念，
-    它在普通密鑰的基礎上增加了一個 256 位的「鏈碼」：
+  <h2>金鑰樹與預設錢包結構</h2>
+  <p>
+    <code>m/3<sub>H</sub>/2/5</code> 是 <code
+      >CKDpriv(CKDpriv(CKDpriv(m, 3<sub>H</sub>), 2), 5)</code
+    > 的簡寫；大寫
+    <code>M</code> 開頭表示公鑰推導。只要路徑裡沒有強化索引，「先推私鑰再轉公鑰」與「先轉公鑰再推」結果相同：<code
+      >N(m/a/b/c) = M/a/b/c</code
+    >；但 <code>N(m/a<sub>H</sub>)</code> 不能寫成 <code>N(m)/a<sub>H</sub></code>。
   </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">擴展私鑰</strong>：私鑰 + 鏈碼</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">擴展公鑰</strong>：公鑰 + 鏈碼</span>
-    </li>
+  <p>BIP-32 建議的預設結構只是建議，相容的客戶端不必支援全部：</p>
+  <ul>
+    <li><code>m/i<sub>H</sub>/0/k</code>：第 i 個帳戶外部鏈的第 k 把金鑰，用來產生收款地址；</li>
+    <li><code>m/i<sub>H</sub>/1/k</code>：內部鏈，用於找零等不需對外公布的用途。</li>
   </ul>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">派生路徑</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    派生路徑使用特定的符號表示，例如：
+  <p>原文列出的使用情境：</p>
+  <table>
+    <thead><tr><th>分享什麼</th><th>情境</th></tr></thead>
+    <tbody>
+      <tr><td><code>m</code></td><td>兩個系統共用同一個錢包，都要能花費</td></tr>
+      <tr>
+        <td><code>N(m/*)</code></td><td
+          >稽核：分享所有帳戶的擴展公鑰，能看到所有收支，但拿不到任何私鑰</td
+        >
+      </tr>
+      <tr><td><code>m/i<sub>H</sub></code></td><td>各分公司各用一個帳戶，總部看得到全部</td></tr>
+      <tr>
+        <td><code>N(m/i<sub>H</sub>/0)</code></td><td
+          >經常往來的商業夥伴，或不安全的網店伺服器：只拿到一個帳戶外部鏈的擴展公鑰</td
+        >
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    擴展金鑰以 Hash160（先 SHA-256 再 RIPEMD-160）的序列化公鑰識別，前 4 bytes 稱為<strong
+      >指紋</strong
+    >；指紋只是快速比對父子節點用，軟體必須能處理碰撞。
   </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    m/44'/0'/0'/0/0
-  </div>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">m</code> 表示主私鑰</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">'</code> 表示硬化派生</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>數字表示子密鑰的索引</span>
-    </li>
-  </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">應用場景</h2>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">1.</span>
-      <div>
-        <strong class="text-[var(--text-primary)]">備份與恢復</strong>
-        <p class="text-sm mt-1">只需備份一個種子，即可恢復所有衍生地址和密鑰。</p>
-      </div>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">2.</span>
-      <div>
-        <strong class="text-[var(--text-primary)]">地址生成</strong>
-        <p class="text-sm mt-1">商家可以使用擴展公鑰生成新地址，而無需存取私鑰。</p>
-      </div>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">3.</span>
-      <div>
-        <strong class="text-[var(--text-primary)]">組織結構</strong>
-        <p class="text-sm mt-1">公司可以為不同部門派生不同的密鑰分支，實現審計功能。</p>
-      </div>
-    </li>
-  </ul>
+  <h2>序列化與匯入檢查</h2>
+  <p>
+    擴展金鑰序列化成 78 bytes，再加 4 bytes 雙重 SHA-256 校驗碼後做 Base58 編碼，得到 111 個字元：
+  </p>
+  <table>
+    <thead><tr><th>bytes</th><th>欄位</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>4</td><td
+          >版本：主網 <code>0x0488B21E</code>（xpub）、<code>0x0488ADE4</code>（xprv）；測試網 <code
+            >0x043587CF</code
+          >（tpub）、<code>0x04358394</code>（tprv）</td
+        >
+      </tr>
+      <tr><td>1</td><td>深度：主金鑰為 0，第一層為 1……</td></tr>
+      <tr><td>4</td><td>父金鑰的指紋（主金鑰為 0）</td></tr>
+      <tr><td>4</td><td>子索引 <code>ser<sub>32</sub>(i)</code>（主金鑰為 0）</td></tr>
+      <tr><td>32</td><td>chain code</td></tr>
+      <tr>
+        <td>33</td><td
+          >公鑰 <code>ser<sub>P</sub>(K)</code>，或私鑰 <code>0x00 ‖ ser<sub>256</sub>(k)</code></td
+        >
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    匯入擴展公鑰時，實作必須確認公鑰的 X 座標在曲線上。原文的測試向量 5 列出 16
+    個必須被拒絕的擴展金鑰，各自瞄準一個容易漏掉的檢查：
+  </p>
+  <Bp3XkeyCheck
+    label="Fig. 2"
+    groups={groups}
+    caption="金鑰與「原文的說明」取自 bip-0032.mediawiki 第 289–308 行（測試向量 5）。16 個無效金鑰在這裡都被拒絕，而且擋下的理由與原文的說明一致；紅框標出出錯的欄位。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0039"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-39</a
-        >：助記詞標準，用於生成 BIP-32 種子</span
-      >
+  <h2>安全性：小心擴展公鑰</h2>
+  <p>BIP-32 預期的安全性質包括：</p>
+  <ul>
+    <li>
+      拿到子擴展私鑰與索引，要找出父私鑰，沒有比暴力破解 2<sup>256</sup> 次 HMAC-SHA512 更快的方法；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>BIP-44：多帳戶階層結構標準</span>
+    <li>拿到多把索引不同的擴展私鑰，要判斷它們是否來自同一把父金鑰，同樣沒有更快的方法。</li>
+  </ul>
+  <p>
+    反過來，下面兩件事<strong>並不</strong>困難：從父擴展公鑰與子公鑰找出索引
+    i；以及從父擴展公鑰加上任何一把一般推導的子私鑰，算出父私鑰。
+  </p>
+  <Callout type="warning" title="xpub 加上一把子私鑰 = 父私鑰">
+    <p>
+      知道父擴展公鑰，再加上任何一把從它一般推導出的子私鑰，就等於知道父擴展私鑰，以及它底下的所有私鑰與公鑰。所以擴展公鑰要比一般公鑰更小心保管；這也是帳戶層使用強化推導的原因：帳戶以下的私鑰外洩，不會連累主金鑰或其他帳戶。
+    </p>
+  </Callout>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/hd-wallets">HD 錢包</a>：Bitcoin Core 怎麼用 BIP-32 管理金鑰
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>BIP-84：原生 SegWit 派生路徑標準</span>
-    </li>
+    <li><a href="/tech/bitcoin-core/descriptors">輸出描述符</a>：用 xpub 與路徑描述一整組地址</li>
+    <li><a href="/tech/bitcoin-core/base58">Base58</a>：xpub 字串的編碼與校驗碼</li>
+    <li><a href="/tech/bitcoin-core/watchonly">觀察錢包</a>：只匯入公鑰也能追蹤餘額</li>
   </ul>
 </BipLayout>

@@ -1,152 +1,144 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Bp3Mnemonic, { type MnPreset } from '@/components/doc/Bp3Mnemonic.astro';
+
+// BIP 39's own vectors live in an external file (trezor/python-mnemonic vectors.json,
+// bip-0039.mediawiki line 133); the mnemonic used here is the one printed in
+// bip-0084.mediawiki line 69, with its rootpriv on line 70 as the check value.
+const MN =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const ROOT =
+  'zprvAWgYBBk7JR8Gjrh4UJQ2uJdG1r3WNRRfURiABBE3RvMXYSrRJL62XuezvGdPvG6GFBZduosCc1YP5wixPox7zhZLfiUm8aunE96BBa4Kei5';
+const presets: MnPreset[] = [
+  {
+    name: 'BIP 84 測試向量',
+    mnemonic: MN,
+    passphrase: '',
+    note: '這句助記詞印在 BIP-84 第 69 行；它的 BIP 32 主私鑰印在第 70 行（rootpriv，以 zprv 版本序列化），下面會拿來比對。',
+    expectRoot: { key: ROOT, version: 0x04b2430c, line: 'BIP-84 第 70 行' },
+  },
+  {
+    name: '最後一字改錯',
+    mnemonic: MN.replace(/about$/, 'abandon'),
+    passphrase: '',
+    note: '把最後一個字從 about 換成 abandon：每個字都在字表裡，但最後 4 位元校驗碼不符。',
+  },
+  {
+    name: '同一句加上密語',
+    mnemonic: MN,
+    passphrase: 'TREZOR',
+    note: '同一句助記詞，密語改成 TREZOR（BIP-39 測試向量統一使用的密語，第 130–131 行）：得到完全不同的種子與主金鑰。',
+  },
+];
 ---
 
 <BipLayout number={39}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    本 BIP 描述了一種使用助記碼或句子（一組易於記憶的單詞）生成確定性錢包的實現方式。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 把 128–256 位元的隨機熵加上 SHA256 校驗碼，每 11 位元換成一個英文字，得到 12–24
+      個字的助記詞。
+    </p>
+    <p>② 助記詞與「mnemonic」加密語，經 PBKDF2-HMAC-SHA512 跑 2048 次，得到 64 bytes 的種子。</p>
+    <p>③ 種子再交給 BIP-32 推出整棵金鑰樹；換一個密語，就是另一個錢包。</p>
+  </TLDR>
+
+  <h2>為什麼用一串字</h2>
+  <p>
+    比起直接處理二進位或十六進位的種子，一句助記詞更適合人：可以抄在紙上，也可以在電話裡念出來。BIP-39
+    的定位是「把電腦產生的隨機數，轉成人看得懂的文字」；它不是讓使用者自己編句子的「腦錢包」。
   </p>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    它由兩部分組成：生成助記詞，以及將其轉換為二進位種子。這個種子後來可以使用 BIP-32
-    或類似方法生成確定性錢包。
+  <p>
+    規格分成兩部分：產生助記詞，以及把助記詞轉成二進位種子，之後再用 BIP-32
+    之類的方法產生決定性錢包。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">動機</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    助記碼或句子優於原始的二進位或十六進位種子表示，因為人類更容易與單詞互動，
-    而不是原始的資料序列。這讓備份和恢復錢包變得更加容易和不易出錯。
+  <h2>從熵到助記詞</h2>
+  <p>
+    先產生 ENT 位元的初始熵，ENT 必須是 32 的倍數，介於 128 到 256 之間。取熵的 SHA256 雜湊的前 <code
+      >ENT / 32</code
+    > 位元當校驗碼，接在熵後面，再每 11 位元切一段；每段是 0–2047 的數字，拿去字表查字。
   </p>
+  <table>
+    <thead><tr><th>熵 ENT（位元）</th><th>校驗碼 CS</th><th>ENT + CS</th><th>字數</th></tr></thead>
+    <tbody>
+      <tr><td>128</td><td>4</td><td>132</td><td>12</td></tr>
+      <tr><td>160</td><td>5</td><td>165</td><td>15</td></tr>
+      <tr><td>192</td><td>6</td><td>198</td><td>18</td></tr>
+      <tr><td>224</td><td>7</td><td>231</td><td>21</td></tr>
+      <tr><td>256</td><td>8</td><td>264</td><td>24</td></tr>
+    </tbody>
+  </table>
+  <p>
+    下圖反過來走：把字換回 11 位元，拆出熵與校驗碼並重算 SHA256
+    檢查，再算出種子。橘色是每句最後的校驗碼位元。
+  </p>
+  <Bp3Mnemonic
+    label="Fig. 1"
+    presets={presets}
+    caption="字表是 bitcoin/bips@0eb2775 的 bip-0039/english.txt（2048 字，逐位元組相同的副本）。預設助記詞與比對用的主私鑰取自 bip-0084.mediawiki 第 69–70 行：以空密語算出的主私鑰與原文一致。PBKDF2 由瀏覽器的 WebCrypto 計算，輸入不會離開這個頁面；這張圖不會替你產生助記詞。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">生成助記詞</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    助記詞必須編碼 128-256 位的熵。熵被分成 11 位的組，每組對應一個單詞：
-  </p>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="助記詞熵與單詞數對照表"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-2 text-left text-[var(--text-primary)]">熵 (bits)</th>
-          <th scope="col" class="px-4 py-2 text-left text-[var(--text-primary)]">校驗和 (bits)</th>
-          <th scope="col" class="px-4 py-2 text-left text-[var(--text-primary)]">總計 (bits)</th>
-          <th scope="col" class="px-4 py-2 text-left text-[var(--text-primary)]">單詞數</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-2 text-[var(--text-secondary)]">128</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">4</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">132</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">12</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-2 text-[var(--text-secondary)]">160</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">5</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">165</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">15</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-2 text-[var(--text-secondary)]">192</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">6</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">198</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">18</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-2 text-[var(--text-secondary)]">224</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">7</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">231</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">21</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-2 text-[var(--text-secondary)]">256</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">8</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">264</td>
-          <td class="px-4 py-2 text-[var(--text-secondary)]">24</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">單詞列表</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BIP-39 定義了一個包含 2048 個英文單詞的標準列表。每個單詞被精心選擇，以確保：
-  </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>只需要前四個字母就可以唯一識別每個單詞</span>
+  <h2>字表</h2>
+  <p>原文列出理想字表的三個特徵：</p>
+  <ul>
+    <li>選字要聰明：只要打前四個字母，就能唯一確定是哪個字；</li>
+    <li>
+      避開相似的字：像 build／built、woman／women、quick／quickly 這種成對的字，既難記又容易出錯；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>避免使用相似的單詞對</span>
+    <li>排序過：可以用二分搜尋查字，也可以用前綴樹（trie）壓縮。</li>
+  </ul>
+  <p>
+    字表可以含有當地文字，但必須以 UTF-8 的 NFKD 正規化編碼。由於絕大多數 BIP-39
+    錢包只支援英文字表，原文<strong>強烈不建議</strong>用非英文字表產生助記詞；真的需要時，也要用
+    bitcoin/bips 裡列出的字表，不要自己發明。
+  </p>
+
+  <h2>從助記詞到種子</h2>
+  <pre><code>{`seed = PBKDF2(
+  PRF        = HMAC-SHA512,
+  password   = 助記詞（UTF-8 NFKD）,
+  salt       = "mnemonic" + 密語（UTF-8 NFKD）,
+  iterations = 2048,
+  dkLen      = 512 位元（64 bytes）
+)`}</code></pre>
+  <p>
+    沒有密語時用空字串。這一步與「怎麼產生句子」完全獨立：PBKDF2
+    不看字表、也不檢查校驗碼。所以原文要求，軟體雖然可以接受不是照規則產生的句子，但必須用字表算出校驗碼，不符時發出警告；上圖的第二個範例就是這種情況。
+  </p>
+  <p>
+    因為每一個密語都會產生一個有效的種子，只有正確的那個會打開想要的錢包，原文說這提供了<strong
+      >可否認性</strong
+    >（plausible deniability）。
+  </p>
+
+  <h2>原文列出的缺點</h2>
+  <ul>
+    <li>
+      種子取決於用哪個字表：PBKDF2
+      吃的是句子本身而不是熵，把助記詞翻成另一種語言的字表，會得到完全不同的種子；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>單詞列表按字母順序排列</span>
+    <li>轉換是單向的：任意一個 BIP-32 種子無法表示成 BIP-39 句子；</li>
+    <li>
+      校驗碼很短，只能以不高的機率抓到隨機錯誤（原文：每 256 個錯誤會漏掉 1 個，即 8
+      位元校驗碼的情形），也無法協助更正；
+    </li>
+    <li>
+      沒有版本機制：原本無法分辨該用哪一種地址格式；原文說，搭配描述符錢包（BIP-380）後這點已大致緩解。
     </li>
   </ul>
+  <p>BIP-39 的作者另外提出 SLIP-0039，作為改善上述缺點的後繼方案。</p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">從助記詞到種子</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    要從助記詞創建二進位種子，使用 PBKDF2 函數，其中：
-  </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">密碼</strong>：助記句子（UTF-8 NFKD）</span>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/bips/bip-0032">BIP-32</a>：種子之後怎麼推出整棵金鑰樹</li>
+    <li>
+      <a href="/tech/bitcoin-core/hd-wallets">HD 錢包</a>：從助記詞到金鑰樹，以及 Bitcoin Core
+      為什麼不產生助記詞
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">鹽</strong>：字串 "mnemonic" + 可選的密碼短語</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">迭代次數</strong>：2048</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">輸出長度</strong>：512 位（64 字節）</span>
+    <li><a href="/tech/bitcoin-core/wallet-backup">錢包備份</a>：備份什麼、怎麼備份</li>
+    <li>
+      <a href="/tech/bitcoin-core/descriptors">輸出描述符</a>：補上助記詞沒有的「地址格式」資訊
     </li>
   </ul>
-
-  <div class="p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30 mb-8">
-    <div class="flex items-start gap-3">
-      <svg
-        class="h-5 w-5 text-yellow-600 mt-0.5 flex-shrink-0"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        stroke-width="2"
-      >
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-        ></path>
-      </svg>
-      <div>
-        <h4 class="font-semibold text-yellow-700 dark:text-yellow-400">安全提醒</h4>
-        <p class="text-sm text-yellow-700/80 dark:text-yellow-400/80">
-          永遠不要將助記詞存儲在數位設備上或拍照。使用紙筆記錄，並存放在安全的地方。
-          考慮使用金屬備份來抵抗火災和水損。
-        </p>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">範例</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    以下是一個 12 個單詞的助記詞範例：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm text-[var(--text-secondary)]"
-  >
-    abandon ability able about above absent absorb abstract absurd abuse access accident
-  </div>
-  <p class="text-xs text-[var(--text-tertiary)] mb-6">（這只是範例，不要使用它來儲存任何比特幣）</p>
 </BipLayout>

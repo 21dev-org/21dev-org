@@ -1,181 +1,110 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Bp3Bech32Decode from '@/components/doc/Bp3Bech32Decode.astro';
+// extracted by script from bip-0173.mediawiki / bip-0350.mediawiki at bitcoin/bips@0eb2775
+import fx from '../../../tests/fixtures/bech32-vectors.json';
+
+const vectors = fx.vectors.filter((v) => v.bip === 350) as Parameters<
+  typeof Bp3Bech32Decode
+>[0]['vectors'];
 ---
 
 <BipLayout number={350}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Bech32m 是 Bech32（BIP-173）的修正版本，用於 SegWit 版本 1 及更高版本的地址。 它修復了原始
-    Bech32 在特定長度變化時的錯誤檢測弱點。
+  <TLDR tone="bitcoin">
+    <p>① Bech32 有個弱點：最後一個字元是 p 時，在它前面插入或刪除任意個 q，校驗碼仍然成立。</p>
+    <p>② Bech32m 只改一處：校驗時最後 XOR 的常數從 1 換成 0x2bc830a3。</p>
+    <p>③ SegWit v0 地址繼續用 Bech32，v1 到 v16（例如 Taproot 的 bc1p）一律用 Bech32m。</p>
+  </TLDR>
+
+  <h2>Bech32 的插入弱點</h2>
+  <p>
+    <a href="/bips/bip-0173">BIP-173</a> 定義的 Bech32 用於 SegWit v0 輸出（P2WPKH 與 P2WSH），也用在其他應用。它有一個意料之外的弱點：<strong
+      >只要最後一個字元是「p」，在它前面插入或刪除任意個「q」，校驗碼都不會失效。</strong
+    >
+  </p>
+  <p>
+    這不影響現有的 v0 地址，因為 v0 地址只允許兩種固定長度（BIP-173 寫明是 42 或 62
+    個字元）；但可能影響未來的用途，以及其他使用 Bech32 編碼的應用。BIP-350 定義 Bech32m
+    這個變體來緩解這個插入弱點與相關問題。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼需要 Bech32m？</h2>
+  <h2>Bech32m：只換一個常數</h2>
+  <p>
+    Bech32m 修改 Bech32 的校驗碼，把最後 XOR 進去的常數 <code>1</code> 換成 <code>0x2bc830a3</code
+    >：
+  </p>
+  <pre><code>{`BECH32M_CONST = 0x2bc830a3
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Bech32 的弱點</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    研究人員發現 Bech32 編碼存在一個特定弱點：當地址最後一個字符是 <code
-      class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">p</code
-    > 時， 在其前面插入或刪除 <code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">q</code> 字符可能不會被校驗碼檢測到。
+def bech32m_verify_checksum(hrp, data):
+  return bech32m_polymod(bech32m_hrp_expand(hrp) + data) == BECH32M_CONST
+
+def bech32m_create_checksum(hrp, data):
+  values = bech32m_hrp_expand(hrp) + data
+  polymod = bech32m_polymod(values + [0,0,0,0,0,0]) ^ BECH32M_CONST
+  return [(polymod >> 5 * (5 - i)) & 31 for i in range(6)]`}</code></pre>
+  <p>
+    <code>polymod</code> 與 HRP 的展開方式和 Bech32 完全相同，其他部分（包括 HRP）也都不變。所以同一個解碼器只要看
+    polymod 的結果：等於 1 是 Bech32，等於 <code>0x2bc830a3</code> 是 Bech32m，兩者都不是就無效。同樣長度的有效
+    Bech32 字串與有效 Bech32m 字串至少差 3 個字元，一個字串不可能同時兩者皆有效。
   </p>
 
-  <div class="not-prose mb-6 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>範例：</strong><br />
-      <code>bc1q...p</code> 和 <code>bc1q...qp</code> 可能有相同的校驗碼！<br />
-      這意味著某些類型的輸入錯誤可能無法被檢測到。
+  <h2>哪個版本用哪種編碼</h2>
+  <table>
+    <thead><tr><th>見證版本</th><th>編碼</th><th>例子</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>Bech32（照 BIP-173）</td><td>P2WPKH、P2WSH：bc1q…</td></tr>
+      <tr
+        ><td>1–16</td><td>Bech32m</td><td
+          >v1 是 Taproot（<a href="/bips/bip-0341">BIP-341</a>）：bc1p…</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    為什麼不讓 v0 地址兩種都能用？因為同時接受兩種編碼會降低錯誤偵測能力，等於只剩 29
+    位元的校驗碼。解碼地址時，可以用 Bech32 與 Bech32m
+    兩個解碼器各試一次，或用一個同時支援兩者的解碼器；無論哪一種，都必須確認編碼符合解出來的見證版本：版本
+    0 是 Bech32，其他是 Bech32m。
+  </p>
+  <Bp3Bech32Decode
+    label="Fig. 1"
+    vectors={vectors}
+    rules="350"
+    caption="向量取自 bitcoin/bips@0eb2775 的 bip-0350.mediawiki 第 155–211 行（7 個有效 Bech32m 字串、14 個無效字串、8 個有效地址、15 個無效地址）。照 BIP-350 的規則解碼時，44 個向量的有效／無效都與原文一致，有效地址的 scriptPubKey 也一致。第 198–202 行的地址正是「版本與編碼不符」：切回 BIP-173 規則，v0 的那兩個仍然無效，但 v1 以上用 Bech32 的那三個會被舊規則接受。"
+  />
+
+  <h2>相容性：刻意打破的前向相容</h2>
+  <p>
+    收款端沒有相容問題：BIP-350 寫成時，還沒有錢包產生 v1
+    地址，因為這種輸出在主網上還不能用。發送端則不同：Bech32m 刻意打破了「發送到 v1
+    以上地址」的前向相容。原文的理由是，乾淨的切割不只保護新軟體，也保護既有的發送端免於前述的變造問題，因為新地址不會通過舊的
+    Bech32 驗證；而 Taproot 支持者的實驗顯示，幾乎沒有錢包與服務支援發送到更高版本的 SegWit
+    輸出，所以打破前向相容損失不大。
+  </p>
+  <Callout type="info" title="原文的實作建議">
+    <p>
+      實作應該跑完全部測試向量，並支援發送到 v1 <strong>以及更高的版本</strong>：所有更高版本的原生
+      SegWit
+      輸出都應該被視為有效的收款對象。這些版本在網路上尚未定義，錢包不應產生、收款方也不應提供；但現在就接受它們，未來引入更高版本的軟分叉，對所有正確實作
+      Bech32m 的錢包就是前向相容的。
     </p>
-  </div>
+  </Callout>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    為什麼對 SegWit v0 沒問題？
-  </h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    SegWit v0 地址（P2WPKH 和 P2WSH）有固定長度（分別是 42 和 62 字符），
-    所以長度變化會立即被檢測到。但未來的 SegWit 版本可能有可變長度， 因此需要更強的錯誤檢測能力。
+  <h2>錯誤定位</h2>
+  <p>
+    Bech32m 和 Bech32 一樣支援錯誤定位（但如 BIP-173 所說，不應自動更正）。對 SegWit
+    地址，兩種都試著定位；只有一種找得到錯誤位置，就回報那一種。兩種都找得到（應該很少見）時，可以回報需要較少更正的那一個，或排除不一致的結果，例如見證版本那個字元不在錯誤位置上，卻與所用的編碼不符（0
+    對 Bech32、1 以上對 Bech32m）。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Bech32 vs Bech32m</h2>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="Bech32 與 Bech32m 比較">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">Bech32</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">Bech32m</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">用途</td>
-          <td class="py-2">SegWit v0 (bc1q...)</td>
-          <td class="py-2">SegWit v1+ (bc1p...)</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">常數</td>
-          <td class="py-2 font-mono">1</td>
-          <td class="py-2 font-mono">0x2bc830a3</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">定義</td>
-          <td class="py-2">BIP-173</td>
-          <td class="py-2">BIP-350</td>
-        </tr>
-        <tr>
-          <td class="py-2">長度變化檢測</td>
-          <td class="py-2">有弱點</td>
-          <td class="py-2">已修復</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">地址區分</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">如何判斷地址使用哪種編碼：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <div class="space-y-4 text-sm">
-      <div>
-        <p class="font-semibold text-[var(--text-primary)] mb-1">bc1q... (SegWit v0)</p>
-        <p class="text-[var(--text-secondary)]">使用 Bech32</p>
-        <p class="text-[var(--text-tertiary)] font-mono text-xs">
-          bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq
-        </p>
-      </div>
-      <div>
-        <p class="font-semibold text-[var(--text-primary)] mb-1">bc1p... (SegWit v1 / Taproot)</p>
-        <p class="text-[var(--text-secondary)]">使用 Bech32m</p>
-        <p class="text-[var(--text-tertiary)] font-mono text-xs">
-          bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297
-        </p>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">技術變更</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    唯一的變更是校驗碼計算中的常數值：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># Bech32</p>
-    <p class="text-[var(--text-secondary)]">checksum = polymod(data) ^ 1</p>
-    <p class="text-[var(--text-tertiary)] mt-4 mb-2"># Bech32m</p>
-    <p class="text-[var(--text-secondary)]">checksum = polymod(data) ^ 0x2bc830a3</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">錢包實作指南</h2>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">生成地址</strong>：根據 witness version 選擇編碼</span
-      >
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/bech32">Bech32</a>：Bitcoin Core 怎麼同時處理 Bech32 與 Bech32m
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">解碼地址</strong>：先嘗試 Bech32m，若失敗且是 v0
-        則嘗試 Bech32</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">驗證地址</strong>：檢查版本與編碼是否匹配</span
-      >
-    </li>
-  </ul>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-xs overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-if witness_version == 0:
-    encoding = BECH32
-else:
-    encoding = BECH32M</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">向後相容性</h2>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span>現有的 bc1q 地址繼續使用 Bech32，無需改變</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span>新的 bc1p 地址使用 Bech32m</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span>錢包需要同時支援兩種編碼</span>
-    </li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0173"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-173</a
-        >：Bech32 地址格式</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0341"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-341</a
-        >：Taproot</span
-      >
-    </li>
+    <li><a href="/tech/bitcoin-core/taproot">Taproot</a>：第一個使用 Bech32m 地址的見證版本</li>
+    <li><a href="/tech/bitcoin-core/witness-program">見證程式</a>：見證版本與程式長度的規則</li>
   </ul>
 </BipLayout>

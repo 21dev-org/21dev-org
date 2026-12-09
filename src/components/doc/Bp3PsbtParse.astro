@@ -1,0 +1,343 @@
+---
+/**
+ * PSBT inspector for BIP 174 (v0) and BIP 370 (v2): splits a PSBT into its global,
+ * per-input and per-output key-value maps (bip-0174.mediawiki lines 47–64), names each
+ * key type from the type registry, and reports the first rule a malformed PSBT breaks
+ * (engine ./Bp3Psbt.ts lists exactly which checks it runs). For BIP 370 PSBTs it also
+ * computes the transaction lock time (bip-0370 lines 208–221). Role presets show which
+ * key-value pairs each step added compared with the previous step.
+ * Presets come from the BIPs' test vectors (tests/fixtures/bip174-vectors.json,
+ * tests/fixtures/bip370-vectors.json).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+export interface PsbtPreset {
+  label: string;
+  group: string;
+  hex: string;
+  line: number;
+  /** what the BIP says about this vector */
+  expect: 'valid' | 'invalid' | 'signer-fail' | 'tx';
+  note: string;
+  /** index of the previous step, for role presets */
+  prev?: number;
+  /** BIP 370 lock time expectation (null = cannot be determined) */
+  lock?: number | null;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: PsbtPreset[];
+  groups: { id: string; name: string }[];
+}
+const { label = '互動圖', title = '拆開一份 PSBT', caption, presets, groups } = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="選向量 · 可貼上" caption={caption} tone="bitcoin">
+  <div data-bp3-psbt data-presets={JSON.stringify(presets)}>
+    <label class="block">
+      <span class="v-label">原文測試向量</span>
+      <select
+        data-ps-pick
+        class="mt-1.5 h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 text-sm text-[var(--text-primary)]"
+      >
+        {
+          groups.map((g) => (
+            <optgroup label={g.name}>
+              {presets
+                .map((p, i) => ({ p, i }))
+                .filter(({ p }) => p.group === g.id)
+                .map(({ p, i }) => (
+                  <option value={i}>{p.label}</option>
+                ))}
+            </optgroup>
+          ))
+        }
+        <option value="-1" disabled>（自訂）</option>
+      </select>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">PSBT（十六進位或 Base64）</span>
+      <textarea
+        data-ps-in
+        rows="3"
+        spellcheck="false"
+        autocomplete="off"
+        class="ps-in mt-1.5 font-mono text-[12px]"></textarea>
+      <span class="ps-err mt-1 block text-[12px]" hidden></span>
+    </label>
+
+    <p class="mt-4 text-sm font-semibold" aria-live="polite" data-ps-verdict>—</p>
+    <p class="mt-1 text-[13px] text-[var(--text-secondary)]" data-ps-expect></p>
+    <div class="mt-3 grid gap-2" data-ps-extra></div>
+    <div class="mt-3 grid gap-2" data-ps-maps></div>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp3-psbt] .ps-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    resize: vertical;
+  }
+  [data-bp3-psbt] .ps-in:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp3-psbt] .ps-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp3-psbt] .ps-err {
+    color: var(--danger-ink);
+  }
+  [data-bp3-psbt] :global(.ps-map) {
+    border: 1px solid var(--border-default);
+    border-radius: 0.75rem;
+    background: var(--surface-elevated);
+  }
+  [data-bp3-psbt] :global(.ps-map > summary) {
+    cursor: pointer;
+    padding: 0.55rem 0.85rem;
+    min-height: 2.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  [data-bp3-psbt] :global(.ps-map ul) {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0 0.85rem 0.85rem;
+    list-style: none;
+    margin: 0;
+  }
+  [data-bp3-psbt] :global(.ps-pair) {
+    display: grid;
+    gap: 0.1rem;
+    border-top: 1px solid var(--border-default);
+    padding-top: 0.4rem;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+  [data-bp3-psbt] :global(.ps-pair.new) {
+    border-left: 3px solid var(--accent);
+    padding-left: 0.5rem;
+  }
+  [data-bp3-psbt] :global(.ps-pair.bad) {
+    border-left: 3px solid var(--danger);
+    padding-left: 0.5rem;
+  }
+  [data-bp3-psbt] :global(.ps-name) {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp3-psbt] :global(.ps-hex) {
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp3-psbt] :global(.ps-box) {
+    border: 1px dashed var(--border-strong);
+    border-radius: 0.75rem;
+    padding: 0.6rem 0.85rem;
+    font-size: 13px;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp3-psbt] :global(.ps-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp3-psbt] :global(.ps-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-bp3-psbt] :global(.ps-tag) {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect } from '@/lib/validate';
+  import { bytesToHex } from '@/lib/sha256';
+  import { decodeInput, parsePsbt, parseTx, txid, type Pair, type Psbt } from './Bp3Psbt';
+
+  type Preset = {
+    label: string;
+    group: string;
+    hex: string;
+    line: number;
+    expect: 'valid' | 'invalid' | 'signer-fail' | 'tx';
+    note: string;
+    prev?: number;
+    lock?: number | null;
+  };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const cut = (h: string, n = 48) => (h.length > n ? h.slice(0, n - 12) + '…' + h.slice(-8) : h);
+  const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
+  const id = (p: Pair) => `${p.scope}${p.map}:${p.type}:${bytesToHex(p.keydata)}`;
+  const sats = (v: bigint) => {
+    const s = v.toString().padStart(9, '0');
+    return `${s.slice(0, -8)}.${s.slice(-8)} BTC`;
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const pick = q<HTMLSelectElement>('[data-ps-pick]');
+    const input = q<HTMLTextAreaElement>('[data-ps-in]');
+    const err = root.querySelector<HTMLElement>('.ps-err');
+    const verdict = q<HTMLElement>('[data-ps-verdict]');
+    const expect = q<HTMLElement>('[data-ps-expect]');
+    const extra = q<HTMLElement>('[data-ps-extra]');
+    const maps = q<HTMLElement>('[data-ps-maps]');
+    let current = -1;
+
+    const pairHtml = (p: Pair, cls: string) =>
+      `<li class="ps-pair${cls}"><span><span class="ps-name">${p.name === 'unknown' ? '未知類型' : p.name}</span> · 0x${p.type.toString(16).padStart(2, '0')}${p.bip ? ` · BIP ${p.bip}` : ''}${cls.includes('new') ? ' <span class="ps-tag">這一步新增</span>' : ''}</span>${p.keydata.length ? `<span>key data（${p.keydata.length} bytes）：<span class="ps-hex">${cut(bytesToHex(p.keydata))}</span></span>` : ''}<span>value（${p.value.length} bytes）：<span class="ps-hex">${cut(bytesToHex(p.value), 64) || '（空）'}</span></span></li>`;
+
+    const mapsHtml = (ps: Partial<Psbt>, isNew: (p: Pair) => boolean, badAt?: number) => {
+      const block = (title: string, pairs: Pair[], open: boolean) =>
+        `<details class="ps-map"${open ? ' open' : ''}><summary>${title} · ${pairs.length} 個鍵值對</summary><ul>${pairs
+          .map((p) =>
+            pairHtml(
+              p,
+              (isNew(p) ? ' new' : '') +
+                (badAt !== undefined && badAt >= p.start && badAt < p.end ? ' bad' : '')
+            )
+          )
+          .join('')}</ul></details>`;
+      return [
+        block('全域 map', ps.global ?? [], true),
+        ...(ps.inputs ?? []).map((m, k) =>
+          block(`輸入 map #${k}`, m, (ps.inputs ?? []).length <= 2)
+        ),
+        ...(ps.outputs ?? []).map((m, k) => block(`輸出 map #${k}`, m, false)),
+      ].join('');
+    };
+
+    const render = () => {
+      const raw = input.value.trim();
+      // keep the picked vector when two vectors carry the same bytes
+      const idx =
+        current >= 0 && presets[current].hex === raw
+          ? current
+          : presets.findIndex((p) => p.hex === raw);
+      current = idx;
+      pick.value = String(idx);
+      const pr = idx >= 0 ? presets[idx] : null;
+      const dec = decodeInput(input.value);
+      reflect(input, err, dec.ok ? { ok: true, value: dec } : { ok: false, error: dec.error });
+      extra.innerHTML = '';
+      maps.innerHTML = '';
+      if (!dec.ok) {
+        verdict.textContent = '—';
+        expect.textContent = '';
+        return;
+      }
+      const r = parsePsbt(dec.bytes);
+      let ok = r.ok;
+      if (r.ok) {
+        const p = r.p;
+        verdict.innerHTML = `<span class="ps-ok">可以解析的 PSBT</span>：版本 ${p.version}，${p.inputs.length} 個輸入、${p.outputs.length} 個輸出（${dec.bytes.length} bytes，${dec.enc === 'hex' ? '十六進位' : 'Base64'}）`;
+        const boxes: string[] = [];
+        if (p.tx) {
+          const t = p.tx;
+          boxes.push(
+            `<div class="ps-box"><strong>未簽名交易</strong>（PSBT_GLOBAL_UNSIGNED_TX）：txid <span class="ps-hex">${txid(p.global.find((x) => x.type === 0)!.value)}</span><br>${t.vin.map((v, k) => `輸入 #${k}：<span class="ps-hex">${cut(v.txid, 30)}</span>:${v.vout}`).join('<br>')}${t.vout.length ? '<br>' : ''}${t.vout.map((v, k) => `輸出 #${k}：${sats(v.value)} → <span class="ps-hex">${cut(bytesToHex(v.script), 30)}</span>`).join('<br>')}</div>`
+          );
+        }
+        if (p.locktime) {
+          const lt = p.locktime;
+          let cmp = '';
+          if (pr && pr.lock !== undefined)
+            cmp =
+              pr.lock === lt.value
+                ? ' <span class="ps-ok">✓ 與原文一致</span>'
+                : ` <span class="ps-bad">✗ 原文是 ${pr.lock === null ? '無法決定' : pr.lock}</span>`;
+          boxes.push(
+            `<div class="ps-box"><strong>交易的 nLockTime</strong>：${lt.value === null ? '無法決定' : lt.value}${cmp}<br>${esc(lt.how)}</div>`
+          );
+        }
+        let prevIds = new Set<string>();
+        if (pr?.prev !== undefined) {
+          const pp = parsePsbt(fromHex(presets[pr.prev].hex));
+          if (pp.ok) {
+            const all = (x: Psbt) => [...x.global, ...x.inputs.flat(), ...x.outputs.flat()];
+            prevIds = new Set(all(pp.p).map(id));
+            const now = all(p);
+            const added = now.filter((x) => !prevIds.has(id(x)));
+            const removed = all(pp.p).filter((x) => !new Set(now.map(id)).has(id(x)));
+            const nm = (xs: Pair[]) => [...new Set(xs.map((x) => x.name))].join('、') || '無';
+            boxes.push(
+              `<div class="ps-box"><strong>與上一步（${esc(presets[pr.prev].label)}）相比</strong>：新增 ${added.length} 個鍵值對（${nm(added)}）${removed.length ? `；移除 ${removed.length} 個（${nm(removed)}）` : ''}</div>`
+            );
+          }
+        }
+        extra.innerHTML = boxes.join('');
+        maps.innerHTML = mapsHtml(p, (x) => pr?.prev !== undefined && !prevIds.has(id(x)));
+      } else {
+        const tx = parseTx(dec.bytes);
+        const isTx = tx.ok && r.rule === '174:57';
+        verdict.innerHTML = isTx
+          ? '<span class="ps-bad">不是 PSBT</span>：開頭沒有 magic bytes，整串可以解析成一筆網路序列化的交易。'
+          : `<span class="ps-bad">無效</span>：${esc(r.error)}（${r.rule.replace(':', ' 第 ')} 行${r.at !== undefined ? `，第 ${r.at} byte 起` : ''}）`;
+        if (isTx && tx.ok)
+          extra.innerHTML = `<div class="ps-box">${tx.tx.vin.length} 個輸入、${tx.tx.vout.length} 個輸出${tx.tx.segwit ? '，帶見證資料' : ''}；${tx.tx.vout.map((v) => sats(v.value)).join('、')}</div>`;
+        if (r.partial) maps.innerHTML = mapsHtml(r.partial, () => false, r.at);
+        ok = false;
+        if (isTx && pr?.expect === 'tx') ok = true;
+      }
+      if (pr) {
+        const want = {
+          valid: '有效的 PSBT',
+          invalid: '無效',
+          'signer-fail': '格式有效，但簽署者檢查應該失敗',
+          tx: '萃取出的網路交易',
+        }[pr.expect];
+        const match = pr.expect === 'invalid' ? !r.ok : pr.expect === 'tx' ? ok : r.ok;
+        expect.innerHTML = `原文第 ${pr.line} 行：<strong>${want}</strong>${pr.note ? '——' + esc(pr.note) : ''} ${match ? '<span class="ps-ok">（這裡一致）</span>' : '<span class="ps-bad">（這裡不一致）</span>'}${pr.expect === 'signer-fail' ? '<br>這張圖只檢查格式，不跑簽署者檢查（174 第 427–436 行），所以它在這裡顯示為可以解析。' : ''}`;
+      } else expect.textContent = '自訂輸入：不與原文比對。';
+    };
+
+    const onPick = () => {
+      const i = Number(pick.value);
+      if (i >= 0) {
+        current = i;
+        input.value = presets[i].hex;
+      }
+      render();
+    };
+    pick.addEventListener('change', onPick);
+    input.addEventListener('input', render);
+    onTeardown(() => {
+      pick.removeEventListener('change', onPick);
+      input.removeEventListener('input', render);
+    });
+    current = 0;
+    input.value = presets[0].hex;
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp3-psbt]').forEach(mount)
+  );
+</script>

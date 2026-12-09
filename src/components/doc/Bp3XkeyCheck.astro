@@ -1,0 +1,220 @@
+---
+/**
+ * Import an extended key and say why it is rejected, per BIP 32 test vector 5
+ * (bip-0032.mediawiki lines 289–308): Base58Check decode, the 78-byte layout
+ * (lines 130–138), known version bytes, depth-0 consistency, key-data prefix,
+ * private key range (line 152) and public key on the curve (line 142).
+ * Engine: ./Bp3Hd.ts parseXKey.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Preset {
+  key: string;
+  label: string;
+  expect: string; // the BIP's reason, or '' for a valid key
+  line: number;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  groups: { name: string; presets: Preset[] }[];
+}
+const { label = '互動圖', title = '匯入擴展金鑰：哪一步被擋下？', caption, groups } = Astro.props;
+const all = groups.flatMap((g) => g.presets);
+---
+
+<VizFrame label={label} title={title} hint="選向量 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp3-xk data-presets={JSON.stringify(all)}>
+    <label class="block">
+      <span class="v-label">原文向量</span>
+      <select
+        data-xk-pick
+        class="mt-1.5 h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 text-sm text-[var(--text-primary)]"
+      >
+        {
+          groups.map((g) => (
+            <optgroup label={g.name}>
+              {g.presets.map((p) => (
+                <option value={p.key}>{p.label}</option>
+              ))}
+            </optgroup>
+          ))
+        }
+        <option value="" disabled>（自訂）</option>
+      </select>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">擴展金鑰（Base58Check）</span>
+      <textarea
+        data-xk-in
+        rows="3"
+        spellcheck="false"
+        autocomplete="off"
+        class="xk-in mt-1.5 font-mono text-[13px]"></textarea>
+      <span class="xk-err mt-1 block text-[12px]" hidden></span>
+      <span class="mt-1 block text-[12px] text-[var(--text-tertiary)]">
+        這裡只放 BIP 的公開測試向量。不要貼上你自己的 xprv：擴展私鑰能推出底下所有私鑰。
+      </span>
+    </label>
+
+    <p class="mt-4 text-sm font-semibold" aria-live="polite" data-xk-verdict>—</p>
+    <p class="mt-1 text-[13px] text-[var(--text-secondary)]" data-xk-expect></p>
+    <ol class="mt-3 grid gap-1.5" data-xk-fields aria-label="78 bytes 的欄位"></ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp3-xk] .xk-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    resize: vertical;
+  }
+  [data-bp3-xk] .xk-in:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp3-xk] .xk-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp3-xk] .xk-err {
+    color: var(--danger-ink);
+  }
+  [data-bp3-xk] :global(.xk-f) {
+    display: grid;
+    gap: 0.15rem;
+    border: 1px solid var(--border-default);
+    border-radius: 0.6rem;
+    padding: 0.45rem 0.7rem;
+    background: var(--surface-elevated);
+  }
+  @media (min-width: 640px) {
+    [data-bp3-xk] :global(.xk-f) {
+      grid-template-columns: 9.5rem minmax(0, 1fr);
+      gap: 0.75rem;
+    }
+  }
+  [data-bp3-xk] :global(.xk-f.bad) {
+    border-color: var(--danger);
+  }
+  [data-bp3-xk] :global(.xk-f b) {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+  [data-bp3-xk] :global(.xk-f span) {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp3-xk] :global(.xk-ok) {
+    color: var(--ok-ink);
+  }
+  [data-bp3-xk] :global(.xk-bad) {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect } from '@/lib/validate';
+  import { bytesToHex } from '@/lib/sha256';
+  import { parseXKey } from './Bp3Hd';
+
+  type Preset = { key: string; label: string; expect: string; line: number };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const VNAME: Record<number, string> = {
+    0x0488b21e: 'xpub（主網公鑰）',
+    0x0488ade4: 'xprv（主網私鑰）',
+    0x043587cf: 'tpub（測試網公鑰）',
+    0x04358394: 'tprv（測試網私鑰）',
+  };
+  const STAGE_FIELD: Record<string, string> = {
+    version: 'v',
+    depth: 'd',
+    key: 'k',
+    checksum: 'c',
+  };
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const pick = root.querySelector<HTMLSelectElement>('[data-xk-pick]')!;
+    const input = root.querySelector<HTMLTextAreaElement>('[data-xk-in]')!;
+    const err = root.querySelector<HTMLElement>('.xk-err');
+    const verdict = root.querySelector<HTMLElement>('[data-xk-verdict]')!;
+    const expect = root.querySelector<HTMLElement>('[data-xk-expect]')!;
+    const fields = root.querySelector<HTMLElement>('[data-xk-fields]')!;
+
+    const render = () => {
+      const s = input.value.trim();
+      const pr = presets.find((p) => p.key === s);
+      pick.value = pr ? pr.key : '';
+      if (s === '') {
+        reflect(input, err, { ok: false, error: '請輸入擴展金鑰。' });
+        verdict.textContent = '—';
+        expect.textContent = '';
+        fields.innerHTML = '';
+        return;
+      }
+      reflect(input, err, { ok: true, value: s });
+      const r = parseXKey(s);
+      verdict.innerHTML = r.ok
+        ? `<span class="xk-ok">有效的${r.x.isPriv ? '擴展私鑰' : '擴展公鑰'}</span>`
+        : `<span class="xk-bad">無效</span>：${esc(r.error)}`;
+      expect.innerHTML = pr
+        ? pr.expect
+          ? `原文第 ${pr.line} 行的說明：<em>${esc(pr.expect)}</em> ${r.ok ? '<span class="xk-bad">（這裡卻接受了）</span>' : '<span class="xk-ok">（這裡也拒絕）</span>'}`
+          : `原文第 ${pr.line} 行的有效金鑰${r.ok ? ' <span class="xk-ok">（這裡也接受）</span>' : ' <span class="xk-bad">（這裡卻拒絕了）</span>'}`
+        : '自訂輸入：不與原文比對。';
+      const x = r.x;
+      if (!x) {
+        fields.innerHTML = '';
+        return;
+      }
+      const badField = r.ok ? '' : (STAGE_FIELD[r.stage] ?? '');
+      const depthBad = !r.ok && r.stage === 'depth';
+      const row = (id: string, name: string, val: string) =>
+        `<li class="xk-f${badField === id || (depthBad && (id === 'f' || id === 'i')) ? ' bad' : ''}"><b>${name}</b><span>${val}</span></li>`;
+      fields.innerHTML = [
+        row(
+          'v',
+          '版本（4 bytes）',
+          `${bytesToHex(x.bytes.slice(0, 4))} ${VNAME[x.version] ? '· ' + VNAME[x.version] : '· 不認得'}`
+        ),
+        row('d', '深度（1 byte）', String(x.depth)),
+        row('f', '父指紋（4 bytes）', bytesToHex(x.parentFp)),
+        row('i', '子索引（4 bytes）', `0x${x.index.toString(16).padStart(8, '0')}`),
+        row('cc', 'chain code（32 bytes）', bytesToHex(x.chain)),
+        row('k', '金鑰資料（33 bytes）', bytesToHex(x.keyData)),
+        row('c', '校驗碼（4 bytes）', bytesToHex(x.bytes.slice(78))),
+      ].join('');
+    };
+    const onPick = () => {
+      if (pick.value) input.value = pick.value;
+      render();
+    };
+    pick.addEventListener('change', onPick);
+    input.addEventListener('input', render);
+    onTeardown(() => {
+      pick.removeEventListener('change', onPick);
+      input.removeEventListener('input', render);
+    });
+    input.value = presets[0]?.key ?? '';
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp3-xk]').forEach(mount)
+  );
+</script>

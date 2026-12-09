@@ -1,0 +1,228 @@
+---
+/**
+ * BIP 44 path reader: splits a path into the five levels of bip-0044.mediawiki
+ * (lines 29–101), shows each level's BIP 32 child index as the uint32 that goes into
+ * ser32(i) (e.g. 44' = 0x8000002C, line 43), and checks the level rules:
+ * purpose 44' hardened, coin_type hardened (0' Bitcoin, 1' Testnet, lines 144–150),
+ * account hardened, change 0/1 non-hardened, address_index non-hardened.
+ * Presets: the 16 paths of the Examples table (lines 161–265).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Example {
+  path: string;
+  coin: string;
+  account: string;
+  chain: string;
+  address: string;
+  line: number;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  examples: Example[];
+}
+const { label = '互動圖', title = '一條路徑的五層', caption, examples } = Astro.props;
+---
+
+<VizFrame label={label} title={title} hint="選範例 · 可改路徑" caption={caption} tone="bitcoin">
+  <div data-bp3-pl data-examples={JSON.stringify(examples)}>
+    <label class="block">
+      <span class="v-label">原文範例（第 161–265 行）</span>
+      <select
+        data-pl-pick
+        class="mt-1.5 h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 text-sm text-[var(--text-primary)]"
+      >
+        {examples.map((e) => <option value={e.path}>{e.path}</option>)}
+        <option value="" disabled>（自訂）</option>
+      </select>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">路徑（' 表示強化推導）</span>
+      <input
+        data-pl-in
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        class="pl-in mt-1.5 font-mono text-[13px]"
+      />
+      <span class="pl-err mt-1 block text-[12px]" hidden></span>
+    </label>
+    <p class="mt-4 text-sm font-semibold" aria-live="polite" data-pl-verdict>—</p>
+    <ol class="pl-levels mt-3" data-pl-levels></ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp3-pl] .pl-in {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    color: var(--text-primary);
+  }
+  [data-bp3-pl] .pl-in:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp3-pl] .pl-in[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp3-pl] .pl-err {
+    color: var(--danger-ink);
+  }
+  [data-bp3-pl] .pl-levels {
+    display: grid;
+    gap: 0.5rem;
+  }
+  @media (min-width: 900px) {
+    [data-bp3-pl] .pl-levels {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+  }
+  [data-bp3-pl] :global(.pl-l) {
+    border: 1px solid var(--border-default);
+    border-radius: 0.75rem;
+    padding: 0.6rem 0.75rem;
+    background: var(--surface-elevated);
+    display: grid;
+    gap: 0.2rem;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+  [data-bp3-pl] :global(.pl-l.bad) {
+    border-color: var(--danger);
+  }
+  [data-bp3-pl] :global(.pl-l b) {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-tertiary);
+  }
+  [data-bp3-pl] :global(.pl-v) {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+  [data-bp3-pl] :global(.pl-hex) {
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+  }
+  [data-bp3-pl] :global(.pl-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp3-pl] :global(.pl-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect } from '@/lib/validate';
+  import { parsePath, HARD } from './Bp3Hd';
+
+  type Example = {
+    path: string;
+    coin: string;
+    account: string;
+    chain: string;
+    address: string;
+    line: number;
+  };
+  const NAMES = ['purpose′', 'coin_type′', 'account′', 'change', 'address_index'];
+  const norm = (s: string) => s.replace(/\s+/g, '');
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const examples = JSON.parse(root.dataset.examples!) as Example[];
+    const pick = root.querySelector<HTMLSelectElement>('[data-pl-pick]')!;
+    const input = root.querySelector<HTMLInputElement>('[data-pl-in]')!;
+    const err = root.querySelector<HTMLElement>('.pl-err');
+    const verdict = root.querySelector<HTMLElement>('[data-pl-verdict]')!;
+    const levels = root.querySelector<HTMLElement>('[data-pl-levels]')!;
+
+    const render = () => {
+      const ex = examples.find((e) => norm(e.path) === norm(input.value));
+      pick.value = ex ? ex.path : '';
+      const r = parsePath(norm(input.value));
+      const r5 =
+        r.ok && r.value.length !== 5
+          ? { ok: false as const, error: `BIP-44 路徑正好 5 層，這裡有 ${r.value.length} 層。` }
+          : r;
+      reflect(input, err, r5);
+      if (!r5.ok) {
+        verdict.textContent = '—';
+        levels.innerHTML = '';
+        return;
+      }
+      const ix = r5.value;
+      const hard = ix.map((i) => i >= HARD);
+      const val = ix.map((i) => (i >= HARD ? i - HARD : i));
+      const checks: [boolean, string][] = [
+        [
+          hard[0] && val[0] === 44,
+          hard[0]
+            ? val[0] === 44
+              ? '44′ = BIP-44'
+              : `${val[0]}′ 不是 44′：不是 BIP-44 的子樹`
+            : '必須強化推導',
+        ],
+        [
+          hard[1],
+          !hard[1]
+            ? '必須強化推導'
+            : val[1] === 0
+              ? 'Bitcoin（原文第 144–146 行）'
+              : val[1] === 1
+                ? 'Bitcoin Testnet（原文第 148–150 行）'
+                : '不在原文的表裡；完整清單見 SLIP-0044',
+        ],
+        [hard[2], hard[2] ? `第 ${val[2] + 1} 個帳戶` : '必須強化推導'],
+        [
+          !hard[3] && (val[3] === 0 || val[3] === 1),
+          hard[3]
+            ? '這一層用一般推導，不能強化'
+            : val[3] === 0
+              ? '外部鏈：收款'
+              : val[3] === 1
+                ? '內部鏈：找零'
+                : '只能是 0 或 1',
+        ],
+        [!hard[4], hard[4] ? '這一層用一般推導，不能強化' : `第 ${val[4] + 1} 個地址`],
+      ];
+      const bad = checks.filter((c) => !c[0]).length;
+      verdict.innerHTML = bad
+        ? `<span class="pl-bad">${bad} 層不符合 BIP-44 的規則</span>`
+        : ex
+          ? `<span class="pl-ok">符合 BIP-44</span>：原文第 ${ex.line} 行的範例，${ex.coin}、${ex.account}帳戶、${ex.chain}、${ex.address}地址`
+          : '<span class="pl-ok">符合 BIP-44 的規則</span>';
+      levels.innerHTML = ix
+        .map(
+          (i, k) =>
+            `<li class="pl-l${checks[k][0] ? '' : ' bad'}"><b>${k + 1}. ${NAMES[k]}</b><span class="pl-v">${val[k]}${hard[k] ? '′' : ''}</span><span>ser32(i) = <span class="pl-hex">0x${i.toString(16).toUpperCase().padStart(8, '0')}</span></span><span>${hard[k] ? '強化' : '一般'}推導</span><span class="${checks[k][0] ? 'pl-ok' : 'pl-bad'}">${checks[k][1]}</span></li>`
+        )
+        .join('');
+    };
+    const onPick = () => {
+      if (pick.value) input.value = pick.value;
+      render();
+    };
+    pick.addEventListener('change', onPick);
+    input.addEventListener('input', render);
+    onTeardown(() => {
+      pick.removeEventListener('change', onPick);
+      input.removeEventListener('input', render);
+    });
+    input.value = examples[0].path;
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp3-pl]').forEach(mount)
+  );
+</script>

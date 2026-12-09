@@ -1,0 +1,274 @@
+---
+/**
+ * BIP 39 mnemonic → entropy + checksum → seed (bip-0039.mediawiki).
+ *  - words → 11-bit indices → ENT ‖ CS, CS = first ENT/32 bits of SHA256(entropy) (39:40–66)
+ *  - seed = PBKDF2-HMAC-SHA512(mnemonic, "mnemonic" + passphrase, 2048, 64 bytes) (39:89–100)
+ *  - the seed then feeds BIP 32's master key; for the BIP 84 test vector the master key
+ *    is compared with that BIP's rootpriv (bip-0084.mediawiki line 70).
+ * Wordlist: tests/fixtures/bip39-english.txt, a byte-identical copy of bip-0039/english.txt.
+ * Engine: ./Bp3Hd.ts. Never generates a mnemonic.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+export interface MnPreset {
+  name: string;
+  mnemonic: string;
+  passphrase: string;
+  note: string;
+  /** expected BIP 32 master key serialised with `version`, if the source gives one */
+  expectRoot?: { key: string; version: number; line: string };
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: MnPreset[];
+}
+const { label = '互動圖', title = '助記詞 → 熵與校驗碼 → 種子', caption, presets } = Astro.props;
+const inputCls =
+  'mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="選範例 · 可改字" caption={caption} tone="bitcoin">
+  <div data-bp3-mn data-presets={JSON.stringify(presets)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="範例">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-mn-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-mn-note></p>
+    <label class="mt-3 block">
+      <span class="v-label">助記詞（英文字表）</span>
+      <textarea
+        data-mn-in
+        rows="2"
+        class={inputCls}
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="off"></textarea>
+      <span class="mn-err mt-1 block text-[12px]" hidden></span>
+      <span class="mt-1 block text-[12px] text-[var(--text-tertiary)]">
+        只用公開範例練習。不要輸入你真正的助記詞：任何人拿到它就能取走錢包裡的幣。
+      </span>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">密語（passphrase，可留空）</span>
+      <input
+        data-mn-pass
+        type="text"
+        class={inputCls}
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="off"
+      />
+    </label>
+
+    <p class="mt-4 text-sm font-semibold" aria-live="polite" data-mn-verdict>—</p>
+    <ol class="mn-words mt-3" data-mn-words aria-label="每個字的 11 位元"></ol>
+    <dl class="mt-3 grid gap-2" data-mn-out></dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp3-mn] textarea,
+  [data-bp3-mn] input {
+    overflow-wrap: anywhere;
+  }
+  [data-bp3-mn] textarea {
+    resize: vertical;
+  }
+  [data-bp3-mn] [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp3-mn] .mn-err {
+    color: var(--danger-ink);
+  }
+  [data-bp3-mn] .mn-words {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    gap: 0.4rem;
+  }
+  [data-bp3-mn] :global(.mn-w) {
+    border: 1px solid var(--border-default);
+    border-radius: 0.6rem;
+    padding: 0.35rem 0.55rem;
+    background: var(--surface-elevated);
+    font-size: 12px;
+    display: grid;
+    gap: 0.1rem;
+  }
+  [data-bp3-mn] :global(.mn-w b) {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  [data-bp3-mn] :global(.mn-w code) {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp3-mn] :global(.mn-cs) {
+    color: var(--accent-ink);
+    font-weight: 700;
+  }
+  [data-bp3-mn] :global(.mn-kv) {
+    display: grid;
+    gap: 0.15rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp3-mn] :global(.mn-kv) {
+      grid-template-columns: 9rem minmax(0, 1fr);
+      gap: 0.75rem;
+    }
+  }
+  [data-bp3-mn] :global(.mn-kv dt) {
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+  [data-bp3-mn] :global(.mn-kv dd) {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp3-mn] :global(.mn-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp3-mn] :global(.mn-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect } from '@/lib/validate';
+  import { bytesToHex } from '@/lib/sha256';
+  import { checkMnemonic, mnemonicToSeed, masterFromSeed, serializeX } from './Bp3Hd';
+  import english from '../../../tests/fixtures/bip39-english.txt?raw';
+
+  type Preset = {
+    name: string;
+    mnemonic: string;
+    passphrase: string;
+    note: string;
+    expectRoot?: { key: string; version: number; line: string };
+  };
+  const LIST = english.trim().split('\n');
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const input = q<HTMLTextAreaElement>('[data-mn-in]');
+    const pass = q<HTMLInputElement>('[data-mn-pass]');
+    const err = root.querySelector<HTMLElement>('.mn-err');
+    const note = q<HTMLElement>('[data-mn-note]');
+    const verdict = q<HTMLElement>('[data-mn-verdict]');
+    const wordsEl = q<HTMLElement>('[data-mn-words]');
+    const out = q<HTMLElement>('[data-mn-out]');
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-mn-preset]')];
+    let token = 0;
+
+    const kv = (k: string, v: string) => `<div class="mn-kv"><dt>${k}</dt><dd>${v}</dd></div>`;
+
+    const render = async () => {
+      const my = ++token;
+      const phrase = input.value;
+      const norm = phrase.trim().split(/\s+/).join(' ');
+      const pr = presets.find((p) => p.mnemonic === norm && p.passphrase === pass.value);
+      btns.forEach((b, i) => b.setAttribute('aria-pressed', String(presets[i] === pr)));
+      note.innerHTML = pr ? pr.note : '自訂輸入：下面依你輸入的字即時計算。';
+      const r = checkMnemonic(phrase, LIST);
+      reflect(input, err, r.ok ? { ok: true, value: r } : { ok: false, error: r.error });
+      if (!r.ok) {
+        verdict.textContent = '—';
+        wordsEl.innerHTML = '';
+        out.innerHTML = '';
+        return;
+      }
+      const { m } = r;
+      wordsEl.innerHTML = m.words
+        .map((w, i) => {
+          const bits = m.bits.slice(i * 11, i * 11 + 11);
+          const start = i * 11;
+          // highlight the checksum bits that fall into this word
+          const csFrom = Math.max(0, m.ent - start);
+          const shown =
+            csFrom >= 11
+              ? bits
+              : `${bits.slice(0, csFrom)}<span class="mn-cs">${bits.slice(csFrom)}</span>`;
+          return `<li class="mn-w"><b>${i + 1}. ${esc(w)}</b><code>#${m.indices[i]}</code><code>${shown}</code></li>`;
+        })
+        .join('');
+      verdict.innerHTML = r.checksumOk
+        ? `<span class="mn-ok">校驗碼正確</span>：${m.words.length} 個字 = ${m.ent} 位元熵 + ${m.cs} 位元校驗碼`
+        : `<span class="mn-bad">校驗碼錯誤</span>：最後 ${m.cs} 位元應該是 ${r.expectedCs}，這裡是 ${r.gotCs}`;
+      const rows = [
+        kv('熵（ENT）', bytesToHex(m.entropy)),
+        kv(
+          'SHA256(熵) 的前 ' + m.cs + ' 位元',
+          `${r.expectedCs} ${r.checksumOk ? '<span class="mn-ok">= 句子最後的位元</span>' : '<span class="mn-bad">≠ ' + r.gotCs + '</span>'}`
+        ),
+      ];
+      out.innerHTML = rows.join('') + kv('種子（PBKDF2）', '計算中…');
+      const seed = await mnemonicToSeed(phrase.trim().split(/\s+/).join(' '), pass.value);
+      const mk = await masterFromSeed(seed);
+      if (my !== token) return;
+      rows.push(kv('種子（PBKDF2，64 bytes）', bytesToHex(seed)));
+      if (!r.checksumOk)
+        rows.push(
+          kv(
+            '注意',
+            '校驗碼錯了，種子還是算得出來：PBKDF2 不看字表也不看校驗碼。所以原文要求軟體另外用字表算出校驗碼，不符時發出警告（第 108–111 行）。'
+          )
+        );
+      if (mk.ok) {
+        const v = pr?.expectRoot?.version ?? 0x0488ade4;
+        const got = serializeX(mk.key, v, true);
+        let cmp = '';
+        if (pr?.expectRoot)
+          cmp =
+            got === pr.expectRoot.key
+              ? ` <span class="mn-ok">✓ 與 ${esc(pr.expectRoot.line)} 一致</span>`
+              : ` <span class="mn-bad">✗ ${esc(pr.expectRoot.line)} 是 ${esc(pr.expectRoot.key)}</span>`;
+        rows.push(kv('BIP 32 主私鑰', esc(got) + cmp));
+      }
+      out.innerHTML = rows.join('');
+    };
+
+    const load = (i: number) => {
+      input.value = presets[i].mnemonic;
+      pass.value = presets[i].passphrase;
+      void render();
+    };
+    const onBtn = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.mnPreset));
+    const onIn = () => void render();
+    btns.forEach((b) => b.addEventListener('click', onBtn));
+    input.addEventListener('input', onIn);
+    pass.addEventListener('input', onIn);
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onBtn));
+      input.removeEventListener('input', onIn);
+      pass.removeEventListener('input', onIn);
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp3-mn]').forEach(mount)
+  );
+</script>

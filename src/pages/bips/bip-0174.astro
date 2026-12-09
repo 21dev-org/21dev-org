@@ -1,367 +1,252 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Bp3PsbtParse, { type PsbtPreset } from '@/components/doc/Bp3PsbtParse.astro';
+// extracted by script from bip-0174.mediawiki at bitcoin/bips@0eb2775 (lines 614–857)
+import fx from '../../../tests/fixtures/bip174-vectors.json';
+
+const ROLE: Record<string, string> = {
+  'role:creator': '1. 建立者（Creator）',
+  'role:updater': '2. 更新者：補上 UTXO、腳本與路徑',
+  'role:updater-sighash': '3. 更新者：加上 SIGHASH_ALL',
+  'role:signer1': '4a. 簽署者一',
+  'role:signer2': '4b. 簽署者二',
+  'role:combiner': '5. 合併者（Combiner）',
+  'role:finalizer': '6. 輸入最終化者（Input Finalizer）',
+  'role:extractor': '7. 交易萃取者（Transaction Extractor）',
+};
+// each role step is compared with the step it was built from (bip-0174 lines 774–833)
+const PREV: Record<string, string> = {
+  'role:updater': 'role:creator',
+  'role:updater-sighash': 'role:updater',
+  'role:signer1': 'role:updater-sighash',
+  'role:signer2': 'role:updater-sighash',
+  'role:combiner': 'role:signer1',
+  'role:finalizer': 'role:combiner',
+};
+const order = ['role', 'valid', 'signer-fail', 'invalid', 'other'];
+const groupOf = (g: string) => (g.startsWith('role:') ? 'role' : g);
+const vecs = [...fx.vectors].sort(
+  (a, b) =>
+    order.indexOf(groupOf(a.group)) - order.indexOf(groupOf(b.group)) ||
+    Number(a.hexLine) - Number(b.hexLine)
+);
+const presets: PsbtPreset[] = vecs.map((v) => {
+  const line = Number(v.hexLine);
+  const g = groupOf(v.group);
+  return {
+    label:
+      g === 'role'
+        ? ROLE[v.group]
+        : `第 ${line} 行${v.case ? ' · ' + v.case.slice(0, 60) + (v.case.length > 60 ? '…' : '') : ''}`,
+    group: g,
+    hex: v.hex,
+    line,
+    expect:
+      v.group === 'role:extractor'
+        ? 'tx'
+        : g === 'invalid'
+          ? 'invalid'
+          : g === 'signer-fail'
+            ? 'signer-fail'
+            : 'valid',
+    note: v.case ?? '',
+  };
+});
+presets.forEach((p, i) => {
+  const v = vecs[i];
+  if (PREV[v.group]) p.prev = vecs.findIndex((x) => x.group === PREV[v.group]);
+});
+const groups = [
+  { id: 'role', name: '角色流程（同一筆交易，第 760–833 行）' },
+  { id: 'valid', name: '有效的 PSBT' },
+  { id: 'signer-fail', name: '格式有效、簽署者檢查應失敗' },
+  { id: 'invalid', name: '無效的 PSBT' },
+  { id: 'other', name: '合併範例（第 834–857 行）' },
+];
 ---
 
 <BipLayout number={174}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    PSBT（Partially Signed Bitcoin Transaction）定義了一種二進制格式，用於在多個參與方之間
-    傳遞未完成簽名的比特幣交易。這對於硬體錢包、多簽錢包和離線簽名工作流程至關重要。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">動機</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    在比特幣交易簽名過程中，經常需要多方參與：
-  </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">硬體錢包</strong>：需要在離線設備上簽名</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">多簽錢包</strong>：需要多個簽名者依次簽名</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">CoinJoin</strong>：需要多方協調輸入和輸出</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">空氣隔離</strong>：需要通過二維碼或 USB 傳輸交易</span
-      >
-    </li>
-  </ul>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    PSBT 提供了一個標準格式，讓不同的錢包軟體可以互通操作。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">PSBT 結構</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">一個 PSBT 由三個主要部分組成：</p>
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">全局資料 (Global)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        包含整個交易的通用資訊，如未簽名的原始交易、擴展公鑰等。 這些資料對所有輸入和輸出都適用。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">輸入資料 (Inputs)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        每個輸入的詳細資訊，包括前一筆交易、贖回腳本、見證腳本、 簽名、BIP-32 派生路徑等。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">輸出資料 (Outputs)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        每個輸出的詳細資訊，包括贖回腳本、見證腳本、BIP-32 派生路徑等。 這對於找零地址的驗證很重要。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">二進制格式</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">PSBT 使用鍵值對格式存儲資料：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`<psbt> := <magic> <global-map> <input-map>* <output-map>*
-
-<magic> := 0x70736274 0xFF  ("psbt" + 分隔符)
-
-<map> := <keypair>* 0x00
-
-<keypair> := <key> <value>
-<key> := <keylen> <keytype> <keydata>
-<value> := <valuelen> <valuedata>`}
-    </pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">重要字段類型</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">全局字段</h3>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="PSBT 全局字段類型"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">類型</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">名稱</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">描述</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x00</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">UNSIGNED_TX</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">未簽名的原始交易（必需）</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x01</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">XPUB</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">擴展公鑰和其主指紋及路徑</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0xFB</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">VERSION</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">PSBT 版本號</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">輸入字段</h3>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="PSBT 輸入字段類型"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">類型</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">名稱</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">描述</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x00</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">NON_WITNESS_UTXO</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">非 SegWit 輸入的完整前置交易</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x01</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">WITNESS_UTXO</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">SegWit 輸入的 UTXO 資訊</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x02</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">PARTIAL_SIG</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">部分簽名（公鑰 → 簽名）</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x03</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">SIGHASH_TYPE</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">簽名哈希類型</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x04</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">REDEEM_SCRIPT</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">P2SH 的贖回腳本</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x05</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">WITNESS_SCRIPT</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">P2WSH 的見證腳本</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x06</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">BIP32_DERIVATION</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">公鑰的 BIP-32 派生路徑</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x07</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">FINAL_SCRIPTSIG</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">最終的 scriptSig</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">0x08</td>
-          <td class="px-4 py-3 text-[var(--text-primary)]">FINAL_SCRIPTWITNESS</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">最終的見證資料</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工作流程</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">PSBT 定義了明確的角色和處理流程：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`創建者 (Creator)
-    │
-    ▼ 創建空白 PSBT
-更新者 (Updater)
-    │
-    ▼ 添加 UTXO 資訊、腳本、派生路徑
-簽名者 (Signer)
-    │
-    ▼ 使用私鑰產生簽名
-組合者 (Combiner)
-    │
-    ▼ 合併多個部分簽名的 PSBT
-完成者 (Finalizer)
-    │
-    ▼ 生成最終的 scriptSig 和見證
-提取者 (Extractor)
-    │
-    ▼ 提取完整的簽名交易`}
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">角色說明</h3>
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">創建者 (Creator)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        創建包含未簽名交易的 PSBT。設置輸入和輸出，但不填充任何簽名資料。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">更新者 (Updater)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        添加簽名所需的資訊：UTXO 資料、贖回腳本、見證腳本、BIP-32 派生路徑等。
-        可以有多個更新者，每個添加自己知道的資訊。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">簽名者 (Signer)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        驗證 PSBT 資料，使用私鑰產生簽名，將簽名添加到對應輸入的 PARTIAL_SIG 字段。
-        簽名者可以是硬體錢包或軟體錢包。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">組合者 (Combiner)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        將多個部分簽名的 PSBT 合併成一個。對於多簽交易，這一步驟收集所有需要的簽名。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">完成者 (Finalizer)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用收集的簽名構建最終的 scriptSig 和見證資料。 這一步驟確保所有輸入都有完整的解鎖腳本。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">提取者 (Extractor)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        從完成的 PSBT 中提取可廣播的原始交易。 這是工作流程的最後一步。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實際應用範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">硬體錢包簽名</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`# 1. 軟體錢包創建 PSBT
-bitcoin-cli walletcreatefundedpsbt '[]' '[{"bc1q...": 0.01}]'
-
-# 2. 導出為 Base64 格式
-bitcoin-cli walletprocesspsbt "cHNidP8B..."
-
-# 3. 在硬體錢包上簽名（通過 USB 或二維碼傳輸）
-
-# 4. 導入已簽名的 PSBT
-bitcoin-cli finalizepsbt "cHNidP8B..."
-
-# 5. 廣播交易
-bitcoin-cli sendrawtransaction "0200000001..."`}
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">2-of-3 多簽工作流程</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`# 協調者創建 PSBT
-psbt_base64 = create_psbt(inputs, outputs)
-
-# 簽名者 A 簽名
-psbt_signed_a = signer_a.sign(psbt_base64)
-
-# 簽名者 B 簽名（可以並行進行）
-psbt_signed_b = signer_b.sign(psbt_base64)
-
-# 組合兩個簽名
-psbt_combined = combine([psbt_signed_a, psbt_signed_b])
-
-# 完成並提取交易
-final_tx = finalize_and_extract(psbt_combined)`}
-    </pre>
-  </div>
-
-  <div class="p-4 rounded-lg bg-green-500/10 border border-green-500/30 mb-8">
-    <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">安全優勢</h4>
-    <p class="text-sm text-green-700/80 dark:text-green-400/80">
-      PSBT 讓簽名者可以在離線環境中驗證交易的完整細節：
-      發送金額、接收地址、手續費等，然後再決定是否簽名。
-      這大大降低了被惡意軟體欺騙簽署意外交易的風險。
+  <TLDR tone="bitcoin">
+    <p>① PSBT 是一種二進位格式，裝著簽署一筆交易所需的一切資訊，也暫存還沒湊齊的簽章。</p>
+    <p>
+      ② 格式是 magic bytes 加上一個全域 map、每個輸入一個 map、每個輸出一個 map，每個 map
+      都是鍵值對。
     </p>
-  </div>
+    <p>③ 建立、更新、簽署、合併、最終化、萃取各是一個角色，同一份 PSBT 依序在這些角色之間傳遞。</p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">PSBT 版本 2</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-370 定義了 PSBT 版本 2，增加了新功能：
+  <h2>為什麼需要共同格式</h2>
+  <p>
+    要把未簽名或部分簽名的交易傳給多個簽署者，過去的做法依各家實作而定，不同錢包軟體之間很難互通。BIP-174
+    的目標之一，是提供一個標準、可擴充的格式，讓大家傳遞同一筆交易、各自簽署、再合併簽章。
   </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>更好的構建過程 ， 可以在不知道所有輸入的情況下添加輸出</span>
+  <p>
+    簽署交易還需要知道被花費的 UTXO。PSBT
+    把這些資訊一起帶著，所以離線簽署者（例如氣隙電腦、硬體錢包）不需要直接存取 UTXO
+    集合也能簽署，而且不會被騙。
+  </p>
+
+  <h2>格式：magic bytes 加上一串 map</h2>
+  <pre><code>{`<psbt>       := <magic> <global-map> <input-map>* <output-map>*
+<magic>      := 0x70 0x73 0x62 0x74 0xFF      ("psbt" + 0xFF)
+<global-map> := <keypair>* 0x00
+<input-map>  := <keypair>* 0x00
+<output-map> := <keypair>* 0x00
+<keypair>    := <key> <value>
+<key>        := <keylen> <keytype> <keydata>
+<value>      := <valuelen> <valuedata>`}</code></pre>
+  <ul>
+    <li>
+      每個 map 以 <code>0x00</code> 結尾：讀的一方會把它看成長度 0 的鍵，而真正的鍵不可能長度為 0；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>支持交易修改器角色</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>更靈活的 CoinJoin 和 PayJoin 支持</span>
+    <li>keytype 是 compact size 整數，必須用最短的編碼；valuedata 必須剛好 valuelen 個 bytes；</li>
+    <li>同一個 map 裡不能有重複的鍵，有重複鍵的 PSBT 無效；</li>
+    <li>任何鍵或值不符合該類型規定的格式，整份 PSBT 就無效；</li>
+    <li>
+      看不懂的鍵值對，重新序列化時必須原樣保留；<code>0xFC</code> 保留給私有用途，公開規格不得使用。
     </li>
   </ul>
+  <p>
+    魔術開頭後面的 <code>0xFF</code> 讓一般的交易解析器一定解析失敗；反過來，固定的 5 bytes 開頭也讓一般交易不會被誤認成
+    PSBT。版本 0 的 PSBT 必須含有 <code>PSBT_GLOBAL_UNSIGNED_TX</code
+    >（未簽名交易）；PSBT_GLOBAL_VERSION 可以省略，有的話必須設為 0。PSBT 可以存成二進位檔（副檔名
+    <code>.psbt</code>），或以 RFC 4648 的 Base64 字串表示。
+  </p>
+  <Bp3PsbtParse
+    label="Fig. 1"
+    presets={presets}
+    groups={groups}
+    caption="向量取自 bitcoin/bips@0eb2775 的 bip-0174.mediawiki 第 614–857 行。20 個無效 PSBT 都被擋下，10 個有效 PSBT、4 個「簽署者檢查應失敗」的 PSBT（這張圖只查格式）與 6 個合併範例都能解析；角色流程第 7 步是萃取出的網路交易，不是 PSBT。選角色流程時，這一步新加的鍵值對會以左側色條標出。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0032"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-32</a
-        >：階層式確定性錢包</span
+  <h2>六個角色</h2>
+  <p>使用 PSBT 會牽涉多個角色。同一個實體可以兼任多個角色，但每個角色只專注在自己該做的事：</p>
+  <table>
+    <thead><tr><th>角色</th><th>做什麼</th></tr></thead>
+    <tbody>
+      <tr
+        ><td>建立者（Creator）</td><td
+          >建立新的 PSBT：放入未簽名交易，並為每個輸入與輸出建立空的 map</td
+        ></tr
       >
+      <tr>
+        <td>更新者（Updater）</td><td
+          >加入它知道的資訊：輸入的 UTXO、redeemScript、witnessScript、BIP-32
+          推導路徑。通常與建立者是同一個實體</td
+        >
+      </tr>
+      <tr>
+        <td>簽署者（Signer）</td><td
+          >只用 PSBT 裡提供的 UTXO
+          產生簽章，以「部分簽章」鍵值對加到對應的輸入；只能新增資料，簽不了就不加</td
+        >
+      </tr>
+      <tr>
+        <td>合併者（Combiner）</td><td
+          >把多份 PSBT 合成一份，包含每一份的所有鍵值對並去掉重複；不得合併兩份不同交易的
+          PSBT（以全域未簽名交易辨識）</td
+        >
+      </tr>
+      <tr>
+        <td>輸入最終化者（Input Finalizer）</td><td
+          >輸入的資料足以通過驗證時，組出最終的 scriptSig（<code>0x07</code>）與 scriptWitness（<code
+            >0x08</code
+          >），並清掉 UTXO 與未知欄位以外的其他資料</td
+        >
+      </tr>
+      <tr>
+        <td>交易萃取者（Transaction Extractor）</td><td
+          >所有輸入都有最終的 scriptSig 與 scriptWitness 時，組出完整、可以在網路上傳送的交易</td
+        >
+      </tr>
+    </tbody>
+  </table>
+  <SeqFlow
+    label="Fig. 2"
+    title="原文角色向量的流程（第 760–833 行）"
+    legend={{ secret: '用私鑰簽署' }}
+    actors={['協調者', '簽署者一', '簽署者二']}
+    messages={[
+      {
+        from: '協調者',
+        to: '協調者',
+        label: '建立者：放入未簽名交易',
+        note: '2 個輸入、2 個輸出的交易，輸入與輸出的 map 都是空的。',
+      },
+      {
+        from: '協調者',
+        to: '協調者',
+        label: '更新者：補上 UTXO、腳本、路徑，再加上 SIGHASH_ALL',
+        note: '原文給了兩筆前一筆交易、redeemScript、witnessScript 與 6 把公鑰的推導路徑。',
+      },
+      { from: '協調者', to: '簽署者一', label: '同一份 PSBT' },
+      { from: '協調者', to: '簽署者二', label: '同一份 PSBT' },
+      {
+        from: '簽署者一',
+        to: '協調者',
+        label: '加上部分簽章',
+        note: '用 m/0′/0′/0′ 與 m/0′/0′/2′ 兩把金鑰簽署（RFC 6979 決定性 nonce）。',
+        kind: 'secret',
+      },
+      {
+        from: '簽署者二',
+        to: '協調者',
+        label: '加上部分簽章',
+        note: '用 m/0′/0′/1′ 與 m/0′/0′/3′ 兩把金鑰簽署。',
+        kind: 'secret',
+      },
+      {
+        from: '協調者',
+        to: '協調者',
+        label: '合併者 → 最終化者 → 萃取者',
+        note: '合併兩份 PSBT（不論輸入順序，結果都相同），組出最終的 scriptSig／scriptWitness，再萃取出網路交易。',
+      },
+    ]}
+    caption="角色與金鑰路徑取自 bip-0174.mediawiki 第 760–833 行的測試向量；每一步的 PSBT 都可以在 Fig. 1 的「角色流程」裡打開，看它新增了哪些鍵值對。原文的簽署者私鑰是測試網的測試向量，這裡不列出。"
+  />
+
+  <h2>簽署者要檢查什麼</h2>
+  <p>為了只對自己預期的內容產生有效簽章，簽署者必須確認：</p>
+  <ul>
+    <li>有提供非見證 UTXO 時，它的雜湊必須與輸入指向的 prevout 相符；</li>
+    <li>有提供見證 UTXO 時，不得產生非見證簽章；</li>
+    <li>
+      有 redeemScript 時，scriptPubKey 必須對應這個 redeemScript；有 witnessScript 時，scriptPubKey
+      或 redeemScript 必須對應它；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0044"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-44</a
-        >：多帳戶 HD 錢包</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0141"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-141</a
-        >：隔離見證</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong>BIP-370</strong>：PSBT 版本 2</span>
-    </li>
+    <li>有指定 sighash 類型時，必須確認自己能接受，否則失敗；沒有指定時，應該用 SIGHASH_ALL。</li>
+  </ul>
+  <p>
+    Fig. 1 的「簽署者檢查應失敗」四個向量，格式完全正確，錯在給了見證 UTXO 卻是非見證輸入，或
+    redeemScript、witnessScript 與 scriptPubKey
+    對不上，正是這一節要擋下的情況。簽署者也可以算出送出的地址、金額與手續費給使用者確認，並用輸入、輸出的
+    BIP-32 路徑與全域 xpub 辨認哪個輸出是找零。
+  </p>
+  <Callout type="info" title="合併是可交換的">
+    <p>
+      兩方只新增各自不重複的欄位時，<code
+        >Combine(fA(psbt), fB(psbt)) == fA(fB(psbt)) == fB(fA(psbt))</code
+      >。只有在同一個鍵出現不同值時才不成立：合併者可以任選一個值，也可以拒絕合併。
+    </p>
+  </Callout>
+
+  <h2>版本與擴充</h2>
+  <p>
+    新的鍵值類型可以隨時加入：不認得的類型會被簽署者忽略並原樣傳遞，所以仍然向後相容；新類型應該登記到
+    bitcoin/bips 裡的 type
+    registry。版本欄位只是為了萬一出現不相容的變更而設的保險：解析器遇到不認得的版本號，應該立刻停止。後來的
+    <a href="/bips/bip-0370">BIP-370</a> 定義了版本 2，拿掉全域未簽名交易，改成把交易的各個欄位分散到各個
+    map。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/psbt">PSBT</a>：Bitcoin Core 的 PSBT RPC 與工作流程</li>
+    <li><a href="/tech/bitcoin-core/hardware-wallet">硬體錢包</a>：用 PSBT 離線簽署</li>
+    <li><a href="/tech/bitcoin-core/multisig">多簽</a>：多方各自簽署再合併</li>
+    <li><a href="/tech/bitcoin-core/coin-control">Coin Control</a>：先挑好輸入再建立 PSBT</li>
   </ul>
 </BipLayout>
