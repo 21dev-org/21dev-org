@@ -1,0 +1,99 @@
+import type { Figure } from './types';
+
+const fetched = '2026-12-09';
+const ML = 'https://www.mail-archive.com/bitcoin-dev@lists.linuxfoundation.org/';
+
+export const figure: Figure = {
+  slug: 'chris-belcher',
+  name: 'Chris Belcher',
+  group: 'privacy',
+  tagline:
+    '比特幣隱私開發者，2015 年發布 JoinMarket，之後設計並實作 CoinSwap 軟體 Teleport Transactions。',
+  summary:
+    'Chris Belcher 在 2015 年發布 CoinJoin 市場 JoinMarket，2019 年提出以 fidelity bond 提升 JoinMarket 抵抗女巫攻擊的設計。2020 年起他發表 CoinSwap 實作設計，開發 Teleport Transactions 並在 2022 年發布 alpha 版。他也撰寫了 BIP 46 與 BIP 326，並寫了 Electrum Personal Server。',
+  roles: [
+    {
+      label: '開發者',
+      org: 'Teleport Transactions',
+      source: {
+        url: `${ML}msg11040.html`,
+        quote:
+          'My aim is that the Teleport project will develop into a practical and secure project on the bitcoin mainnet',
+        fetched,
+      },
+    },
+  ],
+  timeline: [
+    {
+      date: '2015-01-09',
+      kind: 'work',
+      event: '發布 CoinJoin 市場 JoinMarket。',
+      source: {
+        url: 'https://bitcoinops.org/en/topics/coinjoin/',
+        quote:
+          'On January 9th 2015, Chris Belcher announced Joinmarket. It was the first non-broken implementation of a coinjoin protocol. The idea was simple: set the incentives right by creating a market of takers and makers',
+        fetched,
+      },
+    },
+    {
+      date: '2019-07-25',
+      kind: 'publication',
+      event:
+        '在 bitcoin-dev 提出以 fidelity bond（時間鎖定地址）提升 JoinMarket 對女巫攻擊的抵抗力。',
+      source: {
+        url: `${ML}msg08208.html`,
+        quote:
+          "Bitcoins can be sacrificed with burner outputs and time-locked addresses (also called fidelity bonds), and this can be used to greatly improve JoinMarket's resistance to sybil attacks.",
+        fetched,
+      },
+    },
+    {
+      date: '2020-05-25',
+      kind: 'publication',
+      event:
+        '在 bitcoin-dev 發表〈Design for a CoinSwap implementation for massively improving Bitcoin privacy and fungibility〉。',
+      source: {
+        url: `${ML}msg08928.html`,
+        quote: 'This undetectable privacy can be developed today by implementing CoinSwap',
+        fetched,
+      },
+    },
+    {
+      date: '2021-02-17',
+      kind: 'work',
+      event:
+        '在 bitcoin-dev 介紹 CoinSwap 實作 Teleport Transactions，可建立多交易、多跳的 CoinSwap。',
+      source: {
+        url: `${ML}msg09449.html`,
+        quote:
+          'The project can create multi-transaction CoinSwaps (intended to avoid amount correlation), and multi-hop CoinSwaps',
+        fetched,
+      },
+    },
+    {
+      date: '2022-02-28',
+      kind: 'work',
+      event: '發布 Teleport 的第一個 alpha 版本。',
+      source: {
+        url: `${ML}msg11040.html`,
+        quote: 'Today I release the first alpha version of this software',
+        fetched,
+      },
+    },
+  ],
+  works: [
+    {
+      title: 'Teleport Transactions',
+      url: 'https://github.com/bitcoin-teleport/teleport-transactions',
+      kind: 'software',
+    },
+    {
+      title: 'Electrum Personal Server',
+      url: 'https://github.com/chris-belcher/electrum-personal-server',
+      kind: 'software',
+    },
+  ],
+  bipAuthorNames: ['Chris Belcher'],
+  links: [{ label: 'GitHub', url: 'https://github.com/chris-belcher' }],
+  knowsAbout: ['Bitcoin', 'Privacy', 'CoinJoin', 'CoinSwap', 'JoinMarket', 'Fidelity bonds'],
+};
