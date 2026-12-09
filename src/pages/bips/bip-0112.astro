@@ -1,157 +1,137 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Bc2LockCheck from '@/components/doc/Bc2LockCheck.astro';
 ---
 
 <BipLayout number={112}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    OP_CHECKSEQUENCEVERIFY (CSV) 是一個操作碼，允許腳本驗證輸入的 nSequence 值符合相對時間鎖要求。
-    它與 BIP-68 配合使用，使相對時間鎖成為花費條件的強制部分。
+  <TLDR tone="bitcoin">
+    <p>
+      ① CHECKSEQUENCEVERIFY 重新定義原本的 NOP3：拿堆疊頂端的值和「這個輸入」的 nSequence
+      比較，不合就讓腳本失敗。
+    </p>
+    <p>② 只有同型別（區塊數或時間）才比較，比較前先用 BIP 68 的遮罩去掉沒有共識意義的位元。</p>
+    <p>
+      ③ BIP 68 讓交易在輸出「放夠久」之前無法被收錄，所以含 CSV
+      的分支等於只在輸出達到某個年齡後才能用。
+    </p>
+  </TLDR>
+
+  <h2>為什麼需要它</h2>
+  <p>
+    <a href="/bips/bip-0068">BIP 68</a> 讓交易的 nSequence 欄位有了共識上的新意義：相對時間鎖。但腳本沒辦法依這個欄位做判斷。BIP
+    112 把 nSequence 開放給腳本，於是可以寫出「交易公開之後至少過了一段時間才走得通」的路徑，原文舉的用途包括託管、付款通道與雙向錨定。
+  </p>
+  <p>
+    原文把這類用法稱為「功能上近似的事後作廢」：區塊鏈上已確認的承諾無法撤回，但可以讓腳本有多個分支、其中一些被延遲，在延遲期間內，別人能提出作廢條件把輸出花掉，等於讓被延遲的那條分支失效；若期間內沒有人提出，延遲的分支就照原約定可以花。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與 BIP-68 的關係</h2>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <div class="grid md:grid-cols-2 gap-4 text-sm">
-      <div>
-        <p class="font-semibold text-[var(--text-primary)] mb-2">BIP-68</p>
-        <p class="text-[var(--text-secondary)]">定義 nSequence 的語意</p>
-        <p class="text-[var(--text-tertiary)]">共識層面的相對鎖定</p>
-      </div>
-      <div>
-        <p class="font-semibold text-[var(--text-primary)] mb-2">BIP-112</p>
-        <p class="text-[var(--text-secondary)]">腳本層面的驗證</p>
-        <p class="text-[var(--text-tertiary)]">使時間鎖成為花費條件</p>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">運作方式</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">執行邏輯</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    CSV 重新定義了之前未使用的 OP_NOP3 操作碼：
+  <h2>規則</h2>
+  <p>執行時只要符合下列任一條，腳本直譯器就以錯誤結束：</p>
+  <ul>
+    <li>堆疊是空的；</li>
+    <li>堆疊頂端的值小於 0；</li>
+    <li>
+      堆疊頂端的值<strong>沒有</strong>設停用旗標（1 &lt;&lt; 31），而且下列任一條成立：交易 version
+      小於 2、這個輸入的 nSequence 設了停用旗標、兩者的相對鎖型別不同、頂端的值大於（依 BIP 68
+      遮罩後的）nSequence。
+    </li>
+  </ul>
+  <p>
+    其他情況就像執行了 NOP 一樣繼續、不動堆疊，所以原文的例子在它後面都接
+    DROP。參數本身設了停用旗標時，CSV 直接當作 NOP，這是留給將來軟分叉擴充的空間。
   </p>
-  <ol class="space-y-3 text-[var(--text-secondary)] mb-6 list-decimal list-inside">
-    <li>從堆疊讀取一個值（不彈出）</li>
-    <li>檢查該值的停用位元（位元 31）</li>
-    <li>如果未停用，與輸入的 nSequence 比較</li>
-    <li>驗證類型（區塊/時間）必須匹配</li>
-    <li>驗證 nSequence 值 ≥ 腳本中的值</li>
-  </ol>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">腳本範例</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># 資金必須等待 144 區塊後才能被 Alice 花費</p>
-    <p class="text-[var(--text-secondary)]">&lt;144&gt; OP_CHECKSEQUENCEVERIFY OP_DROP</p>
-    <p class="text-[var(--text-secondary)]">&lt;Alice's pubkey&gt; OP_CHECKSIG</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">閃電網路撤銷機制</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">閃電網路使用 CSV 來實現懲罰機制：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># 典型的閃電網路承諾交易輸出腳本</p>
-    <p class="text-[var(--text-secondary)]">OP_IF</p>
-    <p class="text-[var(--text-secondary)]"># 撤銷路徑 - Bob 可以立即用撤銷密鑰花費</p>
-    <p class="text-[var(--text-secondary)]">&lt;revocation_pubkey&gt;</p>
-    <p class="text-[var(--text-secondary)]">OP_ELSE</p>
-    <p class="text-[var(--text-secondary)]"># 正常路徑 - Alice 等待後可以花費</p>
-    <p class="text-[var(--text-secondary)]">&lt;144&gt; OP_CHECKSEQUENCEVERIFY OP_DROP</p>
-    <p class="text-[var(--text-secondary)]">&lt;alice_delayed_pubkey&gt;</p>
-    <p class="text-[var(--text-secondary)]">OP_ENDIF</p>
-    <p class="text-[var(--text-secondary)]">OP_CHECKSIG</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">驗證規則</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">CSV 驗證失敗的情況：</p>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span>堆疊為空</span>
+  <Bc2LockCheck
+    mode="csv"
+    label="Fig. 1"
+    title="OP_CHECKSEQUENCEVERIFY 檢查器"
+    caption="腳本層的步驟照 bip-0112.mediawiki（bitcoin/bips@0eb2775）參考實作的順序：先檢查參數的正負與停用旗標，再依序檢查 version、輸入 nSequence 的停用旗標、型別、遮罩後的大小。BIP 112 沒有附測試向量，情境裡的數字是示範用的。最後一步「交易層」是 BIP 68 的相對鎖定規則，不屬於 BIP 112，這裡以經過的區塊數或時間簡化表示，精確的起算點見 BIP 68 頁。數值欄位可輸入十進位或 0x 開頭的十六進位。"
+  />
+  <p>參考實作裡幾個容易忽略的細節：</p>
+  <ul>
+    <li>
+      <strong>5 bytes 的數字</strong>：一般數值操作碼只接受 4 bytes 的運算元，這裡特別允許到 5
+      bytes（可表示到 2<sup>39</sup> − 1），遠超過 nSequence 本身的 2<sup>32</sup> − 1。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span>堆疊頂部值為負數</span>
+    <li>
+      <strong>負數</strong>：參數若因先做了運算而可能小於 0，原文建議改寫成 <code
+        >0 MAX CHECKSEQUENCEVERIFY</code
+      >。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span>類型標誌不匹配（一個是區塊，另一個是時間）</span>
+    <li>
+      <strong>同型別才比較</strong>：兩邊都先用 <code
+        >SEQUENCE_LOCKTIME_TYPE_FLAG | SEQUENCE_LOCKTIME_MASK</code
+      >
+      遮罩，再以是否小於型別旗標區分「區塊數」與「時間」；型別不同就失敗，同型別才做單純的數值比較。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span>nSequence 值小於腳本要求</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-red-500">✗</span>
-      <span>nSequence 的停用位元被設置但腳本值未設置</span>
+    <li>
+      <strong>輸入的停用旗標</strong>：nSequence
+      最高位元設了時不受共識約束，檢查它沒被設，是為了防止有人用這點繞過 CSV。
     </li>
   </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">CLTV vs CSV 對比</h2>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="CLTV 與 CSV 操作碼比較">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">CLTV (OP_CLTV)</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">CSV (OP_CSV)</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">BIP</td>
-          <td class="py-2">BIP-65</td>
-          <td class="py-2">BIP-112</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">驗證對象</td>
-          <td class="py-2">nLockTime</td>
-          <td class="py-2">nSequence</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">時間類型</td>
-          <td class="py-2">絕對時間</td>
-          <td class="py-2">相對時間</td>
-        </tr>
-        <tr>
-          <td class="py-2">應用</td>
-          <td class="py-2">到期日、HTLC</td>
-          <td class="py-2">懲罰機制、等待期</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+  <h2>原文的例子</h2>
+  <p>
+    <strong>有期限的託管</strong>：Alice、Bob 和託管方建立 2-of-3
+    地址，任何兩人隨時可以花；資金存入後 30 天，Alice
+    可以單獨花。計時要等付款到託管地址的交易確認才開始。
+  </p>
+  <pre><code>{`IF
+    2 <Alice's pubkey> <Bob's pubkey> <Escrow's pubkey> 3 CHECKMULTISIG
+ELSE
+    "30d" CHECKSEQUENCEVERIFY DROP
+    <Alice's pubkey> CHECKSIG
+ENDIF`}</code></pre>
+  <p>
+    <strong>閃電網路的可撤銷輸出</strong>：雙方各持一份略有不同的承諾交易；在 Alice 的版本裡，付給
+    Alice 的輸出被強制延遲，另有一條分支讓 Bob
+    在知道撤銷碼時立刻花走。協商新餘額時雙方交出舊的撤銷碼，等於承諾不再廣播舊交易：
+  </p>
+  <pre><code>{`HASH160 <revokehash> EQUAL
+IF
+    <Bob's pubkey>
+ELSE
+    "24h" CHECKSEQUENCEVERIFY DROP
+    <Alice's pubkey>
+ENDIF
+CHECKSIG`}</code></pre>
+  <p>
+    Alice 可以隨時發布最新的承諾交易，24 小時後花掉資金；若她廣播的是已撤銷的版本，Bob 有 24
+    小時可以搶先取走。原文拿同一個輸出改用 CHECKLOCKTIMEVERIFY
+    對照：那樣的話，若錨定交易在某個日期之後還沒被花，Alice 即使用已撤銷的承諾交易也能立刻花掉，Bob
+    沒有時間反應；通道因此有一個不碰區塊鏈就無法延後的期限。相對時間鎖從交易確認的那一刻才開始計時，避免了這種取捨。
+  </p>
+  <Callout type="info" title="引號裡的時間是示意">
+    <p>
+      原文腳本裡的 <code>"30d"</code>、<code>"24h"</code> 只是示意，實際要推入的是依 BIP 68 編碼的 nSequence
+      值（區塊數，或以 512 秒為單位的時間）。原文還有 HTLC 的例子，在同一條分支同時用 CHECKLOCKTIMEVERIFY
+      與 CHECKSEQUENCEVERIFY，確保 Bob 必須等逾時之後、而且 Alice 有時間揭露撤銷秘密，才能花這個輸出。
+    </p>
+  </Callout>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0065"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-65</a
-        >：OP_CHECKLOCKTIMEVERIFY</span
-      >
+  <h2>部署</h2>
+  <p>
+    BIP 112 以 <a href="/bips/bip-0009">BIP 9</a> 的 version bits 部署，用 bit 0，必須與 BIP 68、<a
+      href="https://github.com/bitcoin/bips/blob/master/bip-0113.mediawiki">BIP 113</a
+    > 以同一個機制同時部署。主網的 starttime 是 2016 年 5 月 1 日 00:00 UTC（1462060800），timeout 是
+    2017 年 5 月 1 日 00:00 UTC（1493596800）；測試網的 starttime 是 2016 年 3 月 1 日（1456790400）。BIP
+    9 附帶的部署清單記錄這個 <code>csv</code> 部署從主網高度 419328 起 ACTIVE。
+  </p>
+  <p>
+    尚未啟用（腳本驗證旗標沒開）時，參考實作把它當作 NOP3；若同時開了「不鼓勵可升級
+    NOP」的旗標，則回報錯誤。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/op-csv">OP_CHECKSEQUENCEVERIFY</a>：Bitcoin Core
+      怎麼執行這個操作碼
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0068"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-68</a
-        >：nSequence 相對時間鎖</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>BIP-113：Median Time Past</span>
+    <li><a href="/bips/bip-0068">BIP 68</a>：nSequence 相對時間鎖的編碼與區塊收錄規則</li>
+    <li>
+      <a href="/tech/bitcoin-core/timelock">時間鎖</a>：nLockTime、CLTV、CSV 與 BIP 68 的整體比較
     </li>
   </ul>
 </BipLayout>

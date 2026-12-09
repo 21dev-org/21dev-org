@@ -1,0 +1,284 @@
+---
+/**
+ * The five replacement rules of BIP 125 "Implementation Details"
+ * (bip-0125.mediawiki 48–60, bitcoin/bips @0eb2775), checked one by one.
+ * Signalling per lines 40–42. Sizes are in bytes and the minimum relay fee in
+ * sat/byte, as in the BIP's own example (line 58). This is the policy the BIP
+ * describes for Bitcoin Core 0.12.0, not current Bitcoin Core policy.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+export interface RbfPreset {
+  name: string;
+  seqs: string;
+  inherited: boolean;
+  origFee: string;
+  newSize: string;
+  newFee: string;
+  minRelay: string;
+  newUnconf: boolean;
+  evicted: string;
+  note: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: RbfPreset[];
+}
+const { label = '互動圖', title = 'BIP 125 替換規則檢查', caption, presets } = Astro.props;
+const fields = [
+  { k: 'seqs', lab: '原交易各輸入的 nSequence（以逗號分隔，可用 0x）' },
+  { k: 'origFee', lab: '被替換的原交易手續費總和（sat）' },
+  { k: 'newFee', lab: '替換交易的手續費（sat）' },
+  { k: 'newSize', lab: '替換交易大小（bytes）' },
+  { k: 'minRelay', lab: '節點的最低中繼費（sat/byte）' },
+  { k: 'evicted', lab: '被替換的原交易 + 會被逐出的後代（筆）' },
+];
+const inputCls =
+  'mt-1 h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="選情境 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp4-rbf data-presets={JSON.stringify(presets)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="情境">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-rb-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-rb-note></p>
+    <div class="mt-3 grid gap-3 sm:grid-cols-2">
+      {
+        fields.map((f) => (
+          <label class="block">
+            <span class="text-[12px] text-[var(--text-secondary)]">{f.lab}</span>
+            <input
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              data-rb-f={f.k}
+              class={inputCls}
+            />
+            <span class="rb-err mt-1 block text-[12px]" hidden />
+          </label>
+        ))
+      }
+    </div>
+    <div class="mt-2 grid gap-1">
+      <label class="flex min-h-10 items-center gap-2 text-sm text-[var(--text-secondary)]">
+        <input type="checkbox" data-rb-inh class="h-5 w-5" />
+        原交易有一個仍未確認、而且明確發出信號的祖先交易
+      </label>
+      <label class="flex min-h-10 items-center gap-2 text-sm text-[var(--text-secondary)]">
+        <input type="checkbox" data-rb-unconf class="h-5 w-5" />
+        替換交易花了一個原交易沒有花的未確認輸出
+      </label>
+    </div>
+    <ol class="mt-4 space-y-1.5 !pl-0" data-rb-out aria-live="polite"></ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp4-rbf] .rb-err {
+    color: var(--danger-ink);
+  }
+  [data-bp4-rbf] input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp4-rbf] :global(.rb-step) {
+    display: grid;
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    padding: 0.6rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: var(--text-secondary);
+  }
+  [data-bp4-rbf] :global(.rb-step b) {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  [data-bp4-rbf] :global(.rb-ico) {
+    font-weight: 700;
+    text-align: center;
+  }
+  [data-bp4-rbf] :global(.rb-step.ok .rb-ico) {
+    color: var(--ok-ink);
+  }
+  [data-bp4-rbf] :global(.rb-step.bad) {
+    border-color: var(--danger);
+  }
+  [data-bp4-rbf] :global(.rb-step.bad .rb-ico) {
+    color: var(--danger-ink);
+  }
+  [data-bp4-rbf] :global(.rb-step.sum) {
+    background: var(--surface-elevated);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { parseIntStrict, parseNumberStrict, reflect, DASH, type Parsed } from '@/lib/validate';
+
+  type Preset = {
+    name: string;
+    seqs: string;
+    inherited: boolean;
+    origFee: string;
+    newSize: string;
+    newFee: string;
+    minRelay: string;
+    newUnconf: boolean;
+    evicted: string;
+    note: string;
+  };
+  const U32 = 0xffffffff;
+  const fmt = (n: number) => n.toLocaleString('en-US');
+  const hx = (n: number) => '0x' + n.toString(16).padStart(8, '0');
+
+  function parseSeqs(raw: string): Parsed<number[]> {
+    const parts = raw.split(',').map((s) => s.trim());
+    if (parts.length === 1 && parts[0] === '')
+      return { ok: false, error: '請至少輸入一個 nSequence。' };
+    const out: number[] = [];
+    for (const [i, p] of parts.entries()) {
+      if (/^0x/i.test(p)) {
+        if (!/^0x[0-9a-f]{1,8}$/i.test(p))
+          return { ok: false, error: `第 ${i + 1} 個值：0x 後面需要 1–8 個十六進位字元。` };
+        out.push(parseInt(p.slice(2), 16));
+      } else {
+        const r = parseIntStrict(p, { min: 0, max: U32, label: `第 ${i + 1} 個 nSequence` });
+        if (!r.ok) return r;
+        out.push(r.value);
+      }
+    }
+    return { ok: true, value: out };
+  }
+  const step = (ok: boolean, html: string, cls = '') =>
+    `<li class="rb-step ${ok ? 'ok' : 'bad'} ${cls}"><span class="rb-ico" aria-hidden="true">${ok ? '✓' : '✗'}</span><span>${html}<span class="sr-only">（${ok ? '通過' : '不通過'}）</span></span></li>`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const inputs = [...root.querySelectorAll<HTMLInputElement>('[data-rb-f]')];
+    const byKey = (k: string) => inputs.find((i) => i.dataset.rbF === k)!;
+    const inh = root.querySelector<HTMLInputElement>('[data-rb-inh]')!;
+    const unconf = root.querySelector<HTMLInputElement>('[data-rb-unconf]')!;
+    const note = root.querySelector<HTMLElement>('[data-rb-note]')!;
+    const out = root.querySelector<HTMLElement>('[data-rb-out]')!;
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-rb-preset]')];
+    const errOf = (el: HTMLElement) => el.parentElement!.querySelector<HTMLElement>('.rb-err');
+
+    const render = () => {
+      const matchAt = presets.findIndex(
+        (p) =>
+          (['seqs', 'origFee', 'newFee', 'newSize', 'minRelay', 'evicted'] as const).every(
+            (k) => byKey(k).value.trim() === p[k]
+          ) &&
+          inh.checked === p.inherited &&
+          unconf.checked === p.newUnconf
+      );
+      btns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === matchAt)));
+      note.innerHTML = matchAt >= 0 ? presets[matchAt].note : '已修改：下面依你輸入的值逐條檢查。';
+
+      const rs = parseSeqs(byKey('seqs').value);
+      const ro = parseIntStrict(byKey('origFee').value, { min: 0, label: '原交易手續費' });
+      const rf = parseIntStrict(byKey('newFee').value, { min: 0, label: '替換交易手續費' });
+      const rz = parseIntStrict(byKey('newSize').value, { min: 1, label: '替換交易大小' });
+      const rm = parseNumberStrict(byKey('minRelay').value, { min: 0, label: '最低中繼費' });
+      const re = parseIntStrict(byKey('evicted').value, { min: 1, label: '筆數' });
+      const oks = [
+        reflect(byKey('seqs'), errOf(byKey('seqs')), rs),
+        reflect(byKey('origFee'), errOf(byKey('origFee')), ro),
+        reflect(byKey('newFee'), errOf(byKey('newFee')), rf),
+        reflect(byKey('newSize'), errOf(byKey('newSize')), rz),
+        reflect(byKey('minRelay'), errOf(byKey('minRelay')), rm),
+        reflect(byKey('evicted'), errOf(byKey('evicted')), re),
+      ];
+      if (oks.includes(false) || !rs.ok || !ro.ok || !rf.ok || !rz.ok || !rm.ok || !re.ok) {
+        out.innerHTML = `<li class="rb-step bad"><span class="rb-ico" aria-hidden="true">–</span><span>${DASH}</span></li>`;
+        return;
+      }
+      const seqs = rs.value;
+      const explicitAt = seqs.findIndex((s) => s < U32 - 1);
+      const r1 = explicitAt >= 0 || inh.checked;
+      const r2 = !unconf.checked;
+      const r3 = rf.value >= ro.value;
+      const bw = Math.ceil(rm.value * rz.value);
+      const r4 = rf.value - ro.value >= rm.value * rz.value;
+      const r5 = re.value <= 100;
+      const rows = [
+        step(
+          r1,
+          `<b>規則 1：原交易可被替換</b>。${
+            explicitAt >= 0
+              ? `明確信號：輸入 ${explicitAt} 的 nSequence ${hx(seqs[explicitAt])} 小於 0xfffffffe。`
+              : inh.checked
+                ? '沒有明確信號（每個 nSequence 都 ≥ 0xfffffffe），但從仍未確認的祖先繼承了信號。'
+                : '沒有任何輸入的 nSequence 小於 0xfffffffe，也沒有可繼承信號的祖先。'
+          }`
+        ),
+        step(
+          r2,
+          `<b>規則 2：不引入新的未確認輸入</b>。${r2 ? '替換交易的未確認輸入都出現在原交易裡。' : '替換交易花了原交易沒有花的未確認輸出。'}`
+        ),
+        step(
+          r3,
+          `<b>規則 3：手續費不少於原交易總和</b>：${fmt(rf.value)} ${r3 ? '≥' : '<'} ${fmt(ro.value)} sat。`
+        ),
+        step(
+          r4,
+          `<b>規則 4：多付的部分付得起自己的頻寬</b>：${fmt(rf.value)} − ${fmt(ro.value)} = ${fmt(rf.value - ro.value)} sat，需要至少 ${fmt(rm.value)} × ${fmt(rz.value)} = ${fmt(rm.value * rz.value)} sat${Number.isInteger(rm.value * rz.value) ? '' : `（約 ${fmt(bw)}）`}。`
+        ),
+        step(r5, `<b>規則 5：一次替換與逐出合計不超過 100 筆</b>：${fmt(re.value)} 筆。`),
+      ];
+      const all = r1 && r2 && r3 && r4 && r5;
+      rows.push(
+        step(
+          all,
+          all
+            ? '五條都通過：照 BIP 125 描述的政策，節點會用替換交易取代原交易。'
+            : '有規則沒通過：照 BIP 125 描述的政策，節點不接受這筆替換。',
+          'sum'
+        )
+      );
+      out.innerHTML = rows.join('');
+    };
+    const load = (i: number) => {
+      const p = presets[i];
+      (['seqs', 'origFee', 'newFee', 'newSize', 'minRelay', 'evicted'] as const).forEach(
+        (k) => (byKey(k).value = p[k])
+      );
+      inh.checked = p.inherited;
+      unconf.checked = p.newUnconf;
+      render();
+    };
+    const onBtn = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.rbPreset));
+    btns.forEach((b) => b.addEventListener('click', onBtn));
+    inputs.forEach((el) => el.addEventListener('input', render));
+    [inh, unconf].forEach((el) => el.addEventListener('change', render));
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onBtn));
+      inputs.forEach((el) => el.removeEventListener('input', render));
+      [inh, unconf].forEach((el) => el.removeEventListener('change', render));
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp4-rbf]').forEach(mount)
+  );
+</script>

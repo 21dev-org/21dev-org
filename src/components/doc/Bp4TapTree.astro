@@ -1,0 +1,263 @@
+---
+/**
+ * Taproot output from an internal key and a script tree, following
+ * taproot_output_script / taproot_tree_helper / taproot_tweak_pubkey
+ * (bip-0341.mediawiki 183–231) and the control block of taproot_sign_script
+ * (lines 270–275). Presets are the seven "scriptPubKey" vectors of
+ * bip-0341/wallet-test-vectors.json (bitcoin/bips @0eb2775); every
+ * intermediary value is compared with the vector while nothing is edited.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+export interface TapVector {
+  given: { internalPubkey: string; scriptTree: unknown };
+  intermediary: {
+    leafHashes?: string[];
+    merkleRoot: string | null;
+    tweak: string;
+    tweakedPubkey: string;
+  };
+  expected: { scriptPubKey: string; bip350Address: string; scriptPathControlBlocks?: string[] };
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  vectors: TapVector[];
+  names: string[];
+}
+const {
+  label = '互動圖',
+  title = '內部公鑰 + 腳本樹 → Taproot 輸出',
+  caption,
+  vectors,
+  names,
+} = Astro.props;
+const inputCls =
+  'mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="選向量 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp4-tap data-vectors={JSON.stringify(vectors)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="原文向量">
+      {
+        names.map((n, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-tt-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {n}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-tt-note></p>
+
+    <label class="mt-3 block">
+      <span class="v-label">內部公鑰 internal_pubkey（64 個十六進位字元）</span>
+      <textarea data-tt-key rows="2" class={inputCls} spellcheck="false" autocomplete="off"
+      ></textarea>
+      <span class="tt-err mt-1 block text-[12px]" hidden></span>
+    </label>
+    <p class="mt-3 text-[13px] text-[var(--text-secondary)]" data-tt-shape></p>
+    <div class="mt-2 grid gap-3" data-tt-leaves></div>
+
+    <dl
+      class="mt-4 grid gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4"
+      aria-live="polite"
+      data-tt-out
+    >
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp4-tap] textarea {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    resize: vertical;
+  }
+  [data-bp4-tap] :global([aria-invalid='true']) {
+    border-color: var(--danger);
+  }
+  [data-bp4-tap] :global(.tt-err) {
+    color: var(--danger-ink);
+  }
+  [data-bp4-tap] :global(.tt-row) {
+    display: grid;
+    gap: 0.2rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp4-tap] :global(.tt-row) {
+      grid-template-columns: 8.5rem minmax(0, 1fr);
+    }
+  }
+  [data-bp4-tap] :global(.tt-row dt) {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+  [data-bp4-tap] :global(.tt-row dd) {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp4-tap] :global(.tt-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp4-tap] :global(.tt-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-bp4-tap] :global(.tt-muted) {
+    color: var(--text-tertiary);
+    font-family: var(--font-sans);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, parseHexWidth, DASH } from '@/lib/validate';
+  import { bytesToHex, hexToBytes } from '@/lib/sha256';
+  import { big32 } from '@/lib/btc-keys';
+  import { strictHex } from './Bp4Tx';
+  import { taprootOutput, isLeaf, type Tree, type Leaf } from './Bp4Taproot';
+
+  type Vec = {
+    given: { internalPubkey: string; scriptTree: Tree };
+    intermediary: {
+      leafHashes?: string[];
+      merkleRoot: string | null;
+      tweak: string;
+      tweakedPubkey: string;
+    };
+    expected: { scriptPubKey: string; bip350Address: string; scriptPathControlBlocks?: string[] };
+  };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const leavesOf = (t: Tree): Leaf[] =>
+    !t ? [] : isLeaf(t) ? [t] : [...leavesOf(t[0]), ...leavesOf(t[1])];
+  const shape = (t: Tree): string =>
+    !t ? '沒有腳本樹' : isLeaf(t) ? `葉 ${t.id}` : `[${shape(t[0])}, ${shape(t[1])}]`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const vectors = JSON.parse(root.dataset.vectors!) as Vec[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const keyIn = q<HTMLTextAreaElement>('[data-tt-key]');
+    const note = q<HTMLElement>('[data-tt-note]');
+    const shapeEl = q<HTMLElement>('[data-tt-shape]');
+    const leafBox = q<HTMLElement>('[data-tt-leaves]');
+    const out = q<HTMLElement>('[data-tt-out]');
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-tt-preset]')];
+    let current = 0;
+    let leafIns: HTMLTextAreaElement[] = [];
+
+    const row = (k: string, v: string) => `<div class="tt-row"><dt>${k}</dt><dd>${v}</dd></div>`;
+    const cmp = (same: boolean, got: string, want: string | null | undefined) =>
+      !same || want === undefined
+        ? esc(got)
+        : got === want
+          ? `${esc(got)} <span class="tt-ok">✓ 與向量一致</span>`
+          : `${esc(got)} <span class="tt-bad">✗ 向量是 ${esc(String(want))}</span>`;
+
+    const render = () => {
+      const v = vectors[current];
+      const leaves = leavesOf(v.given.scriptTree);
+      const rk = parseHexWidth(keyIn.value, 64, '內部公鑰');
+      const okK = reflect(keyIn, keyIn.parentElement!.querySelector('.tt-err'), rk);
+      const scripts = new Map<number, Uint8Array>();
+      let okL = true;
+      leafIns.forEach((el, i) => {
+        const r = strictHex(el.value, `葉 ${leaves[i].id} 的腳本`);
+        if (!reflect(el, el.parentElement!.querySelector('.tt-err'), r)) okL = false;
+        else if (r.ok) scripts.set(leaves[i].id, r.value);
+      });
+      const same =
+        okK &&
+        rk.ok &&
+        rk.value === v.given.internalPubkey &&
+        leafIns.every((el, i) => el.value.trim().toLowerCase() === leaves[i].script);
+      btns.forEach((b, i) => b.setAttribute('aria-pressed', String(same && i === current)));
+      note.innerHTML = same
+        ? `wallet-test-vectors.json 的 scriptPubKey 第 ${current} 組${leaves.some((l) => l.leafVersion !== 0xc0) ? '；其中有一片葉子的版本不是 0xc0（tapscript），樹照樣能承諾它' : ''}。每個中間值都和向量比對。`
+        : '已修改：下面依你輸入的值重新計算，不再和向量比對。';
+      if (!okK || !rk.ok || !okL) {
+        out.innerHTML = row('結果', DASH);
+        return;
+      }
+      let res;
+      try {
+        res = taprootOutput(hexToBytes(rk.value), v.given.scriptTree, scripts);
+      } catch (e) {
+        out.innerHTML = row('失敗', esc((e as Error).message));
+        return;
+      }
+      const im = v.intermediary;
+      const byId = [...res.leaves].sort((a, b) => a.id - b.id);
+      let html = '';
+      byId.forEach((l, i) => {
+        html += row(
+          `葉 ${l.id} TapLeaf`,
+          `<span class="tt-muted">版本 0x${l.leafVersion.toString(16)}・</span>${cmp(same, bytesToHex(l.hash), im.leafHashes?.[i])}`
+        );
+      });
+      html += row(
+        'merkle root',
+        res.merkleRoot
+          ? cmp(same, bytesToHex(res.merkleRoot), im.merkleRoot)
+          : '<span class="tt-muted">沒有腳本樹：TapTweak 只雜湊內部公鑰</span>'
+      );
+      html += row('TapTweak t', cmp(same, bytesToHex(res.tweak), im.tweak));
+      html += row('輸出公鑰 Q 的 x', cmp(same, bytesToHex(big32(res.Q.x)), im.tweakedPubkey));
+      html += row('Q 的 y 奇偶', `${res.parity}（${res.parity ? '奇數' : '偶數'}）`);
+      html += row('scriptPubKey', cmp(same, res.spk, v.expected.scriptPubKey));
+      html += row('地址（BIP 350）', cmp(same, res.address, v.expected.bip350Address));
+      byId.forEach((l, i) => {
+        html += row(
+          `葉 ${l.id} 控制塊`,
+          cmp(same, l.control, v.expected.scriptPathControlBlocks?.[i]) +
+            ` <span class="tt-muted">（${l.control.length / 2} bytes = 33 + 32 × ${(l.control.length / 2 - 33) / 32}）</span>`
+        );
+      });
+      out.innerHTML = html;
+    };
+
+    const load = (i: number) => {
+      current = i;
+      const v = vectors[i];
+      keyIn.value = v.given.internalPubkey;
+      const leaves = leavesOf(v.given.scriptTree);
+      shapeEl.textContent = `樹的形狀：${shape(v.given.scriptTree)}`;
+      leafIns.forEach((el) => el.removeEventListener('input', render));
+      leafBox.innerHTML = leaves
+        .map(
+          (l) =>
+            `<label class="block"><span class="v-label">葉 ${l.id} 的腳本（版本 0x${l.leafVersion.toString(16)}）</span><textarea rows="2" spellcheck="false" autocomplete="off" class="mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none">${l.script}</textarea><span class="tt-err mt-1 block text-[12px]" hidden></span></label>`
+        )
+        .join('');
+      leafIns = [...leafBox.querySelectorAll('textarea')];
+      leafIns.forEach((el) => el.addEventListener('input', render));
+      render();
+    };
+    const onBtn = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.ttPreset));
+    btns.forEach((b) => b.addEventListener('click', onBtn));
+    keyIn.addEventListener('input', render);
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onBtn));
+      keyIn.removeEventListener('input', render);
+      leafIns.forEach((el) => el.removeEventListener('input', render));
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp4-tap]').forEach(mount)
+  );
+</script>

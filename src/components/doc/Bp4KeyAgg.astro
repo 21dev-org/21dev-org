@@ -1,0 +1,303 @@
+---
+/**
+ * MuSig2 KeyAgg, KeySort and ApplyTweak per bip-0327.mediawiki 288–358
+ * (bitcoin/bips @0eb2775), on the BIP's key_agg_vectors.json / key_sort_vectors.json.
+ * Every coefficient a_i is shown; the second distinct key gets a_i = 1 (MuSig2*,
+ * line 58). Expected values are compared while a preset is untouched.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+export interface KeyAggPreset {
+  name: string;
+  keys: string[];
+  sort?: boolean;
+  tweaks?: { t: string; xonly: boolean }[];
+  /** x-only aggregate (valid case), sorted list (KeySort case), or the error to expect */
+  expect?: string;
+  expectSorted?: string[];
+  expectError?: string;
+  /** for invalid_contribution errors: the signer the vector blames */
+  expectSigner?: number;
+  /** which stage the vector expects to fail */
+  expectStage?: 'pubkey' | 'tweak';
+  note: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: KeyAggPreset[];
+}
+const { label = '互動圖', title = 'KeyAgg：把多把公鑰聚合成一把', caption, presets } = Astro.props;
+const inputCls =
+  'mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="選向量 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp4-keyagg data-presets={JSON.stringify(presets)}>
+    <label class="block">
+      <span class="v-label">原文向量</span>
+      <select data-ka-preset class={inputCls + ' h-11 text-[13px]'}>
+        {presets.map((p, i) => <option value={i}>{p.name}</option>)}
+      </select>
+    </label>
+    <p class="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-ka-note></p>
+
+    <label class="mt-3 block">
+      <span class="v-label">個別公鑰：每行一把 33 bytes 壓縮格式（66 個十六進位字元）</span>
+      <textarea data-ka-keys rows="4" class={inputCls} spellcheck="false" autocomplete="off"
+      ></textarea>
+      <span class="ka-err mt-1 block text-[12px]" hidden></span>
+    </label>
+    <label class="mt-2 flex min-h-10 items-center gap-2 text-sm text-[var(--text-secondary)]">
+      <input type="checkbox" data-ka-sort class="h-5 w-5" />
+      先用 KeySort 依字典序排序
+    </label>
+    <label class="mt-2 block">
+      <span class="v-label"
+        >tweak（選填）：每行 <code>xonly</code> 或 <code>plain</code> 加一個空白，再接 64 個十六進位字元</span
+      >
+      <textarea data-ka-tweaks rows="2" class={inputCls} spellcheck="false" autocomplete="off"
+      ></textarea>
+      <span class="ka-err mt-1 block text-[12px]" hidden></span>
+    </label>
+
+    <dl
+      class="mt-4 grid gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4"
+      aria-live="polite"
+      data-ka-out
+    >
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp4-keyagg] textarea {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    resize: vertical;
+  }
+  [data-bp4-keyagg] [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp4-keyagg] .ka-err {
+    color: var(--danger-ink);
+  }
+  [data-bp4-keyagg] :global(.ka-row) {
+    display: grid;
+    gap: 0.2rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp4-keyagg] :global(.ka-row) {
+      grid-template-columns: 8rem minmax(0, 1fr);
+    }
+  }
+  [data-bp4-keyagg] :global(.ka-row dt) {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+  [data-bp4-keyagg] :global(.ka-row dd) {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp4-keyagg] :global(.ka-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp4-keyagg] :global(.ka-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-bp4-keyagg] :global(.ka-muted) {
+    color: var(--text-tertiary);
+    font-family: var(--font-sans);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, DASH, type Parsed } from '@/lib/validate';
+  import { bytesToHex, hexToBytes } from '@/lib/sha256';
+  import { keyAgg, keySort, applyTweak, cbytes, xbytesHex } from './Bp4Musig';
+
+  type Preset = {
+    name: string;
+    keys: string[];
+    sort?: boolean;
+    tweaks?: { t: string; xonly: boolean }[];
+    expect?: string;
+    expectSorted?: string[];
+    expectError?: string;
+    expectSigner?: number;
+    expectStage?: 'pubkey' | 'tweak';
+    note: string;
+  };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const lines = (s: string) =>
+    s
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== '');
+
+  function parseKeys(raw: string): Parsed<Uint8Array[]> {
+    const ls = lines(raw);
+    if (ls.length === 0) return { ok: false, error: '請至少輸入一把公鑰。' };
+    for (const [i, l] of ls.entries()) {
+      if (!/^[0-9a-f]+$/i.test(l)) return { ok: false, error: `第 ${i + 1} 行只能包含 0–9、a–f。` };
+      if (l.length !== 66)
+        return {
+          ok: false,
+          error: `第 ${i + 1} 行需要 66 個十六進位字元（目前 ${l.length} 個）。`,
+        };
+    }
+    return { ok: true, value: ls.map(hexToBytes) };
+  }
+  function parseTweaks(raw: string): Parsed<{ t: Uint8Array; xonly: boolean }[]> {
+    const out: { t: Uint8Array; xonly: boolean }[] = [];
+    for (const [i, l] of lines(raw).entries()) {
+      const m = /^(xonly|plain)\s+([0-9a-f]{64})$/i.exec(l);
+      if (!m)
+        return {
+          ok: false,
+          error: `第 ${i + 1} 行格式不對：要寫成「xonly 64個十六進位字元」或「plain 64個十六進位字元」。`,
+        };
+      out.push({ t: hexToBytes(m[2]), xonly: m[1].toLowerCase() === 'xonly' });
+    }
+    return { ok: true, value: out };
+  }
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const sel = q<HTMLSelectElement>('[data-ka-preset]');
+    const keysIn = q<HTMLTextAreaElement>('[data-ka-keys]');
+    const sortIn = q<HTMLInputElement>('[data-ka-sort]');
+    const twIn = q<HTMLTextAreaElement>('[data-ka-tweaks]');
+    const note = q<HTMLElement>('[data-ka-note]');
+    const out = q<HTMLElement>('[data-ka-out]');
+    const errOf = (el: HTMLElement) => el.parentElement!.querySelector<HTMLElement>('.ka-err');
+    let current = 0;
+    const row = (k: string, v: string) => `<div class="ka-row"><dt>${k}</dt><dd>${v}</dd></div>`;
+    const tweakText = (p: Preset) =>
+      (p.tweaks ?? []).map((t) => `${t.xonly ? 'xonly' : 'plain'} ${t.t}`).join('\n');
+
+    const render = () => {
+      const pr = presets[current];
+      const same =
+        lines(keysIn.value).join('\n').toUpperCase() === pr.keys.join('\n').toUpperCase() &&
+        sortIn.checked === !!pr.sort &&
+        lines(twIn.value).join('\n').toUpperCase() === tweakText(pr).toUpperCase();
+      note.innerHTML = same ? pr.note : '已修改：下面依你輸入的值重新計算，不再和向量比對。';
+      const rk = parseKeys(keysIn.value);
+      const okK = reflect(keysIn, errOf(keysIn), rk);
+      const rt = parseTweaks(twIn.value);
+      const okT = reflect(twIn, errOf(twIn), rt);
+      if (!okK || !okT || !rk.ok || !rt.ok) {
+        out.innerHTML = row('結果', DASH);
+        return;
+      }
+      const pks = sortIn.checked ? keySort(rk.value) : rk.value;
+      let html = '';
+      if (sortIn.checked) {
+        const sorted = pks.map((b) => bytesToHex(b).toUpperCase());
+        const want = pr.expectSorted;
+        html += row(
+          'KeySort 之後',
+          sorted.map((s, i) => `${i}. ${s}`).join('<br>') +
+            (same && want
+              ? JSON.stringify(sorted) === JSON.stringify(want)
+                ? ' <span class="ka-ok">✓ 與 sorted_pubkeys 一致</span>'
+                : ' <span class="ka-bad">✗ 與向量不同</span>'
+              : '')
+        );
+      }
+      const failed = (msg: string, stage: 'pubkey' | 'tweak', signer?: number) => {
+        const match =
+          pr.expectStage === stage && (stage !== 'pubkey' || signer === pr.expectSigner);
+        html += row(
+          '失敗',
+          esc(msg) +
+            (same && pr.expectError
+              ? match
+                ? ` <span class="ka-ok">✓ 向量預期失敗：${esc(pr.expectError)}</span>`
+                : ` <span class="ka-bad">✗ 向量預期的是：${esc(pr.expectError)}</span>`
+              : same && pr.expect
+                ? ' <span class="ka-bad">✗ 向量預期成功</span>'
+                : '')
+        );
+        out.innerHTML = html;
+      };
+      const r = keyAgg(pks);
+      if (!r.ok) return failed(r.error, 'pubkey', r.signer);
+      html += row('L = HashKeys', bytesToHex(r.L));
+      html += row(
+        'pk2（第二把不同的鑰）',
+        /^0+$/.test(bytesToHex(r.pk2))
+          ? '<span class="ka-muted">每把都和第一把相同：bytes(33, 0)</span>'
+          : bytesToHex(r.pk2).toUpperCase()
+      );
+      r.steps.forEach((s, i) => {
+        html += row(
+          `a<sub>${i}</sub>`,
+          s.isSecond
+            ? '1 <span class="ka-muted">（等於 pk2，係數固定為 1）</span>'
+            : s.coeff.toString(16).padStart(64, '0')
+        );
+      });
+      html += row('Q（plain，33 bytes）', bytesToHex(cbytes(r.Q)));
+      let ctx = { Q: r.Q, gacc: r.gacc, tacc: r.tacc };
+      for (const [i, tw] of rt.value.entries()) {
+        const t = applyTweak(ctx, tw.t, tw.xonly);
+        if (!t.ok) return failed(`第 ${i + 1} 個 tweak：${t.error}`, 'tweak');
+        ctx = t;
+        html += row(
+          `tweak ${i + 1}（${tw.xonly ? 'x-only' : 'plain'}）`,
+          `g = ${t.g === 1n ? '1' : '−1'}；Q′ = ${bytesToHex(cbytes(t.Q))}`
+        );
+      }
+      const xo = xbytesHex(ctx.Q).toUpperCase();
+      html += row(
+        'GetXonlyPubkey',
+        xo +
+          (same && pr.expect
+            ? xo === pr.expect
+              ? ' <span class="ka-ok">✓ 與向量一致</span>'
+              : ` <span class="ka-bad">✗ 向量是 ${pr.expect}</span>`
+            : same && pr.expectError
+              ? ` <span class="ka-bad">✗ 向量預期失敗：${esc(pr.expectError)}</span>`
+              : '')
+      );
+      out.innerHTML = html;
+    };
+    const load = (i: number) => {
+      current = i;
+      const p = presets[i];
+      sel.value = String(i);
+      keysIn.value = p.keys.join('\n');
+      sortIn.checked = !!p.sort;
+      twIn.value = tweakText(p);
+      render();
+    };
+    const onSel = () => load(Number(sel.value));
+    sel.addEventListener('change', onSel);
+    [keysIn, twIn].forEach((el) => el.addEventListener('input', render));
+    sortIn.addEventListener('change', render);
+    onTeardown(() => {
+      sel.removeEventListener('change', onSel);
+      [keysIn, twIn].forEach((el) => el.removeEventListener('input', render));
+      sortIn.removeEventListener('change', render);
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp4-keyagg]').forEach(mount)
+  );
+</script>

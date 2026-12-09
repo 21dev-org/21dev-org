@@ -1,0 +1,397 @@
+---
+/**
+ * Tapscript rules of bip-0342.mediawiki (bitcoin/bips @0eb2775), run on a small
+ * script interpreter:
+ *  - decode first: any OP_SUCCESSx → success (line 57); a push past the end → fail (62)
+ *  - OP_CHECKMULTISIG(VERIFY) disabled (72)
+ *  - signature opcodes and OP_CHECKSIGADD (84–103)
+ *  - sigops budget = 50 + serialized witness size; −50 per non-empty signature (130)
+ *  - success = exactly one true element left (66)
+ * Signatures are NOT verified: a non-empty signature for a 32-byte key is assumed
+ * valid, and `sig` stands for a 64-byte placeholder. Only a subset of opcodes is
+ * executed; others stop the run with a note.
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+export interface TapscriptPreset {
+  name: string;
+  script: string;
+  stack: string;
+  depth: string;
+  note: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  presets: TapscriptPreset[];
+}
+const { label = '互動圖', title = 'tapscript 逐步執行與簽章預算', caption, presets } = Astro.props;
+const inputCls =
+  'mt-1.5 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
+---
+
+<VizFrame label={label} title={title} hint="選情境 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp4-tsc data-presets={JSON.stringify(presets)}>
+    <div class="flex flex-wrap gap-2" role="group" aria-label="情境">
+      {
+        presets.map((p, i) => (
+          <button
+            type="button"
+            class="v-btn"
+            data-tc-preset={i}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+          >
+            {p.name}
+          </button>
+        ))
+      }
+    </div>
+    <p class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-tc-note></p>
+    <div class="mt-3 grid gap-3">
+      <label class="block">
+        <span class="v-label">tapscript（十六進位）</span>
+        <textarea data-tc-script rows="3" class={inputCls} spellcheck="false" autocomplete="off"
+        ></textarea>
+        <span class="tc-err mt-1 block text-[12px]" hidden></span>
+      </label>
+      <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
+        <label class="block">
+          <span class="v-label"
+            >初始堆疊（由底到頂，以空白分隔；<code>sig</code> = 64 bytes 的簽章佔位，<code
+              >&lt;&gt;</code
+            > = 空向量，其餘為十六進位）</span
+          >
+          <input
+            data-tc-stack
+            type="text"
+            class={inputCls + ' h-11'}
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <span class="tc-err mt-1 block text-[12px]" hidden></span>
+        </label>
+        <label class="block">
+          <span class="v-label">控制塊的路徑長度 m</span>
+          <input
+            data-tc-depth
+            type="text"
+            inputmode="numeric"
+            class={inputCls + ' h-11'}
+            autocomplete="off"
+          />
+          <span class="tc-err mt-1 block text-[12px]" hidden></span>
+        </label>
+      </div>
+    </div>
+    <p class="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]" data-tc-budget></p>
+    <ol class="mt-3 space-y-1 !pl-0" data-tc-out aria-live="polite"></ol>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp4-tsc] textarea {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    resize: vertical;
+  }
+  [data-bp4-tsc] [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp4-tsc] .tc-err {
+    color: var(--danger-ink);
+  }
+  [data-bp4-tsc] :global(.tc-s) {
+    display: grid;
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    gap: 0.1rem 0.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    padding: 0.45rem 0.75rem;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+  [data-bp4-tsc] :global(.tc-s b) {
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  [data-bp4-tsc] :global(.tc-s .ico) {
+    font-weight: 700;
+    text-align: center;
+    color: var(--text-tertiary);
+  }
+  [data-bp4-tsc] :global(.tc-s .st) {
+    grid-column: 2;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-tertiary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  [data-bp4-tsc] :global(.tc-s.ok) {
+    background: var(--surface-elevated);
+  }
+  [data-bp4-tsc] :global(.tc-s.ok .ico) {
+    color: var(--ok-ink);
+  }
+  [data-bp4-tsc] :global(.tc-s.bad) {
+    border-color: var(--danger);
+  }
+  [data-bp4-tsc] :global(.tc-s.bad .ico) {
+    color: var(--danger-ink);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, parseIntStrict, DASH, type Parsed } from '@/lib/validate';
+  import { bytesToHex } from '@/lib/sha256';
+  import { strictHex, compactSize } from './Bp4Tx';
+  import { decodeTapscript, type Op } from './Bp4Taproot';
+
+  type Preset = { name: string; script: string; stack: string; depth: string; note: string };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const SIG = new Uint8Array(64).fill(0x5a);
+
+  function parseStack(raw: string): Parsed<Uint8Array[]> {
+    const toks = raw.trim() === '' ? [] : raw.trim().split(/\s+/);
+    const out: Uint8Array[] = [];
+    for (const [i, t] of toks.entries()) {
+      if (t === 'sig') out.push(SIG);
+      else if (t === '<>') out.push(new Uint8Array());
+      else {
+        const r = strictHex(t, `第 ${i + 1} 個堆疊元素`);
+        if (!r.ok) return r;
+        out.push(r.value);
+      }
+    }
+    return { ok: true, value: out };
+  }
+
+  // CScriptNum helpers (≤ 4 bytes)
+  function toNum(b: Uint8Array): number | null {
+    if (b.length > 4) return null;
+    if (b.length === 0) return 0;
+    let v = 0;
+    for (let i = 0; i < b.length; i++) v |= b[i] << (8 * i);
+    const neg = b[b.length - 1] & 0x80;
+    if (neg) v &= ~(0x80 << (8 * (b.length - 1)));
+    return neg ? -v : v;
+  }
+  function fromNum(n: number): Uint8Array {
+    if (n === 0) return new Uint8Array();
+    const neg = n < 0;
+    let a = Math.abs(n);
+    const out: number[] = [];
+    while (a > 0) {
+      out.push(a & 0xff);
+      a >>= 8;
+    }
+    if (out[out.length - 1] & 0x80) out.push(neg ? 0x80 : 0);
+    else if (neg) out[out.length - 1] |= 0x80;
+    return Uint8Array.from(out);
+  }
+  const castBool = (b: Uint8Array) => {
+    for (let i = 0; i < b.length; i++)
+      if (b[i] !== 0) return !(i === b.length - 1 && b[i] === 0x80);
+    return false;
+  };
+  const show = (b: Uint8Array) =>
+    b.length === 0
+      ? '&lt;&gt;'
+      : b === SIG
+        ? 'sig'
+        : bytesToHex(b).length > 20
+          ? bytesToHex(b).slice(0, 16) + '…'
+          : bytesToHex(b);
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const presets = JSON.parse(root.dataset.presets!) as Preset[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const scIn = q<HTMLTextAreaElement>('[data-tc-script]');
+    const stIn = q<HTMLInputElement>('[data-tc-stack]');
+    const dpIn = q<HTMLInputElement>('[data-tc-depth]');
+    const note = q<HTMLElement>('[data-tc-note]');
+    const budgetEl = q<HTMLElement>('[data-tc-budget]');
+    const out = q<HTMLElement>('[data-tc-out]');
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-tc-preset]')];
+    const errOf = (el: HTMLElement) => el.parentElement!.querySelector<HTMLElement>('.tc-err');
+
+    const render = () => {
+      const at = presets.findIndex(
+        (p) =>
+          scIn.value.trim().toLowerCase() === p.script &&
+          stIn.value.trim() === p.stack &&
+          dpIn.value.trim() === p.depth
+      );
+      btns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === at)));
+      note.innerHTML = at >= 0 ? presets[at].note : '已修改：下面依你輸入的值重新執行。';
+      const rs = strictHex(scIn.value, 'tapscript');
+      const okS = reflect(scIn, errOf(scIn), rs);
+      const rk = parseStack(stIn.value);
+      const okK = reflect(stIn, errOf(stIn), rk);
+      const rd = parseIntStrict(dpIn.value, { min: 0, max: 128, label: '路徑長度 m' });
+      const okD = reflect(dpIn, errOf(dpIn), rd);
+      if (!okS || !okK || !okD || !rs.ok || !rk.ok || !rd.ok) {
+        budgetEl.textContent = '';
+        out.innerHTML = `<li class="tc-s bad"><span class="ico">–</span><span>${DASH}</span></li>`;
+        return;
+      }
+      const script = rs.value;
+      const control = 33 + 32 * rd.value;
+      // witness = initial stack items + script + control block (no annex)
+      const items = [...rk.value.map((e) => e.length), script.length, control];
+      const wsize =
+        compactSize(items.length).length + items.reduce((n, l) => n + compactSize(l).length + l, 0);
+      let budget = 50 + wsize;
+      budgetEl.innerHTML = `見證共 ${items.length} 項（堆疊 ${rk.value.length} 項 + 腳本 ${script.length} bytes + 控制塊 ${control} bytes），序列化後 ${wsize} bytes；簽章預算 = 50 + ${wsize} = <strong>${budget}</strong>。`;
+
+      const lines: string[] = [];
+      const li = (cls: string, ico: string, html: string, st?: Uint8Array[]) =>
+        lines.push(
+          `<li class="tc-s ${cls}"><span class="ico" aria-hidden="true">${ico}</span><span>${html}</span>${st ? `<span class="st">堆疊：${st.length ? st.map(show).join(' ') : '（空）'}</span>` : ''}</li>`
+        );
+      const dec = decodeTapscript(script);
+      if (dec.status === 'success') {
+        li(
+          'ok',
+          '✓',
+          `解碼到第 ${dec.successAt.offset} byte 的 <b>${dec.successAt.name}</b>：驗證直接成功，下面的規則全都不適用（不論後面的位元組能不能解碼）。`
+        );
+        out.innerHTML = lines.join('');
+        return;
+      }
+      if (dec.status === 'truncated') {
+        li('bad', '✗', `解碼失敗：${esc(dec.error)}`);
+        out.innerHTML = lines.join('');
+        return;
+      }
+      const stack = [...rk.value];
+      const big = stack.findIndex((e) => e.length > 520);
+      if (stack.length > 1000 || big >= 0) {
+        li(
+          'bad',
+          '✗',
+          stack.length > 1000
+            ? '初始堆疊超過 1000 個元素，違反資源限制。'
+            : `初始堆疊第 ${big + 1} 個元素超過 520 bytes，違反資源限制。`
+        );
+        out.innerHTML = lines.join('');
+        return;
+      }
+      const fail = (op: Op | null, why: string) => {
+        li('bad', '✗', `${op ? `<b>${op.name}</b>：` : ''}${why}`, stack);
+        out.innerHTML = lines.join('');
+      };
+      for (const op of dec.ops) {
+        const o = op.op;
+        if (op.kind === 'push') {
+          if (op.data!.length > 520) return fail(op, '推入的資料超過 520 bytes。');
+          stack.push(op.data!);
+        } else if (o === 0x00) stack.push(new Uint8Array());
+        else if (o === 0x4f) stack.push(fromNum(-1));
+        else if (o >= 0x51 && o <= 0x60) stack.push(fromNum(o - 0x50));
+        else if (op.kind === 'disabled')
+          return fail(op, '在 tapscript 裡被停用，執行到就像 OP_RETURN 一樣失敗。');
+        else if (o === 0x76) {
+          if (stack.length < 1) return fail(op, '堆疊是空的。');
+          stack.push(stack[stack.length - 1]);
+        } else if (o === 0x75) {
+          if (stack.length < 1) return fail(op, '堆疊是空的。');
+          stack.pop();
+        } else if (o === 0x7c) {
+          if (stack.length < 2) return fail(op, '堆疊少於 2 個元素。');
+          const a = stack.pop()!;
+          const b = stack.pop()!;
+          stack.push(a, b);
+        } else if (o === 0x69) {
+          if (stack.length < 1 || !castBool(stack.pop()!)) return fail(op, '頂端不是真值。');
+        } else if (o === 0x9c || o === 0x9d || o === 0x93) {
+          if (stack.length < 2) return fail(op, '堆疊少於 2 個元素。');
+          const b = toNum(stack.pop()!);
+          const a = toNum(stack.pop()!);
+          if (a === null || b === null) return fail(op, '數字超過 4 bytes。');
+          const v = o === 0x93 ? fromNum(a + b) : fromNum(a === b ? 1 : 0);
+          if (o === 0x9d) {
+            if (a !== b) return fail(op, `${a} ≠ ${b}。`);
+          } else stack.push(v);
+        } else if (o === 0xab) {
+          /* OP_CODESEPARATOR: only changes codesep_pos in the signature message */
+        } else if (op.kind === 'sig') {
+          const add = o === 0xba;
+          if (stack.length < (add ? 3 : 2))
+            return fail(op, `堆疊少於 ${add ? 3 : 2} 個元素，立即失敗。`);
+          const pk = stack.pop()!;
+          let n = 0;
+          if (add) {
+            const nb = stack.pop()!;
+            const nv = toNum(nb);
+            if (nv === null) return fail(op, 'n 超過 4 bytes，立即失敗。');
+            n = nv;
+          }
+          const sig = stack.pop()!;
+          if (pk.length === 0) return fail(op, '公鑰長度是 0，立即失敗。');
+          const known = pk.length === 32;
+          let msg = known
+            ? '32 bytes 的 BIP 340 公鑰'
+            : `${pk.length} bytes：未知公鑰類型，不驗證、視為成功`;
+          if (sig.length === 0) {
+            if (o === 0xad) return fail(op, `${msg}；簽章是空向量，CHECKSIGVERIFY 立即失敗。`);
+            stack.push(add ? fromNum(n) : new Uint8Array());
+            msg += '；簽章是空向量：不扣預算';
+          } else {
+            if (known && !(sig.length === 64 || (sig.length === 65 && sig[64] !== 0)))
+              return fail(
+                op,
+                `${msg}；簽章 ${sig.length} bytes，不是 64 bytes，也不是最後一個 byte 非零的 65 bytes，驗證失敗、立即結束。`
+              );
+            budget -= 50;
+            if (budget < 0)
+              return fail(op, `${msg}；非空簽章扣 50，預算變成 ${budget}，低於 0，立即失敗。`);
+            msg += `${known ? '（這張圖不驗證簽章，假設有效）' : ''}；非空簽章扣 50，預算剩 ${budget}`;
+            if (o === 0xac) stack.push(Uint8Array.of(1));
+            else if (add) stack.push(fromNum(n + 1));
+          }
+          li('ok', '✓', `<b>${op.name}</b>：${msg}。`, stack);
+          continue;
+        } else return fail(op, '這張圖不模擬這個操作碼。');
+        li('', '·', `<b>${esc(op.name)}</b>`, stack);
+      }
+      const ok = stack.length === 1 && castBool(stack[0]);
+      li(
+        ok ? 'ok' : 'bad',
+        ok ? '✓' : '✗',
+        ok
+          ? '執行結束：堆疊剛好剩一個真值，驗證成功。'
+          : `執行結束：堆疊剩 ${stack.length} 個元素${stack.length === 1 ? '，但不是真值' : ''}；必須剛好一個真值，驗證失敗。`
+      );
+      out.innerHTML = lines.join('');
+    };
+    const load = (i: number) => {
+      const p = presets[i];
+      scIn.value = p.script;
+      stIn.value = p.stack;
+      dpIn.value = p.depth;
+      render();
+    };
+    const onBtn = (e: Event) => load(Number((e.currentTarget as HTMLElement).dataset.tcPreset));
+    btns.forEach((b) => b.addEventListener('click', onBtn));
+    [scIn, stIn, dpIn].forEach((el) => el.addEventListener('input', render));
+    onTeardown(() => {
+      btns.forEach((b) => b.removeEventListener('click', onBtn));
+      [scIn, stIn, dpIn].forEach((el) => el.removeEventListener('input', render));
+    });
+    load(0);
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp4-tsc]').forEach(mount)
+  );
+</script>

@@ -1,252 +1,227 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Bp4KeyAgg, { type KeyAggPreset } from '@/components/doc/Bp4KeyAgg.astro';
+// byte-identical copies of bip-0327/key_agg_vectors.json and key_sort_vectors.json at bitcoin/bips@0eb2775
+import ka from '../../../tests/fixtures/bip327-key-agg-vectors.json';
+import ks from '../../../tests/fixtures/bip327-key-sort-vectors.json';
+
+const keys = (ix: number[]) => ix.map((i) => ka.pubkeys[i]);
+const validNotes = [
+  '三把不同的公鑰，依序 0、1、2。',
+  '同樣三把公鑰，順序倒過來：聚合結果不同，因為 KeyAgg 預設不排序。',
+  '同一把公鑰重複三次：沒有「第二把不同的鑰」，pk2 是 33 個零 byte，每個係數都要雜湊計算。',
+  '兩把公鑰各出現兩次：和第二把相同的每一次都拿到係數 1。',
+  '第二把公鑰是第一把的反點（只差開頭的 02/03）：只比 x 座標的實作會在這裡算錯。',
+];
+const presets: KeyAggPreset[] = [
+  ...ka.valid_test_cases.map((c, i) => ({
+    name: `有效 #${i}：公鑰 ${c.key_indices.join(', ')}`,
+    keys: keys(c.key_indices),
+    expect: c.expected,
+    note: `key_agg_vectors.json 的 valid_test_cases 第 ${i} 組。${validNotes[i]}`,
+  })),
+  ...ka.error_test_cases.map((c, i) => ({
+    name: `錯誤 #${i}：${c.comment}`,
+    keys: keys(c.key_indices),
+    tweaks: c.tweak_indices.map((t, j) => ({ t: ka.tweaks[t], xonly: c.is_xonly[j] })),
+    expectError:
+      c.error.type === 'invalid_contribution'
+        ? `歸咎簽署者 ${c.error.signer} 的公鑰`
+        : (c.error as { message: string }).message,
+    expectSigner:
+      c.error.type === 'invalid_contribution' ? (c.error as { signer: number }).signer : undefined,
+    expectStage: (c.error.type === 'invalid_contribution' ? 'pubkey' : 'tweak') as
+      | 'pubkey'
+      | 'tweak',
+    note: `key_agg_vectors.json 的 error_test_cases 第 ${i} 組（${c.comment}），預期失敗。`,
+  })),
+  {
+    name: 'KeySort',
+    keys: ks.pubkeys,
+    sort: true,
+    expectSorted: ks.sorted_pubkeys,
+    note: 'key_sort_vectors.json：KeySort 只依 33 bytes 的字典序排序，不檢查公鑰是否有效，重複的公鑰也照樣保留；之後的 KeyAgg 是否成功不在這組向量的範圍內。',
+  },
+];
 ---
 
 <BipLayout number={327}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    MuSig2 是一個多重簽章方案，允許多個簽署者共同創建一個單一的 Schnorr 簽章。
-    最終的簽章和公鑰看起來與單一簽署者產生的完全相同，提供了極佳的隱私性和效率。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">為什麼需要 MuSig2？</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">傳統多簽的問題</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    傳統的 OP_CHECKMULTISIG 需要在區塊鏈上暴露所有公鑰和簽章。
-    這不僅佔用空間增加費用，還暴露了參與者結構。
-  </p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="傳統多簽與 MuSig2 比較">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">傳統多簽</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">MuSig2</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">鏈上公鑰數量</td>
-          <td class="py-2">N 個</td>
-          <td class="py-2 text-green-500">1 個（聚合）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">簽章數量</td>
-          <td class="py-2">M 個</td>
-          <td class="py-2 text-green-500">1 個（聚合）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">隱私</td>
-          <td class="py-2 text-red-500">暴露結構</td>
-          <td class="py-2 text-green-500">與單簽相同</td>
-        </tr>
-        <tr>
-          <td class="py-2">費用</td>
-          <td class="py-2 text-red-500">較高</td>
-          <td class="py-2 text-green-500">與單簽相同</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">MuSig2 協議流程</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    MuSig2 是一個兩輪協議（相比 MuSig1 的三輪）：
-  </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-4">協議步驟</p>
-
-    <div class="space-y-6 text-sm">
-      <!-- Setup -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-8 h-8 rounded-full bg-bitcoin-500/20 text-bitcoin-500 flex items-center justify-center font-bold"
-        >
-          0
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">設置（一次性）</p>
-          <p class="text-[var(--text-secondary)]">每個參與者 i 有私鑰 x_i，公布公鑰 X_i</p>
-          <p class="text-[var(--text-secondary)]">計算聚合公鑰 X = KeyAgg(X_1, ..., X_n)</p>
-        </div>
-      </div>
-
-      <!-- Round 1 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-8 h-8 rounded-full bg-yellow-500 text-white flex items-center justify-center font-bold"
-        >
-          1
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">第一輪：Nonce 生成與交換</p>
-          <p class="text-[var(--text-secondary)]">每個參與者生成隨機 nonce 並分享 nonce 公鑰</p>
-          <p class="text-xs text-[var(--text-tertiary)]">可以在知道消息之前預生成</p>
-        </div>
-      </div>
-
-      <!-- Round 2 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-8 h-8 rounded-full bg-green-500 text-white flex items-center justify-center font-bold"
-        >
-          2
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">第二輪：部分簽章</p>
-          <p class="text-[var(--text-secondary)]">每個參與者使用自己的私鑰和 nonce 生成部分簽章</p>
-          <p class="text-[var(--text-secondary)]">聚合所有部分簽章得到最終簽章</p>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">密鑰聚合</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    MuSig2 使用特殊的密鑰聚合函數，防止「惡意密鑰攻擊」：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># 密鑰聚合</p>
-    <p class="text-[var(--text-secondary)]">L = H(X_1 || X_2 || ... || X_n)</p>
-    <p class="text-[var(--text-secondary)]">a_i = H(L || X_i)</p>
-    <p class="text-[var(--text-secondary)]">X = a_1·X_1 + a_2·X_2 + ... + a_n·X_n</p>
-  </div>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    每個公鑰都乘以一個係數 a_i，這個係數取決於所有參與者的公鑰列表。
-    這確保沒有人可以選擇一個「抵消」其他人的惡意公鑰。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">安全性考量</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Nonce 安全</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Nonce 的安全使用至關重要。重用 nonce 或使用可預測的 nonce 會導致私鑰洩露。 MuSig2 設計允許 nonce
-    在不知道消息的情況下預生成，提高了實用性。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>警告：</strong> 永遠不要重用 nonce！ 在 Schnorr 簽章中，如果用相同的 nonce 簽署兩條不同的消息，
-      私鑰可以被直接計算出來。
+  <TLDR tone="bitcoin">
+    <p>① 這份 BIP 為 MuSig2 多重簽章制定標準，公鑰與簽章都和 BIP 340 相容。</p>
+    <p>
+      ② 多位簽署者的公鑰不需互動就能聚合成一把 BIP 340 公鑰，簽署只要兩輪通訊；結果是一個普通的
+      Schnorr 簽章，鏈上看起來和單人簽章一樣。
     </p>
-  </div>
+    <p>
+      ③ 支援 tweak：可以從聚合公鑰推導 BIP 32 子金鑰，也能做出同時有金鑰路徑與腳本路徑的 BIP 341
+      Taproot 輸出。
+    </p>
+  </TLDR>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">並發會話攻擊</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    MuSig2 的兩輪設計可能受到並發會話攻擊。攻擊者可以同時發起多個簽名會話，
-    試圖提取受害者的私鑰。BIP-327 提供了緩解措施。
+  <h2>動機</h2>
+  <p>
+    MuSig2 讓多位簽署者建立一把聚合公鑰，共同產生在這把公鑰下有效的普通 Schnorr
+    簽章；簽署需要參與聚合的<strong>所有</strong>簽署者互動，它是 n-of-n 多重簽章，不是 t-of-n
+    門檻簽章。主要動機是讓不同軟體的使用者能共同控制 <a href="/bips/bip-0341">BIP 341</a> 的 Taproot 輸出：
+  </p>
+  <ul>
+    <li>
+      <strong>更精簡、驗證成本更低</strong>：鏈上只有一把公鑰、一個簽章；用 <a href="/bips/bip-0342"
+        >BIP 342</a
+      > 的 OP_CHECKSIGADD 做 n-of-n 則每位簽署者都要各放公鑰與簽章。簽署者人數也不受共識規則限制。
+    </li>
+    <li>
+      <strong>更隱私</strong>：外界分不出這是多人控制的輸出；tweak 後的腳本路徑在使用前也看不見。
+    </li>
+    <li>
+      原文列出的特點：金鑰設定不需互動、只要兩輪通訊（比 MuSig1 等三輪方案快）、在 AOMDL
+      假設下可證明安全、計算與實作複雜度低；代價是無法決定性地產生
+      nonce，並且必須安全地保存簽署狀態。
+    </li>
+  </ul>
+
+  <h2>簽署流程</h2>
+  <p>
+    簽署者先交換個別公鑰，用 KeyAgg 算出聚合公鑰。每次要簽一則訊息時，依序進行兩輪廣播：先交換
+    nonce，再交換部分簽章。
+  </p>
+  <SeqFlow
+    label="Fig. 1"
+    title="兩位簽署者的 MuSig2 流程（第 78–98 行）"
+    legend={{ secret: '用私鑰與 secnonce 簽署' }}
+    actors={['簽署者 A', '簽署者 B']}
+    messages={[
+      { from: '簽署者 A', to: '簽署者 B', label: '個別公鑰 pk_A' },
+      { from: '簽署者 B', to: '簽署者 A', label: '個別公鑰 pk_B' },
+      {
+        from: '簽署者 A',
+        to: '簽署者 A',
+        label: 'KeyAgg(pk_A, pk_B) → 聚合公鑰',
+        note: '交換公鑰之後，金鑰聚合不需再互動；B 也各自算出同一把聚合公鑰。',
+      },
+      {
+        from: '簽署者 A',
+        to: '簽署者 A',
+        label: 'NonceGen → secnonce_A、pubnonce_A',
+        note: 'secnonce 必須用高品質的隨機數產生，不能從簽署參數決定性地導出。',
+      },
+      { from: '簽署者 A', to: '簽署者 B', label: '第一輪：pubnonce_A' },
+      {
+        from: '簽署者 B',
+        to: '簽署者 A',
+        label: '第一輪：pubnonce_B',
+        note: 'B 也先跑過自己的 NonceGen。',
+      },
+      {
+        from: '簽署者 A',
+        to: '簽署者 A',
+        label: 'NonceAgg → aggnonce',
+        note: '雙方各自聚合 nonce；也可以交給一個不受信任的聚合者代勞。',
+      },
+      {
+        from: '簽署者 A',
+        to: '簽署者 A',
+        label: 'Sign(secnonce_A, sk_A, session) → psig_A',
+        note: '同一個 secnonce 絕不能用來執行兩次 Sign，否則兩個部分簽章就能算出私鑰。',
+        kind: 'secret',
+      },
+      {
+        from: '簽署者 B',
+        to: '簽署者 B',
+        label: 'Sign(secnonce_B, sk_B, session) → psig_B',
+        kind: 'secret',
+      },
+      { from: '簽署者 A', to: '簽署者 B', label: '第二輪：psig_A' },
+      { from: '簽署者 B', to: '簽署者 A', label: '第二輪：psig_B' },
+      {
+        from: '簽署者 A',
+        to: '簽署者 A',
+        label: 'PartialSigAgg → BIP 340 簽章',
+        note: '所有人都誠實時，結果能通過 BIP 340 驗證。',
+      },
+    ]}
+    caption="流程照 bip-0327.mediawiki（bitcoin/bips@0eb2775）第 78–98 行的 General Signing Flow；為了簡潔只畫 A 這一側的本地計算，B 做相同的步驟。"
+  />
+  <p>
+    第一輪交換 nonce 可以在訊息或簽署者名單確定之前就先做，之後確定參數就能直接送出部分簽章；但這樣
+    nonce
+    要保存更久，更得小心不要重複使用。惡意的聚合者可以讓簽署失敗，但無法影響不可偽造性：即使它和除了一位以外的所有簽署者勾結，也偽造不了簽章。
+  </p>
+  <Callout type="warning" title="secnonce 只能用一次">
+    <p>
+      實作可以在 Sign 讀取 secnonce 後立即用 64 個零 byte 覆寫它，避免意外重用；全零的 secnonce 對
+      Sign 無效，會讓它失敗。
+    </p>
+  </Callout>
+
+  <h2>金鑰聚合</h2>
+  <p>
+    KeyAgg 的輸入是 33 bytes 的壓縮（plain）公鑰，輸出的 KeyAgg Context 可以取出 BIP 340 用的 x-only
+    公鑰，或 plain 聚合公鑰。演算法：
+  </p>
+  <ol>
+    <li>L = hash<sub>KeyAgg list</sub>(pk<sub>1</sub> ‖ … ‖ pk<sub>u</sub>)；</li>
+    <li>pk2 是清單中第一把和 pk<sub>1</sub> 不同的公鑰，沒有就是 33 個零 byte；</li>
+    <li>
+      每把公鑰的係數 a<sub>i</sub>：等於 pk2 時是 1（MuSig2* 最佳化，省一次點乘法），否則是 hash<sub
+        >KeyAgg coefficient</sub
+      >(L ‖ pk<sub>i</sub>) mod n；
+    </li>
+    <li>
+      Q = Σ a<sub>i</sub>⋅P<sub>i</sub
+      >，是無窮遠點就失敗；任何一把公鑰無效時，失敗並歸咎那位簽署者。
+    </li>
+  </ol>
+  <p>
+    聚合結果和公鑰的順序有關，KeyAgg 預設不排序，因為應用通常已有固定的簽署者順序；沒有時可以先用
+    KeySort
+    依字典序排序。同一把公鑰可以出現多次，所有演算法都能正確處理，原文甚至建議應用不要檢查重複，以簡化錯誤處理；但例如同一個人用多台裝置設定時，重複可能代表兩台裝置誤用同一組種子，應用也可以選擇拒絕。
+  </p>
+  <Bp4KeyAgg
+    presets={presets}
+    label="Fig. 2"
+    caption="向量取自 bip-0327/key_agg_vectors.json 與 key_sort_vectors.json（bitcoin/bips@0eb2775）：5 組有效、5 組錯誤（3 組公鑰無效、2 組 tweak 失敗）與 KeySort。計算照 bip-0327.mediawiki 第 288–358 行的 KeySort、KeyAgg 與 ApplyTweak；沒有修改輸入時，結果會和向量的 expected、預期錯誤或 sorted_pubkeys 比對。"
+  />
+
+  <h2>Tweak</h2>
+  <p>
+    ApplyTweak 對 KeyAgg Context 套用一個 tweak，可以連續套用多次。<strong>plain</strong> tweak 是 Q +
+    tG，用來依 <a href="/bips/bip-0032">BIP 32</a> 從聚合公鑰推導子金鑰；<strong>x-only</strong> tweak
+    先把 Q 換成 y 為偶數的那一點再加 tG，是 BIP 341 TapTweak 所需要的。tweak 不小於曲線階 n、或結果是無窮遠點，就失敗。腳本路徑花費需要的奇偶位元，可以從
+    GetPlainPubkey 結果的第一個 byte 取得。
+  </p>
+  <p>
+    MuSig2 的演算法接受任意 tweak，但原文說是否允許對手提供任意 tweak
+    會影響不可偽造性仍是未解問題；簽署者應該依其他規格取得
+    tweak，通常是由聚合公鑰與其他資訊雜湊而來。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">應用場景</h2>
-
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">多簽錢包</strong>：n-of-n 多簽看起來像單簽</span
-      >
+  <h2>nonce 與找出搗亂者</h2>
+  <ul>
+    <li>
+      <strong>nonce 必須隨機</strong>：和 BIP 340 單人簽章不同，k<sub>1</sub>、k<sub>2</sub> 絕不能從簽署參數決定性地導出，否則主動攻擊者可以誘使受害者重用
+      nonce。NonceGen 的選填參數（私鑰、聚合公鑰、訊息、額外資料）是最後一道防線：隨機數意外相同時，只要其他參數不同，secnonce
+      仍會不同。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span><strong class="text-[var(--text-primary)]">閃電網路</strong>：通道開啟/關閉交易</span>
+    <li>
+      <strong>可以有一位無狀態簽署者</strong>：等其他人的 pubnonce 與所有參數都確定後，一次跑完
+      NonceGen、NonceAgg、Sign。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">Taproot 密鑰路徑</strong
-        >：聚合密鑰作為內部密鑰</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span><strong class="text-[var(--text-primary)]">原子交換</strong>：跨鏈交易簽章</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">門限簽章</strong>：結合 FROST 實現 t-of-n</span
-      >
+    <li>
+      <strong>可歸咎的中止</strong>：在貢獻未被竄改、nonce 聚合誠實、並用 PartialSigVerify
+      檢查每個部分簽章的條件下，演算法失敗時會指出剛好一位惡意簽署者。部分簽章<strong>不是</strong
+      >簽章：對手可以偽造部分簽章，PartialSigVerify 的唯一用途就是找出搗亂者。
     </li>
   </ul>
+  <p>MuSig2 與 BIP 340 相容，但和比特幣傳統使用的 ECDSA 簽章不相容。</p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">與其他方案比較</h2>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="MuSig1、MuSig2 與 FROST 多簽方案比較">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">MuSig1</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">MuSig2</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">FROST</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">輪數</td>
-          <td class="py-2">3</td>
-          <td class="py-2 text-green-500">2</td>
-          <td class="py-2">2</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">門限</td>
-          <td class="py-2">n-of-n</td>
-          <td class="py-2">n-of-n</td>
-          <td class="py-2 text-green-500">t-of-n</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">Nonce 預生成</td>
-          <td class="py-2 text-red-500">否</td>
-          <td class="py-2 text-green-500">是</td>
-          <td class="py-2 text-green-500">是</td>
-        </tr>
-        <tr>
-          <td class="py-2">複雜度</td>
-          <td class="py-2">中等</td>
-          <td class="py-2">中等</td>
-          <td class="py-2">較高</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實作狀態</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li><strong>libsecp256k1-zkp</strong>：參考實作</li>
-    <li><strong>Bitcoin Core</strong>：開發中</li>
-    <li><strong>LND / CLN</strong>：實驗性支援</li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0340"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-340</a
-        >：Schnorr 簽章</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0341"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-341</a
-        >：Taproot</span
-      >
-    </li>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li><a href="/tech/bitcoin-core/musig2">MuSig2</a>：在 Bitcoin Core 與錢包裡的使用</li>
+    <li><a href="/tech/bitcoin-core/schnorr">Schnorr 簽章</a>：BIP 340 的簽章與驗證</li>
+    <li><a href="/tech/bitcoin-core/x-only-pubkeys">x-only 公鑰</a>：為什麼聚合結果只取 x 座標</li>
   </ul>
 </BipLayout>

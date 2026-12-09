@@ -1,181 +1,210 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import Bp4Tapscript, { type TapscriptPreset } from '@/components/doc/Bp4Tapscript.astro';
+// byte-identical copy of bip-0341/wallet-test-vectors.json at bitcoin/bips@0eb2775
+import tv from '../../../tests/fixtures/bip341-wallet-test-vectors.json';
+
+type Leaf = { id: number; script: string; leafVersion: number };
+const v1 = tv.scriptPubKey[1].given.scriptTree as Leaf;
+const v5 = tv.scriptPubKey[5].given.scriptTree as unknown as [Leaf, [Leaf, Leaf]];
+// the 32-byte keys pushed by the three leaves of vector #5 (each leaf is "20 <key> ac")
+const [k1, k2, k3] = [v5[0], v5[1][0], v5[1][1]].map((l) => l.script.slice(2, 66));
+const presets: TapscriptPreset[] = [
+  {
+    name: '向量 #1 的葉子',
+    script: v1.script,
+    stack: 'sig',
+    depth: '0',
+    note: 'wallet-test-vectors.json scriptPubKey 第 1 組的唯一葉子：推入 32 bytes 公鑰、OP_CHECKSIG。樹只有一片葉子，所以控制塊的路徑長度 m = 0。',
+  },
+  {
+    name: '2-of-3 CHECKSIGADD',
+    script: `20${k1}ac20${k2}ba20${k3}ba529c`,
+    stack: 'sig <> sig',
+    depth: '2',
+    note: '照 BIP 342 註腳的寫法把 2-of-3 CHECKMULTISIG 改寫成 CHECKSIG、CHECKSIGADD、CHECKSIGADD、2 NUMEQUAL；三把公鑰借自向量 #5 的三片葉子。見證由後往前對應公鑰：第 2 把不簽，放空向量。',
+  },
+  {
+    name: '超出簽章預算',
+    script: '7651ad'.repeat(10),
+    stack: 'sig',
+    depth: '0',
+    note: '重複 10 次 DUP、OP_1、CHECKSIGVERIFY：OP_1 推入的 1 byte 公鑰是未知公鑰類型，不驗證簽章，但非空簽章仍要扣預算。',
+  },
+  {
+    name: 'CHECKMULTISIG 已停用',
+    script: `5120${k1}51ae`,
+    stack: '<> sig',
+    depth: '0',
+    note: '1-of-1 的 CHECKMULTISIG：在 tapscript 裡被停用，執行到就失敗。',
+  },
+  {
+    name: 'OP_SUCCESS80',
+    script: '504cff',
+    stack: '',
+    depth: '0',
+    note: '0x50 是 OP_SUCCESS80；後面的 OP_PUSHDATA1 宣稱要推 255 bytes 卻沒有資料，但解碼先遇到 OP_SUCCESS，驗證直接成功。',
+  },
+  {
+    name: '推入超出結尾',
+    script: '4c050102',
+    stack: '',
+    depth: '0',
+    note: 'OP_PUSHDATA1 宣稱 5 bytes，腳本只剩 2 bytes：解碼失敗。',
+  },
+  {
+    name: '空簽章 + CHECKSIGVERIFY',
+    script: `20${k1}ad51`,
+    stack: '<>',
+    depth: '0',
+    note: '簽章是空向量時，CHECKSIG 會推入空向量繼續執行，CHECKSIGVERIFY 則立即失敗。',
+  },
+  {
+    name: '公鑰長度 0',
+    script: '00ac',
+    stack: 'sig',
+    depth: '0',
+    note: 'OP_0 推入空向量當公鑰：公鑰長度為 0 時立即失敗。',
+  },
+];
 ---
 
 <BipLayout number={342}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BIP-342 定義了 Tapscript，這是用於 Taproot 腳本路徑花費的腳本驗證規則。 Tapscript 是比特幣原始
-    Script 語言的升級版本，利用 Schnorr 簽名的優勢， 並為未來的腳本升級提供了更好的擴展機制。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">動機</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    隨著 Taproot（BIP-341）和 Schnorr 簽名（BIP-340）的引入，比特幣需要一個
-    升級版的腳本系統來充分利用這些新功能。Tapscript 的設計目標是：
-  </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>利用 Schnorr 簽名的批量驗證能力</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>提供更乾淨的升級路徑，使用 OP_SUCCESS 操作碼</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>修復 OP_CHECKMULTISIG 的已知問題</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>移除不必要的資源限制</span>
-    </li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">主要變更</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">OP_CHECKSIGADD</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    新的 <code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">OP_CHECKSIGADD</code>
-    操作碼取代了 <code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded"
-      >OP_CHECKMULTISIG</code
-    >：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`# 舊的多簽方式 (OP_CHECKMULTISIG)
-OP_0 <sig1> <sig2> OP_2 <pk1> <pk2> <pk3> OP_3 OP_CHECKMULTISIG
-
-# 新的多簽方式 (OP_CHECKSIGADD)
-<sig3> <pk3> OP_CHECKSIG
-<sig2> <pk2> OP_CHECKSIGADD
-<sig1> <pk1> OP_CHECKSIGADD
-OP_2 OP_EQUAL`}
-    </pre>
-  </div>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    這種方式避免了舊 OP_CHECKMULTISIG 的 "off-by-one" bug，並且支持批量驗證。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">OP_SUCCESS 操作碼</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Tapscript 將 80 到 254 範圍內未使用的操作碼重新定義為 OP_SUCCESS。
-    這些操作碼會讓腳本立即成功，為未來的軟分叉升級提供了乾淨的路徑。
-  </p>
-  <div class="p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30 mb-6">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>注意：</strong> OP_SUCCESS 操作碼只在 Tapscript 中有效。 如果腳本中包含任何 OP_SUCCESS，整個腳本會立即返回成功，
-      這意味著包含未知操作碼的腳本在升級前「任何人都可以花費」。
+  <TLDR tone="bitcoin">
+    <p>① 定義 BIP 341 腳本路徑下第一套腳本系統（葉子版本 0xc0）的語意，稱為 tapscript。</p>
+    <p>
+      ② CHECKSIG 系列改驗 BIP 340 Schnorr 簽章；CHECKMULTISIG 停用，改用新的 OP_CHECKSIGADD
+      組多簽，可以批次驗證。
     </p>
-  </div>
+    <p>
+      ③ 每個輸入有自己的簽章預算：50 + 見證大小，每個非空簽章扣 50；另外保留 OP_SUCCESSx
+      與未知公鑰類型，讓將來能以軟分叉升級。
+    </p>
+  </TLDR>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">簽名驗證變更</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Tapscript 中的所有簽名操作碼使用 Schnorr 簽名（BIP-340）：
+  <h2>為什麼要改腳本語意</h2>
+  <p>
+    <a href="/bips/bip-0341">BIP 341</a> 只改了腳本的結構，但它的部分目標和腳本語言裡某些操作碼的語意不相容；若不和
+    BIP 341 同時處理，效果就無法保證。這份 BIP 的目標是讓走腳本系統的花費，也能用上 Schnorr 簽章、批次驗證與新的簽章雜湊。
   </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>簽名大小固定為 64 或 65 字節</span>
+  <p>具體的做法：</p>
+  <ul>
+    <li>
+      OP_CHECKSIG 與 OP_CHECKSIGVERIFY 改驗 BIP 340 簽章，簽章訊息以 BIP 341
+      的共同訊息為基礎，OP_CODESEPARATOR 的處理也更簡單有效率；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>空簽名表示簽名驗證失敗（而非跳過）</span>
+    <li>
+      停用沒效率的 OP_CHECKMULTISIG(VERIFY)，改用 OP_CHECKSIGADD
+      以可批次驗證的方式組出同樣的多簽政策；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>公鑰必須是 32 字節的 x-only 格式</span>
-    </li>
+    <li>用更簡單的簽章操作碼上限，修正舊上限與交易重量之間複雜的交互；</li>
+    <li>強制 MINIMALIF，消除一個可能的延展性來源；</li>
+    <li>保留未知公鑰類型與 OP_SUCCESSx，比 OP_NOP 更乾淨地加入新功能。</li>
   </ul>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">移除的限制</h3>
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Tapscript 移除的限制比較"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">限制</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">傳統 Script</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">Tapscript</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">操作碼數量</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">201 個</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">無限制</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">堆疊元素大小</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">520 字節</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">無限制*</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">腳本大小</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">10,000 字節</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">無限制*</td>
-        </tr>
-      </tbody>
-    </table>
-    <p class="text-xs text-[var(--text-tertiary)] mt-2">* 仍受區塊權重限制約束</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">簽名哈希 (Signature Hash)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Tapscript 使用與 BIP-341 相同的簽名哈希算法，但包含額外的腳本執行資料：
+  <h2>何時適用、驗證順序</h2>
+  <p>
+    只有同時滿足下列條件的輸入才適用：SegWit 花費；Taproot 花費（版本 1、32 bytes 見證程式、沒有包在
+    P2SH 裡）；腳本路徑（拿掉 annex 後至少兩個元素）；葉子版本 0xc0（控制塊第一個 byte 是 0xc0 或
+    0xc1）。驗證必須等同於依序執行：
   </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong>tapleaf_hash</strong>：正在執行的腳本的 tapleaf 哈希</span>
+  <ol>
+    <li>依 BIP 141 或 BIP 341 無效，就失敗。</li>
+    <li>
+      把 tapscript 一個一個解碼成操作碼。遇到編號
+      80、98、126–129、131–134、137–138、141–142、149–153、187–254 的任何一個，<strong
+        >驗證直接成功</strong
+      >，以下規則都不適用，即使後面的位元組無法解碼也一樣；這些操作碼改名為 OP_SUCCESS80 到
+      OP_SUCCESS254。任何推入操作碼因超出結尾而無法解碼，就失敗。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong>key_version</strong>：公鑰版本（目前為 0）</span>
+    <li>初始堆疊違反資源限制（元素數、元素大小）就失敗；OP_SUCCESSx 可以繞過這一步。</li>
+    <li>
+      以初始堆疊執行 tapscript，執行失敗、或結束時不是剛好一個 CastToBool 為真的元素，就失敗。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong>codesep_pos</strong>：最後執行的 OP_CODESEPARATOR 位置</span>
+    <li>走到這裡就成功。</li>
+  </ol>
+  <Callout type="warning" title="OP_SUCCESSx 是升級機制，不是給人用的">
+    <p>原文提醒，在軟分叉定義 OP_SUCCESSx 的意義之前就使用它，並不安全，會導致資金損失。</p>
+  </Callout>
+
+  <h2>執行規則與簽章操作碼</h2>
+  <p>
+    執行規則以 BIP 141 的 P2WSH 為基礎（包括 <a href="/bips/bip-0065">BIP 65</a> 的 CLTV 與 <a
+      href="/bips/bip-0112">BIP 112</a
+    > 的 CSV），但有這些修改：
+  </p>
+  <ul>
+    <li>
+      <strong>停用</strong> OP_CHECKMULTISIG 與 OP_CHECKMULTISIGVERIFY：行為和 OP_RETURN 一樣，執行到就失敗，在沒執行的分支裡則被忽略。
+    </li>
+    <li>
+      <strong>MINIMALIF 成為共識規則</strong>：OP_IF、OP_NOTIF 的參數只能是空向量或 1 byte 的 0x01。
+    </li>
+    <li>
+      <strong>OP_CHECKSIGADD</strong>（0xba）：依序彈出公鑰、數字 n、簽章；簽章為空時推回
+      n，否則推回 n + 1。功能等同 <code>OP_ROT OP_SWAP OP_CHECKSIG OP_ADD</code>，但只佔 1 byte。
     </li>
   </ul>
+  <p>三個簽章操作碼共同的規則：</p>
+  <ul>
+    <li>
+      堆疊元素不夠（CHECKSIG/VERIFY 要 2 個、CHECKSIGADD 要 3 個），或 CHECKSIGADD 的 n 超過 4
+      bytes，立即失敗；
+    </li>
+    <li>
+      公鑰長度 0：立即失敗。長度 32：BIP 340 公鑰，簽章非空時驗證，驗證失敗就立即失敗。其他長度：<strong
+        >未知公鑰類型</strong
+      >，不驗證、視為成功；
+    </li>
+    <li>
+      簽章為空向量：CHECKSIGVERIFY 立即失敗、CHECKSIG 推入空向量、CHECKSIGADD 推入
+      n。簽章非空：計入簽章預算，CHECKSIG 推入 0x01、CHECKSIGADD 推入 n + 1。
+    </li>
+  </ul>
+  <Bp4Tapscript
+    presets={presets}
+    label="Fig. 1"
+    caption="規則照 bip-0342.mediawiki（bitcoin/bips@0eb2775）第 54–67 行的驗證順序、第 84–103 行的簽章操作碼規則、第 128–132 行的資源限制。BIP 342 沒有自己的向量（第 144 行說範例在 BIP 341 的向量裡），第一組腳本取自 wallet-test-vectors.json；其餘情境是依原文規則構造的。這張圖不驗證簽章：sig 代表 64 bytes 的佔位；對 32 bytes 公鑰，長度合規（64 bytes，或最後一個 byte 非零的 65 bytes）的簽章一律假設有效，長度不對則失敗；只模擬一部分操作碼。"
+  />
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關 BIP</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0340"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-340</a
-        >：Schnorr 簽名標準</span
-      >
+  <h2>簽章訊息與資源限制</h2>
+  <p>
+    tapscript 的簽章訊息是 BIP 341 的 SigMsg 加上 ext_flag = 1 的擴充：tapleaf_hash（32
+    bytes）、key_version（目前固定 0x00）、codesep_pos（最後一個已執行的 OP_CODESEPARATOR
+    的操作碼位置，4 bytes little-endian，沒有就是 0xffffffff）。位置從 0
+    起算，多位元組推入算一個操作碼，沒執行的分支也照算。簽章可以是 64 或 65
+    bytes，規則和金鑰路徑相同。
+  </p>
+  <p>
+    和 <a href="/bips/bip-0143">BIP 143</a> 不同，簽章承諾的是 tapleaf_hash（含葉子版本與整個腳本）而不是
+    scriptCode，所以不受 OP_CODESEPARATOR 影響；OP_CODESEPARATOR 的效果只剩它的位置會進入簽章訊息。資源限制的變化：
+  </p>
+  <ul>
+    <li>腳本大小上限 10,000 bytes 不再適用，只受區塊重量間接限制；</li>
+    <li>每個腳本最多 201 個非推入操作碼的限制不再適用；</li>
+    <li>
+      tapscript 的 sigops 不計入區塊的 80,000 上限，改為每個輸入的<strong>簽章預算</strong>：50 +
+      這個輸入見證序列化後的總大小（含 CompactSize 前綴）。每執行一個簽章非空的簽章操作碼扣 50，低於
+      0 立即失敗；未知公鑰類型也照扣；
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0341"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-341</a
-        >：Taproot 規範</span
-      >
+    <li>
+      堆疊加 altstack 合計 1000 個元素的上限保留，並擴大到初始堆疊；每個元素 520 bytes
+      的上限也保留，初始堆疊與推入都適用。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/learn/advanced/taproot"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >Taproot 升級詳解</a
-        >：完整的技術教學</span
-      >
+  </ul>
+  <p>
+    BIP 342 與 BIP 341 以相同方式部署。原文也列了用 Taproot 實作 k-of-n 的其他做法：每種組合各放一片
+    k-of-k 的葉子、每片葉子放 MuSig 聚合金鑰、或原生的 Schnorr 門檻簽章。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/script-path">腳本路徑</a>：Bitcoin Core 怎麼驗證腳本路徑花費
     </li>
+    <li><a href="/tech/bitcoin-core/leaf-versions">葉子版本</a>：0xc0 以外的版本怎麼留給將來</li>
+    <li><a href="/tech/bitcoin-core/sigops">Sigops</a>：舊的區塊上限與 tapscript 預算的對照</li>
   </ul>
 </BipLayout>
