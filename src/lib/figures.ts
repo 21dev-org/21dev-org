@@ -24,11 +24,10 @@ export function bipsBy(f: Figure): BipAuthorRow[] {
   return bipAuthorRows.filter((r) => r.authors.some((a) => names.has(a)));
 }
 
-/** Current role: a dated entry that has not ended. None for deceased people or when no such role exists. */
+/** Current role: one the source states is current. None for deceased people. */
 export function currentRole(f: Figure) {
   if (f.deceased) return undefined;
-  // only a dated, ongoing position counts (a role like 'whitepaper author' is not a current job)
-  return f.roles.find((r) => r.since && !r.until && !r.ended);
+  return f.roles.find((r) => r.current && !r.until && !r.ended);
 }
 
 /** Sort key: a date given only to the year or month sorts after exact dates within that period. */

@@ -26,3 +26,9 @@
 ## 檢查
 
 共用伺服器 `http://127.0.0.1:4321`（不要自己開）。工具：`(0,eval)(await fetch('/__audit.js').then(r=>r.text()))` 後 `window.__audit.summarize(await window.__audit.run([...],{width:1366}))` 與 `{width:375}`；`(0,eval)(await fetch('/__seqflow.js').then(r=>r.text())); await window.__seqflowCheck([...])`。結束前 `npx prettier --write`、`npm run lint`（0 errors）、`npx astro check`（0 errors）。不要 commit。
+
+## 第一波之前補充（必守）
+
+- **共用檔案不要改**：`src/data/bips.ts`、版面、`src/lib/` 與其他批次的元件。版面標題下的一句話來自 `bips.ts` 的 `summary`；請在回報中為每一頁提供**一句有 BIP 原文行號出處的新 `summary`**，由主持人套用。
+- 新元件一律用你這批的前綴（例如 `Bp2…`），不要與其他批次撞名。
+- `astro check` 若有錯誤出在別人的檔案，不是你的，回報即可。

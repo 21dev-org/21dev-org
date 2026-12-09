@@ -46,7 +46,7 @@ export const figure: Figure = {
     {
       date: '2019',
       kind: 'publication',
-      event: '在個人網站發表〈Chaumian CoinJoinXT〉，提出等額、具隱寫性的 CoinJoinXT 方案。',
+      event: '在個人網站發表〈Chaumian CoinJoinXT〉。',
       source: {
         url: 'https://zmnscpxj.github.io/bitcoin/coinjoinxt.html',
         quote: '© 2019 ZmnSCPxj. Released under CC-BY.',
@@ -67,10 +67,11 @@ export const figure: Figure = {
     {
       date: '2019-12',
       kind: 'event',
-      event: '獲得 Square Crypto 的開發資助，並開始公開每週工作紀錄。',
+      event: '在工作紀錄中提到獲得 Square Crypto 的資助並致謝。',
       source: {
         url: 'https://zmnscpxj.github.io/activity/2019-12-19.html',
-        quote: 'me, so let me again thank them and Square Crypto and Steve Lee.',
+        quote:
+          'Grant announcement last week had a number of well-wishers congratuliating me, so let me again thank them and Square Crypto and Steve Lee.',
         fetched,
       },
     },
@@ -100,8 +101,9 @@ export const figure: Figure = {
       kind: 'event',
       event: 'CLBOSS 主儲存庫移交給 Ken Sedgwick 維護。',
       source: {
-        url: CLBOSS_README,
-        quote: 'In 2025, the top-level CLBOSS repository was transferred to',
+        url: 'https://github.com/ZmnSCPxj/clboss',
+        quote:
+          'In 2025, the top-level CLBOSS repository was transferred to Ken Sedgwick, who is the current maintainer.',
         fetched,
       },
     },

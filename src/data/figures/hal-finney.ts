@@ -16,7 +16,7 @@ export const figure: Figure = {
     {
       label: 'PGP 開發者、首批員工',
       org: 'PGP Corporation',
-      until: '2011',
+      ended: true,
       source: {
         url: ME,
         quote: 'When Phil decided to start PGP Corporation, I was one of the first hires.',
@@ -34,7 +34,7 @@ export const figure: Figure = {
     {
       date: '2004-08-15',
       kind: 'work',
-      event: '發表 RPOW（Reusable Proofs of Work），以 hashcash 換取可轉讓的 RSA 簽章代幣。',
+      event: '邀請郵件列表成員試用他以 hashcash 為基礎的 RPOW 伺服器 rpow.net。',
       source: {
         url: 'https://nakamotoinstitute.org/library/rpow/',
         quote:

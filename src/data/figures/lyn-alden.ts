@@ -26,6 +26,7 @@ export const figure: Figure = {
       label: 'General partner',
       org: 'Ego Death Capital',
       since: '2022',
+      current: true,
       source: {
         url: ABOUT,
         quote:

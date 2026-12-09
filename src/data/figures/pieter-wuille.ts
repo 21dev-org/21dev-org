@@ -16,6 +16,7 @@ export const figure: Figure = {
     {
       label: '比特幣研究與開發',
       org: 'Chaincode Labs',
+      current: true,
       source: {
         url: 'https://wuille.net/about/',
         quote: 'I do Bitcoin research and development at Chaincode Labs',

@@ -28,6 +28,8 @@ export interface Role {
   until?: string;
   /** role has ended but the end date is not published */
   ended?: true;
+  /** the source says, in the present tense on a page the person or org maintains, that this role is current */
+  current?: true;
   source: Source;
 }
 

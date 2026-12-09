@@ -417,7 +417,7 @@ export const bips: BIP[] = [
     type: 'Specification',
     authors: 'Pieter Wuille, Jonas Nick, Tim Ruffing',
     assigned: '2020-01-19',
-    summary: 'Taproot 升級的基礎，引入更高效的 Schnorr 簽章方案。',
+    summary: '定義 secp256k1 上的 64 位元組 Schnorr 簽章標準，公鑰只編碼 32 位元組的 X 座標。',
     importance: 'critical',
     relatedBips: [341, 342, 327],
   },

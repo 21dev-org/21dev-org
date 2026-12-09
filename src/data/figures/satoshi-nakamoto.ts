@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'pioneer',
   tagline: '比特幣白皮書的作者與最初軟體的撰寫者，以化名公開活動。',
   summary:
-    'Satoshi Nakamoto 於 2008 年 10 月 31 日在密碼學郵件列表發表比特幣論文，2009 年 1 月發布 Bitcoin v0.1。此後在郵件列表與 BitcoinTalk 論壇持續發布新版本與討論設計，Satoshi Nakamoto Institute 收錄的 BitcoinTalk 貼文與郵件列表郵件止於 2010 年 12 月。本頁只記錄這些公開文件中可查證的事。',
+    'Satoshi Nakamoto 於 2008 年 10 月 31 日在密碼學郵件列表發表比特幣論文，2009 年 1 月發布 Bitcoin v0.1。此後在郵件列表與論壇發布新版本，本頁列出的最後一則是 2010 年 12 月的 0.3.19 公告。本頁只記錄公開文件中可查證的事。',
   roles: [
     {
       label: '比特幣白皮書作者',
@@ -36,7 +36,7 @@ export const figure: Figure = {
       event: '在密碼學郵件列表發表比特幣論文〈Bitcoin: A Peer-to-Peer Electronic Cash System〉。',
       source: {
         url: `${SNI}/emails/cryptography/1/`,
-        quote: "I've been working on a new electronic cash system that's fully",
+        quote: 'The paper is available at: http://www.bitcoin.org/bitcoin.pdf',
         fetched,
       },
     },
@@ -73,8 +73,7 @@ export const figure: Figure = {
     {
       date: '2010-12-12',
       kind: 'publication',
-      event:
-        '發布 0.3.19 的 BitcoinTalk 貼文，是 Satoshi Nakamoto Institute 收錄的最後一篇 BitcoinTalk 貼文。',
+      event: '在 BitcoinTalk 發布 Bitcoin 0.3.19 的公告。',
       source: {
         url: `${SNI}/posts/bitcointalk/543/`,
         quote: 'Added some DoS limits, removed safe mode (0.3.19)',
@@ -84,8 +83,7 @@ export const figure: Figure = {
     {
       date: '2010-12-13',
       kind: 'publication',
-      event:
-        '在 bitcoin-list 宣布 Bitcoin 0.3.19，是 Satoshi Nakamoto Institute 收錄的最後一封郵件列表郵件。',
+      event: '在 bitcoin-list 郵件列表宣布 Bitcoin 0.3.19。',
       source: {
         url: `${SNI}/emails/bitcoin-list/34/`,
         quote: 'This is a minor release to add some DoS protection.',
