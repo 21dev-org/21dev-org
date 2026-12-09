@@ -184,7 +184,7 @@ const {
 <script>
   import { onTeardown } from '@/lib/ec';
   import { reflect, parseIntStrict, type Parsed } from '@/lib/validate';
-  import { hash160, base58check, fromHex, hex } from '@/lib/btc-keys';
+  import { hash160, base58check, fromHex, hex, liftX, toBig, P } from '@/lib/btc-keys';
 
   type Preset = {
     name: string;
@@ -222,11 +222,14 @@ const {
 
   function parseHex(raw: string, label: string): Parsed<Uint8Array> {
     const t = raw.replace(/\s+/g, '');
-    if (t === '') return { ok: false, error: `請輸入${label}。` };
+    // a space between a Latin term and the CJK text around it
+    const lb = /[A-Za-z0-9]$/.test(label) ? `${label} ` : label;
+    const pre = /^[A-Za-z0-9]/.test(label) ? ` ${lb}` : lb;
+    if (t === '') return { ok: false, error: `請輸入${pre.trimEnd()}。` };
     if (!/^[0-9a-fA-F]*$/.test(t))
-      return { ok: false, error: `${label}只能包含十六進位字元 0–9、a–f。` };
-    if (t.length % 2) return { ok: false, error: `${label}的十六進位字元數必須是偶數。` };
-    if (t.length > 2 * 10000) return { ok: false, error: `${label}超過 10,000 bytes。` };
+      return { ok: false, error: `${lb}只能包含十六進位字元 0–9、a–f。` };
+    if (t.length % 2) return { ok: false, error: `${lb}的十六進位字元數必須是偶數。` };
+    if (t.length > 2 * 10000) return { ok: false, error: `${lb}超過 10,000 bytes。` };
     return { ok: true, value: fromHex(t.toLowerCase()) };
   }
 
@@ -282,6 +285,25 @@ const {
     return n;
   }
 
+  /** Is this 33- or 65-byte SEC encoding a point on secp256k1? (02/03: lift_x; 04: y² = x³ + 7) */
+  function onCurve(d: Uint8Array): boolean {
+    if (d.length === 33 && (d[0] === 2 || d[0] === 3)) {
+      try {
+        liftX(toBig(d.slice(1)));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (d.length === 65 && d[0] === 4) {
+      const x = toBig(d.slice(1, 33));
+      const y = toBig(d.slice(33));
+      if (x >= P || y >= P) return false;
+      return (y * y - (x * x * x + 7n)) % P === 0n;
+    }
+    return false;
+  }
+
   /** m <keys> n OP_CHECKMULTISIG with OP_1..OP_16 small ints. Returns [m, n] or null. */
   function multisigShape(ops: Op[]): [number, number] | null {
     if (ops.length < 4) return null;
@@ -319,7 +341,13 @@ const {
           ok: false,
           error: `第 ${i + 1} 行不是公鑰：需要 02／03 開頭的 66 個或 04 開頭的 130 個十六進位字元。`,
         };
-      out.push(fromHex(l.toLowerCase()));
+      const k = fromHex(l.toLowerCase());
+      if (!onCurve(k))
+        return {
+          ok: false,
+          error: `第 ${i + 1} 行不是 secp256k1 曲線上的點：${l[1] === '4' ? '座標不小於 p，或 y² ≠ x³ + 7（mod p）' : toBig(k.slice(1)) >= P ? 'x 座標不小於 p' : 'x³ + 7 在 mod p 下沒有平方根，找不到對應的 y'}。`,
+        };
+      out.push(k);
     }
     return { ok: true, value: out };
   }
@@ -410,6 +438,17 @@ const {
       }
       const ops = (parseScript(script) as { ok: true; value: Op[] }).value;
       const shape = multisigShape(ops);
+      // pasted scripts: the shape test only looks at lengths and prefixes, so also check
+      // that every key is a point on the curve
+      const offCurve = shape
+        ? ops
+            .slice(1, 1 + shape[1])
+            .map((k, i) => (onCurve(k.data!) ? 0 : i + 1))
+            .filter(Boolean)
+        : [];
+      const offNote = offCurve.length
+        ? `<span class="ps-bad">✗ ${shape![0]}-of-${shape![1]}：第 ${offCurve.join('、')} 把公鑰不是 secp256k1 曲線上的點</span>`
+        : '';
       const h = await hash160(script);
       const addr = await base58check(Uint8Array.from([net, ...h]));
       if (my !== seq) return;
@@ -427,9 +466,11 @@ const {
         row(
           'BIP 11 標準形式',
           shape
-            ? shape[1] <= 3
-              ? `<span class="ps-ok">✓ ${shape[0]}-of-${shape[1]}，n ≤ 3</span>`
-              : `<span class="ps-bad">✗ ${shape[0]}-of-${shape[1]}：BIP 11 只把 n ≤ 3 列為標準</span>`
+            ? offCurve.length
+              ? offNote
+              : shape[1] <= 3
+                ? `<span class="ps-ok">✓ ${shape[0]}-of-${shape[1]}，n ≤ 3</span>`
+                : `<span class="ps-bad">✗ ${shape[0]}-of-${shape[1]}：BIP 11 只把 n ≤ 3 列為標準</span>`
             : '<span class="ps-muted">不是 m {pubkey}… n OP_CHECKMULTISIG 的形式</span>',
           focus === '11'
         )
