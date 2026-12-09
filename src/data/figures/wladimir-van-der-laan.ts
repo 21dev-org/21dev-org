@@ -11,9 +11,9 @@ export const figure: Figure = {
   slug: 'wladimir-van-der-laan',
   name: 'Mara van der Laan',
   group: 'core',
-  tagline: '前 Bitcoin Core 維護者，2014 年接替 Gavin Andresen；BIP 155（addrv2）作者。',
+  tagline: '前 Bitcoin Core 維護者，2014 年由 Gavin Andresen 宣布擔任；BIP 155（addrv2）作者。',
   summary:
-    'Mara van der Laan（GitHub：laanwj）自 2011 年起為比特幣貢獻程式碼，2014 年 4 月 Gavin Andresen 在比特幣基金會部落格宣布由 van der Laan 接任 Bitcoin Core 維護者。van der Laan 撰寫了 addrv2 訊息規範（BIP 155）；2021 年 1 月在個人部落格表示將把自己的工作分派出去、減少參與。',
+    'Mara van der Laan（GitHub：laanwj）自 2011 年起為比特幣貢獻程式碼，2014 年 4 月 Gavin Andresen 在比特幣基金會部落格宣布 van der Laan 擔任 Bitcoin Core 維護者。van der Laan 撰寫了 addrv2 訊息規範（BIP 155）；2021 年 1 月在個人部落格表示將把自己的工作分派出去、減少參與。',
   roles: [
     {
       label: '維護者',
@@ -40,10 +40,12 @@ export const figure: Figure = {
     {
       date: '2014-04-07',
       kind: 'role',
-      event: 'Gavin Andresen 在比特幣基金會部落格宣布由 van der Laan 接任 Bitcoin Core 維護者。',
+      event:
+        'Gavin Andresen 在比特幣基金會部落格發表〈Bitcoin Core Maintainer: Wladimir van der Laan〉，宣布 van der Laan 擔任 Bitcoin Core 維護者。',
       source: {
         url: HANDOVER,
-        quote: 'He has agreed to take over for me as the "Bitcoin Core Maintainer."',
+        quote:
+          'Bitcoin Core Maintainer: Wladimir van der Laan by Gavin Andresen, Chief Scientist, April 7, 2014',
         fetched,
       },
     },

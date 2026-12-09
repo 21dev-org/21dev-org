@@ -27,7 +27,7 @@ export const figure: Figure = {
     {
       label: 'NBitcoin NuGet 套件擁有者',
       org: 'NBitcoin',
-      current: true,
+      asOf: fetched,
       source: {
         url: 'https://www.nuget.org/packages/NBitcoin',
         quote: 'Owners Contact owners → NicolasDorier',

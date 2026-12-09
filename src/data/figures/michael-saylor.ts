@@ -24,7 +24,7 @@ export const figure: Figure = {
     },
     {
       label: 'Bitcoin Standard 倡議者',
-      current: true,
+      asOf: fetched,
       source: {
         url: `${SITE}/`,
         quote: 'He is an advocate for the Bitcoin Standard (hope.com)',

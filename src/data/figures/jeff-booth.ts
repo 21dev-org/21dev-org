@@ -19,7 +19,7 @@ export const figure: Figure = {
     },
     {
       label: '《The Price of Tomorrow》作者',
-      current: true,
+      asOf: fetched,
       source: {
         url: TEAM,
         quote:

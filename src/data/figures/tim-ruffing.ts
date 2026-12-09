@@ -28,7 +28,7 @@ export const figure: Figure = {
     {
       label: 'Cryptographic Engineer',
       org: 'Blockstream',
-      current: true,
+      asOf: fetched,
       source: {
         url: 'https://blog.blockstream.com/blockstream-research-brings-libsecp256k1-zkp-back-up-to-speed/',
         quote:
