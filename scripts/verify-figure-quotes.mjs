@@ -4,6 +4,7 @@
 import { readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const dir = 'src/data/figures';
 const want = process.argv.slice(2);
@@ -46,6 +47,19 @@ const norm = (t) =>
     .replace(/\s+/g, '')
     .toLowerCase();
 
+// some hosts (web.archive.org, Cloudflare) refuse node's fetch but serve curl
+function viaCurl(url, prev) {
+  try {
+    const t = execFileSync('curl', ['-sSL', '--max-time', '60', '-A', 'Mozilla/5.0', '--', url], {
+      maxBuffer: 64 * 1024 * 1024,
+      encoding: 'utf8',
+    });
+    return t ? { ok: true, status: 200, text: norm(t) } : prev;
+  } catch {
+    return prev;
+  }
+}
+
 const cache = new Map();
 async function page(url) {
   if (!cache.has(url)) {
@@ -54,6 +68,7 @@ async function page(url) {
       fetch(url, { headers: { 'user-agent': 'Mozilla/5.0 (quote-check)' }, redirect: 'follow' })
         .then(async (r) => ({ ok: r.ok, status: r.status, text: norm(await r.text()) }))
         .catch((e) => ({ ok: false, status: String(e.message || e), text: '' }))
+        .then((p) => (p.ok ? p : viaCurl(url, p)))
     );
   }
   return cache.get(url);
