@@ -302,7 +302,7 @@ export const bips: BIP[] = [
     layer: 'Peer Services',
     authors: 'Matt Corallo',
     assigned: '2016-04-27',
-    summary: '透過壓縮區塊傳輸減少頻寬使用和傳播延遲，提升比特幣網路效能。',
+    summary: '轉發區塊時只送區塊頭與每筆交易 6 bytes 的短 ID，接收方用交易池裡已有的交易重建區塊。',
   },
   {
     number: 157,
@@ -315,7 +315,8 @@ export const bips: BIP[] = [
     authors: 'Olaoluwa Osuntokun, Alex Akselrod, Jim Posen',
     assigned: '2017-05-24',
     requires: [158],
-    summary: '定義輕客戶端向全節點請求和驗證區塊過濾器的 P2P 協議，提供隱私優先的同步方式。',
+    summary:
+      '全節點為每個區塊提供確定性的過濾器給輕客戶端，過濾器標頭串成鏈，讓客戶端只需連到一個誠實節點。',
   },
   {
     number: 158,
@@ -328,7 +329,8 @@ export const bips: BIP[] = [
     authors: 'Olaoluwa Osuntokun, Alex Akselrod',
     assigned: '2017-05-24',
     requires: [157],
-    summary: '定義緊湊區塊過濾器的格式，使用 Golomb-Rice 編碼壓縮資料，搭配 BIP-157 使用。',
+    summary:
+      '定義 basic 區塊過濾器：把區塊花費與產生的輸出腳本雜湊、排序，再以 Golomb-Rice 編碼壓縮。',
   },
   {
     number: 173,
@@ -386,7 +388,8 @@ export const bips: BIP[] = [
     authors: 'Dhruv Mehta, Tim Ruffing, Jonas Schnelli, Pieter Wuille',
     assigned: '2019-03-08',
     replaces: [151],
-    summary: '為比特幣節點間通訊提供加密和認證，增強網路隱私性。',
+    summary:
+      'v2 P2P 傳輸協定：以 ElligatorSwift 公鑰做 ECDH 建立機會性加密，讓位元組流看起來像隨機資料。',
     importance: 'important',
   },
   {
@@ -494,7 +497,7 @@ export const bips: BIP[] = [
     layer: 'Applications',
     authors: 'Pieter Wuille, Ava Chow',
     assigned: '2021-06-27',
-    summary: '定義輸出腳本描述符的通用語法和語義，作為整個描述符系列的基礎規範。',
+    summary: '描述符用一個字串寫出錢包要產生的輸出腳本與所用的金鑰，結尾可加 8 字元校驗碼。',
     importance: 'important',
   },
   {
@@ -508,7 +511,7 @@ export const bips: BIP[] = [
     authors: 'Pieter Wuille, Ava Chow',
     assigned: '2021-06-27',
     requires: [380],
-    summary: '定義 pk()、pkh() 和 sh() 描述符函數，用於傳統比特幣腳本類型。',
+    summary: '定義 pk()、pkh()、sh() 描述符，分別產生 P2PK、P2PKH 與 P2SH 輸出腳本。',
   },
   {
     number: 382,
@@ -521,7 +524,7 @@ export const bips: BIP[] = [
     authors: 'Pieter Wuille, Ava Chow',
     assigned: '2021-06-27',
     requires: [380],
-    summary: '定義 wpkh() 和 wsh() 描述符函數，用於原生隔離見證腳本類型。',
+    summary: '定義 wpkh() 與 wsh() 描述符，產生 P2WPKH 與 P2WSH 輸出腳本，底下只能用壓縮公鑰。',
   },
   {
     number: 383,
@@ -534,7 +537,7 @@ export const bips: BIP[] = [
     authors: 'Pieter Wuille, Ava Chow',
     assigned: '2021-06-27',
     requires: [380],
-    summary: '定義 multi() 和 sortedmulti() 描述符函數，用於多重簽章腳本。',
+    summary: '定義 multi() 與 sortedmulti() 描述符，產生 k-of-n 的 OP_CHECKMULTISIG 腳本。',
   },
   {
     number: 384,
@@ -547,7 +550,8 @@ export const bips: BIP[] = [
     authors: 'Pieter Wuille, Ava Chow',
     assigned: '2021-06-27',
     requires: [380],
-    summary: '定義 combo() 描述符函數，自動生成多種腳本類型以提高相容性。',
+    summary:
+      '定義 combo() 描述符，一把金鑰產生 P2PK 與 P2PKH，壓縮公鑰再加上 P2WPKH 與 P2SH-P2WPKH。',
   },
   {
     number: 385,
@@ -560,7 +564,7 @@ export const bips: BIP[] = [
     authors: 'Pieter Wuille, Ava Chow',
     assigned: '2021-06-27',
     requires: [380],
-    summary: '定義 raw() 和 addr() 描述符函數，用於表示任意腳本和地址。',
+    summary: '定義 raw() 與 addr() 描述符，把任意十六進位腳本或一個地址直接包成描述符。',
   },
   {
     number: 386,

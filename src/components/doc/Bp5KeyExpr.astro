@@ -1,0 +1,247 @@
+---
+/**
+ * BIP 380 key expression parser (bip-0380.mediawiki lines 63–89, bitcoin/bips
+ * @0eb2775): optional [fingerprint/path] origin, then a hex public key, a WIF
+ * private key, or an xpub/xprv with /NUM, /NUMh steps and an optional final /* or /*h.
+ * Presets are the 21 valid and 16 invalid expressions at lines 217–256.
+ * Engine: ./Bp5Desc.ts (BIP 32 derivation via ./Bp3Hd.ts).
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Vec {
+  line: number;
+  kind: string;
+  s: string;
+  note: string;
+}
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+  vectors: Vec[];
+  notes: Record<number, string>;
+}
+const { label = '互動圖', title = '拆開一個金鑰表達式', caption, vectors, notes } = Astro.props;
+const data = vectors.map((v) => ({ ...v, zh: notes[v.line] ?? v.note }));
+---
+
+<VizFrame label={label} title={title} hint="選向量 · 可編輯" caption={caption} tone="bitcoin">
+  <div data-bp5-key data-vectors={JSON.stringify(data)}>
+    <label class="block">
+      <span class="v-label">BIP-380 的金鑰表達式向量</span>
+      <select data-ke-pick class="ke-select mt-1.5">
+        <optgroup label="原文的有效表達式">
+          {
+            data
+              .map((v, i) => ({ v, i }))
+              .filter(({ v }) => v.kind === 'key-valid')
+              .map(({ v, i }) => <option value={i}>{`第 ${v.line} 行 · ${v.zh}`}</option>)
+          }
+        </optgroup>
+        <optgroup label="原文的無效表達式">
+          {
+            data
+              .map((v, i) => ({ v, i }))
+              .filter(({ v }) => v.kind === 'key-invalid')
+              .map(({ v, i }) => <option value={i}>{`第 ${v.line} 行 · ${v.zh}`}</option>)
+          }
+        </optgroup>
+        <option value="-1" disabled>（自訂）</option>
+      </select>
+    </label>
+    <label class="mt-3 block">
+      <span class="v-label">KEY</span>
+      <textarea data-ke-in rows="3" class="ke-input" spellcheck="false" autocomplete="off"
+      ></textarea>
+      <span class="ke-err mt-1 block text-[12px]" hidden></span>
+    </label>
+    <p class="mt-2 text-[13px] text-[var(--text-secondary)]" data-ke-verdict aria-live="polite"></p>
+    <dl class="ke-box mt-3" data-ke-box hidden>
+      <div class="ke-row"><dt>來源指紋</dt><dd data-ke-fp>—</dd></div>
+      <div class="ke-row"><dt>來源路徑</dt><dd data-ke-opath>—</dd></div>
+      <div class="ke-row"><dt>金鑰</dt><dd data-ke-kind>—</dd></div>
+      <div class="ke-row"><dt>之後的推導</dt><dd data-ke-path>—</dd></div>
+      <div class="ke-row"><dt>公鑰</dt><dd data-ke-pub>—</dd></div>
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp5-key] .ke-select {
+    height: 2.75rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    font-size: 0.875rem;
+    color: var(--text-primary);
+  }
+  [data-bp5-key] .ke-input {
+    margin-top: 0.375rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0.5rem 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    resize: vertical;
+  }
+  [data-bp5-key] .ke-input:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp5-key] [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp5-key] .ke-err {
+    color: var(--danger-ink);
+  }
+  [data-bp5-key] .ke-box {
+    display: grid;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    padding: 0.875rem 1rem;
+  }
+  [data-bp5-key] .ke-row {
+    display: grid;
+    gap: 0.25rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp5-key] .ke-row {
+      grid-template-columns: 7.5rem minmax(0, 1fr);
+    }
+  }
+  [data-bp5-key] .ke-row dt {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+  [data-bp5-key] .ke-row dd {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  [data-bp5-key] :global(.ke-ok) {
+    color: var(--ok-ink);
+    font-weight: 600;
+  }
+  [data-bp5-key] :global(.ke-bad) {
+    color: var(--danger-ink);
+    font-weight: 600;
+  }
+  [data-bp5-key] :global(.ke-muted) {
+    color: var(--text-tertiary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect } from '@/lib/validate';
+  import { bytesToHex } from '@/lib/sha256';
+  import { parseKeyExpr, deriveKey } from './Bp5Desc';
+  import { HARD } from './Bp3Hd';
+
+  type Vec = { line: number; kind: string; s: string; note: string; zh: string };
+  const esc = (s: string) =>
+    s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const fmt = (p: number[]) =>
+    p.length ? p.map((i) => (i >= HARD ? `/${i - HARD}h` : `/${i}`)).join('') : '（無）';
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const vecs = JSON.parse(root.dataset.vectors!) as Vec[];
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const pick = q<HTMLSelectElement>('[data-ke-pick]');
+    const inp = q<HTMLTextAreaElement>('[data-ke-in]');
+    const err = q<HTMLElement>('.ke-err');
+    const verdict = q<HTMLElement>('[data-ke-verdict]');
+    const box = q<HTMLElement>('[data-ke-box]');
+    const o = {
+      fp: q<HTMLElement>('[data-ke-fp]'),
+      opath: q<HTMLElement>('[data-ke-opath]'),
+      kind: q<HTMLElement>('[data-ke-kind]'),
+      path: q<HTMLElement>('[data-ke-path]'),
+      pub: q<HTMLElement>('[data-ke-pub]'),
+    };
+    let token = 0;
+
+    const render = async () => {
+      const my = ++token;
+      const s = inp.value.trim();
+      const vi = vecs.findIndex((v) => v.s === s);
+      pick.value = String(vi);
+      const v = vi >= 0 ? vecs[vi] : undefined;
+      const r = parseKeyExpr(s);
+      reflect(inp, err, r);
+      const expectValid = v ? v.kind === 'key-valid' : undefined;
+      const tag =
+        expectValid === undefined
+          ? ''
+          : r.ok === expectValid
+            ? ` <span class="ke-ok">與原文一致</span>（第 ${v!.line} 行列為${expectValid ? '有效' : '無效'}）`
+            : ` <span class="ke-bad">與原文不一致</span>（第 ${v!.line} 行列為${expectValid ? '有效' : '無效'}）`;
+      if (!r.ok) {
+        box.hidden = true;
+        verdict.innerHTML = `無效。${tag}`;
+        return;
+      }
+      const k = r.value;
+      box.hidden = false;
+      o.fp.textContent = k.origin ? k.origin.fp : '（沒有來源資訊）';
+      o.opath.textContent = k.origin ? fmt(k.origin.path) : '—';
+      o.kind.textContent =
+        k.kind === 'hex'
+          ? k.compressed
+            ? '十六進位壓縮公鑰（33 bytes）'
+            : '十六進位未壓縮公鑰（65 bytes）'
+          : k.kind === 'wif'
+            ? `WIF 私鑰（${k.compressed ? '壓縮' : '未壓縮'}公鑰）`
+            : k.kind === 'xpub'
+              ? '擴展公鑰 xpub'
+              : '擴展私鑰 xprv';
+      o.path.textContent = k.xkey
+        ? fmt(k.path) +
+          (k.wildcard === 'unhardened'
+            ? ' 然後 /*：每個一般子項目'
+            : k.wildcard === 'hardened'
+              ? ' 然後 /*h：每個強化子項目'
+              : '')
+        : '—';
+      verdict.innerHTML = `有效。${tag}`;
+      o.pub.textContent = '計算中…';
+      const d = await deriveKey(k, 0);
+      if (my !== token) return;
+      o.pub.innerHTML = d.ok
+        ? `${esc(bytesToHex(d.value.bytes))}${k.wildcard ? ' <span class="ke-muted">（子項目 0）</span>' : ''}`
+        : `<span class="ke-muted">語法有效，但推不出公鑰：${esc(d.error)}</span>`;
+    };
+
+    const load = () => {
+      const i = Number(pick.value);
+      if (i >= 0) inp.value = vecs[i].s;
+      void render();
+    };
+    const onInput = () => void render();
+    pick.addEventListener('change', load);
+    inp.addEventListener('input', onInput);
+    onTeardown(() => {
+      pick.removeEventListener('change', load);
+      inp.removeEventListener('input', onInput);
+    });
+    pick.value = '0';
+    load();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp5-key]').forEach(mount)
+  );
+</script>

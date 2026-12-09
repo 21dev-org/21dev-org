@@ -1,269 +1,130 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Bp5ShortId from '@/components/doc/Bp5ShortId.astro';
+import Bp5Collide from '@/components/doc/Bp5Collide.astro';
+// copy of bip-0158/testnet-19.json at bitcoin/bips@0eb2775 (BIP 152 has no test vectors)
+import vectors from '../../../tests/fixtures/bip158-testnet-19.json';
+
+const blocks = (vectors as unknown[][])
+  .slice(1)
+  .filter((r) => [49291, 180480, 926485, 1263442].includes(r[0] as number))
+  .map((r) => [r[0], r[2]] as [number, string]);
+const structs = [
+  [
+    'HeaderAndShortIDs',
+    'cmpctblock',
+    '80 bytes 區塊頭、8 bytes nonce、短 ID 列表（每個 6 bytes）、預先附上的交易（prefilledtxn）',
+  ],
+  ['BlockTransactionsRequest', 'getblocktxn', '區塊雜湊與要補的交易索引（差分編碼）'],
+  ['BlockTransactions', 'blocktxn', '區塊雜湊與補上的交易'],
+] as const;
 ---
 
 <BipLayout number={152}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BIP-152 定義了 Compact Block Relay 協議，一種最佳化區塊傳播的方式。
-    由於接收節點通常已經擁有區塊中的大部分交易（在 mempool 中）， 這個協議只傳輸交易的短
-    ID，讓接收方可以從本地重建完整區塊。
+  <TLDR tone="bitcoin">
+    <p>① 轉發區塊時只送區塊頭和每筆交易 6 bytes 的短 ID，對方用交易池裡已有的交易重建區塊。</p>
+    <p>② 缺的交易再用 <code>getblocktxn</code>／<code>blocktxn</code> 補一輪。</p>
+    <p>③ 短 ID 的 SipHash 金鑰由區塊頭與每條連線的 nonce 決定，攻擊者無法事先造出碰撞。</p>
+  </TLDR>
+
+  <h2>為什麼要壓縮區塊</h2>
+  <p>
+    過去轉發區塊時，區塊裡的每筆交易都會再送一次，即使大多數交易節點在收到區塊之前就已經有了。這讓節點收區塊時的下行頻寬短暫暴增；比對等節點早收到區塊的節點，上行頻寬更會大幅暴增。這種尖峰可能因緩衝區膨脹讓家用網路暫時無法使用，也會拖慢區塊轉發。
+  </p>
+  <p>
+    這份 BIP
+    的目標明確是節省頻寬，不是降低延遲；但它順帶在一些情況下大幅降低了區塊傳輸延遲，也為之後專門針對低延遲的工作打了基礎。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">動機</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">傳統區塊傳播的問題</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    在沒有 Compact Block 之前，當礦工挖出新區塊時，需要將完整區塊（通常 1-2 MB）
-    傳送給所有連接的節點。這造成了幾個問題：
+  <h2>兩種模式與四則訊息</h2>
+  <p>
+    節點用 <code>sendcmpct</code> 訊息宣告要不要收壓縮區塊：1 byte 的布林值加上 8 bytes 的版本號。新增的訊息是
+    <code>sendcmpct</code>、<code>cmpctblock</code>、<code>getblocktxn</code>、<code>blocktxn</code
+    >，以及 getdata 用的 inv 類型 <code>MSG_CMPCT_BLOCK</code>（4）。
   </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li><strong>頻寬浪費</strong>：大多數交易節點已經有了，重複傳輸沒有意義</li>
-    <li><strong>傳播延遲</strong>：大區塊需要更長時間傳輸，增加孤塊風險</li>
-    <li><strong>中心化壓力</strong>：高頻寬需求可能導致網路中心化</li>
-  </ul>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-blue-500/10 border border-blue-500/30">
-    <h4 class="font-semibold text-[var(--text-primary)] mb-2">實際效果</h4>
-    <p class="text-sm text-[var(--text-secondary)]">
-      使用 Compact Block，區塊傳輸大小通常可以減少 90% 以上。 例如，一個 1 MB 的區塊可能只需傳輸約
-      10-20 KB 的資料。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">運作原理</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Compact Block 結構</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">一個 Compact Block 包含以下資訊：</p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-CompactBlock:
-├── header          // 80 bytes - 完整區塊頭
-├── nonce           // 8 bytes - 用於計算短 ID
-├── shortids_length // 可變 - 短 ID 數量
-├── shortids[]      // 每個 6 bytes - 交易短 ID
-├── prefilled_txn_length
-└── prefilled_txn[] // 預填充的交易（通常是 coinbase）</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">短 ID 計算</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    每個交易的短 ID（6 bytes）是這樣計算的：
-  </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-1. 計算金鑰：
-   key = SHA256(SHA256(block_header || nonce))[0:16]
-
-2. 計算 SipHash：
-   short_id = SipHash-2-4(key, txid)[0:6]</pre>
-    <p class="text-xs text-[var(--text-tertiary)] mt-2">
-      使用 SipHash 而非截斷的 SHA256，是為了防止碰撞攻擊， 同時保持計算效率。
-    </p>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">區塊重建流程</h3>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-接收 Compact Block 後：
-
-1. 解析區塊頭和 nonce
-   ↓
-2. 使用相同算法計算 mempool 中所有交易的短 ID
-   ↓
-3. 嘗試匹配 shortids[] 與本地交易
-   ↓
-4. 如果所有交易都找到 → 重建完整區塊並驗證
-   ↓
-5. 如果有缺失交易 → 發送 getblocktxn 請求缺失部分</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">兩種傳播模式</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    Low Bandwidth Mode（低頻寬模式）
-  </h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    預設模式。節點先發送 inv 訊息，對方請求後才發送 Compact Block：
-  </p>
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-傳送方                接收方
-   │                    │
-   │─── inv ──────────→│
-   │                    │
-   │←── getdata ────────│
-   │                    │
-   │─── cmpctblock ───→│
-   │                    │
-   │←── getblocktxn ────│  (如果有缺失交易)
-   │                    │
-   │─── blocktxn ─────→│</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    High Bandwidth Mode（高頻寬模式）
-  </h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    更激進的模式。節點主動發送 Compact Block，不等待請求：
-  </p>
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-傳送方                接收方
-   │                    │
-   │─── cmpctblock ───→│  (主動發送)
-   │                    │
-   │←── getblocktxn ────│  (如果有缺失交易)
-   │                    │
-   │─── blocktxn ─────→│</pre>
-    <p class="text-xs text-[var(--text-tertiary)] mt-2">
-      節點通常會向 3 個對等節點請求高頻寬模式，以最小化延遲。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">訊息類型</h2>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table class="w-full text-sm border-collapse" aria-label="Compact Block 訊息類型">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">訊息</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">方向</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">用途</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">sendcmpct</td>
-          <td class="p-3">雙向</td>
-          <td class="p-3">宣告支援 Compact Block，設定高/低頻寬模式</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">cmpctblock</td>
-          <td class="p-3">發送方 → 接收方</td>
-          <td class="p-3">傳送 Compact Block</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">getblocktxn</td>
-          <td class="p-3">接收方 → 發送方</td>
-          <td class="p-3">請求缺失的交易</td>
-        </tr>
-        <tr>
-          <td class="p-3 font-mono">blocktxn</td>
-          <td class="p-3">發送方 → 接收方</td>
-          <td class="p-3">回應缺失交易請求</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">碰撞處理</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    由於短 ID 只有 6 bytes（48 bits），理論上可能發生碰撞。協議有幾種處理方式：
-  </p>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li><strong>統計機率極低</strong>：對於 4000 筆交易的區塊，碰撞機率約為 2^-17</li>
-    <li><strong>nonce 隨機化</strong>：每次傳輸使用不同 nonce，攻擊者難以預測短 ID</li>
-    <li><strong>驗證失敗回退</strong>：如果重建的區塊驗證失敗，節點會請求完整區塊</li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">版本歷史</h2>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <div class="space-y-3">
-      <div class="flex items-start gap-3">
-        <span class="text-sm font-mono text-[var(--text-tertiary)] w-20">版本 1</span>
-        <div>
-          <span class="font-medium text-[var(--text-primary)]">初始版本</span>
-          <p class="text-sm text-[var(--text-secondary)]">2016 年隨 Bitcoin Core 0.13.0 發布</p>
-        </div>
-      </div>
-      <div class="flex items-start gap-3">
-        <span class="text-sm font-mono text-[var(--text-tertiary)] w-20">版本 2</span>
-        <div>
-          <span class="font-medium text-[var(--text-primary)]">SegWit 支援</span>
-          <p class="text-sm text-[var(--text-secondary)]">
-            支援 witness 資料的傳輸，使用 wtxid 計算短 ID
-          </p>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">效能影響</h2>
-
-  <div class="not-prose mb-8 grid md:grid-cols-2 gap-4">
-    <div class="p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-      <h4 class="font-semibold text-green-600 dark:text-green-400 mb-2">頻寬節省</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        典型情況下減少 90%+ 的區塊傳輸頻寬，讓頻寬受限的節點也能參與網路。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-      <h4 class="font-semibold text-green-600 dark:text-green-400 mb-2">傳播加速</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        區塊傳播時間大幅縮短，降低孤塊率，增加網路安全性。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">相關技術</h2>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <ul>
     <li>
-      <strong>FIBRE</strong>：Matt Corallo 開發的專用區塊傳播網路，使用 UDP 和前向糾錯
+      <strong>高頻寬模式</strong>（布林值 1）：對方直接用 <code>cmpctblock</code> 宣告新區塊，甚至可以在完整驗證區塊之前送出。不缺交易就能立刻重建；缺的話多一輪
+      <code>getblocktxn</code>／<code>blocktxn</code>，最佳延遲與現在一樣是 1.5
+      RTT，但頻寬少得多。最多只能對 3 個節點開啟。
     </li>
     <li>
-      <strong>Erlay</strong>（BIP-330）：進一步最佳化交易傳播，減少 mempool 同步頻寬
-    </li>
-    <li>
-      <strong>Graphene</strong>：使用 IBLT（可逆布隆查找表）的實驗性方案
+      <strong>低頻寬模式</strong>（布林值 0）：對方照舊用 inv／headers
+      宣告（BIP-130，且已完整驗證），收方再用 <code>MSG_CMPCT_BLOCK</code> 的 getdata 要壓縮區塊。不缺交易時是
+      1.5 RTT，缺的話至少 2.5 RTT。
     </li>
   </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">總結</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-152 Compact Block Relay 是比特幣網路效能的重要改進。
-    透過利用節點間已有的交易資訊，大幅減少區塊傳輸的頻寬需求和延遲。
-    這項改進對於維護比特幣網路的去中心化特性至關重要。
+  <ul>
+    {
+      structs.map(([st, m, d]) => (
+        <li>
+          {st}（用在 <code>{m}</code>）：{d}
+        </li>
+      ))
+    }
+  </ul>
+  <p>
+    「差分編碼」的索引寫的是與前一個索引的差再減一：第一個 0 代表索引 0，接著的 0 代表索引 1。送 <code
+      >cmpctblock</code
+    > 的節點應該把 prefilledtxn 限制在 10KB 以內，拿不定主意時只放 coinbase 交易。收到 <code
+      >blocktxn</code
+    > 後，先把 prefilledtxn 放回標記的位置，再依序把每個短 ID 對應的交易填進第一個空位。
   </p>
 
-  <div
-    class="not-prose mt-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h4 class="font-semibold text-[var(--text-primary)] mb-2">延伸閱讀</h4>
-    <ul class="text-sm text-[var(--text-secondary)] space-y-1">
-      <li>
-        <a
-          href="https://bitcoincore.org/en/2016/06/07/compact-blocks-faq/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >
-          Bitcoin Core: Compact Blocks FAQ
-        </a>
-      </li>
-    </ul>
-  </div>
+  <h2>短交易 ID 怎麼算</h2>
+  <ol>
+    <li>把區塊頭接上小端序的 nonce，做一次 SHA256；</li>
+    <li>取結果的前兩個小端序 64 位元整數當 k0、k1，對交易 ID 做 SipHash-2-4；</li>
+    <li>丟掉 SipHash 輸出最高的 2 bytes，剩下 6 bytes，以小端序送出。</li>
+  </ol>
+  <p>
+    第 1 版用 txid。第 2 版支援 SegWit：<code>sendcmpct</code> 的版本號是 2，交易附帶見證資料，短 ID 改用
+    BIP-141 的 wtxid，因為重建時必須分得出「同一筆交易、不同見證」的版本。
+  </p>
+  <Bp5ShortId
+    label="Fig. 1"
+    blocks={blocks}
+    initial={2}
+    caption="BIP-152 沒有測試向量。區塊取自 bitcoin/bips@0eb2775 的 bip-0158/testnet-19.json 裡有多筆交易的四個 testnet 區塊；txid 先用區塊頭的默克爾根驗證過。nonce 是任意值，改一個位元，所有短 ID 都會變。刪除線是 SipHash 輸出被丟掉的最高 2 bytes。"
+  />
+
+  <h2>為什麼 48 位元就夠</h2>
+  <p>
+    SipHash 夠快：發送方要為區塊裡每筆交易算短 ID，接收方要為交易池裡每筆交易算。48
+    位元不足以抵擋刻意製造的單一碰撞，但金鑰來自區塊頭，攻擊者在交易被打包之前猜不到金鑰；每條連線再混入自己的
+    64 位元
+    nonce，連出塊者也控制不了碰撞發生在哪裡，隨機碰撞每次只影響少數連線。誠實節點之間因此只剩隨機碰撞。
+  </p>
+  <p>
+    設區塊有 <var>t</var> 筆交易，接收方拿每個短 ID 與交易池裡 <var>m</var> 筆交易比對，每筆區塊交易有
+    <var>r</var> 的機率已在池裡，每次比對認出「不同」的機率是 <code>P = 1 − 1/2<sup>B</sup></code
+    >。五種情況裡，只有「恰好一個匹配、但匹配錯了」會重建失敗；沒有匹配或匹配到多個時，接收方知道不確定，會直接要那筆交易。
+  </p>
+  <Bp5Collide
+    label="Fig. 2"
+    caption="照 bip-0152.mediawiki 第 218–231 行的公式。預設值 t = 10000、m = 100000、B = 48、r = 0 是原文的例子，近似式給出約每 281474 個區塊失敗一次，與原文一致。失敗只是退回一般的 inv/headers 轉發，所以不必完全避免，只要比斷線、節點過載這類隨機傳輸失敗更少見就好。"
+  />
+  <p>
+    收到 <code>blocktxn</code> 重建出的區塊照常處理，但要記得短 ID 偶爾會碰撞；節點不得因為碰撞處罰對方。
+  </p>
+
+  <h2>相容性與實作</h2>
+  <p>
+    舊節點完全相容，可以照常互通。第 1 版在 Bitcoin Core PR #8068 實作，第 2 版在 PR
+    #8393。高頻寬模式允許在完整驗證前轉發，所以收到這樣宣告、結果無效的區塊時，節點不應封鎖對方；SPV
+    節點也要考慮接受未經對方驗證的區塊有什麼影響。
+  </p>
+
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/compact-blocks">緊湊區塊</a>：Bitcoin Core
+      的高、低頻寬模式與重建流程
+    </li>
+    <li>
+      <a href="/tech/bitcoin-core/p2p-protocol">P2P 協定</a>：inv、headers、getdata 等既有訊息
+    </li>
+    <li><a href="/bips/bip-0144">BIP 144</a>：第 2 版用到的見證序列化與 wtxid</li>
+  </ul>
 </BipLayout>

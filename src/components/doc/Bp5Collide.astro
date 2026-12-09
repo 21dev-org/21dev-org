@@ -1,0 +1,177 @@
+---
+/**
+ * BIP 152 random short-ID collision probability (bip-0152.mediawiki lines 218–231,
+ * bitcoin/bips @0eb2775). P = 1 − 1/2^B; per block transaction the receiver fails to
+ * reconstruct only in case 5, probability (1 − r)·m·(1 − P)·P^(m − 1); the block succeeds
+ * with (1 − that)^t, approximated by 1 − (1 − r)·m·t/2^B. Defaults t = 10000, m = 100000,
+ * B = 48, r = 0 reproduce "one in F = 281474 blocks".
+ */
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+interface Props {
+  label?: string;
+  title?: string;
+  caption?: string;
+}
+const { label = '互動圖', title = '短 ID 的隨機碰撞', caption } = Astro.props;
+const fields = [
+  ['t', '區塊裡的交易數 t', '10000'],
+  ['m', '交易池的交易數 m', '100000'],
+  ['b', '短 ID 位元數 B', '48'],
+  ['r', '交易已在池裡的機率 r（%）', '0'],
+] as const;
+---
+
+<VizFrame label={label} title={title} hint="可編輯" caption={caption} tone="bitcoin">
+  <div data-bp5-col>
+    <div class="col-grid">
+      {
+        fields.map(([k, l, v]) => (
+          <label class="block">
+            <span class="v-label">{l}</span>
+            <input
+              type="text"
+              inputmode="numeric"
+              data-col-in={k}
+              value={v}
+              class="col-input"
+              autocomplete="off"
+            />
+            <span class="col-err mt-1 block text-[12px]" data-col-err={k} hidden />
+          </label>
+        ))
+      }
+    </div>
+    <dl class="col-box mt-4" aria-live="polite">
+      <div class="col-row"><dt>每次比對誤認的機率 1 − P</dt><dd data-col-p>—</dd></div>
+      <div class="col-row"><dt>一筆交易落入情況 5</dt><dd data-col-c5>—</dd></div>
+      <div class="col-row"><dt>一個區塊重建失敗</dt><dd data-col-fail>—</dd></div>
+      <div class="col-row">
+        <dt>近似式 (1 − r)·m·t / 2<sup>B</sup></dt><dd data-col-approx>—</dd>
+      </div>
+    </dl>
+  </div>
+</VizFrame>
+
+<style>
+  [data-bp5-col] .col-grid {
+    display: grid;
+    gap: 0.75rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp5-col] .col-grid {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  [data-bp5-col] .col-input {
+    margin-top: 0.375rem;
+    height: 2.75rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-secondary);
+    padding: 0 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 14px;
+    color: var(--text-primary);
+  }
+  [data-bp5-col] .col-input:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  [data-bp5-col] [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  [data-bp5-col] .col-err {
+    color: var(--danger-ink);
+  }
+  [data-bp5-col] .col-box {
+    display: grid;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-default);
+    background: var(--surface-elevated);
+    padding: 0.875rem 1rem;
+  }
+  [data-bp5-col] .col-row {
+    display: grid;
+    gap: 0.25rem;
+  }
+  @media (min-width: 640px) {
+    [data-bp5-col] .col-row {
+      grid-template-columns: 15rem minmax(0, 1fr);
+    }
+  }
+  [data-bp5-col] .col-row dt {
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+  [data-bp5-col] .col-row dd {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-primary);
+  }
+</style>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+  import { reflect, parseIntStrict, parseNumberStrict, type Parsed } from '@/lib/validate';
+
+  const sci = (x: number) => (x === 0 ? '0' : x.toExponential(4));
+  const oneIn = (p: number) =>
+    p <= 0 ? '不會發生' : `${sci(p)}，約每 ${Math.floor(1 / p).toLocaleString()} 個區塊一次`;
+
+  function mount(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const ins = Object.fromEntries(
+      [...root.querySelectorAll<HTMLInputElement>('[data-col-in]')].map((el) => [
+        el.dataset.colIn!,
+        el,
+      ])
+    );
+    const errs = Object.fromEntries(
+      [...root.querySelectorAll<HTMLElement>('[data-col-err]')].map((el) => [
+        el.dataset.colErr!,
+        el,
+      ])
+    );
+    const out = (k: string) => root.querySelector<HTMLElement>(`[data-col-${k}]`)!;
+
+    const render = () => {
+      const parsed: Record<string, Parsed<number>> = {
+        t: parseIntStrict(ins.t.value, { min: 1, max: 1_000_000_000, label: 't' }),
+        m: parseIntStrict(ins.m.value, { min: 1, max: 1_000_000_000, label: 'm' }),
+        b: parseIntStrict(ins.b.value, { min: 1, max: 64, label: 'B' }),
+        r: parseNumberStrict(ins.r.value, { min: 0, max: 100, label: 'r' }),
+      };
+      for (const k of Object.keys(parsed)) reflect(ins[k], errs[k], parsed[k]);
+      if (!Object.values(parsed).every((p) => p.ok)) {
+        for (const k of ['p', 'c5', 'fail', 'approx']) out(k).textContent = '—';
+        return;
+      }
+      const [t, m, B, rPct] = (['t', 'm', 'b', 'r'] as const).map(
+        (k) => (parsed[k] as { ok: true; value: number }).value
+      );
+      const r = rPct / 100;
+      const q = Math.pow(2, -B); // 1 − P
+      // P^(m−1) = exp((m−1)·ln(1 − q)), with log1p for precision
+      const pm1 = Math.exp((m - 1) * Math.log1p(-q));
+      const c5 = (1 - r) * m * q * pm1;
+      const fail = -Math.expm1(t * Math.log1p(-c5));
+      const approx = ((1 - r) * m * t) / Math.pow(2, B);
+      out('p').textContent = `2^-${B} = ${sci(q)}`;
+      out('c5').textContent = sci(c5);
+      out('fail').textContent = oneIn(fail);
+      out('approx').textContent = oneIn(approx);
+    };
+    const els = Object.values(ins);
+    els.forEach((el) => el.addEventListener('input', render));
+    onTeardown(() => els.forEach((el) => el.removeEventListener('input', render)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () =>
+    document.querySelectorAll<HTMLElement>('[data-bp5-col]').forEach(mount)
+  );
+</script>

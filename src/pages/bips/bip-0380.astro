@@ -1,405 +1,220 @@
 ---
 import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Bp5DescSum from '@/components/doc/Bp5DescSum.astro';
+import Bp5KeyExpr from '@/components/doc/Bp5KeyExpr.astro';
+// extracted by script from bip-0380..0385.mediawiki at bitcoin/bips@0eb2775
+import fx from '../../../tests/fixtures/bip380-descriptor-vectors.json';
+
+const sums = fx.vectors.filter((v) => v.bip === 380 && v.kind === 'checksum');
+const keys = fx.vectors.filter((v) => v.bip === 380 && v.kind.startsWith('key-'));
+const sumNotes = {
+  204: '有效的校驗碼',
+  205: '沒有校驗碼',
+  206: '# 後面是空的',
+  207: '校驗碼太長（9 個字元）',
+  208: '校驗碼太短（7 個字元）',
+  209: '內容有錯字',
+  210: '校驗碼有錯字',
+  211: '內容有字元集以外的字元',
+};
+const keyNotes = {
+  217: '壓縮公鑰',
+  218: '未壓縮公鑰',
+  219: '帶來源資訊的公鑰',
+  220: "來源路徑用 ' 當強化記號",
+  221: "來源路徑混用 h 與 '",
+  222: 'WIF 未壓縮私鑰',
+  223: 'WIF 壓縮私鑰',
+  224: '擴展公鑰',
+  225: '帶來源資訊的擴展公鑰',
+  226: '擴展公鑰加推導步驟',
+  227: '擴展公鑰加推導步驟與 /*',
+  228: '擴展公鑰：強化步驟加一般子項目',
+  229: '擴展公鑰：強化步驟加強化子項目',
+  230: '擴展公鑰：來源資訊、強化步驟與子項目',
+  231: '擴展私鑰',
+  232: '帶來源資訊的擴展私鑰',
+  233: '擴展私鑰加推導步驟',
+  234: '擴展私鑰加推導步驟與 /*',
+  235: '擴展私鑰：強化步驟加一般子項目',
+  236: '擴展私鑰：強化步驟加強化子項目',
+  237: '擴展私鑰：來源資訊、強化步驟與子項目',
+  241: '來源資訊裡有 /*',
+  242: '來源路徑結尾多一個斜線',
+  243: '指紋太短',
+  244: '指紋太長',
+  245: '強化記號寫成 f',
+  246: '索引寫成 -0',
+  247: '強化記號寫成大寫 H',
+  248: '推導路徑用大寫 H',
+  249: 'WIF 私鑰後面接推導步驟',
+  250: 'WIF 私鑰後面接 /*',
+  251: '索引超出範圍',
+  252: '索引不是數字',
+  253: '兩段來源資訊',
+  254: '來源資訊少了 [',
+  255: '指紋不是十六進位',
+  256: '只有來源資訊、沒有金鑰',
+};
+const CHARSET_ROWS = [
+  "0123456789()[],'/*abcdefgh@:$%{}",
+  'IJKLMNOPQRSTUVWXYZ&+-.;<=>?!^_|~',
+  'ijklmnopqrstuvwxyzABCDEFGH`#"\\ ',
+];
+const exprs = [
+  ['pk(KEY)', 381],
+  ['pkh(KEY)', 381],
+  ['sh(SCRIPT)', 381],
+  ['wpkh(KEY)', 382],
+  ['wsh(SCRIPT)', 382],
+  ['multi(NUM, KEY, …, KEY)', 383],
+  ['sortedmulti(NUM, KEY, …, KEY)', 383],
+  ['combo(KEY)', 384],
+  ['raw(HEX)', 385],
+  ['addr(ADDR)', 385],
+  ['tr(KEY)、tr(KEY, TREE)', 386],
+  ['multi_a(NUM, KEY, …, KEY)', 387],
+  ['sortedmulti_a(NUM, KEY, …, KEY)', 387],
+  ['musig(KEY, KEY, …, KEY)', 390],
+  ['sp(KEY)、sp(KEY, KEY)', 392],
+  ['rawtr(KEY)', 394],
+] as const;
+const local = new Set([381, 382, 383, 384, 385, 386]);
+const href = (n: number) =>
+  local.has(n)
+    ? `/bips/bip-${String(n).padStart(4, '0')}`
+    : `https://github.com/bitcoin/bips/blob/master/bip-${String(n).padStart(4, '0')}.mediawiki`;
 ---
 
 <BipLayout number={380}>
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">摘要</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    BIP-380 定義了 Output Script Descriptors（輸出腳本描述符）的基礎框架。
-    描述符是一種用於完整描述如何從密鑰材料派生輸出腳本的語言，
-    解決了僅靠助記詞無法完整恢復錢包的問題。
+  <TLDR tone="bitcoin">
+    <p>① 描述符用一個字串寫出錢包要產生哪些輸出腳本：腳本類型、金鑰與推導路徑都寫在裡面。</p>
+    <p>② 最外層是一個 SCRIPT 運算式，裡面放 KEY 運算式；KEY 可以帶來源指紋與 BIP-32 路徑。</p>
+    <p>③ 結尾可以加 <code>#</code> 與 8 個字元的校驗碼，一個符號的錯誤一定抓得到。</p>
+  </TLDR>
+
+  <h2>為什麼需要描述符</h2>
+  <p>
+    錢包傳統上只儲存一組金鑰，再依需要轉成要監看的輸出腳本與要給使用者的地址；備份也通常只有私鑰，現在多半是
+    BIP-39 助記詞。SegWit
+    加入新的輸出類型之後，這種備份就不夠了：只拿到私鑰，還原的錢包不知道該產生哪種腳本與地址，錢包之間還原備份或匯出觀察錢包時因此互不相容。
+  </p>
+  <p>
+    BIP-32 的推導路徑讓問題更複雜。BIP 44、49、84
+    雖然為不同輸出類型定了標準路徑，但不是每個錢包都支援或採用；用不同的擴展金鑰版本位元組來區分，又是一種「分層違規」：金鑰推導本來應該與腳本類型無關，而且只適用於特定路徑與腳本類型。
+  </p>
+  <p>
+    描述符的做法是把這些資訊都明確寫出來：腳本類型寫在 SCRIPT 運算式裡，推導路徑寫在 KEY
+    運算式裡，備份與匯出因此能精確指定要產生的腳本、子腳本（redeemScript、witnessScript
+    等）與金鑰。新的腳本類型出現時，只要再定義新的 SCRIPT 運算式。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">動機</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">助記詞的不足</h3>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-39 助記詞只編碼了熵（種子），但錢包恢復還需要知道：
+  <h2>結構：SCRIPT、KEY 與 #CHECKSUM</h2>
+  <p>
+    最外層是一個 <strong>SCRIPT</strong> 運算式，後面可以接 <code>#CHECKSUM</code
+    >。校驗碼對解析是可選的，但應用程式可以拒絕沒有校驗碼的描述符。
   </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <h4 class="font-semibold text-[var(--text-primary)] mb-3">缺失的資訊</h4>
-    <ul class="text-sm text-[var(--text-secondary)] space-y-2">
-      <li><strong>腳本類型</strong>：P2PKH? P2SH-P2WPKH? P2WPKH? P2TR?</li>
-      <li><strong>派生路徑</strong>：BIP-44? BIP-84? BIP-86? 自定義路徑?</li>
-      <li><strong>多簽配置</strong>：幾個密鑰？閾值是多少？密鑰順序？</li>
-      <li><strong>時間鎖</strong>：是否有額外的鎖定條件？</li>
-    </ul>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <h4 class="font-semibold text-[var(--text-primary)] mb-3">實際問題</h4>
-    <p class="text-sm text-[var(--text-secondary)]">
-      用戶 Alice 在錢包 A 創建了 2-of-3 多簽錢包。當她嘗試在錢包 B 恢復時，
-      即使輸入了所有三個助記詞，錢包 B 也無法重建相同的地址，
-      因為它不知道這是多簽、閾值是多少、以及密鑰的正確順序。
-    </p>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">描述符解決方案</h3>
-
-  <div class="not-prose mb-8 grid md:grid-cols-2 gap-4">
-    <div class="p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">完整性</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        描述符包含重建錢包所需的所有資訊：腳本類型、派生路徑、密鑰、條件等。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">可移植性</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        標準化格式使不同錢包軟體可以正確解析和使用相同的描述符。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">可擴展性</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        可以表達任意複雜的腳本，包括多簽、時間鎖、Taproot 等。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">可驗證性</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        內建校驗和確保描述符在傳輸過程中沒有被修改或損壞。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">基本語法</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">描述符結構</h3>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-描述符基本結構：
-
-SCRIPT_EXPRESSION#CHECKSUM
-
-組成部分：
-┌─────────────────────────────────────────────────────────────┐
-│ 腳本表達式（SCRIPT_EXPRESSION）                              │
-│   定義輸出腳本的結構和使用的密鑰                             │
-├─────────────────────────────────────────────────────────────┤
-│ #                                                           │
-│   分隔符                                                     │
-├─────────────────────────────────────────────────────────────┤
-│ 校驗和（CHECKSUM）                                          │
-│   8 字符的錯誤檢測碼                                         │
-└─────────────────────────────────────────────────────────────┘
-
-範例：
-wpkh([d34db33f/84'/0'/0']xpub6ERApfZ.../0/*)#checksum</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">腳本表達式</h3>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    腳本表達式是一個函數調用，描述如何構建輸出腳本：
+  <ul>
+    <li>
+      <strong>SCRIPT</strong>：直接對應一段比特幣腳本，寫成函式的樣子，例如 <code>pkh(…)</code
+      >。名稱應為英數字，可含底線；參數由各運算式自己定義，可以是另一個 SCRIPT、一個 KEY
+      或其他東西。
+    </li>
+    <li>
+      <strong>KEY</strong>：代表一把公鑰或私鑰，只能當作 SCRIPT 的參數。前面可以有來源資訊
+      <code>[指紋/路徑]</code>：8 個十六進位字元的指紋（推導起點那把金鑰的指紋），接零個以上的
+      <code>/NUM</code> 或 <code>/NUMh</code>。
+    </li>
+  </ul>
+  <p>金鑰本身是下列其中一種：</p>
+  <ul>
+    <li>
+      十六進位公鑰：66 字元、02 或 03 開頭的壓縮公鑰，或 130 字元、04 開頭的未壓縮公鑰（看 SCRIPT
+      允許哪一種）；
+    </li>
+    <li>WIF 編碼的私鑰；</li>
+    <li>
+      <code>xpub</code> 或 <code>xprv</code>，後面可以接零個以上的 <code>/NUM</code>、<code
+        >/NUMh</code
+      > 推導步驟，最後可以再加一個 <code>/*</code> 或 <code>/*h</code
+      >，表示「所有直接的一般或強化子項目」，每個子項目各產生一個輸出腳本。
+    </li>
+  </ul>
+  <p>
+    強化記號 <code>h</code> 也可以寫成 <code>'</code
+    >。從擴展金鑰推導出的公鑰不得序列化成未壓縮格式。下圖用原文的 37 個金鑰表達式逐一檢查：
   </p>
+  <Bp5KeyExpr
+    label="Fig. 1"
+    vectors={keys}
+    notes={keyNotes}
+    caption="向量取自 bitcoin/bips@0eb2775 的 bip-0380.mediawiki 第 217–237 行（21 個有效）與第 241–256 行（16 個無效）；37 個的判定都與原文一致。原文把「xpub 後面接強化步驟」列為有效的表達式，但只有公鑰時做不了強化推導，所以圖裡標示語法有效、算不出公鑰。"
+  />
 
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-腳本表達式語法：
+  <h2>匯出時把強化推導正規化</h2>
+  <p>不帶私鑰匯出描述符時，中間若有強化推導步驟，對方只靠公鑰是推不下去的。匯出者應該：</p>
+  <ol>
+    <li>在最後一個強化步驟推導出擴展公鑰，用它當描述符裡的金鑰；</li>
+    <li>
+      把推導到那裡所經過的步驟加進來源資訊；沒有來源資訊的話，就為這把新推出的 xpub 補上一段；
+    </li>
+    <li>如果最後一步本身就是強化推導，就不需要額外推導。</li>
+  </ol>
 
-FUNCTION(ARGUMENTS)
-
-其中 ARGUMENTS 可以是：
-• 密鑰表達式（KEY）
-• 其他腳本表達式（嵌套）
-• 其他參數（如數字、哈希等）
-
-範例：
-sh(wpkh(KEY))      // P2SH 包裝 P2WPKH
-wsh(multi(2,K1,K2,K3))  // P2WSH 包裝 2-of-3 多簽</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">密鑰表達式</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">密鑰類型</h3>
-
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table class="w-full text-sm border-collapse" aria-label="描述符密鑰類型說明">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">類型</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">格式</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">說明</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">公鑰（hex）</td>
-          <td class="p-3 font-mono text-xs">02abc123...</td>
-          <td class="p-3">33 或 65 bytes 的壓縮/非壓縮公鑰</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">WIF 私鑰</td>
-          <td class="p-3 font-mono text-xs">L1a2b3c4...</td>
-          <td class="p-3">Base58Check 編碼的私鑰</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">xpub</td>
-          <td class="p-3 font-mono text-xs">xpub6ABC...</td>
-          <td class="p-3">BIP-32 擴展公鑰</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">xprv</td>
-          <td class="p-3 font-mono text-xs">xprv9ABC...</td>
-          <td class="p-3">BIP-32 擴展私鑰</td>
-        </tr>
-        <tr>
-          <td class="p-3">x-only 公鑰</td>
-          <td class="p-3 font-mono text-xs">abc123...（32 bytes）</td>
-          <td class="p-3">Taproot 使用的 32 bytes 公鑰</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">來源資訊</h3>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    密鑰可以包含來源資訊，描述其派生路徑：
+  <h2>字元集與校驗碼</h2>
+  <p>描述符只能使用下列字元，校驗碼才能運作：</p>
+  <pre><code>{CHARSET_ROWS.join('\n')}</code></pre>
+  <p>
+    最後一列結尾是一個空格。原文說這是「3 組各 32 個字元」，但第三列實際只有 31 個，總共 95
+    個。排列順序是刻意的：第一組放最常見、本身沒有校驗保護的字元（十六進位與路徑）；大小寫錯誤會造成
+    32 的倍數的偏移，所以字母盡量排在同一組。
   </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-來源資訊格式：
-
-[FINGERPRINT/PATH]KEY
-
-組成部分：
-• FINGERPRINT: 主密鑰的 4 bytes 指紋（hex）
-• PATH: BIP-32 派生路徑
-• KEY: 該路徑對應的密鑰
-
-範例：
-[d34db33f/84'/0'/0']xpub6ERApfZ...
-
-解讀：
-• d34db33f = 主密鑰指紋
-• 84' = BIP-84 用途（原生 SegWit）
-• 0' = 比特幣主網
-• 0' = 第一個帳戶
-• xpub6ERApfZ... = 該路徑的擴展公鑰</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">派生路徑</h3>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-從擴展密鑰派生子密鑰：
-
-xpub.../0/*    // 從 xpub 派生接收地址
-xpub.../1/*    // 從 xpub 派生找零地址
-
-路徑元素：
-• 數字：普通派生（如 0, 1, 2）
-• 數字'：硬化派生（如 0', 44'）， 只能用於私鑰
-• *：萬用符，表示一系列索引
-• &lt;M;N;O&gt;：多路徑，表示多個可能的索引
-
-範例：
-xpub.../0/*         // 索引 0, 1, 2, 3, ...
-xpub.../&lt;0;1&gt;/*     // 接收(0)和找零(1)都包含</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">校驗和</h2>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    描述符使用與 Bech32 類似的校驗和算法：
+  <p>
+    校驗碼是類似 bech32 的 BCH 碼，輸出用 bech32 的字元集 <code
+      >qpzry9x8gf2tvdw0s3jn54khce6mua7l</code
+    >。每個字元先換成它在組內的位置（0–31），每三個字元再插入一個代表三者組別的符號；這樣只改組內位置、或只改組別的錯誤，都只影響一個符號。錯誤以「符號錯誤」計算：
   </p>
+  <ul>
+    <li>
+      在第一組內換成另一個第一組字元，或大小寫錯誤，都算 1 個符號錯誤；其他單字元替換算 1 或 2 個；
+    </li>
+    <li>任何 1 個符號錯誤一定偵測得到；</li>
+    <li>2 或 3 個符號錯誤：長度不超過 49154 字元時一定偵測得到；</li>
+    <li>4 個：不超過 507 字元時一定偵測得到；5 個：不超過 77 字元時一定偵測得到；</li>
+    <li>隨機錯誤漏網的機率是 1/2<sup>40</sup>。</li>
+  </ul>
+  <Bp5DescSum
+    label="Fig. 2"
+    vectors={sums}
+    notes={sumNotes}
+    caption="照 bip-0380.mediawiki 第 140–196 行的 descsum_expand、descsum_polymod、descsum_check 與 descsum_create 計算；按鈕是第 204–211 行的 8 個校驗碼向量（bitcoin/bips@0eb2775）。只有「有效的校驗碼」通過 descsum_check；「沒有校驗碼」也不通過檢查，因為 descsum_check 只處理 SCRIPT#CHECKSUM 形式的字串，但校驗碼對解析是可選的（第 49–50 行）。"
+  />
 
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-校驗和特性：
-
-長度：8 字符
-字符集：qpzry9x8gf2tvdw0s3jn54khce6mua7l（Bech32）
-
-錯誤檢測能力：
-• 最多 4 個字符錯誤
-• 任何單個字符替換
-• 任意兩個字符交換
-
-計算方式：
-1. 將描述符（不含 #）轉換為 5-bit 組
-2. 應用多項式校驗
-3. 輸出 8 個 5-bit 值
-4. 轉換為 Bech32 字符
-
-範例：
-wpkh(02abc...)#abcd1234
-            ^^^^^^^^
-            校驗和</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">描述符系列</h2>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-380 是基礎規範，具體的腳本類型由後續 BIP 定義：
+  <h2>運算式索引與相容性</h2>
+  <p>
+    描述符是一種全新的語言，與既有軟體不相容，但其中的元件大多重用先前 BIP
+    定義的編碼與序列化；新的片段與 SCRIPT 運算式由後續的 BIP 定義。除了 SCRIPT 與 KEY，BIP-386 定義
+    TREE，BIP-393 定義 ANNOT。原文附錄列出的 SCRIPT 運算式：
   </p>
+  <ul>
+    {
+      exprs.map(([e, n]) => (
+        <li>
+          <code>{e}</code>：<a href={href(n)}>BIP-{n}</a>
+        </li>
+      ))
+    }
+  </ul>
+  <p>Bitcoin Core 從 0.17 版開始實作描述符。</p>
 
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table class="w-full text-sm border-collapse" aria-label="描述符系列 BIP 概覽">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">BIP</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">內容</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">描述符函數</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">BIP-380</td>
-          <td class="p-3">基礎框架</td>
-          <td class="p-3">語法、密鑰表達式、校驗和</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">BIP-381</td>
-          <td class="p-3">非 SegWit 描述符</td>
-          <td class="p-3 font-mono">pk(), pkh(), sh()</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">BIP-382</td>
-          <td class="p-3">SegWit 描述符</td>
-          <td class="p-3 font-mono">wpkh(), wsh()</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">BIP-383</td>
-          <td class="p-3">多簽描述符</td>
-          <td class="p-3 font-mono">multi(), sortedmulti()</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">BIP-384</td>
-          <td class="p-3">組合描述符</td>
-          <td class="p-3 font-mono">combo()</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3 font-mono">BIP-385</td>
-          <td class="p-3">原始描述符</td>
-          <td class="p-3 font-mono">raw(), addr()</td>
-        </tr>
-        <tr>
-          <td class="p-3 font-mono">BIP-386</td>
-          <td class="p-3">Taproot 描述符</td>
-          <td class="p-3 font-mono">tr()</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實際範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">單簽錢包</h3>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-P2WPKH（Native SegWit，bc1q... 地址）：
-
-wpkh([d34db33f/84'/0'/0']xpub6ERApfZwUNrhL.../0/*)#checksum
-
-解讀：
-• wpkh() = P2WPKH 腳本類型
-• [d34db33f/84'/0'/0'] = 來源資訊
-• xpub6ERApfZ... = 帳戶級別的擴展公鑰
-• /0/* = 接收地址鏈，索引從 0 開始
-• #checksum = 校驗和</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">多簽錢包</h3>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-2-of-3 多簽（P2WSH）：
-
-wsh(sortedmulti(2,
-  [aabbccdd/48'/0'/0'/2']xpub1.../0/*,
-  [11223344/48'/0'/0'/2']xpub2.../0/*,
-  [55667788/48'/0'/0'/2']xpub3.../0/*
-))#checksum
-
-解讀：
-• wsh() = P2WSH 包裝
-• sortedmulti() = 排序的多簽（密鑰按字典序排列）
-• 2 = 閾值（需要 2 個簽章）
-• 3 個 xpub = 3 個參與者的公鑰</pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Taproot 錢包</h3>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto font-mono">
-簡單 Taproot（bc1p... 地址）：
-
-tr([d34db33f/86'/0'/0']xpub6ERApfZ.../0/*)#checksum
-
-帶腳本樹的 Taproot：
-
-tr(KEY_INTERNAL,&#123;
-  pk(KEY_A),
-  &#123;pk(KEY_B),pk(KEY_C)&#125;
-&#125;)#checksum
-
-     [Internal Key]
-           │
-      ┌────┴────┐
-    pk(A)   ┌───┴───┐
-          pk(B)  pk(C)</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">工具支援</h2>
-
-  <div class="not-prose mb-8 space-y-3">
-    <div class="p-3 rounded-lg bg-green-500/10 border border-green-500/30">
-      <span class="font-medium text-[var(--text-primary)]">Bitcoin Core</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2"
-        >— getdescriptorinfo, deriveaddresses, importdescriptors</span
-      >
-    </div>
-    <div class="p-3 rounded-lg bg-green-500/10 border border-green-500/30">
-      <span class="font-medium text-[var(--text-primary)]">Sparrow Wallet</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2">— 完整描述符支援，導入/導出</span>
-    </div>
-    <div class="p-3 rounded-lg bg-green-500/10 border border-green-500/30">
-      <span class="font-medium text-[var(--text-primary)]">Specter Desktop</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2">— 多簽描述符管理</span>
-    </div>
-    <div class="p-3 rounded-lg bg-green-500/10 border border-green-500/30">
-      <span class="font-medium text-[var(--text-primary)]">HWI</span>
-      <span class="text-sm text-[var(--text-secondary)] ml-2">— 硬體錢包描述符介面</span>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">總結</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    BIP-380 建立了 Output Script Descriptors 的基礎框架，定義了語法結構、密鑰表達式和校驗和算法。
-    這個標準使錢包備份和恢復變得完整和可靠，特別是對於複雜的多簽和 Taproot 設置。 後續的 BIP-381 到
-    BIP-386 則定義了具體的腳本類型函數。
-  </p>
+  <h2>延伸閱讀</h2>
+  <ul>
+    <li>
+      <a href="/tech/bitcoin-core/descriptors">輸出描述符</a>：Bitcoin Core
+      的描述符錢包、匯入與互動拆解圖
+    </li>
+    <li><a href="/tech/bitcoin-core/hd-wallets">HD 錢包</a>：金鑰表達式裡的 BIP-32 推導</li>
+    <li><a href="/tech/bitcoin-core/bech32">Bech32</a>：校驗碼用的字元集與同類的 BCH 碼</li>
+  </ul>
 </BipLayout>
