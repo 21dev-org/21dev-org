@@ -1,11 +1,15 @@
 ---
 /**
  * CLTV ladder: every HTLC along a route has its own absolute expiry height.
- * Drag the "blocks elapsed" slider to see which HTLC is safe, which one forces
- * its upstream node to go on-chain (inside the safety margin), and which has expired.
+ * Drag the "blocks elapsed" slider to see which HTLC is safe, which one is inside the
+ * downstream node's fulfillment deadline, which has expired, and when the upstream node
+ * fails the channel (BOLT 2 "Risks With HTLC Timeouts").
  *
  *  hops:   [{ from, to, expiry }] — expiry is in blocks counted from the moment the payment starts
- *  margin: blocks a node wants left before it must close the channel to claim on-chain
+ *  margin: fulfillment deadline, blocks before expiry (2R+G+S; BOLT 2 calls 18 reasonable): a
+ *          downstream node that has fulfilled but is not yet settled off-chain must close and
+ *          claim on-chain once inside it
+ *  grace:  G, blocks after expiry before the offering (upstream) node fails the channel (1–2)
  */
 import VizFrame from '@/components/viz/VizFrame.astro';
 
@@ -19,6 +23,7 @@ interface Props {
   label?: string;
   hops?: Hop[];
   margin?: number;
+  grace?: number;
   caption?: string;
   sliderLabel?: string;
 }
@@ -31,6 +36,7 @@ const {
     { from: 'Carol', to: 'Dave', expiry: 98 },
   ],
   margin = 18,
+  grace = 2,
   caption,
   sliderLabel = '已經過的區塊數',
 } = Astro.props;
@@ -38,7 +44,7 @@ const maxExp = Math.max(...hops.map((h) => h.expiry));
 ---
 
 <VizFrame label={label} title={title} hint="拖動滑桿" caption={caption} tone="bitcoin">
-  <div data-cltvladder data-hops={JSON.stringify(hops)} data-max={maxExp}>
+  <div data-cltvladder data-hops={JSON.stringify(hops)} data-max={maxExp} data-grace={grace}>
     <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
       <label class="block">
         <span class="v-label">{sliderLabel}：<span class="v-stat" data-now-out>0</span> 區塊</span>
@@ -54,14 +60,14 @@ const maxExp = Math.max(...hops.map((h) => h.expiry));
         />
       </label>
       <label class="block">
-        <span class="v-label">上鏈安全餘裕（區塊）</span>
+        <span class="v-label">結算期限（到期前幾個區塊）</span>
         <input
           type="number"
           min="0"
           step="1"
           value={margin}
           data-margin
-          aria-label="上鏈安全餘裕"
+          aria-label="結算期限（到期前幾個區塊）"
           class="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 font-mono text-sm text-[var(--text-primary)] focus:border-bitcoin-500 focus:outline-none"
         />
       </label>
@@ -92,6 +98,12 @@ const maxExp = Math.max(...hops.map((h) => h.expiry));
                 class="absolute inset-y-0 rounded-full"
                 data-danger
                 style="background:color-mix(in srgb, var(--danger) 35%, transparent)"
+                aria-hidden="true"
+              />
+              <span
+                class="absolute inset-y-0 rounded-full"
+                data-grace
+                style="background:color-mix(in srgb, var(--danger) 70%, transparent)"
                 aria-hidden="true"
               />
               <span
@@ -126,6 +138,7 @@ const maxExp = Math.max(...hops.map((h) => h.expiry));
     root.dataset.ready = '1';
     const hops: Hop[] = JSON.parse(root.dataset.hops || '[]');
     const span = Number(root.dataset.max) + 10;
+    const g = Number(root.dataset.grace) || 0;
     const now = root.querySelector<HTMLInputElement>('[data-now]')!;
     const marginEl = root.querySelector<HTMLInputElement>('[data-margin]')!;
     const nowOut = root.querySelector<HTMLElement>('[data-now-out]')!;
@@ -143,18 +156,31 @@ const maxExp = Math.max(...hops.map((h) => h.expiry));
         const status = row.querySelector<HTMLElement>('[data-status]')!;
         const danger = row.querySelector<HTMLElement>('[data-danger]')!;
         const cursor = row.querySelector<HTMLElement>('[data-cursor]')!;
+        const graceEl = row.querySelector<HTMLElement>('[data-grace]')!;
         const start = Math.max(0, h.expiry - m);
         danger.style.left = `${(start / span) * 100}%`;
         danger.style.width = `${((h.expiry - start) / span) * 100}%`;
+        graceEl.style.left = `${(h.expiry / span) * 100}%`;
+        graceEl.style.width = `${(Math.min(g, span - h.expiry) / span) * 100}%`;
         cursor.style.left = `${(Math.min(t, span) / span) * 100}%`;
-        if (left <= 0) {
-          status.textContent = '已到期：可退款';
+        if (left <= -g) {
+          status.textContent = '過了寬限：上游關通道';
           status.style.color = 'var(--danger-ink)';
-          notes.push(`${h.from} 已可用時間鎖路徑取回給 ${h.to} 的 HTLC。`);
+          notes.push(
+            `${h.from} 給 ${h.to} 的 HTLC 過了到期後約 ${g} 區塊的寬限仍未解決：${h.from} 強制關閉通道，在鏈上走逾時路徑取回。`
+          );
+        } else if (left <= 0) {
+          status.textContent = '已到期';
+          status.style.color = 'var(--danger-ink)';
+          notes.push(
+            `${h.from} 給 ${h.to} 的 HTLC 已到期；若約 ${g} 區塊內仍未在鏈下解決，${h.from} 就會強制關閉通道。`
+          );
         } else if (left <= m) {
-          status.textContent = `剩 ${left} 區塊：須上鏈`;
+          status.textContent = `剩 ${left} 區塊：過了結算期限`;
           status.style.color = 'var(--danger-ink)';
-          notes.push(`${h.from} 擔心來不及，會強制關閉與 ${h.to} 的通道，把 HTLC 放到鏈上處理。`);
+          notes.push(
+            `${h.to} 若還沒結算，必須讓這筆 HTLC 失敗；若已交出 preimage 而 ${h.from} 還沒在鏈下結清，${h.to} 必須強制關閉通道，趕在到期前用 preimage 在鏈上領款。`
+          );
         } else {
           status.textContent = `剩 ${left} 區塊`;
           status.style.color = 'var(--ok-ink)';

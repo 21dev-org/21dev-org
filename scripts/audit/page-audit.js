@@ -89,10 +89,14 @@
           tb.y + tb.height <= sb.y + sb.height + 1
         );
       };
+      const painted = (c) => {
+        const cs2 = w.getComputedStyle(c);
+        return rgba(cs2.fill)[3] * parseFloat(cs2.fillOpacity) > 0;
+      };
       const shape =
         g &&
         [...g.children].find(
-          (c) => /rect|circle|ellipse|polygon/.test(c.tagName) && c !== el && over(c)
+          (c) => /rect|circle|ellipse|polygon/.test(c.tagName) && c !== el && over(c) && painted(c)
         );
       if (shape) {
         const scs = w.getComputedStyle(shape);

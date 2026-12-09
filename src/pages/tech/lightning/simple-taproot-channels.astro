@@ -32,9 +32,11 @@ import Steps from '@/components/doc/Steps.astro';
   </TLDR>
 
   <Callout type="info" title="規格狀態">
-    Simple Taproot Channels 的規格草案在 lightning/bolts PR #995。LND 自 v0.17
-    起以實驗功能支援，且目前僅限未公告通道；可公告的 Taproot 通道需要新的 gossip
-    格式，仍在制定中。以下欄位與腳本以草案為準，定稿時可能調整。
+    Simple Taproot Channels 已以擴充規格文件（bolt-simple-taproot.md，尚未編號）併入 BOLT
+    repo；功能位元 80/81（BOLT 9 尚未列出；舊實驗版用
+    180/181）；目前只能開未公告通道，可公告的版本需要新的 gossip 格式。依 LND 的 release
+    notes，v0.17 起以實驗功能支援，v0.21 起支援定案版（80/81）。以下欄位與腳本依
+    bolt-simple-taproot.md。
   </Callout>
 
   <h2>Funding 輸出：從多簽腳本到一把公鑰</h2>
@@ -75,34 +77,41 @@ scriptPubKey  = OP_1 &lt;output_key&gt;</code></pre>
         <td><code class="whitespace-nowrap">to_local</code></td>
         <td>NUMS 點（無人知道私鑰，等於停用）</td>
         <td
-          >延遲葉：<code>&lt;local_delayedpubkey&gt; CHECKSIG &lt;to_self_delay&gt; CSV DROP</code
-          >；撤銷葉：對方以撤銷金鑰花費</td
+          >延遲葉：<code>&lt;local_delayedpubkey&gt; CHECKSIGVERIFY &lt;to_self_delay&gt; CSV</code
+          >；撤銷葉：<code>&lt;local_delayedpubkey&gt; DROP &lt;revocationpubkey&gt; CHECKSIG</code
+          >，對方以撤銷金鑰花費</td
         >
       </tr>
       <tr>
         <td><code class="whitespace-nowrap">to_remote</code></td>
         <td>NUMS 點</td>
         <td
-          ><code>&lt;remotepubkey&gt; CHECKSIG 1 CSV DROP</code>（與 anchor 通道相同的 1 區塊延遲）</td
+          ><code>&lt;remotepubkey&gt; CHECKSIGVERIFY 1 CSV</code>（與 anchor 通道相同的 1 區塊延遲）</td
         >
       </tr>
       <tr>
         <td>HTLC 輸出</td>
         <td>撤銷金鑰：對方抓到作弊時直接 key path 花費</td>
-        <td>成功葉：出示 preimage 加簽名；逾時葉：雙方預先簽好的第二階段交易</td>
+        <td
+          >offered：逾時葉是雙方簽名（走 HTLC-timeout 交易），成功葉是對方 preimage＋簽名＋1
+          CSV；accepted：成功葉是 preimage＋雙方簽名（走 HTLC-success 交易），逾時葉是對方簽名＋1
+          CSV＋CLTV</td
+        >
       </tr>
     </tbody>
   </table>
   <p>
-    HTLC 的 preimage 照樣放在見證裡，時間鎖仍由第二階段的 HTLC-timeout
-    交易執行——和傳統通道的結構一致，只是腳本搬進了 tapscript 葉。
+    HTLC 的 preimage 照樣放在見證裡；持有者自己的 HTLC 仍經由第二階段的 HTLC-timeout / HTLC-success
+    交易領取，對方則直接走腳本葉——和傳統通道的結構一致，只是腳本搬進了 tapscript 葉。
   </p>
 
   <h2>MuSig2 nonce 跟著訊息走</h2>
   <p>
-    MuSig2 是兩輪協議：先交換 nonce，再交換部分簽名。為了不讓每次更新多一來一回，nonce 被<strong
+    MuSig2 是兩輪協議：先交換 nonce，再交換部分簽名。為了不讓每次更新多一來一回，驗證用的 nonce 被<strong
       >預先</strong
-    >夾帶在前一則訊息裡（just-in-time nonces）：
+    >放在前一則訊息裡（<code>next_local_nonce</code>），簽名用的 nonce 則隨部分簽名一起送（<code
+      >partial_signature_with_nonce</code
+    >）：
   </p>
   <SeqFlow
     label="Fig. 1"
@@ -136,10 +145,10 @@ scriptPubKey  = OP_1 &lt;output_key&gt;</code></pre>
       },
       { from: 'Alice', to: '比特幣鏈', label: '廣播 funding' },
       {
-        from: 'Alice',
-        to: 'Bob',
+        from: 'Bob',
+        to: 'Alice',
         label: 'channel_ready + nonce',
-        note: '送出下一輪要用的 nonce，讓之後的 commitment_signed 可以直接簽。',
+        note: 'funding 確認後雙方都送 <code>channel_ready</code>（Alice 的那則省略）。Bob 附上下一輪的驗證 nonce，讓 Alice 之後的 commitment_signed 可以直接簽。',
       },
       {
         from: 'Alice',
@@ -158,17 +167,35 @@ scriptPubKey  = OP_1 &lt;output_key&gt;</code></pre>
         from: 'Alice',
         to: 'Bob',
         label: 'shutdown + nonce',
-        note: '合作關閉：shutdown 也帶 nonce，之後以 MuSig2 簽關閉交易。',
+        note: '合作關閉：<code>shutdown</code> 帶 <code>shutdown_nonce</code>，之後以 MuSig2 簽關閉交易。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'shutdown + nonce',
+        note: 'Bob 也送出自己的 <code>shutdown_nonce</code>。',
+      },
+      {
+        from: 'Alice',
+        to: 'Bob',
+        label: 'closing_complete',
+        note: 'HTLC 都結清後，Alice 送出對關閉交易的部分簽名，連同她這次簽名用的 nonce。',
+      },
+      {
+        from: 'Bob',
+        to: 'Alice',
+        label: 'closing_sig',
+        note: 'Bob 回以部分簽名（另附下一個 nonce）；Alice 聚合成完整的 Schnorr 簽名。',
       },
       {
         from: 'Alice',
         to: '比特幣鏈',
-        label: '關閉交易（key path）',
+        label: '廣播並確認關閉交易（key path）',
         note: '鏈上只看到一把公鑰、一個簽名——與一般單簽 P2TR 花費無法區分。',
         kind: 'onchain',
       },
     ]}
-    caption="紫色：攜帶 MuSig2 nonce 或部分簽名的訊息。實際欄位名稱依規格草案而定。"
+    caption="標「+ nonce」的訊息攜帶 MuSig2 公開 nonce；funding_created、funding_signed、commitment_signed、closing_complete、closing_sig 攜帶部分簽名。欄位名稱依 bolt-simple-taproot.md。"
   />
 
   <h2>工程上的取捨</h2>
