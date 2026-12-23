@@ -5,7 +5,7 @@ short: 支付通道是兩個閃電節點用一筆鏈上 2-of-2 多簽交易鎖�
 aliases: [通道, Channel]
 category: lightning
 difficulty: intermediate
-relatedTerms: [lightning-network, htlc, multisig, invoice, lsp]
+relatedTerms: [lightning-network, htlc, multisig, invoice, lsp, commitment-tx, force-close]
 ---
 
 開通道時，雙方把資金存進一個需要兩人共同簽名的輸出（funding transaction）。之後每次付款，雙方簽署一份新的承諾交易（commitment transaction），記錄最新的餘額分配，並交出能懲罰舊狀態的撤銷金鑰。這些交易平常都不廣播。

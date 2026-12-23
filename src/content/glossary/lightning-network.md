@@ -5,7 +5,7 @@ short: 閃電網路是建立在比特幣之上的支付網路，由節點之間�
 aliases: [LN, Layer 2]
 category: lightning
 difficulty: intermediate
-relatedTerms: [channel, htlc, invoice, bitcoin, lsp]
+relatedTerms: [channel, htlc, invoice, bitcoin, lsp, routing, bolt]
 ---
 
 閃電網路把大量小額付款移到鏈下。兩個節點用一筆鏈上交易開通道，之後在通道裡更新餘額不必上鏈；沒有直接通道的雙方，可以經由中間節點轉發，HTLC 確保轉發途中沒有人能拿走錢。協定規格是一組名為 BOLT 的文件，LND、Core Lightning、Eclair、LDK 等實作彼此相容。

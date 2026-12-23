@@ -5,7 +5,7 @@ short: 數位簽章是用私鑰對一段資料計算出的證明，任何人都�
 aliases: [數位簽名, 簽名, Signature]
 category: cryptography
 difficulty: intermediate
-relatedTerms: [private-key, public-key, transaction, schnorr]
+relatedTerms: [private-key, public-key, transaction, schnorr, ecdsa, sighash]
 ---
 
 比特幣交易的每個輸入都要附上簽名。簽名綁定的是交易的特定內容：sighash 旗標決定涵蓋哪些部分，最常見的 SIGHASH_ALL 涵蓋全部輸入與輸出，改動任何金額或收款腳本都會讓簽名失效。

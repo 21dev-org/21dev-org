@@ -5,7 +5,7 @@ short: 後量子密碼學是在一般電腦上執行、但量子電腦也難以�
 aliases: [PQC, ML-DSA, SLH-DSA, FN-DSA, Falcon, SPHINCS+, Dilithium]
 category: cryptography
 difficulty: advanced
-relatedTerms: [quantum-computer, signature, schnorr, public-key]
+relatedTerms: [quantum-computer, signature, schnorr, public-key, p2mr]
 ---
 
 比特幣目前的 ECDSA 與 Schnorr 簽章，安全性建立在橢圓曲線離散對數難題上，足夠大的量子電腦能用 Shor 演算法解開。後量子演算法改用量子電腦也沒有已知捷徑的數學問題。NIST 在 2024 年 8 月 13 日發布三項標準：FIPS 203 ML-KEM（金鑰交換，比特幣用不到）、FIPS 204 ML-DSA（格密碼簽章，ML-DSA-44 公鑰 1,312 位元組、簽章 2,420 位元組），以及 FIPS 205 SLH-DSA（雜湊簽章，公鑰 32 位元組，簽章 7,856 位元組）。另有基於 Falcon 的 FN-DSA，簽章約 666 位元組。

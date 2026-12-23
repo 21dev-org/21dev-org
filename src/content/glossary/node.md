@@ -5,7 +5,7 @@ short: 節點是執行比特幣軟體並與其他節點交換區塊和交易的�
 aliases: [全節點, Full Node]
 category: protocol
 difficulty: beginner
-relatedTerms: [blockchain, mining, consensus, spv, mempool, pruned-node, bitcoin-core]
+relatedTerms: [blockchain, mining, consensus, spv, mempool, pruned-node, bitcoin-core, ibd]
 ---
 
 全節點從創世區塊開始下載並驗證所有區塊（初次同步稱為 IBD），維護目前的 UTXO 集合，並拒絕任何違反共識規則的資料。最常見的軟體是 Bitcoin Core（截至 2026 年 12 月最新版本為 32.1）。

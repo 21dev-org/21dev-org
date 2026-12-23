@@ -1,0 +1,19 @@
+---
+term: 衍生路徑
+termEn: Derivation Path
+short: 衍生路徑是 HD 錢包從主金鑰推出某把子金鑰的位置描述，例如 m/84'/0'/0'/0/0，各層依序代表用途、幣種、帳戶、找零與地址索引。
+aliases: [推導路徑, BIP-44, BIP-84]
+category: wallet
+difficulty: intermediate
+relatedTerms: [hd-wallet, seed-phrase, xpub, descriptor, private-key]
+---
+
+BIP 44 定義的五層結構是 m / purpose' / coin_type' / account' / change / address_index，加撇號的層是強化衍生，無法只靠父層公鑰推出子金鑰。purpose 標示地址類型：44 為 P2PKH、49 為包在 P2SH 裡的 SegWit、84 為原生 SegWit（BIP 84）、86 為 Taproot；coin_type 0 是比特幣主網，1 是測試網。change 為 0 是收款地址，1 是找零地址。
+
+同一組助記詞走不同路徑會得到完全不同的地址。換錢包還原時找不到餘額，最常見的原因就是新錢包預設的路徑或地址類型不同。輸出描述符把路徑與主金鑰指紋明確寫下，可以避免這個問題。
+
+## 深入閱讀
+
+- [BIP 44 導讀](/bips/bip-0044/)
+- [BIP 84 導讀](/bips/bip-0084/)
+- [HD 錢包與助記詞](/learn/intermediate/hd-wallets/)

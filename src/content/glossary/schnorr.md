@@ -5,7 +5,7 @@ short: Schnorr 簽章是 Taproot 升級透過 BIP 340 引入比特幣的簽名�
 aliases: [BIP-340]
 category: cryptography
 difficulty: advanced
-relatedTerms: [signature, taproot, public-key, multisig]
+relatedTerms: [signature, taproot, public-key, multisig, musig2, ecdsa]
 ---
 
 Schnorr 簽章與 ECDSA 用的是同一條 secp256k1 曲線，所以私鑰不必更換。BIP 340 的版本使用 32 位元組的 x-only 公鑰與固定 64 位元組的簽名，比 DER 編碼的 ECDSA 簽章（約 71 到 72 位元組）小，且安全性證明較完整。

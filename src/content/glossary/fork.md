@@ -5,7 +5,7 @@ short: 分叉有兩種意思，一是區塊鏈暫時分成兩條分支，由累�
 aliases: [分岔]
 category: protocol
 difficulty: intermediate
-relatedTerms: [consensus, blockchain, block, soft-fork, reorg]
+relatedTerms: [consensus, blockchain, block, soft-fork, reorg, hard-fork]
 ---
 
 鏈的分叉：兩位礦工幾乎同時挖到同高度的區塊，網路暫時出現兩條分支。下一個區塊接在哪條後面，哪條就累積較多工作量，另一條上的區塊成為過時區塊（stale block），其中的交易回到記憶池。這種情況偶爾發生，通常一兩個區塊內就收斂。

@@ -5,7 +5,7 @@ short: 擴展公鑰（xpub）是 BIP 32 中由公鑰加上鏈碼組成的資料�
 aliases: [xpub, ypub, zpub]
 category: wallet
 difficulty: intermediate
-relatedTerms: [hd-wallet, public-key, descriptor, multisig, wallet]
+relatedTerms: [hd-wallet, public-key, descriptor, multisig, wallet, derivation-path]
 ---
 
 把 xpub 交給只讀錢包、記帳軟體或商家的收款系統，它們就能不斷產生新地址、追蹤餘額，而私鑰始終留在你的硬體錢包裡。多簽錢包也需要每位參與者的 xpub 才能組出共同的地址。

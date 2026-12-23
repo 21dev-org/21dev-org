@@ -5,7 +5,7 @@ short: 輸出描述符是一行文字，完整寫明錢包使用的腳本類型�
 aliases: [Descriptor, 描述符, Output Script Descriptor]
 category: wallet
 difficulty: advanced
-relatedTerms: [hd-wallet, xpub, multisig, wallet, seed-phrase]
+relatedTerms: [hd-wallet, xpub, multisig, wallet, seed-phrase, miniscript, derivation-path]
 ---
 
 助記詞只說明「金鑰是什麼」，沒有說明「怎麼用這些金鑰」：同一組種子可以產生 1、3、bc1q、bc1p 開頭的不同地址，多簽還需要知道其他人的公鑰與門檻。描述符把這些寫成固定語法 SCRIPT(KEY)#checksum，最後 8 個字元是檢查碼。例如原生 SegWit 的收款地址：

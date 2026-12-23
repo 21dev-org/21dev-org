@@ -5,7 +5,7 @@ short: Taproot 是 2021 年 11 月啟用的軟分叉，結合 Schnorr 簽章與�
 aliases: [BIP-341]
 category: protocol
 difficulty: advanced
-relatedTerms: [schnorr, segwit, script, signature, soft-fork]
+relatedTerms: [schnorr, segwit, script, signature, soft-fork, p2mr, musig2]
 ---
 
 Taproot 由 BIP 340（Schnorr 簽章）、BIP 341（Taproot 輸出與花費規則）、BIP 342（Tapscript）組成。輸出是一把經過調整的公鑰，同時承諾一棵可選的腳本樹（MAST）。

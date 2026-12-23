@@ -5,7 +5,7 @@ short: HTLC 是附帶雜湊鎖與時間鎖的條件付款，收款方在期限�
 aliases: [雜湊時間鎖合約]
 category: lightning
 difficulty: advanced
-relatedTerms: [lightning-network, channel, hash, timelock, invoice]
+relatedTerms: [lightning-network, channel, hash, timelock, invoice, preimage, ptlc, routing]
 ---
 
 收款方先產生一個秘密值（preimage），把它的雜湊放進發票。付款沿路徑逐跳建立 HTLC：「誰能在區塊高度 X 之前出示這個雜湊的原像，就能拿走這筆錢；過了 X 就退回」。

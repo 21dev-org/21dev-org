@@ -5,7 +5,7 @@ short: RBF 是用一筆花費相同輸入、手續費更高的新交易取代記
 aliases: [費用替換]
 category: transaction
 difficulty: intermediate
-relatedTerms: [transaction, fee, mempool, cpfp, double-spend]
+relatedTerms: [transaction, fee, mempool, cpfp, double-spend, transaction-pinning, truc]
 ---
 
 新交易與舊交易花同一個輸入，就互相衝突，節點只會保留一筆。替換要成立，新交易的總手續費不得低於被取代的交易（連同其後代），多出的部分還要付得起自己的轉發頻寬（預設 0.1 sat/vB），例如 500 vB 的替換交易至少要多付 50 聰。31.0 起採用叢集記憶池，替換還必須讓整體費率排序變得更好。

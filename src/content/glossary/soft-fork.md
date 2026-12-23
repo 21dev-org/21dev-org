@@ -5,7 +5,7 @@ short: 軟分叉是只收緊共識規則的協定升級，符合新規則的區�
 aliases: [向後相容升級]
 category: protocol
 difficulty: intermediate
-relatedTerms: [fork, consensus, segwit, taproot, bip]
+relatedTerms: [fork, consensus, segwit, taproot, bip, activation, hard-fork]
 ---
 
 軟分叉讓原本合法的某些交易或區塊變得不合法，例如規定某類過去「任何人都能花」的輸出必須附上有效簽名。只要多數算力執行新規則，舊節點不會看到違規的區塊，網路維持一條鏈。

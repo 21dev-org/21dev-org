@@ -5,7 +5,7 @@ short: Nostr 是一個開放的社群通訊協定，使用者以一對 secp256k1
 aliases: [Nostr 協定, Nostr 協議]
 category: protocol
 difficulty: beginner
-relatedTerms: [npub, public-key, private-key, schnorr, lightning-network]
+relatedTerms: [npub, public-key, private-key, schnorr, lightning-network, relay, nip, nostr-event]
 ---
 
 Nostr 的基本單位是「事件」：一段帶有作者公鑰、時間、類型與內容的 JSON，用私鑰以 BIP 340 Schnorr 簽章。客戶端把事件送到使用者選擇的多個中繼器（relay），其他人的客戶端再從中繼器讀取並驗證簽名。中繼器只負責存放與轉送，無法偽造你的貼文；某個中繼器封鎖你，換一個就好，追蹤者與身分都跟著金鑰走。

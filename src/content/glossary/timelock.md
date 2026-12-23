@@ -5,7 +5,7 @@ short: 時間鎖是讓一筆交易或輸出在指定的區塊高度、時間點�
 aliases: [時間鎖定, CLTV, CSV]
 category: transaction
 difficulty: advanced
-relatedTerms: [script, transaction, lightning-network, htlc, input]
+relatedTerms: [script, transaction, lightning-network, htlc, input, median-time-past]
 ---
 
 絕對時間鎖指定「某個高度或時間之後」：交易層級用 nLockTime 欄位，腳本層級用 OP_CHECKLOCKTIMEVERIFY（BIP 65）。數值小於 5 億視為區塊高度，否則視為 Unix 時間；時間以前 11 個區塊的中位數時間（MTP）判斷。

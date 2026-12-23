@@ -5,7 +5,7 @@ short: LSP 是替使用者開通道、提供入站流動性與日常維運的閃
 aliases: [閃電網路服務供應商]
 category: lightning
 difficulty: intermediate
-relatedTerms: [lightning-network, channel, invoice, self-custody]
+relatedTerms: [lightning-network, channel, invoice, self-custody, inbound-liquidity]
 ---
 
 新手機錢包在閃電網路上沒有任何通道，別人付不了錢給它，因為收款需要通道對面有資金（入站流動性）。LSP 就是專門解決這件事的節點：在你第一次收款時即時開一條通道給你（JIT channel），並從這筆款項中扣一筆開通道的費用，之後也負責轉發你的付款。

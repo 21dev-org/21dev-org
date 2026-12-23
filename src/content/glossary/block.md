@@ -5,7 +5,7 @@ short: 區塊是比特幣帳本的一頁，由 80 位元組的區塊頭和一批
 aliases: []
 category: protocol
 difficulty: beginner
-relatedTerms: [blockchain, mining, transaction, merkle-tree, coinbase]
+relatedTerms: [blockchain, mining, transaction, merkle-tree, coinbase, block-header]
 ---
 
 每個區塊分成兩部分。區塊頭只有 80 位元組：版本、前一區塊的雜湊、交易的 Merkle 根、時間戳、難度目標（nBits）與 nonce。區塊本體則是交易清單，第一筆必定是礦工領取獎勵的 coinbase 交易。

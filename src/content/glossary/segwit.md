@@ -5,7 +5,7 @@ short: SegWit 是 2017 年 8 月啟用的軟分叉，把簽名等見證資料移
 aliases: [隔離見證, BIP-141]
 category: protocol
 difficulty: intermediate
-relatedTerms: [transaction, block, taproot, script, soft-fork]
+relatedTerms: [transaction, block, taproot, script, soft-fork, witness, weight]
 ---
 
 SegWit 之前，第三方可以在不讓簽名失效的情況下改動簽名的編碼，交易 ID 因此改變（延展性），依賴未確認交易 ID 的協定（例如閃電網路的通道）就無法安全運作。SegWit 把見證資料分開存放，txid 不再涵蓋它們。

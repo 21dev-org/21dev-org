@@ -5,7 +5,7 @@ short: 記憶池是每個節點各自保存、已經驗證但尚未被打包的�
 aliases: [交易池, Memory Pool]
 category: protocol
 difficulty: intermediate
-relatedTerms: [transaction, mining, fee, rbf, cpfp]
+relatedTerms: [transaction, mining, fee, rbf, cpfp, cluster-mempool, standardness, package-relay]
 ---
 
 交易廣播後，每個收到它的節點先檢查共識規則與本地政策，合格就放進自己的記憶池並轉發。不存在「全網唯一的記憶池」，各節點看到的內容會略有不同。

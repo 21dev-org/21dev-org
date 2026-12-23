@@ -5,7 +5,7 @@ short: SPV 是白皮書第 8 節提出的輕量驗證法，只下載每個 80 �
 aliases: [簡化支付驗證, 輕節點]
 category: protocol
 difficulty: intermediate
-relatedTerms: [node, merkle-tree, block, proof-of-work]
+relatedTerms: [node, merkle-tree, block, proof-of-work, compact-block-filters]
 ---
 
 SPV 客戶端下載所有區塊頭，並檢查它們的工作量證明，找出累積工作量最多的鏈；截至 2026 年 12 月，全部區塊頭加起來不到 100 MB。要確認某筆交易，只需向節點要一份 Merkle 證明，證明它在某個區塊裡。

@@ -5,7 +5,7 @@ short: 地址是把一組花費條件（輸出腳本）編碼而成的字串，�
 aliases: [比特幣地址, Bitcoin Address]
 category: basic
 difficulty: beginner
-relatedTerms: [public-key, wallet, utxo, script]
+relatedTerms: [public-key, wallet, utxo, script, bech32, address-reuse]
 ---
 
 比特幣地址不是帳戶，而是一段帶檢查碼的編碼：錢包把「誰能花這筆錢」的條件（輸出腳本，scriptPubKey）轉成方便複製、掃描的字串。付款時，錢包把地址解碼回腳本，寫進新的輸出。

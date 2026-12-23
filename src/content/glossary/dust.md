@@ -5,7 +5,7 @@ short: 粉塵是金額低於花費它所需手續費的小額輸出，Bitcoin Co
 aliases: [Dust UTXO, 微額]
 category: transaction
 difficulty: intermediate
-relatedTerms: [utxo, fee, transaction, output]
+relatedTerms: [utxo, fee, transaction, output, standardness]
 ---
 
 一個輸出若花掉它的成本比它本身還高，就沒有經濟意義，還會永久佔用每個節點的 UTXO 集。Bitcoin Core 因此預設不轉發含粉塵輸出的交易，門檻 =（輸出大小 + 花費它的輸入大小）× 3 sat/vB：P2PKH 546 聰、P2WPKH 294 聰、P2WSH 與 P2TR 330 聰。這是政策規則，不是共識，被打包的粉塵依然有效。

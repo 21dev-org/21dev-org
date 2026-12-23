@@ -5,7 +5,7 @@ short: CPFP 是花費一筆未確認交易的輸出、讓子交易付高手續�
 aliases: [子付父]
 category: transaction
 difficulty: intermediate
-relatedTerms: [transaction, fee, rbf, mempool]
+relatedTerms: [transaction, fee, rbf, mempool, package-relay, anchor-output]
 ---
 
 父交易手續費太低卡在記憶池時，任何能花它輸出的人（通常是收款方，或花費找零的付款方）都可以發一筆子交易。礦工要拿到子交易的手續費，就必須先打包父交易，所以看的是兩者合計的費率：（父手續費 + 子手續費）÷（父大小 + 子大小）。

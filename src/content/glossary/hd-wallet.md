@@ -5,7 +5,7 @@ short: HD 錢包是依 BIP 32 從單一種子確定地推導出整棵金鑰樹�
 aliases: [階層確定性錢包, 分層確定性錢包, BIP-32]
 category: wallet
 difficulty: intermediate
-relatedTerms: [seed-phrase, xpub, private-key, wallet, descriptor]
+relatedTerms: [seed-phrase, xpub, private-key, wallet, descriptor, derivation-path]
 ---
 
 早期的錢包每把私鑰都是獨立隨機產生，每新增地址就得重新備份。HD 錢包從一顆種子算出主金鑰，再沿著推導路徑一層層產生子金鑰，例如 BIP 84 的 m/84'/0'/0'/0/0 是原生 SegWit 錢包的第一個收款地址。
