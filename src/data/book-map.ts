@@ -31,7 +31,8 @@ const rules: [RegExp, BookChapterKey][] = [
   [/learn\/basics\/how-bitcoin-works/, 'how'],
   [/learn\/basics\/running-node/, 'core'],
   [/learn\/basics\/(wallet-guide)/, 'wallets'],
-  [/learn\/basics\/(security-basics|buying-bitcoin)/, 'security'],
+  [/learn\/basics\/buying-bitcoin/, 'intro'], // ch. 1: Getting Your First Bitcoin
+  [/learn\/basics\/security-basics/, 'security'],
   [/learn\/intermediate\/(keys|address-types)/, 'keys'],
   [/learn\/intermediate\/hd-wallets/, 'wallets'],
   [/learn\/intermediate\/(utxo-model|transaction-structure|psbt|coin-selection)/, 'tx'],
