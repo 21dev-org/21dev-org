@@ -1,6 +1,6 @@
 ---
-question: "比特幣地址開頭 1、3、bc1q、bc1p 有什麼差別？"
-short: "開頭代表地址類型：1 是最早的 P2PKH，3 是 P2SH，bc1q 是 SegWit，bc1p 是 Taproot。新的類型手續費較低，彼此之間都能互相轉帳。"
+question: '比特幣地址開頭 1、3、bc1q、bc1p 有什麼差別？'
+short: '開頭代表地址類型：1 是最早的 P2PKH，3 是 P2SH，bc1q 是 SegWit，bc1p 是 Taproot。新的類型手續費較低，彼此之間都能互相轉帳。'
 category: wallet
 order: 5
 tags: [地址, SegWit, Taproot]

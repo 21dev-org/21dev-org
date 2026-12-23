@@ -1,6 +1,6 @@
 ---
-question: "中本聰是誰？"
-short: "中本聰（Satoshi Nakamoto）是比特幣白皮書作者與最初軟體的撰寫者所用的化名，真實身分至今沒有可驗證的證據。"
+question: '中本聰是誰？'
+short: '中本聰（Satoshi Nakamoto）是比特幣白皮書作者與最初軟體的撰寫者所用的化名，真實身分至今沒有可驗證的證據。'
 category: getting-started
 order: 6
 tags: [中本聰, 歷史]

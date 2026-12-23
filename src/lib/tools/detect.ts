@@ -32,12 +32,7 @@ export interface Detection {
   warning?: string;
 }
 
-export function toolHref(
-  tool: ToolId,
-  q: string,
-  extra: Record<string, string> = {},
-  hash = true
-) {
+export function toolHref(tool: ToolId, q: string, extra: Record<string, string> = {}, hash = true) {
   const p = new URLSearchParams({ q, ...extra }).toString();
   return `/tools/${tool}/${hash ? '#' : '?'}${p}`;
 }

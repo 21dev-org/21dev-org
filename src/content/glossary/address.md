@@ -10,12 +10,12 @@ relatedTerms: [public-key, wallet, utxo, script]
 
 比特幣地址不是帳戶，而是一段帶檢查碼的編碼：錢包把「誰能花這筆錢」的條件（輸出腳本，scriptPubKey）轉成方便複製、掃描的字串。付款時，錢包把地址解碼回腳本，寫進新的輸出。
 
-| 開頭 | 類型 | 編碼 |
-| --- | --- | --- |
-| 1 | P2PKH（Legacy） | Base58Check |
-| 3 | P2SH（常見於舊式多簽） | Base58Check |
-| bc1q | SegWit v0（P2WPKH、P2WSH） | Bech32（BIP 173） |
-| bc1p | Taproot（P2TR） | Bech32m（BIP 350） |
+| 開頭 | 類型                       | 編碼               |
+| ---- | -------------------------- | ------------------ |
+| 1    | P2PKH（Legacy）            | Base58Check        |
+| 3    | P2SH（常見於舊式多簽）     | Base58Check        |
+| bc1q | SegWit v0（P2WPKH、P2WSH） | Bech32（BIP 173）  |
+| bc1p | Taproot（P2TR）            | Bech32m（BIP 350） |
 
 ## 常見誤解
 
