@@ -87,7 +87,7 @@ txindex=0       # 不需要查任意交易就保持關閉，省空間
 # prune=10000   # 磁碟不夠時打開，單位 MB（見下方）
 ```
 
-**RPC 認證不要寫明文密碼。**只在本機使用時，`bitcoin-cli` 會自動讀取資料目錄裡的 `.cookie`，不用設任何帳密。需要讓別的程式連線時，用原始碼裡的 `share/rpcauth/rpcauth.py` 產生一行 `rpcauth=…` 放進設定檔，而不是 `rpcuser` / `rpcpassword`。RPC 埠不要對外開放。詳見 [RPC 指南](/tech/bitcoin-core/rpc-guide/)。
+**RPC 認證不要寫明文密碼**。只在本機使用時，`bitcoin-cli` 會自動讀取資料目錄裡的 `.cookie`，不用設任何帳密。需要讓別的程式連線時，用原始碼裡的 `share/rpcauth/rpcauth.py` 產生一行 `rpcauth=…` 放進設定檔，而不是 `rpcuser` / `rpcpassword`。RPC 埠不要對外開放。詳見 [RPC 指南](/tech/bitcoin-core/rpc-guide/)。
 
 ## 磁碟不夠時：修剪模式
 

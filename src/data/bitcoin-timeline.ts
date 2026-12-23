@@ -1220,10 +1220,10 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
   {
     id: 'proof-of-keys-2019',
     date: '2019-01-03',
-    title: '首個密鑰證明日',
+    title: '首個金鑰證明日',
     titleEn: 'First Proof of Keys Day',
     description:
-      'Trace Mayer 發起「密鑰證明日」（Proof of Keys），呼籲使用者在創世區塊紀念日把比特幣從交易所提領到自己掌握私鑰的錢包。',
+      'Trace Mayer 發起「金鑰證明日」（Proof of Keys），呼籲使用者在創世區塊紀念日把比特幣從交易所提領到自己掌握私鑰的錢包。',
     category: 'community',
     significance: 'notable',
     links: [
@@ -2144,7 +2144,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: '創世區塊日',
     nameEn: 'Genesis Block Day / Proof of Keys Day',
     description:
-      '紀念 2009 年比特幣創世區塊的誕生，也是「密鑰證明日」(Proof of Keys Day)。鼓勵將比特幣從交易所轉到自己的錢包。',
+      '紀念 2009 年比特幣創世區塊的誕生，也是「金鑰證明日」(Proof of Keys Day)。鼓勵將比特幣從交易所轉到自己的錢包。',
     origin: '2009 年 1 月 3 日',
     icon: '🏛️',
     celebrationIdeas: ['驗證創世區塊', '將比特幣轉到自己的錢包', '回顧比特幣歷史'],
@@ -2155,7 +2155,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: 'Hal Finney 日',
     nameEn: 'Running Bitcoin Day',
     description:
-      '紀念 Hal Finney 發出經典推文 "Running bitcoin" 並收到第一筆 P2P 比特幣交易的日子。Hal Finney 是比特幣的第一個使用者（除中本聰外）和重要貢獻者。',
+      '2009 年這一天，中本聰在區塊 170 付給 Hal Finney 10 BTC，這是已知第一筆人與人之間的比特幣交易。兩天前（1 月 10 日），Hal Finney 在 Twitter 寫下「Running bitcoin」。',
     origin: '2009 年 1 月 12 日',
     icon: '🏃',
     celebrationIdeas: ['執行比特幣節點', '學習 RPOW', '緬懷 Hal Finney 的貢獻'],
@@ -2165,7 +2165,8 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     date: '03-15',
     name: '閃電網路日',
     nameEn: 'Lightning Network Day',
-    description: '紀念 2018 年閃電網路在比特幣主網正式上線，開啟 Layer 2 擴展新時代。',
+    description:
+      '紀念 2018 年 Lightning Labs 發布 lnd 0.4-beta，首次建議在比特幣主網上使用的閃電網路實作版本（仍標示為 beta）。',
     origin: '2018 年 3 月 15 日',
     icon: '⚡',
     celebrationIdeas: ['開設閃電通道', '用閃電網路支付', '學習 HTLC 原理'],
@@ -2180,28 +2181,6 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     origin: '2010 年 5 月 22 日',
     icon: '🍕',
     celebrationIdeas: ['吃披薩', '用比特幣或閃電網路買披薩', '計算 10,000 BTC 的現值'],
-  },
-  {
-    id: 'len-sassaman-day',
-    date: '07-03',
-    name: 'Len Sassaman 紀念日',
-    nameEn: 'Len Sassaman Day',
-    description:
-      '紀念密碼龐克先驅 Len Sassaman，其隱私技術與匿名轉寄工作影響了比特幣的發展。其悼文後來被寫入比特幣區塊鏈。',
-    origin: '社群自發紀念',
-    icon: '🕯️',
-    celebrationIdeas: ['學習密碼學歷史', '使用 PGP 加密', '探索隱私技術'],
-  },
-  {
-    id: 'independence-day',
-    date: '08-01',
-    name: '比特幣獨立日',
-    nameEn: 'Bitcoin Independence Day',
-    description:
-      '紀念 2017 年使用者啟用軟分叉 (UASF) 成功，社群證明了使用者才是比特幣網路的最終決策者，而非礦工或企業。',
-    origin: '2017 年 8 月 1 日',
-    icon: '🗽',
-    celebrationIdeas: ['執行全節點', '學習 UASF 歷史', '參與社群討論'],
   },
   {
     id: 'segwit-day',
@@ -2219,7 +2198,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     date: '10-31',
     name: '白皮書日',
     nameEn: 'Whitepaper Day / Bitcoin Halloween',
-    description: '紀念 2008 年中本聰發布比特幣白皮書，也恰逢萬聖節。這是比特幣的「生日」。',
+    description: '紀念 2008 年中本聰發布比特幣白皮書，寄到 cryptography 郵件論壇。',
     origin: '2008 年 10 月 31 日',
     icon: '📜',
     celebrationIdeas: ['閱讀白皮書', '分享比特幣知識', '舉辦線上討論會'],
@@ -2241,7 +2220,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: '首次減半紀念日',
     nameEn: 'First Halving Anniversary',
     description:
-      '紀念 2012 年比特幣首次減半，區塊獎勵從 50 BTC 減至 25 BTC，驗證了比特幣的貨幣政策。',
+      '紀念 2012 年比特幣首次減半，區塊獎勵從 50 BTC 減至 25 BTC，第一次照程式碼裡寫好的發行規則執行。',
     origin: '2012 年 11 月 28 日',
     icon: '✂️',
     celebrationIdeas: ['研究減半經濟學', '回顧歷次減半', '查詢下次減半的區塊高度'],
@@ -2251,8 +2230,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     date: '12-12',
     name: '中本聰告別日',
     nameEn: 'Satoshi Farewell Day',
-    description:
-      '紀念 2010 年中本聰在論壇最後發言，此後逐漸淡出，將比特幣完全交給社群。體現了比特幣的去中心化精神。',
+    description: '紀念 2010 年中本聰在論壇最後發言，此後不再公開出現在論壇上。',
     origin: '2010 年 12 月 12 日',
     icon: '👋',
     celebrationIdeas: ['思考去中心化的意義', '閱讀中本聰的文章', '感謝社群貢獻者'],
@@ -2266,29 +2244,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
       '紀念 2013 年 GameKyuubi 在 Bitcointalk 發表的經典醉酒貼文「I AM HODLING」，HODL 成為比特幣文化的標誌性梗。',
     origin: '2013 年 12 月 18 日',
     icon: '💎',
-    celebrationIdeas: ['堅定持有', '閱讀原文', '分享 HODL 表情包'],
-  },
-  {
-    id: 'etf-day',
-    date: '01-10',
-    name: 'ETF 日',
-    nameEn: 'Bitcoin ETF Day',
-    description:
-      '紀念 2024 年美國 SEC 批准首批現貨比特幣 ETF，標誌著華爾街與傳統金融全面接納比特幣的歷史性時刻。',
-    origin: '2024 年 1 月 10 日',
-    icon: '📈',
-    celebrationIdeas: ['研究 ETF 結構', '追蹤機構動態', '學習傳統金融如何接納比特幣'],
-  },
-  {
-    id: 'blocksize-war-victory',
-    date: '11-08',
-    name: '區塊大小戰爭勝利日',
-    nameEn: 'Blocksize War Victory Day',
-    description:
-      '紀念 2017 年 SegWit2X 硬分叉計畫被取消，比特幣社群成功抵禦企業集團試圖控制協定的行為，證明使用者才是比特幣的主人。',
-    origin: '2017 年 11 月 8 日',
-    icon: '⚔️',
-    celebrationIdeas: ['閱讀《區塊大小戰爭》', '執行全節點', '了解去中心化治理'],
+    celebrationIdeas: ['堅定持有', '閱讀原文', '分享 HODL 迷因圖'],
   },
   {
     id: 'bitcoin-legal-tender-day',
@@ -2303,24 +2259,13 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
   {
     id: 'difficulty-adjustment-day',
     date: '04-20',
-    name: '減半日',
+    name: '第四次減半紀念日',
     nameEn: 'Halving Day',
     description:
-      '紀念比特幣減半機制，約每四年區塊獎勵減半一次。2024 年第四次減半發生在這一天，區塊獎勵從 6.25 減至 3.125 BTC。',
+      '每 210,000 個區塊（約四年）區塊獎勵減半一次，各次日期不同。2024 年 4 月 20 日的第四次減半發生在區塊 840,000，區塊獎勵從 6.25 減至 3.125 BTC。',
     origin: '2024 年 4 月 20 日',
     icon: '⛏️',
     celebrationIdeas: ['計算下次減半日期', '回顧減半歷史', '理解供應稀缺性'],
-  },
-  {
-    id: 'finney-day',
-    date: '01-28',
-    name: 'Finney 紀念日',
-    nameEn: 'Finney Memorial Day',
-    description:
-      '紀念 Hal Finney 的生日。Hal Finney 是除中本聰外第一位執行比特幣的使用者、RPOW 發明者、和 PGP 2.0 的主要開發者。2014 年因 ALS 去世。',
-    origin: '1956 年 1 月 28 日',
-    icon: '🏃',
-    celebrationIdeas: ['學習 Hal Finney 的貢獻', '執行比特幣全節點', '閱讀 Hal Finney 的論壇文章'],
   },
   {
     id: 'bitcoin-atm-day',
@@ -2328,7 +2273,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: '首台比特幣 ATM 日',
     nameEn: 'First Bitcoin ATM Day',
     description:
-      '紀念 2013 年在加拿大溫哥華 Waves 咖啡店安裝了全球首台比特幣 ATM，讓普通人可以用現金購買比特幣。',
+      '紀念 2013 年在加拿大溫哥華 Waves 咖啡店安裝了全球首台比特幣 ATM，可以用現金購買比特幣。',
     origin: '2013 年 10 月 29 日',
     icon: '🏧',
     celebrationIdeas: ['找尋附近的比特幣 ATM', '體驗 ATM 購幣', '了解 ATM 發展史'],
@@ -2354,49 +2299,6 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     origin: '1997 年 3 月 28 日',
     icon: '⚙️',
     celebrationIdeas: ['學習工作量證明原理', '了解密碼龐克歷史', '閱讀 HashCash 論文'],
-  },
-  {
-    id: 'lnp2pbot-day',
-    date: '02-28',
-    name: '閃電 P2P 交易日',
-    nameEn: 'Lightning P2P Day',
-    description:
-      '紀念去中心化閃電網路 P2P 交易平台的興起，如 RoboSats 和 LNP2PBot，讓使用者可以無需 KYC 購買比特幣。',
-    origin: '社群自發紀念',
-    icon: '🤖',
-    celebrationIdeas: ['嘗試 P2P 交易', '了解去中心化交易', '支持隱私權'],
-  },
-  {
-    id: 'stratosphere-day',
-    date: '11-29',
-    name: '破萬日',
-    nameEn: 'Bitcoin $10K Day',
-    description: '紀念 2017 年比特幣價格首次突破 10,000 美元，這是一個重要的心理價位里程碑。',
-    origin: '2017 年 11 月 29 日',
-    icon: '🚀',
-    celebrationIdeas: ['回顧價格歷史', '思考長期價值', '計算投資報酬率'],
-  },
-  {
-    id: 'nakamoto-day',
-    date: '04-05',
-    name: '中本聰生日',
-    nameEn: 'Nakamoto Birthday',
-    description:
-      '中本聰在 P2P Foundation 註冊資料中填寫的生日（1975 年 4 月 5 日）。1933 年的這一天，羅斯福簽署了沒收黃金的 6102 號行政命令。',
-    origin: 'P2P Foundation 註冊資料',
-    icon: '🎂',
-    celebrationIdeas: ['思考匿名的意義', '閱讀白皮書', '探索 6102 號命令歷史'],
-  },
-  {
-    id: 'freedom-day',
-    date: '06-09',
-    name: '比特幣自由日',
-    nameEn: 'Bitcoin Freedom Day',
-    description:
-      '紀念 2021 年薩爾瓦多通過比特幣法案的日子，比特幣首次成為主權國家的法定貨幣，開創歷史先河。',
-    origin: '2021 年 6 月 9 日',
-    icon: '🗽',
-    celebrationIdeas: ['了解薩爾瓦多政策', '支持比特幣友好國家', '推廣比特幣採用'],
   },
 ];
 

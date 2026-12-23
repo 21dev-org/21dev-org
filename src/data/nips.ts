@@ -70,10 +70,10 @@ export const nips: NIP[] = [
   {
     number: 6,
     title: 'Basic key derivation from mnemonic',
-    titleZh: '助記詞密鑰派生',
+    titleZh: '助記詞金鑰派生',
     status: 'Final',
     category: 'identity',
-    summary: '從 BIP-39 助記詞派生 Nostr 密鑰。',
+    summary: '從 BIP-39 助記詞派生 Nostr 金鑰。',
     importance: 'important',
   },
   {
@@ -194,7 +194,7 @@ export const nips: NIP[] = [
     titleZh: '委託簽名',
     status: 'Draft',
     category: 'identity',
-    summary: '允許其他密鑰代為簽署事件。',
+    summary: '允許其他金鑰代為簽署事件。',
   },
   {
     number: 27,

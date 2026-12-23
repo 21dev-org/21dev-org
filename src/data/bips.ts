@@ -143,7 +143,7 @@ export const bips: BIP[] = [
     number: 39,
     title: 'Mnemonic code for generating deterministic keys',
     file: 'bip-0039.mediawiki',
-    titleZh: '助記詞生成確定性密鑰',
+    titleZh: '助記詞生成確定性金鑰',
     status: 'Deployed',
     type: 'Specification',
     layer: 'Applications',

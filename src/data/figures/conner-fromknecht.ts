@@ -28,7 +28,7 @@ export const figure: Figure = {
       date: '2018-02-03',
       kind: 'publication',
       event:
-        '在 lightning-dev 發表〈QuickMaths for Onions〉，提出以線性演算法建構 Sphinx 共享密鑰、減少純量乘法次數。',
+        '在 lightning-dev 發表〈QuickMaths for Onions〉，提出以線性演算法建構 Sphinx 共享金鑰、減少純量乘法次數。',
       source: {
         url: `${ML}msg00244.html`,
         quote:
