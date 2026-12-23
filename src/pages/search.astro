@@ -40,6 +40,7 @@ import { generateBreadcrumbSchema } from '@/utils/schema';
         <input
           type="search"
           id="page-search-input"
+          aria-label="搜尋全站"
           placeholder="輸入關鍵字搜尋..."
           autocomplete="off"
           autocorrect="off"
@@ -50,7 +51,8 @@ import { generateBreadcrumbSchema } from '@/utils/schema';
       </div>
 
       <!-- Search status -->
-      <div id="search-status" class="mt-4 text-sm text-[var(--text-tertiary)] hidden"></div>
+      <div id="search-status" role="status" class="mt-4 text-sm text-[var(--text-tertiary)] hidden">
+      </div>
 
       <!-- Results container -->
       <div id="page-search-results" class="mt-8">
@@ -134,8 +136,13 @@ import { generateBreadcrumbSchema } from '@/utils/schema';
 </PageLayout>
 
 <script>
+  import { escapeHtml, excerptFor, gatherHits } from '@/lib/search-cjk';
+  import { identifierHit, pinIdentifier } from '@/lib/search-id';
+  import { rankResults } from '@/lib/search-rank';
+
   interface PagefindResult {
     url: string;
+    content?: string;
     excerpt: string;
     meta: {
       title?: string;
@@ -144,6 +151,7 @@ import { generateBreadcrumbSchema } from '@/utils/schema';
   }
 
   interface PagefindSearchResult {
+    id: string;
     data: () => Promise<PagefindResult>;
   }
 
@@ -207,6 +215,7 @@ import { generateBreadcrumbSchema } from '@/utils/schema';
     if (!input || !status || !initial || !loading || !empty || !list) return;
 
     let debounceTimer: ReturnType<typeof setTimeout>;
+    let searchSeq = 0;
 
     function showState(state: 'initial' | 'loading' | 'empty' | 'results') {
       initial!.classList.toggle('hidden', state !== 'initial');
@@ -217,6 +226,7 @@ import { generateBreadcrumbSchema } from '@/utils/schema';
     }
 
     async function performSearch(query: string) {
+      const seq = ++searchSeq;
       if (!query.trim()) {
         showState('initial');
         updateUrl('');
@@ -232,36 +242,54 @@ import { generateBreadcrumbSchema } from '@/utils/schema';
         return;
       }
 
-      const search = await pf.search(query);
-      if (search.results.length === 0) {
+      // Same candidates and order as the ⌘K box (src/components/ui/Search.astro).
+      const [{ first, rest, total }, named] = await Promise.all([
+        gatherHits((q) => pf.search(q), query),
+        identifierHit(query),
+      ]);
+      if (seq !== searchSeq) return;
+      if (total === 0 && !named) {
         showState('empty');
         return;
       }
 
       const resultsData = await Promise.all(
-        search.results.slice(0, 30).map((r: PagefindSearchResult) => r.data())
+        [...(named ? [named] : []), ...first, ...rest].map((r) =>
+          r.data().then(
+            (d: PagefindResult) => ({ ...d, title: d.meta?.title }),
+            () => null
+          )
+        )
       );
+      if (seq !== searchSeq) return;
+      const ranked = pinIdentifier(
+        query,
+        rankResults(
+          query,
+          resultsData.filter((d) => d !== null)
+        )
+      ).slice(0, 30);
 
-      status!.textContent = `找到 ${search.results.length} 筆結果`;
+      status!.textContent = `找到 ${Math.max(total, ranked.length)} 筆結果${total > ranked.length ? `，列出最相關的 ${ranked.length} 筆` : ''}`;
       status!.classList.remove('hidden');
 
       let html = '';
-      for (const result of resultsData) {
+      for (const result of ranked) {
         const category = getCategoryFromUrl(result.url);
         const categoryBadge = category
           ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium" style="background-color: ${category.color}20; color: ${category.color}">${category.label}</span>`
           : '';
 
         html += `
-          <a href="${result.url}" class="block p-5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] hover:border-bitcoin-500/50 hover:shadow-md transition-all">
+          <a href="${escapeHtml(result.url)}" class="block p-5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] hover:border-bitcoin-500/50 hover:shadow-md transition-all">
             <div class="flex items-start gap-3">
               <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2 mb-1">
                   ${categoryBadge}
                 </div>
-                <h3 class="font-semibold text-[var(--text-primary)] text-lg">${result.meta?.title || 'Untitled'}</h3>
-                <p class="text-sm text-[var(--text-secondary)] mt-2 line-clamp-2">${result.excerpt}</p>
-                <span class="text-xs text-[var(--text-tertiary)] mt-2 block">${result.url}</span>
+                <h3 class="font-semibold text-[var(--text-primary)] text-lg">${escapeHtml(result.meta?.title || 'Untitled')}</h3>
+                <p class="text-sm text-[var(--text-secondary)] mt-2 line-clamp-2">${excerptFor(query, result)}</p>
+                <span class="text-xs text-[var(--text-tertiary)] mt-2 block">${escapeHtml(result.url)}</span>
               </div>
               <svg class="h-5 w-5 text-[var(--text-tertiary)] flex-shrink-0 mt-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />

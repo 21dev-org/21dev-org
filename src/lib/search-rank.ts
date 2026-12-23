@@ -19,6 +19,7 @@
  * Pure function: no DOM, no Pagefind, so it can be unit-tested.
  */
 
+import { identifierPath } from './search-id';
 import { hanLength, hasHan, longestSharedRun } from './search-cjk';
 
 export interface RankInput {
@@ -231,7 +232,8 @@ export function leadingTitleMatches<T extends RankInput>(query: string, ranked: 
   const out: T[] = [];
   if (!q) return out;
   for (const r of ranked) {
-    if (out.length >= max || !(titleMatches(q, r.title || '') || isAliasOf(q, r))) break;
+    const named = pathOf(r.url).toLowerCase() === identifierPath(q);
+    if (out.length >= max || !(named || titleMatches(q, r.title || '') || isAliasOf(q, r))) break;
     const path = pathOf(r.url).toLowerCase();
     if (isListPage(path) || /^\/(videos|books|notable-figures)\//.test(path)) break;
     out.push(r);
