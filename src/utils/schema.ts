@@ -26,6 +26,8 @@ export interface TechArticleData {
   datePublished?: string;
   dateModified?: string;
   author?: string;
+  /** absolute image URL */
+  image?: string;
   keywords?: string[];
   proficiencyLevel?: 'Beginner' | 'Intermediate' | 'Advanced' | 'Expert';
 }
@@ -97,12 +99,10 @@ export function generateTechArticleSchema(article: TechArticleData) {
     ...(article.keywords && { keywords: article.keywords.join(', ') }),
     ...(article.datePublished && { datePublished: article.datePublished }),
     ...(article.dateModified && { dateModified: article.dateModified }),
-    ...(article.author && {
-      author: {
-        '@type': 'Person',
-        name: article.author,
-      },
-    }),
+    ...(article.image && { image: article.image }),
+    author: article.author
+      ? { '@type': 'Person', name: article.author }
+      : { '@type': 'Organization', name: siteConfig.name, url: baseUrl },
     publisher: {
       '@type': 'Organization',
       name: siteConfig.name,
