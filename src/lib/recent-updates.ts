@@ -1,6 +1,9 @@
 import { getCollection } from 'astro:content';
-import { gitDates } from '../../integrations/git-dates.mjs';
+import { gitDates, gitRevisions } from '../../integrations/git-dates.mjs';
 import { docItems } from '@/lib/feed-items';
+import { groupUpdates, varied, type CommitRef, type UpdateEntry } from '@/lib/update-groups';
+
+const PATHS = ['src/pages', 'src/content/articles'];
 
 export interface RecentItem {
   title: string;
@@ -19,7 +22,7 @@ let cache: RecentItem[] | undefined;
  */
 export async function recentUpdates(limit = 50): Promise<RecentItem[]> {
   if (!cache) {
-    const dates: Map<string, string> = gitDates(['src/pages', 'src/content/articles']);
+    const dates: Map<string, string> = gitDates(PATHS);
     const articles = await getCollection('articles');
     const posts = articles.map((a) => {
       const git = dates.get(`src/content/articles/${a.id}`);
@@ -36,6 +39,29 @@ export async function recentUpdates(limit = 50): Promise<RecentItem[]> {
     );
   }
   return cache.slice(0, limit);
+}
+
+let commits: Map<number, CommitRef> | undefined;
+
+/** The commit an item's date was read from; undefined for hand-dated posts and shallow clones. */
+function commitOf(item: RecentItem): CommitRef | undefined {
+  if (!commits) {
+    commits = new Map();
+    const revs = gitRevisions(PATHS) as Map<string, (CommitRef & { date: string })[]>;
+    for (const [last] of revs.values())
+      commits.set(Date.parse(last.date), { sha: last.sha, type: last.type });
+  }
+  return commits.get(item.pubDate.getTime());
+}
+
+/** /updates/ and /updates.xml: one entry per page, or per commit when it changed many pages. */
+export async function recentEntries(limit = 50): Promise<UpdateEntry<RecentItem>[]> {
+  return groupUpdates(await recentUpdates(Infinity), commitOf).slice(0, limit);
+}
+
+/** Home page cards: the newest pages, no more than two from the same commit. */
+export async function variedUpdates(limit = 6): Promise<RecentItem[]> {
+  return varied(await recentUpdates(Infinity), commitOf, limit);
 }
 
 /** Section label for a page path. */

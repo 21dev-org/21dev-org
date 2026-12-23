@@ -2,10 +2,15 @@
 import PageLayout from '@/layouts/PageLayout.astro';
 import PageHero from '@/components/ui/PageHero.astro';
 import Tag from '@/components/ui/Tag.astro';
-import { recentUpdates, sectionOf } from '@/lib/recent-updates';
+import { recentEntries, sectionOf } from '@/lib/recent-updates';
+import { countLabel } from '@/lib/update-groups';
+import { revisionLabel } from '@/lib/updated';
+import { updateNotes } from '@/data/update-notes';
 
-// Same source as /updates.xml: last substantive change per page, from git.
-const items = await recentUpdates(60);
+// Same source as /updates.xml: last substantive change per page, from git. A
+// commit that changed many pages is one entry; the feed links its #u-<sha>.
+const items = await recentEntries(60);
+const pages = items.reduce((n, e) => n + (e.kind === 'bulk' ? e.items.length : 1), 0);
 const byMonth = new Map<string, typeof items>();
 for (const item of items) {
   const key = `${item.pubDate.getFullYear()} 年 ${item.pubDate.getMonth() + 1} 月`;
@@ -16,15 +21,15 @@ const fmt = (d: Date) => `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 
 <PageLayout
   title="最近更新：最近改寫與新增的頁面"
-  description="21dev.org 最近有實質修改的 60 個頁面，依修改日期排序；排版與格式調整不算在內。也可以用 RSS 訂閱。"
+  description="21dev.org 最近有實質修改的頁面，依修改日期排序；同一次修改涉及多頁時合併成一則，排版與格式調整不算在內。也可以用 RSS 訂閱。"
 >
   <PageHero
     breadcrumbs={[{ label: '最近更新' }]}
-    eyebrow={`更新 · 最近 ${items.length} 頁`}
+    eyebrow={`更新 · ${items.length} 則，共 ${pages} 頁`}
     title="最近更新"
   >
     <Fragment slot="lead">
-      最近有實質修改的頁面，依修改日期排序；日期取自版本紀錄，只調整排版或格式的修改不算在內。想在有更新時收到通知，可以訂閱
+      最近有實質修改的頁面，依修改日期排序；日期取自版本紀錄，只調整排版或格式的修改不算在內。同一次修改涉及多頁時合併成一則。想在有更新時收到通知，可以訂閱
       <a href="/updates.xml" class="link">最近更新 RSS</a>。
     </Fragment>
   </PageHero>
@@ -38,32 +43,76 @@ const fmt = (d: Date) => `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
               {month}
             </h2>
             <ol class="max-w-4xl space-y-3">
-              {list.map((item) => (
-                <li>
-                  <a
-                    href={item.link}
-                    class="group flex items-start justify-between gap-4 p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] hover:border-bitcoin-500/50 transition-colors"
-                  >
-                    <div class="min-w-0">
-                      <Tag size="sm">{sectionOf(item.link)}</Tag>
-                      <h3 class="mt-2 font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-ink)] transition-colors">
-                        {item.title}
-                      </h3>
-                      {item.description && (
-                        <p class="text-sm text-[var(--text-secondary)] mt-1 line-clamp-2">
-                          {item.description}
-                        </p>
-                      )}
-                    </div>
-                    <time
-                      datetime={item.pubDate.toISOString()}
-                      class="text-xs text-[var(--text-tertiary)] whitespace-nowrap flex-shrink-0"
+              {list.map((entry) =>
+                entry.kind === 'page' ? (
+                  <li>
+                    <a
+                      href={entry.item.link}
+                      class="group flex items-start justify-between gap-4 p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] hover:border-bitcoin-500/50 transition-colors"
                     >
-                      {fmt(item.pubDate)}
-                    </time>
-                  </a>
-                </li>
-              ))}
+                      <div class="min-w-0">
+                        <Tag size="sm">{sectionOf(entry.item.link)}</Tag>
+                        <h3 class="mt-2 font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-ink)] transition-colors">
+                          {entry.item.title}
+                        </h3>
+                        {entry.item.description && (
+                          <p class="text-sm text-[var(--text-secondary)] mt-1 line-clamp-2">
+                            {entry.item.description}
+                          </p>
+                        )}
+                      </div>
+                      <time
+                        datetime={entry.pubDate.toISOString()}
+                        class="text-xs text-[var(--text-tertiary)] whitespace-nowrap flex-shrink-0"
+                      >
+                        {fmt(entry.pubDate)}
+                      </time>
+                    </a>
+                  </li>
+                ) : (
+                  <li
+                    id={`u-${entry.sha.slice(0, 7)}`}
+                    class="scroll-mt-24 p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]"
+                  >
+                    <div class="flex items-start justify-between gap-4">
+                      <div class="min-w-0">
+                        <Tag size="sm">{revisionLabel(entry.type)}</Tag>
+                        <h3 class="mt-2 font-semibold text-[var(--text-primary)]">
+                          {countLabel(entry.items.map((i) => sectionOf(i.link)))}
+                        </h3>
+                        {updateNotes[entry.sha] && (
+                          <p class="text-sm text-[var(--text-secondary)] mt-1">
+                            {updateNotes[entry.sha]}
+                          </p>
+                        )}
+                      </div>
+                      <time
+                        datetime={entry.pubDate.toISOString()}
+                        class="text-xs text-[var(--text-tertiary)] whitespace-nowrap flex-shrink-0"
+                      >
+                        {fmt(entry.pubDate)}
+                      </time>
+                    </div>
+                    <details class="mt-2">
+                      <summary class="cursor-pointer select-none py-2 text-sm text-[var(--accent-ink)]">
+                        列出這 {entry.items.length} 頁
+                      </summary>
+                      <ul class="mt-1 grid gap-x-6 sm:grid-cols-2">
+                        {entry.items.map((i) => (
+                          <li>
+                            <a
+                              href={i.link}
+                              class="block py-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--accent-ink)] hover:underline"
+                            >
+                              {i.title}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  </li>
+                )
+              )}
             </ol>
           </div>
         ))

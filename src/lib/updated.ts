@@ -44,7 +44,7 @@ export function pageSource(pathname: string): {
 const LABELS: Record<string, string> = {
   fix: '更正',
   feat: '新增內容',
-  content: '新增內容',
+  content: '內容增修',
   trust: '來源與出處',
   tools: '工具',
   perf: '效能',
@@ -52,7 +52,7 @@ const LABELS: Record<string, string> = {
   search: '搜尋與索引',
 };
 
-/** Chinese label for a commit type: fix → 更正, feat/content → 新增內容, …, else 修改. */
+/** Chinese label for a commit type: fix → 更正, feat → 新增內容, content → 內容增修, …, else 修改. */
 export function revisionLabel(type: string): string {
   return Object.hasOwn(LABELS, type) ? LABELS[type] : '修改';
 }

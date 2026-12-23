@@ -91,7 +91,7 @@ describe('revisionLabel', () => {
   it('maps types to Chinese labels', () => {
     expect(revisionLabel('fix')).toBe('更正');
     expect(revisionLabel('feat')).toBe('新增內容');
-    expect(revisionLabel('content')).toBe('新增內容');
+    expect(revisionLabel('content')).toBe('內容增修');
     expect(revisionLabel('trust')).toBe('來源與出處');
     expect(revisionLabel('tools')).toBe('工具');
     expect(revisionLabel('perf')).toBe('效能');
