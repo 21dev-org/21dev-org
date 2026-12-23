@@ -15,6 +15,18 @@ export interface Correction {
 export const corrections: Correction[] = [
   {
     date: '2026-12-23',
+    page: '/tech/nostr/nips-overview/',
+    pageTitle: 'NIP 總覽',
+    before: '官方 README 目前列出 96 個 NIP，並附一張 kind 對照表。',
+    after:
+      'README（commit 521ec773，2026-12-22）列出 97 個 NIP，新增 NIP-82；kind 對照表 2026-12-13 起移出 README，改指向 registry-of-kinds。',
+    source: {
+      label: 'nostr-protocol/nips README',
+      url: 'https://github.com/nostr-protocol/nips/blob/master/README.md',
+    },
+  },
+  {
+    date: '2026-12-23',
     page: '/glossary/activation/',
     pageTitle: '軟分叉啟用機制',
     before: 'BIP 9 在一個難度週期內達到門檻即鎖定並啟用。',
