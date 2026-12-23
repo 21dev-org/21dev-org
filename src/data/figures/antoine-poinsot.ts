@@ -9,9 +9,9 @@ export const figure: Figure = {
   slug: 'antoine-poinsot',
   name: 'Antoine Poinsot',
   group: 'core',
-  tagline: 'Chaincode Labs 的比特幣安全開發者，BIP 54 的作者。',
+  tagline: 'Chaincode Labs 的比特幣安全開發者，與 Matt Corallo 合著 BIP 54。',
   summary:
-    'Antoine Poinsot 在 Chaincode Labs 從事比特幣開發，主要處理安全相關主題，也參與處理回報給 Bitcoin Core 的漏洞。2025 年獲指派編號的軟分叉提案 BIP 54（Consensus Cleanup）由 Antoine Poinsot 撰寫，Miniscript（BIP 379）也是其共同撰寫的規範之一。更早之前，Antoine Poinsot 共同創辦 Wizardsardine，實作了多方保管的比特幣金庫 Revault，並發起、維護 Liana 錢包。',
+    'Antoine Poinsot 在 Chaincode Labs 從事比特幣開發，主要處理安全相關主題，也參與處理回報給 Bitcoin Core 的漏洞。2025 年獲指派編號的軟分叉提案 BIP 54（Consensus Cleanup）由 Antoine Poinsot 與 Matt Corallo 共同撰寫，Miniscript（BIP 379）也是其共同撰寫的規範之一。更早之前，Antoine Poinsot 共同創辦 Wizardsardine，實作了多方保管的比特幣金庫 Revault，並發起、維護 Liana 錢包。',
   roles: [
     {
       label: '比特幣開發（安全相關主題）',
@@ -88,7 +88,7 @@ export const figure: Figure = {
     {
       date: '2025-04-11',
       kind: 'publication',
-      event: '撰寫的軟分叉提案 BIP 54（Consensus Cleanup）獲指派編號。',
+      event: '與 Matt Corallo 合著的軟分叉提案 BIP 54（Consensus Cleanup）獲指派編號。',
       source: {
         url: `${BIPS}/bip-0054.md`,
         quote: 'Title: Consensus Cleanup Authors: Antoine Poinsot',
