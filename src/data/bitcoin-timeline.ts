@@ -2118,7 +2118,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'Bitcoin Core 31.0 發布',
     titleEn: 'Bitcoin Core 31.0 Released',
     description:
-      'Bitcoin Core 31.0 發布：交易池改以「cluster mempool」重新實作，以叢集上限（64 筆交易、101 kvB）取代祖先／後代上限，RBF 改為依費率圖判斷並移除 CPFP carve-out；記憶體充足時 -dbcache 預設提高為 1,024 MiB。',
+      'Bitcoin Core 31.0 發布：記憶池改以「cluster mempool」重新實作，以叢集上限（64 筆交易、101 kvB）取代祖先／後代上限，RBF 改為依費率圖判斷並移除 CPFP carve-out；記憶體充足時 -dbcache 預設提高為 1,024 MiB。',
     category: 'technical',
     significance: 'major',
     links: [{ label: '發布說明', url: 'https://bitcoincore.org/en/releases/31.0/' }],
@@ -2129,7 +2129,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'Bitcoin Core 32.1 發布',
     titleEn: 'Bitcoin Core 32.1 Released',
     description:
-      'Bitcoin Core 32.1 發布（32.0 已加上標籤但因最後關頭的問題未正式釋出）：預設最大自動連線數由 125 提高為 200、estimatesmartfee 加入以交易池內容估算的費率估計器，PSBT 相關 RPC 預設建立第 2 版 PSBT。',
+      'Bitcoin Core 32.1 發布（32.0 已加上標籤但因最後關頭的問題未正式釋出）：預設最大自動連線數由 125 提高為 200、estimatesmartfee 加入以記憶池內容估算的費率估計器，PSBT 相關 RPC 預設建立第 2 版 PSBT。',
     category: 'technical',
     significance: 'notable',
     links: [{ label: '發布說明', url: 'https://bitcoincore.org/en/releases/32.1/' }],

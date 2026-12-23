@@ -302,7 +302,7 @@ export const bips: BIP[] = [
     layer: 'Peer Services',
     authors: 'Matt Corallo',
     assigned: '2016-04-27',
-    summary: '轉發區塊時只送區塊頭與每筆交易 6 bytes 的短 ID，接收方用交易池裡已有的交易重建區塊。',
+    summary: '轉發區塊時只送區塊頭與每筆交易 6 bytes 的短 ID，接收方用記憶池裡已有的交易重建區塊。',
   },
   {
     number: 157,
