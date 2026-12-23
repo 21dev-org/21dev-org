@@ -1,515 +1,243 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Bc3Miniscript from '@/components/doc/Bc3Miniscript.astro';
 ---
 
 <ArticleLayout
   title="Miniscript 腳本語言"
-  description="Miniscript 是一種結構化的方式來編寫比特幣腳本，使複雜的支付條件變得可組合、可分析和可預測。"
+  description="Miniscript（BIP-379）把比特幣腳本限制成可組合的片段，讓錢包能自動算出誰能花、要什麼見證；看懂 policy、miniscript、Script 三層，以及時間鎖的常見陷阱。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '深入技術', href: '/learn/advanced/' },
     { label: 'Miniscript' },
   ]}
   difficulty="advanced"
-  readingTime="25 分鐘"
-  prevPage={{ title: 'MuSig2', href: '/learn/advanced/musig2' }}
-  nextPage={{ title: 'Output Descriptors', href: '/learn/advanced/output-descriptors' }}
+  readingTime="13 分鐘"
+  tags={['Miniscript', 'BIP-379', '描述符', 'Script', '時間鎖']}
+  prevPage={{ title: 'MuSig2 多簽聚合詳解', href: '/learn/advanced/musig2' }}
+  nextPage={{
+    title: '輸出描述符（Output Descriptors）',
+    href: '/learn/advanced/output-descriptors',
+  }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">什麼是 Miniscript？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Miniscript 由 Pieter Wuille、Andrew Poelstra 和 Sanket Kanjalkar 開發，
-    是一種用於表達比特幣腳本子集的語言。它不是新的共識規則，
-    而是一種更高層次的抽象，可以編譯為標準的 Bitcoin Script。
+  <TLDR tone="bitcoin">
+    <p>
+      ① Miniscript 是 Bitcoin Script 的<strong>結構化子集</strong
+      >：只用一組可組合的片段，每段都能一對一轉回 Script，也能從 Script 解析回來。
+    </p>
+    <p>
+      ② 因為結構固定，軟體能<strong>自動分析</strong
+      >：有哪些花費路徑、各要哪些簽名或時間鎖、見證最大多大、有沒有可塑性問題。
+    </p>
+    <p>
+      ③ 人寫 <strong>policy</strong>，編譯器產生 miniscript，放進描述符的 <code>wsh()</code> 或
+      <code>tr()</code>；Bitcoin Core 從 26.0 起兩種都能簽名。
+    </p>
+  </TLDR>
+
+  <h2>手寫 Script 難在哪</h2>
+  <p>
+    <a href="/learn/advanced/script-language/">Script</a> 是一個堆疊語言，能表達多簽、時間鎖、雜湊鎖與它們的組合。但給你一段任意腳本，很難可靠地回答：
+  </p>
+  <ul>
+    <li>有幾條花費路徑？每條需要哪些簽名、原像或時間條件？</li>
+    <li>最大的見證有多大？會不會超過共識或標準性限制？</li>
+    <li>第三方能不能在不失效的情況下改動見證（可塑性）？</li>
+  </ul>
+  <p>
+    結果是錢包只敢支援少數寫死的模板（單簽、k-of-n
+    多簽），任何客製條件都得自己寫簽名與費用估算程式。Miniscript 由 Pieter Wuille、Andrew
+    Poelstra、Sanket Kanjalkar 等人設計，規格整理為
+    BIP-379。它的做法是限制腳本只能由一組片段組成，讓上面每個問題都能被機械化地回答。
   </p>
 
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">Miniscript 的核心優勢</p>
-    <ul class="space-y-2 text-sm text-[var(--text-secondary)]">
-      <li class="flex items-start gap-2">
-        <span class="text-green-500">+</span>
-        <span
-          ><strong class="text-[var(--text-primary)]">可組合性</strong
-          >：像積木一樣組合複雜條件</span
-        >
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500">+</span>
-        <span
-          ><strong class="text-[var(--text-primary)]">可分析性</strong
-          >：自動計算花費成本和安全屬性</span
-        >
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500">+</span>
-        <span
-          ><strong class="text-[var(--text-primary)]">可滿足性</strong
-          >：自動生成有效的見證資料</span
-        >
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500">+</span>
-        <span
-          ><strong class="text-[var(--text-primary)]">互操作性</strong
-          >：不同錢包可以理解相同的策略</span
-        >
-      </li>
-    </ul>
-  </div>
+  <h2>三層：Policy、Miniscript、Script</h2>
+  <ul>
+    <li>
+      <strong>Policy</strong>：描述需求的語言，只有 <code>pk</code>、<code>after</code>、<code
+        >older</code
+      >、雜湊鎖與
+      <code>and</code>／<code>or</code>／<code>thresh</code>。可以用 <code>99@</code> 這類權重標出各分支的機率。它不寫進鏈上，只是編譯器的輸入。
+    </li>
+    <li>
+      <strong>Miniscript</strong>：選定具體結構的版本，例如 <code>or_d</code>、<code>or_i</code>
+      等不同的「或」寫法。編譯器依機率挑出平均見證最小的組合。
+    </li>
+    <li><strong>Script</strong>：每個 miniscript 片段對應固定的操作碼序列，轉換是機械式的。</li>
+  </ul>
+  <p>選一個範例，看同一個需求在三層裡的樣子，以及每條花費路徑需要什麼見證：</p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">為什麼需要 Miniscript？</h2>
+  <Bc3Miniscript label="Fig. 1" />
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">原始 Script 的問題</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    直接編寫 Bitcoin Script 面臨多個挑戰：
+  <h2>常用片段</h2>
+  <table>
+    <thead>
+      <tr><th>片段</th><th>意思</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>pk(K)</code></td><td>需要 K 的簽名</td></tr>
+      <tr><td><code>older(n)</code></td><td>輸出被確認後再過 n 個區塊（相對時間鎖，OP_CSV）</td></tr
+      >
+      <tr
+        ><td><code>after(n)</code></td><td>到達某個區塊高度或時間之後（絕對時間鎖，OP_CLTV）</td
+        ></tr
+      >
+      <tr><td><code>sha256(H)</code></td><td>提供 SHA-256 雜湊值為 H 的原像</td></tr>
+      <tr><td><code>and_v(X,Y)</code></td><td>X 與 Y 都要滿足</td></tr>
+      <tr><td><code>or_d(X,Z)</code></td><td>X 或 Z；先試 X，失敗才執行 Z</td></tr>
+      <tr><td><code>thresh(k,…)</code></td><td>n 個子條件中滿足 k 個</td></tr>
+      <tr>
+        <td><code>multi</code>／<code>multi_a</code></td><td
+          >k-of-n 多簽；前者用 OP_CHECKMULTISIG，只能在 P2WSH；後者用 OP_CHECKSIGADD，只能在
+          Tapscript</td
+        >
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    像 <code>v:</code>、<code>s:</code> 這種前綴叫包裝（wrapper），用來調整片段對堆疊的行為，讓它能接到別的片段後面。
   </p>
 
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>* <strong class="text-[var(--text-primary)]">難以理解</strong>：堆疊式語言不直觀</li>
+  <h2>型別：組合之前先檢查</h2>
+  <p>
+    每個片段屬於四種基本型別之一：B（成功推入非零、失敗推入
+    0）、V（成功時不留東西、失敗直接中止）、K（推入一把公鑰，等著被
+    CHECKSIG）、W（對堆疊頂端下面一格動作）。組合器只接受特定型別的子式，例如 <code>and_v</code> 的第一個參數必須是
+    V。
+  </p>
+  <p>
+    另外還有一組性質標記，用來保證兩件事：見證是<strong>不可塑</strong
+    >的（第三方改不動），以及每條路徑都能<strong>乾淨地放棄</strong
+    >。分析器靠這些標記，才能在簽名前就算出最壞情況的見證大小，讓錢包預估手續費。型別規則的完整表格見
+    <a href="/tech/bitcoin-core/miniscript/">Miniscript 技術頁</a>。
+  </p>
+
+  <h2>時間鎖的兩個陷阱</h2>
+  <ul>
     <li>
-      * <strong class="text-[var(--text-primary)]">容易出錯</strong>：微小錯誤可能導致資金鎖死
+      <strong>after 的數字是高度或時間戳，不是「多久以後」。</strong>n 小於 500,000,000
+      時代表區塊高度，否則是 Unix 時間。寫 <code>after(105120)</code> 並不是「兩年後」，而是早已過去的第
+      105,120 個區塊——這個條件一開始就成立。
     </li>
     <li>
-      * <strong class="text-[var(--text-primary)]">難以分析</strong>：無法輕易計算最差情況成本
+      <strong>older 以區塊計，最多 65,535。</strong>以每天約 144 個區塊算，大約 455 天。一年可寫
+      <code>older(52560)</code>（365 × 144）；兩年已經超出相對時間鎖的範圍，只能改用 <code
+        >after(未來的某個高度)</code
+      >。
+    </li>
+  </ul>
+  <p>
+    同一條花費路徑若混用「高度」與「時間」兩種單位的鎖，可能永遠無法滿足，miniscript
+    分析器會把它標成不安全。背後的共識規則見 <a href="/learn/intermediate/timelock/">時間鎖</a>。
+  </p>
+
+  <h2>兩個實際例子</h2>
+  <p>
+    <strong>延遲恢復</strong>：本人隨時可花，若本人失聯，備援金鑰在約 30 天後可單獨花。policy 是
+    <code>or(99@pk(A),1@and(pk(B),older(4320)))</code>（4320 = 30 × 144），也就是 Fig. 1
+    的第一個範例。只要本人每 30 天內把幣轉到新地址，備援金鑰就永遠用不上。
+  </p>
+  <p>
+    <strong>衰減多簽</strong>：Bitcoin Core 的描述符文件舉了一個 4-of-4
+    的例子，在三個未來的減半高度依序降為 3-of-4、2-of-4、1-of-4，寫法是 <code
+      >thresh(4, 四把公鑰, after(t1), after(t2), after(t3))</code
+    >：每個已經成立的時間鎖都能替代一個簽名。目的是防止遺失鑰匙讓資金永久卡住。
+  </p>
+  <p>
+    一個限制：同一把公鑰在一個 miniscript 裡只能出現一次（Bitcoin Core
+    會拒絕重複公鑰），同一個人在不同分支要用不同的衍生路徑。
+  </p>
+
+  <h2>分析結果怎麼被錢包用上</h2>
+  <p>
+    以 Fig. 1 的「單簽＋延遲恢復」為例，分析器會自動列出兩條路徑：A 的簽名即可；或 B
+    的簽名，加上輸入的 nSequence 至少 4320。錢包拿到這份清單後，能做三件以前要手寫程式才能做的事：
+  </p>
+  <ul>
+    <li>
+      <strong>估算手續費</strong
+      >：每條路徑的最大見證大小都算得出來，建立交易時就知道要付多少費用，不會因為低估而卡在記憶體池。
     </li>
     <li>
-      * <strong class="text-[var(--text-primary)]">不可組合</strong>：合併兩個腳本需要深入理解
+      <strong>自動組見證</strong
+      >：手上有哪些簽名、原像與時間條件已滿足，就挑出能用的最小見證。Bitcoin Core 25.0 起
+      <code>finalizepsbt</code> 能完成花費 miniscript 輸入的 PSBT。
+    </li>
+    <li>
+      <strong>跨錢包合作</strong>：只要雙方都懂 miniscript，就能透過 PSBT
+      共同簽一筆客製條件的交易，不必事先約定專屬格式。
+    </li>
+  </ul>
+  <p>
+    編譯器在 policy 階段要求權重，也是為了這件事：<code>or_d</code> 與 <code>or_i</code>
+    等寫法在常用路徑與罕用路徑上的見證大小不同，告訴它哪條路徑較常走，它就能讓平均手續費最低。
+  </p>
+
+  <h2>放進錢包：描述符與 Taproot</h2>
+  <p>
+    Miniscript 寫在<a href="/learn/advanced/output-descriptors/">輸出描述符</a>裡，外面包一層 <code
+      >wsh()</code
+    >（P2WSH）或放進
+    <code>tr()</code> 的腳本樹葉子：
+  </p>
+  <ul>
+    <li><code>wsh(or_d(pk(A),and_v(v:pk(B),older(4320))))</code></li>
+    <li>
+      <code>tr(K,{'{'}and_v(v:pk(D),older(4320)),multi_a(2,A,B,C){'}'})</code>：K 走 key
+      path，兩片葉子是備援
+    </li>
+  </ul>
+  <p>
+    Bitcoin Core 的支援是分批加入的：24.0.1 起可匯入 <code>wsh()</code> 內的 miniscript（watch-only），25.0
+    起描述符錢包能簽名花費，26.0 起 <code>tr()</code> 的葉子也能使用 miniscript。Taproot 讓你把常用條件放在淺的葉子、罕用條件放在深處，花費時只揭露用到的那一片，見
+    <a href="/learn/advanced/taproot/">Taproot 升級</a>。
+  </p>
+
+  <h2>工具</h2>
+  <ul>
+    <li>
+      <a href="https://bitcoin.sipa.be/miniscript/">bitcoin.sipa.be/miniscript</a>：線上把 policy
+      編譯成 miniscript，並列出見證大小與各項分析。
+    </li>
+    <li>
+      <a href="https://github.com/rust-bitcoin/rust-miniscript">rust-miniscript</a>：Rust 實作，含
+      policy 編譯器，許多錢包函式庫以它為基礎。
+    </li>
+    <li>
+      Bitcoin Core：<code>src/script/miniscript.h</code>，描述符錢包直接使用；Core 本身不含 policy
+      編譯器，要先在外部編譯好。
     </li>
   </ul>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>真實案例：</strong> 2020 年，一個 DeFi 協議因為 Script 錯誤損失了數百萬美元。 使用 Miniscript
-      可以通過形式化分析避免這類問題。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">基本語法</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">原子表達式</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">Miniscript 的基本構建塊：</p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm"
-      aria-label="Miniscript 原子表達式：基本構建塊及其對應的 Bitcoin Script"
-    >
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">表達式</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">含義</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">Script</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">pk(KEY)</td>
-          <td class="py-2">公鑰檢查</td>
-          <td class="py-2 font-mono text-xs">&lt;KEY&gt; CHECKSIG</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">pkh(KEY)</td>
-          <td class="py-2">公鑰雜湊檢查</td>
-          <td class="py-2 font-mono text-xs">DUP HASH160 &lt;HASH&gt; EQUALVERIFY CHECKSIG</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">older(N)</td>
-          <td class="py-2">相對時間鎖（N 區塊）</td>
-          <td class="py-2 font-mono text-xs">&lt;N&gt; CHECKSEQUENCEVERIFY</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">after(N)</td>
-          <td class="py-2">絕對時間鎖</td>
-          <td class="py-2 font-mono text-xs">&lt;N&gt; CHECKLOCKTIMEVERIFY</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">sha256(H)</td>
-          <td class="py-2">SHA256 前像</td>
-          <td class="py-2 font-mono text-xs">SIZE 32 EQUALVERIFY SHA256 &lt;H&gt; EQUAL</td>
-        </tr>
-        <tr>
-          <td class="py-2 font-mono text-bitcoin-500">hash160(H)</td>
-          <td class="py-2">HASH160 前像</td>
-          <td class="py-2 font-mono text-xs">SIZE 32 EQUALVERIFY HASH160 &lt;H&gt; EQUAL</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">組合器</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">用於組合多個條件：</p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="Miniscript 組合器：用於組合多個條件的運算符">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">組合器</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">含義</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">說明</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">and_v(X, Y)</td>
-          <td class="py-2">X AND Y</td>
-          <td class="py-2">兩個條件都必須滿足</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">and_b(X, Y)</td>
-          <td class="py-2">X AND Y</td>
-          <td class="py-2">兩個條件都必須滿足（布林）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">or_b(X, Y)</td>
-          <td class="py-2">X OR Y</td>
-          <td class="py-2">至少一個條件滿足</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">or_d(X, Y)</td>
-          <td class="py-2">X OR Y</td>
-          <td class="py-2">優先嘗試 X</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">or_c(X, Y)</td>
-          <td class="py-2">X OR Y</td>
-          <td class="py-2">X 失敗時嘗試 Y</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">thresh(k, X, Y, ...)</td>
-          <td class="py-2">k-of-n</td>
-          <td class="py-2">至少 k 個條件滿足</td>
-        </tr>
-        <tr>
-          <td class="py-2 font-mono text-bitcoin-500">multi(k, KEY1, ...)</td>
-          <td class="py-2">k-of-n 多簽</td>
-          <td class="py-2">k 個簽名驗證</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">實際範例</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">2-of-3 多簽</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># Miniscript</p>
-    <p class="text-[var(--text-secondary)]">multi(2, Alice, Bob, Carol)</p>
-    <p class="text-[var(--text-tertiary)] mt-4 mb-2"># 編譯為 Script</p>
-    <p class="text-[var(--text-secondary)]">
-      OP_2 &lt;Alice&gt; &lt;Bob&gt; &lt;Carol&gt; OP_3 OP_CHECKMULTISIG
-    </p>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">帶超時的 2-of-2</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># Alice 和 Bob 一起，或者 1000 區塊後 Alice 單獨</p>
-    <p class="text-[var(--text-secondary)]">or_d(</p>
-    <p class="text-[var(--text-secondary)]">multi(2, Alice, Bob),</p>
-    <p class="text-[var(--text-secondary)]">and_v(pk(Alice), older(1000))</p>
-    <p class="text-[var(--text-secondary)]">)</p>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">閃電網路 HTLC</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># 提供原像可立即花費，或超時後退款</p>
-    <p class="text-[var(--text-secondary)]">or_d(</p>
-    <p class="text-[var(--text-secondary)]">and_v(pk(Receiver), sha256(H)),</p>
-    <p class="text-[var(--text-secondary)]">and_v(pk(Sender), after(1000000))</p>
-    <p class="text-[var(--text-secondary)]">)</p>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">企業金庫</h3>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2">
-      # 3-of-5 立即，或 2-of-5 + 1週延遲，或 1-of-5 + 1月延遲
-    </p>
-    <p class="text-[var(--text-secondary)]">or_d(</p>
-    <p class="text-[var(--text-secondary)]">multi(3, K1, K2, K3, K4, K5),</p>
-    <p class="text-[var(--text-secondary)]">or_d(</p>
-    <p class="text-[var(--text-secondary)]">and_v(multi(2, K1, K2, K3, K4, K5), older(1008)),</p>
-    <p class="text-[var(--text-secondary)]">
-      and_v(thresh(1, pk(K1), pk(K2), pk(K3), pk(K4), pk(K5)), older(4320))
-    </p>
-    <p class="text-[var(--text-secondary)]">)</p>
-    <p class="text-[var(--text-secondary)]">)</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">類型系統</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Miniscript 有嚴格的類型系統，確保生成的腳本是有效的：
-  </p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="Miniscript 類型系統：表達式類型及其堆疊行為">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">類型</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">含義</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">堆疊結果</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">B</td>
-          <td class="py-2">基礎表達式</td>
-          <td class="py-2">消耗輸入，產生 0 或 1</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">V</td>
-          <td class="py-2">驗證表達式</td>
-          <td class="py-2">成功時無輸出，失敗時中止</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono text-bitcoin-500">K</td>
-          <td class="py-2">密鑰表達式</td>
-          <td class="py-2">產生公鑰</td>
-        </tr>
-        <tr>
-          <td class="py-2 font-mono text-bitcoin-500">W</td>
-          <td class="py-2">包裝表達式</td>
-          <td class="py-2">消耗頂部元素</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">分析能力</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">花費成本分析</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Miniscript 可以自動計算每個花費路徑的成本：
-  </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">2-of-3 多簽成本分析</p>
-    <div class="space-y-2 text-sm text-[var(--text-secondary)]">
-      <p><strong>Script 大小：</strong> 105 bytes</p>
-      <p><strong>Witness 大小：</strong> 1 + 72 + 72 = 145 bytes</p>
-      <p><strong>總 vBytes：</strong> ~105 + 145/4 = 141 vBytes</p>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">安全屬性</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">Miniscript 可以驗證以下安全屬性：</p>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">共識有效性</strong
-        >：腳本符合比特幣共識規則</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">標準性</strong
-        >：腳本符合標準性規則，可被轉發</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">可塑性</strong
-        >：見證資料是否可被第三方修改</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">時間鎖混合</strong
-        >：區塊高度和時間戳是否混用</span
-      >
-    </li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">Policy 語言</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Policy 是比 Miniscript 更高層的抽象，描述「想要什麼」而不是「如何實現」：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># Policy（描述意圖）</p>
-    <p class="text-[var(--text-secondary)]">or(99@pk(A), 1@and(pk(B), older(1000)))</p>
-    <p class="text-[var(--text-tertiary)] mt-4 mb-2"># 編譯為 Miniscript（最佳化實現）</p>
-    <p class="text-[var(--text-secondary)]">or_d(pk(A), and_v(pk(B), older(1000)))</p>
-    <p class="text-[var(--text-tertiary)] mt-2"># 99% 機率走 A 路徑，最佳化為主路徑</p>
-  </div>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Policy 編譯器會根據提供的機率最佳化生成最高效的 Miniscript。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">Output Descriptors</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Miniscript 通常與 Output Descriptors 一起使用，完整描述如何生成地址：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># P2WSH 包裝的 Miniscript</p>
-    <p class="text-[var(--text-secondary)]">wsh(multi(2, xpub.../0/*, xpub.../0/*, xpub.../0/*))</p>
-    <p class="text-[var(--text-tertiary)] mt-4 mb-2"># Taproot 包裝的 Miniscript</p>
-    <p class="text-[var(--text-secondary)]">tr(KEY, multi_a(2, KEY1, KEY2))</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">Taproot 與 Miniscript</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Taproot 引入了新的腳本功能，Miniscript 也相應擴展：
-  </p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm"
-      aria-label="Taproot 與 Miniscript：SegWit v0 和 Tapscript 的特性比較"
-    >
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">SegWit v0</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">Tapscript</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">多簽</td>
-          <td class="py-2 font-mono">multi(k, ...)</td>
-          <td class="py-2 font-mono text-green-500">multi_a(k, ...)</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">簽名驗證</td>
-          <td class="py-2">ECDSA</td>
-          <td class="py-2 text-green-500">Schnorr</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">腳本大小限制</td>
-          <td class="py-2">10,000 bytes</td>
-          <td class="py-2 text-green-500">無限制</td>
-        </tr>
-        <tr>
-          <td class="py-2">操作碼限制</td>
-          <td class="py-2">201 個</td>
-          <td class="py-2 text-green-500">無限制</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">工具與實現</h2>
-
-  <div class="not-prose mb-6 space-y-4">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <p class="font-semibold text-[var(--text-primary)]">Bitcoin Core</p>
-      <p class="text-sm text-[var(--text-secondary)] mt-1">
-        從 v24.0 開始支援 Miniscript descriptors
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <p class="font-semibold text-[var(--text-primary)]">rust-miniscript</p>
-      <p class="text-sm text-[var(--text-secondary)] mt-1">Rust 實現，包含 Policy 編譯器</p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <p class="font-semibold text-[var(--text-primary)]">Liana Wallet</p>
-      <p class="text-sm text-[var(--text-secondary)] mt-1">使用 Miniscript 的繼承錢包</p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <p class="font-semibold text-[var(--text-primary)]">min.sc</p>
-      <p class="text-sm text-[var(--text-secondary)] mt-1">線上 Miniscript 編譯器和分析工具</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">應用場景</h2>
-
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">繼承規劃</strong
-        >：時間鎖配合多重簽名的資產傳承</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">企業金庫</strong
-        >：多層次的簽名和時間鎖要求</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">閃電網路</strong>：複雜的 HTLC 和懲罰機制</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span><strong class="text-[var(--text-primary)]">託管服務</strong>：用戶最終控制權的保障</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">+</span>
-      <span><strong class="text-[var(--text-primary)]">DLC</strong>：離散日誌合約的條件執行</span>
-    </li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">相關資源</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>延伸閱讀與來源</h2>
+  <ul>
     <li>
-      * <a
-        href="/learn/advanced/script-language"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >Script 語言</a
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0379.md">BIP-379：Miniscript</a>
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bitcoin/blob/master/doc/descriptors.md"
+        >Bitcoin Core：Support for Output Descriptors（含衰減多簽範例）</a
       >
     </li>
     <li>
-      * <a
-        href="/learn/advanced/taproot"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >Taproot 升級</a
-      >
+      Bitcoin Core 發行說明：<a href="https://bitcoincore.org/en/releases/24.0.1/">24.0.1</a>、<a
+        href="https://bitcoincore.org/en/releases/25.0/">25.0</a
+      >、<a href="https://bitcoincore.org/en/releases/26.0/">26.0</a>
     </li>
+    <li><a href="https://bitcoin.sipa.be/miniscript/">Miniscript 參考網站與線上編譯器</a></li>
     <li>
-      * <a
-        href="/learn/intermediate/multisig"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >多簽錢包入門</a
-      >
-    </li>
-    <li>
-      * <a
-        href="/learn/intermediate/timelock"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >時間鎖機制</a
-      >
-    </li>
-  </ul>
-
-  <div class="mt-8 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>延伸閱讀：</strong> 查看
       <a
-        href="https://bitcoin.sipa.be/miniscript/"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="underline hover:no-underline"
+        href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch07_authorization-authentication.adoc"
+        >Mastering Bitcoin 第三版第 7 章：授權與驗證（Script 基礎）</a
       >
-        Miniscript 官方網站
-      </a>
-      了解完整的語法和分析工具。
-    </p>
-  </div>
+    </li>
+    <li>
+      站內：<a href="/tech/bitcoin-core/miniscript/">Miniscript 技術頁</a>、<a
+        href="/tech/bitcoin-core/descriptors/">錢包描述符</a
+      >、<a href="/tech/bitcoin-core/script-path/">Script Path</a>、<a
+        href="/tech/bitcoin-core/timelock/">時間鎖</a
+      >
+    </li>
+  </ul>
 </ArticleLayout>

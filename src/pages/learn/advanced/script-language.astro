@@ -1,310 +1,341 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Bc2StackRun from '@/components/doc/Bc2StackRun.astro';
+
+const SCRIPT = [
+  'OP_IF',
+  '<本人公鑰>',
+  'OP_CHECKSIG',
+  'OP_ELSE',
+  '<52560>',
+  'OP_CSV',
+  'OP_DROP',
+  '<繼承人公鑰>',
+  'OP_CHECKSIG',
+  'OP_ENDIF',
+];
+
+const programs = [
+  {
+    name: '本人花費',
+    parts: [
+      { phase: '見證（花費者提供，底 → 頂）', tokens: ['<本人簽名>', '1'] },
+      { phase: 'witnessScript（鎖）', tokens: SCRIPT },
+    ],
+    steps: [
+      {
+        at: null,
+        stack: [],
+        note: '見證元素先放上堆疊，再執行 witnessScript。最後推入的 <code>1</code> 用來選分支。',
+      },
+      { at: [0, 0], stack: ['<本人簽名>'], note: '推入本人的簽名。' },
+      { at: [0, 1], stack: ['<本人簽名>', '1'], note: '推入 1，表示要走 IF 分支。' },
+      {
+        at: [1, 0],
+        stack: ['<本人簽名>'],
+        note: '<code>OP_IF</code> 彈出頂端的 1：非零，執行 IF 到 ELSE 之間的程式。',
+      },
+      { at: [1, 1], stack: ['<本人簽名>', '<本人公鑰>'], note: '推入腳本裡寫死的本人公鑰。' },
+      {
+        at: [1, 2],
+        stack: ['1'],
+        note: '<code>OP_CHECKSIG</code> 驗證簽名，有效就推入 1。',
+      },
+      {
+        at: [1, 3],
+        stack: ['1'],
+        note: '<code>OP_ELSE</code>：IF 分支已執行，ELSE 到 ENDIF 之間的五個元素全部略過。',
+      },
+      { at: [1, 9], stack: ['1'], note: '<code>OP_ENDIF</code> 結束條件區塊。' },
+      { at: null, stack: ['1'], note: '<strong>成功</strong>：堆疊只剩一個非零值。' },
+    ],
+  },
+  {
+    name: '繼承人：太早',
+    parts: [
+      { phase: '見證（底 → 頂）', tokens: ['<繼承人簽名>', '(空)'] },
+      { phase: 'witnessScript（鎖）', tokens: SCRIPT },
+    ],
+    steps: [
+      {
+        at: null,
+        stack: [],
+        note: '這筆花費交易的輸入 nSequence 設為 1000：輸出只確認了 1,000 個區塊。',
+      },
+      { at: [0, 0], stack: ['<繼承人簽名>'], note: '推入繼承人的簽名。' },
+      {
+        at: [0, 1],
+        stack: ['<繼承人簽名>', '(空)'],
+        note: '推入空元素（數值 0），表示要走 ELSE 分支。',
+      },
+      {
+        at: [1, 0],
+        stack: ['<繼承人簽名>'],
+        note: '<code>OP_IF</code> 彈出 0：略過 IF 分支，跳到 ELSE 之後。',
+      },
+      {
+        at: [1, 3],
+        stack: ['<繼承人簽名>'],
+        note: '<code>OP_ELSE</code>：從這裡開始執行。',
+      },
+      { at: [1, 4], stack: ['<繼承人簽名>', '52560'], note: '推入相對時間鎖 52,560 個區塊。' },
+      {
+        at: [1, 5],
+        stack: ['<繼承人簽名>', '52560'],
+        note: '<code>OP_CHECKSEQUENCEVERIFY</code> 比較輸入的 nSequence（1000）與堆疊頂端（52560）：1000 &lt; 52560，<strong>腳本立刻失敗</strong>。',
+        fail: true,
+      },
+      {
+        at: null,
+        stack: ['<繼承人簽名>', '52560'],
+        note: '<strong>失敗</strong>：交易無效，節點不會轉發，礦工也不能打包。',
+        fail: true,
+      },
+    ],
+  },
+  {
+    name: '繼承人：一年後',
+    parts: [
+      { phase: '見證（底 → 頂）', tokens: ['<繼承人簽名>', '(空)'] },
+      { phase: 'witnessScript（鎖）', tokens: SCRIPT },
+    ],
+    steps: [
+      {
+        at: null,
+        stack: [],
+        note: '同一個見證，但這次 nSequence 設為 52560，而且輸出已確認超過 52,560 個區塊。',
+      },
+      { at: [0, 0], stack: ['<繼承人簽名>'], note: '推入繼承人的簽名。' },
+      { at: [0, 1], stack: ['<繼承人簽名>', '(空)'], note: '推入空元素，選 ELSE 分支。' },
+      { at: [1, 0], stack: ['<繼承人簽名>'], note: '<code>OP_IF</code> 彈出 0，略過 IF 分支。' },
+      { at: [1, 3], stack: ['<繼承人簽名>'], note: '<code>OP_ELSE</code>：從這裡開始執行。' },
+      { at: [1, 4], stack: ['<繼承人簽名>', '52560'], note: '推入 52560。' },
+      {
+        at: [1, 5],
+        stack: ['<繼承人簽名>', '52560'],
+        note: '<code>OP_CSV</code>：nSequence 52560 ≥ 52560，通過。它只檢查、不移除元素。',
+      },
+      {
+        at: [1, 6],
+        stack: ['<繼承人簽名>'],
+        note: '<code>OP_DROP</code> 丟掉用完的 52560，否則它會留在堆疊上。',
+      },
+      {
+        at: [1, 7],
+        stack: ['<繼承人簽名>', '<繼承人公鑰>'],
+        note: '推入繼承人公鑰。',
+      },
+      { at: [1, 8], stack: ['1'], note: '<code>OP_CHECKSIG</code> 驗證簽名成功，推入 1。' },
+      { at: [1, 9], stack: ['1'], note: '<code>OP_ENDIF</code>。' },
+      { at: null, stack: ['1'], note: '<strong>成功</strong>。' },
+    ],
+  },
+];
 ---
 
 <ArticleLayout
   title="Script 語言"
-  description="深入學習比特幣的腳本語言，了解如何使用操作碼創建複雜的支付條件。"
+  description="比特幣腳本的進階用法：OP_IF 分支、CLTV 與 CSV 時間鎖、雜湊鎖、多簽的怪癖、共識與轉發政策的上限，以及腳本放在 P2SH、P2WSH、Tapscript 時有什麼不同。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '深入技術', href: '/learn/advanced/' },
     { label: 'Script 語言' },
   ]}
   difficulty="advanced"
-  readingTime="30 分鐘"
+  readingTime="14 分鐘"
+  tags={['Script', 'OP_IF', 'CLTV', 'CSV', 'HTLC', 'Tapscript']}
   prevPage={{ title: '深入技術', href: '/learn/advanced/' }}
   nextPage={{ title: 'Taproot 升級', href: '/learn/advanced/taproot' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">深入 Bitcoin Script</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Bitcoin Script 是一種專門為比特幣設計的腳本語言。它故意被設計為圖靈不完備，
-    以確保腳本執行的可預測性和安全性。本章將深入探討 Script 的完整操作碼集和高級用法。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 進階腳本靠三種積木組合：<strong>簽名檢查</strong>、<strong>時間鎖</strong
+      >（CLTV／CSV）與<strong>雜湊鎖</strong>，再用 <code>OP_IF</code> 把它們接成「這條或那條」。
+    </p>
+    <p>
+      ② 同一段腳本可以放在不同位置：P2SH 的 redeemScript、P2WSH 的 witnessScript、Taproot
+      的葉子。位置決定了費用、上限與可用的操作碼。
+    </p>
+    <p>
+      ③ 上限分兩層：<strong>共識</strong>決定區塊是否有效，<strong>轉發政策</strong
+      >決定節點願不願意轉發。新操作碼只能透過軟分叉加入。
+    </p>
+  </TLDR>
+
+  <h2>這篇從哪裡接著講</h2>
+  <p>
+    <a href="/learn/intermediate/script-basics/">腳本系統基礎</a
+    >介紹了堆疊怎麼運作、常用操作碼和五種標準鎖。這篇假設你已經看過，接著談怎麼把幾個條件組合成一段腳本、執行時哪些地方會失敗，以及腳本放在不同輸出類型裡時規則有什麼不同。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">操作碼分類</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">常量操作碼</h3>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="常量操作碼：用於推入常量值到堆疊的操作碼"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">操作碼</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">十六進制</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">描述</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_0 / OP_FALSE</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">0x00</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">推入空位元組數組</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_1 - OP_16</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">0x51-0x60</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">推入數字 1-16</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_1NEGATE</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">0x4f</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">推入 -1</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">PUSHDATA1/2/4</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">0x4c-0x4e</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">推入指定長度的資料</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">堆疊操作</h3>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="堆疊操作：用於操作堆疊元素的操作碼"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">操作碼</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">描述</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">堆疊變化</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_DUP</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">複製頂部元素</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">[x] → [x, x]</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_DROP</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">移除頂部元素</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">[x] → []</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_SWAP</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">交換頂部兩個元素</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">[x, y] → [y, x]</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_ROT</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">旋轉頂部三個元素</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">[x, y, z] → [y, z, x]</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_2DUP</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">複製頂部兩個元素</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">[x, y] → [x, y, x, y]</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_PICK</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">複製第 n 個元素到頂部</td>
-          <td class="px-4 py-3 font-mono text-[var(--text-tertiary)]">[..., x, n] → [..., x, x]</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">加密操作</h3>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="加密操作：用於雜湊和簽名驗證的操作碼"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">操作碼</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">描述</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_SHA256</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">SHA-256 雜湊</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_RIPEMD160</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">RIPEMD-160 雜湊</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_HASH160</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">SHA256 + RIPEMD160</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_HASH256</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">雙重 SHA256</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_CHECKSIG</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">驗證 ECDSA 簽名</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_CHECKSIGVERIFY</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">驗證簽名，失敗則終止</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 font-mono text-bitcoin-500">OP_CHECKMULTISIG</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">驗證 M-of-N 多重簽名</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">高級腳本模式</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">
-    雜湊時間鎖定合約 (HTLC)
-  </h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    HTLC 是閃電網路的核心構建塊，允許原子交換和跨鏈交易：
+  <h2>分支：OP_IF 由花費者選路</h2>
+  <p>
+    <code>OP_IF</code> 彈出堆疊頂端：非零就執行到 <code>OP_ELSE</code>，否則跳到 <code>OP_ELSE</code
+    > 之後。選哪條路的那個值是<strong>花費者</strong
+    >放進見證的，所以腳本作者要保證每一條分支自己都夠安全，不能指望花費者「選對」。
   </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`OP_IF
-    OP_SHA256 <secret_hash> OP_EQUALVERIFY
-    <接收方公鑰> OP_CHECKSIG
-OP_ELSE
-    <超時區塊> OP_CHECKLOCKTIMEVERIFY OP_DROP
-    <發送方公鑰> OP_CHECKSIG
-OP_ENDIF
-
-用途：
-- 接收方提供 secret 可立即花費
-- 超時後發送方可取回資金`}
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">閃電網路承諾交易</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    這是閃電網路通道中使用的腳本模式：
+  <p>
+    下面是一個常見的繼承安排：本人隨時可以花，繼承人要等輸出確認滿 52,560 個區塊（144 ×
+    365，約一年）。逐步執行三種情況，看第二種在哪一步失敗。
   </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`# 可撤銷的輸出
-OP_IF
-    <revocation_pubkey>
-OP_ELSE
-    <to_self_delay> OP_CHECKSEQUENCEVERIFY OP_DROP
-    <local_delayed_pubkey>
-OP_ENDIF
-OP_CHECKSIG
 
-用途：
-- 對方使用撤銷密鑰可立即花費（懲罰機制）
-- 自己需要等待延遲後才能花費`}
-    </pre>
-  </div>
+  <Bc2StackRun
+    label="Fig. 1"
+    title="同一段腳本，三種花費"
+    programs={programs as any}
+    caption="見證元素由底到頂列出。OP_CSV 只比較、不移除元素，所以後面一定跟著 OP_DROP。在 Tapscript 裡，OP_IF 的參數必須剛好是空元素或 0x01（MINIMALIF），其他值直接讓腳本失敗。"
+  />
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Vault 保險庫</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">使用時間鎖實現的冷存儲保護機制：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`OP_IF
-    # 緊急恢復路徑 - 需要所有密鑰
-    <恢復公鑰1> OP_CHECKSIGVERIFY
-    <恢復公鑰2> OP_CHECKSIGVERIFY
-    <恢復公鑰3> OP_CHECKSIG
-OP_ELSE
-    # 正常花費路徑 - 需要延遲
-    <144區塊> OP_CHECKSEQUENCEVERIFY OP_DROP
-    <熱錢包公鑰> OP_CHECKSIG
-OP_ENDIF`}
-    </pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">腳本限制</h2>
-  <div class="p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30 mb-8">
-    <div class="space-y-2 text-sm text-yellow-700 dark:text-yellow-400">
-      <p><strong>大小限制：</strong> 腳本最大 10,000 位元組</p>
-      <p><strong>堆疊限制：</strong> 最多 1,000 個元素，每個元素最大 520 位元組</p>
-      <p><strong>操作碼限制：</strong> 最多 201 個非推送操作碼</p>
-      <p><strong>多重簽名：</strong> 最多 20 個公鑰</p>
-      <p><strong>禁用操作碼：</strong> OP_CAT, OP_MUL, OP_DIV 等已被禁用</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Script 演進</h2>
-  <div class="space-y-4 mb-8">
-    <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--bg-secondary)]">
-      <div class="w-16 text-sm font-bold text-bitcoin-500">2012</div>
-      <div>
-        <h3 class="font-semibold text-[var(--text-primary)]">P2SH (BIP-16)</h3>
-        <p class="text-sm text-[var(--text-secondary)]">允許將複雜腳本封裝在雜湊中</p>
-      </div>
-    </div>
-    <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--bg-secondary)]">
-      <div class="w-16 text-sm font-bold text-bitcoin-500">2015</div>
-      <div>
-        <h3 class="font-semibold text-[var(--text-primary)]">CLTV (BIP-65)</h3>
-        <p class="text-sm text-[var(--text-secondary)]">添加絕對時間鎖</p>
-      </div>
-    </div>
-    <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--bg-secondary)]">
-      <div class="w-16 text-sm font-bold text-bitcoin-500">2016</div>
-      <div>
-        <h3 class="font-semibold text-[var(--text-primary)]">CSV (BIP-112)</h3>
-        <p class="text-sm text-[var(--text-secondary)]">添加相對時間鎖</p>
-      </div>
-    </div>
-    <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--bg-secondary)]">
-      <div class="w-16 text-sm font-bold text-bitcoin-500">2017</div>
-      <div>
-        <h3 class="font-semibold text-[var(--text-primary)]">SegWit (BIP-141)</h3>
-        <p class="text-sm text-[var(--text-secondary)]">新的腳本版本系統</p>
-      </div>
-    </div>
-    <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--bg-secondary)]">
-      <div class="w-16 text-sm font-bold text-bitcoin-500">2021</div>
-      <div>
-        <h3 class="font-semibold text-[var(--text-primary)]">Taproot (BIP-341/342)</h3>
-        <p class="text-sm text-[var(--text-secondary)]">Schnorr 簽名和 Tapscript</p>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">延伸閱讀</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/learn/advanced/taproot"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >Taproot 升級</a
-        >：了解最新的腳本能力</span
-      >
+  <h2>時間鎖：腳本只負責檢查</h2>
+  <p>
+    時間鎖操作碼不會去讀「現在幾點」。腳本執行時看不到鏈的狀態，只能看到正在被驗證的交易。所以做法是兩層：
+  </p>
+  <ul>
+    <li>
+      <strong>交易欄位</strong>：<code>nLockTime</code>（絕對）與輸入的 <code>nSequence</code
+      >（相對，BIP-68）由共識直接執行，未到期的交易不能進區塊。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/books/programming-bitcoin"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >Bitcoin 程式設計</a
-        >：從零實作腳本解釋器</span
-      >
+    <li>
+      <strong>腳本操作碼</strong>：<code>OP_CHECKLOCKTIMEVERIFY</code>（<a href="/bips/bip-0065/"
+        >BIP-65</a
+      >，2015 年）與 <code>OP_CHECKSEQUENCEVERIFY</code>（<a href="/bips/bip-0112/">BIP-112</a
+      >，2016 年）只檢查「這筆交易的欄位至少是某個值」，不夠就失敗。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0341"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-341</a
-        >：Taproot 完整規範</span
+  </ul>
+  <p>
+    兩者合起來，就變成「花費這個輸出的交易必須鎖到某個時間之後」。兩個操作碼都是重新定義原本的
+    <code>OP_NOP2</code>、<code>OP_NOP3</code
+    >，所以舊節點把它們當成什麼都不做，新規則只會讓更少交易有效，這是軟分叉能相容的原因。數值怎麼換算見<a
+      href="/learn/intermediate/timelock/">時間鎖機制</a
+    >。
+  </p>
+
+  <h2>雜湊鎖與 HTLC</h2>
+  <p>
+    <code>OP_SHA256 &lt;H&gt; OP_EQUALVERIFY</code> 要求花費者給出一個雜湊後等於 H 的值（原像）。原像一旦用在鏈上就公開了，任何看到的人都知道它。閃電網路的
+    HTLC 就是利用這點：收款方用原像領錢的同時，也把原像交給了上一跳。
+  </p>
+  <pre><code>{`OP_IF
+    OP_SHA256 <payment_hash> OP_EQUALVERIFY
+    <收款方公鑰> OP_CHECKSIG          # 見證：<簽名> <原像> 1
+OP_ELSE
+    <到期高度> OP_CHECKLOCKTIMEVERIFY OP_DROP
+    <付款方公鑰> OP_CHECKSIG          # 見證：<簽名> <空>
+OP_ENDIF`}</code></pre>
+  <p>
+    兩條分支都附了簽名檢查。只有雜湊鎖的輸出，任何看到原像的人（包括礦工）都能搶先花掉。閃電網路實際用的腳本更複雜，見<a
+      href="/tech/lightning/htlc-scripts/">HTLC 腳本</a
+    >。
+  </p>
+
+  <h2>多簽的一個歷史怪癖</h2>
+  <p>
+    傳統的 <code>OP_CHECKMULTISIG</code> 會比應有的多彈出一個元素，這是最早實作的錯誤，因為改掉會是硬分叉，所以一直保留。花費者必須在簽名前面多放一個空元素；SegWit
+    之後這個元素還被規定必須是空的（NULLDUMMY）。另外它要求簽名順序與公鑰順序一致，驗證時可能要逐一嘗試配對。
+  </p>
+  <p>
+    Tapscript 乾脆停用了 <code>OP_CHECKMULTISIG</code>，改用 <code>OP_CHECKSIGADD</code
+    >：每把公鑰配一個簽名或一個空元素，有效就計數加一，最後比較總數。每個簽名只驗一次，也就能批次驗證。
+  </p>
+
+  <h2>腳本放在哪裡</h2>
+  <p>
+    早期的輸出把整段腳本寫在 scriptPubKey
+    裡，付款方必須知道收款方的條件。後來的做法是只在輸出裡放雜湊或公鑰，條件留到花費時才揭露：
+  </p>
+  <ul>
+    <li>
+      <strong>P2SH</strong>（<a href="/bips/bip-0016/">BIP-16</a>，2012 年）：輸出放 20 bytes
+      的腳本雜湊，花費時在 scriptSig 揭露 redeemScript。
+    </li>
+    <li>
+      <strong>P2WSH</strong>（<a href="/bips/bip-0141/">BIP-141</a>，2017 年）：輸出放 32 bytes 的
+      SHA-256，腳本放在見證最後一個元素，以四分之一的權重計費。
+    </li>
+    <li>
+      <strong>Tapscript</strong>（<a href="/bips/bip-0342/">BIP-342</a>，2021 年）：腳本是 Taproot
+      腳本樹的一片葉子，只揭露用到的那一片，其他條件永遠不上鏈。見<a href="/learn/advanced/taproot/"
+        >Taproot 升級</a
+      >。
+    </li>
+  </ul>
+
+  <h2>上限：共識與政策</h2>
+  <p>
+    下面這些是<strong>共識</strong>上限，違反的區塊無效。傳統腳本與 P2WSH 適用：腳本最大 10,000
+    bytes、每段最多 201 個非 push 操作碼；所有版本都適用：單一堆疊元素最大 520
+    bytes、主堆疊加替代堆疊最多 1,000 個元素。Tapscript 取消了 10,000 bytes 與 201
+    個操作碼的限制，改成與見證大小成比例的簽名預算。
+  </p>
+  <p>
+    <strong>轉發政策</strong>更嚴：例如 P2WSH 的 witnessScript 標準上限是 3,600 bytes、scriptSig
+    最多 1,650 bytes。不符合政策的交易仍可能有效，但多數節點不會轉發，要直接交給礦工。完整列表見<a
+      href="/tech/bitcoin-core/script/">比特幣腳本</a
+    >與<a href="/tech/bitcoin-core/standardness/">標準性規則</a>。
+  </p>
+
+  <h2>被停用的操作碼與升級點</h2>
+  <p>
+    <code>OP_CAT</code>、<code>OP_MUL</code>、<code>OP_SUBSTR</code>
+    等操作碼在 2010 年被停用，出現在傳統或 SegWit v0 腳本裡就讓腳本失敗。之後的新功能都是透過軟分叉「收緊」既有的空位加入：
+  </p>
+  <ul>
+    <li>傳統腳本用的是 <code>OP_NOP1</code>–<code>OP_NOP10</code>，CLTV 與 CSV 各用掉一個。</li>
+    <li>
+      Tapscript 把許多未定義的操作碼改成 <code>OP_SUCCESSx</code
+      >：腳本只要含有它就無條件成功。未來的軟分叉可以替它定義新語意，舊節點仍視為有效。
+    </li>
+  </ul>
+  <p>
+    社群討論中的提案，例如 <code>OP_CHECKTEMPLATEVERIFY</code>（BIP-119）與 Tapscript 裡的
+    <code>OP_CAT</code>（BIP-347），撰寫本文時（2026 年 12 月）都尚未啟用。各提案的設計與爭議見<a
+      href="/tech/bitcoin-core/op-ctv/">OP_CTV</a
+    >。
+  </p>
+
+  <h2>自己寫腳本之前</h2>
+  <p>
+    手寫腳本很容易留下漏洞：漏了 <code>OP_DROP</code
+    >、某條分支沒有簽名檢查、把區塊高度與時間戳混用。實務上會先用
+    <a href="/learn/advanced/miniscript/">Miniscript</a>
+    描述條件，由工具產生腳本並分析每條花費路徑，再用<a href="/learn/advanced/output-descriptors/"
+      >輸出描述符</a
+    >備份。上鏈前先在 signet 或 regtest 測過，並用 <code>testmempoolaccept</code> 檢查政策。
+  </p>
+
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://github.com/bitcoin/bitcoin/blob/master/src/script/script.h"
+        >Bitcoin Core <code>src/script/script.h</code></a
+      >：操作碼定義與各項上限常數
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0065.mediawiki">BIP-65</a>、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0112.mediawiki">BIP-112</a
+      >：CLTV 與 CSV
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0016.mediawiki">BIP-16</a>、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki">BIP-141</a
+      >：P2SH 與見證腳本
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki">BIP-342</a
+      >：Tapscript 的規則與資源限制
+    </li>
+    <li>
+      <a
+        href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch07_authorization-authentication.adoc"
+        >Mastering Bitcoin 第 3 版 第 7 章</a
+      >：授權與驗證，含條件分支與時間鎖範例
+    </li>
+    <li>
+      站內：<a href="/tech/bitcoin-core/script/">比特幣腳本</a>、<a
+        href="/tech/bitcoin-core/script-validation/">腳本驗證</a
+      >、<a href="/tech/bitcoin-core/timelock/">時間鎖</a>、<a
+        href="/tech/bitcoin-core/scriptpubkey-types/">scriptPubKey 類型</a
       >
     </li>
   </ul>

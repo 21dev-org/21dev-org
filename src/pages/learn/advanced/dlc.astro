@@ -1,498 +1,467 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
 ---
 
 <ArticleLayout
   title="謹慎日誌合約（DLC）"
-  description="DLC 是一種在比特幣上建立智能合約的方式，使用預言機（Oracle）簽章來決定合約結果，同時保持交易隱私，預言機無法得知合約內容或參與者身份。"
+  description="兩個人怎麼只靠一位預言機的 Schnorr 簽章在比特幣上結算一份條件合約：資金交易、每個結果一筆 CET、適配器簽章、退款路徑與數值結果的位數拆分，附互動結算曲線。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '深入技術', href: '/learn/advanced/' },
     { label: 'DLC' },
   ]}
   difficulty="advanced"
-  readingTime="30 分鐘"
-  prevPage={{ title: 'CoinJoin', href: '/learn/advanced/coinjoin' }}
-  nextPage={{ title: '返回深入技術', href: '/learn/advanced/' }}
+  tags={['DLC', '預言機', 'Schnorr', '適配器簽章']}
+  readingTime="15 分鐘"
+  prevPage={{ title: 'CoinJoin 隱私技術', href: '/learn/advanced/coinjoin' }}
+  nextPage={{ title: '深入技術', href: '/learn/advanced/' }}
 >
-  <h2 id="what-is-dlc">什麼是 DLC？</h2>
-
-  <p>
-    Discreet Log Contracts（離散對數合約）由 Tadge Dryja 在 2017 年提出，
-    是一種利用預言機簽章來執行條件支付的比特幣智能合約協議。
-  </p>
-
-  <div class="not-prose my-8 p-6 rounded-xl bg-bitcoin-500/5 border border-bitcoin-500/20">
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">DLC 核心特點</h3>
-    <ul class="space-y-2 text-[var(--text-secondary)]">
-      <li class="flex items-start gap-2">
-        <span class="text-bitcoin-500">*</span>
-        <span><strong>隱私保護</strong>：預言機不知道合約存在或內容</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-bitcoin-500">*</span>
-        <span><strong>無需託管</strong>：資金鎖定在 2-of-2 多簽，沒有第三方控制</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-bitcoin-500">*</span>
-        <span><strong>鏈上隱私</strong>：執行後的交易看起來像普通支付</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-bitcoin-500">*</span>
-        <span><strong>可擴展</strong>：可處理複雜的多結果合約</span>
-      </li>
-    </ul>
-  </div>
-
-  <h2 id="how-it-works">運作原理</h2>
-
-  <h3>基本概念</h3>
-
-  <p>DLC 利用 Schnorr 簽章的數學特性，結合預言機的預先承諾（commitment）來建立合約：</p>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">關鍵角色</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>參與者：
-┌─────────────────────────────────────────────────┐
-│ Alice（合約方 A）                                │
-│ * 提供資金                                       │
-│ * 建構和簽署 CET（Contract Execution Tx）        │
-└─────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────┐
-│ Bob（合約方 B）                                  │
-│ * 提供資金                                       │
-│ * 建構和簽署 CET                                 │
-└─────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────┐
-│ Oracle（預言機）                                 │
-│ * 發布事件公告和承諾點                           │
-│ * 事件發生後發布簽章                             │
-│ * 不知道有合約使用其簽章                         │
-└─────────────────────────────────────────────────┘</code></pre>
-  </div>
-
-  <h3>Adaptor Signatures（適配器簽章）</h3>
-
-  <p>
-    DLC 的核心技術是 Adaptor Signatures，這是一種「不完整」的簽章，
-    需要額外的秘密值才能變成有效簽章：
-  </p>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">Adaptor Signature 原理</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>// Schnorr 簽章：s = k + H(R||P||m) * x
-// 其中 k 是 nonce，x 是私鑰，R = k*G
-
-// Adaptor Signature 加入一個「適配點」T = t*G
-// 預簽章：s' = k + H(R+T||P||m) * x
-
-// 完整簽章需要秘密 t：
-// s = s' + t
-
-驗證流程：
-┌─────────────────────────────────────────────────┐
-│ 1. 預言機發布承諾點 R_oracle                     │
-│    R_oracle = k_oracle * G（k_oracle 保密）      │
-│                                                 │
-│ 2. 預言機為每個可能結果 i 計算：                 │
-│    T_i = R_oracle + H(R_oracle||i) * P_oracle    │
-│                                                 │
-│ 3. Alice 和 Bob 使用 T_i 建立適配器簽章          │
-│                                                 │
-│ 4. 預言機發布結果 i 的簽章 s_oracle              │
-│    此簽章揭露了秘密 t_i                          │
-│                                                 │
-│ 5. 知道 t_i 的一方可以完成交易簽章               │
-└─────────────────────────────────────────────────┘</code></pre>
-  </div>
-
-  <h2 id="contract-flow">合約執行流程</h2>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">完整流程</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>階段 1：預言機公告
-┌─────────────────────────────────────────────────┐
-│ Oracle 發布事件公告：                            │
-│ * 事件 ID                                       │
-│ * 可能結果列表 [outcome_1, outcome_2, ...]       │
-│ * 承諾點 R_oracle                               │
-│ * 預計公告時間                                   │
-└─────────────────────────────────────────────────┘
-         ↓
-階段 2：合約建立
-┌─────────────────────────────────────────────────┐
-│ Alice 和 Bob 協商：                              │
-│ * 選擇預言機和事件                               │
-│ * 確定每個結果的支付分配                         │
-│ * 各自投入的資金數量                             │
-└─────────────────────────────────────────────────┘
-         ↓
-階段 3：Funding Transaction
-┌─────────────────────────────────────────────────┐
-│ 建立 Funding Tx：                                │
-│ * 輸入：Alice 的 UTXO + Bob 的 UTXO             │
-│ * 輸出：2-of-2 多簽（Alice + Bob）              │
-│                                                 │
-│ 注意：先建立 CET，再廣播 Funding Tx             │
-└─────────────────────────────────────────────────┘
-         ↓
-階段 4：Contract Execution Transactions (CET)
-┌─────────────────────────────────────────────────┐
-│ 為每個可能結果建立 CET：                         │
-│                                                 │
-│ CET_outcome_1:                                  │
-│   輸入：Funding Tx 輸出                          │
-│   輸出：Alice 得 X BTC，Bob 得 Y BTC            │
-│   需要：adaptor_sig_1 + oracle_sig_1            │
-│                                                 │
-│ CET_outcome_2:                                  │
-│   輸入：Funding Tx 輸出                          │
-│   輸出：Alice 得 A BTC，Bob 得 B BTC            │
-│   需要：adaptor_sig_2 + oracle_sig_2            │
-│                                                 │
-│ ... 更多結果 ...                                │
-└─────────────────────────────────────────────────┘
-         ↓
-階段 5：事件發生
-┌─────────────────────────────────────────────────┐
-│ Oracle 發布結果簽章：                            │
-│ * 觀察真實世界事件                               │
-│ * 發布對應結果的簽章 s_oracle                    │
-│ * 不知道有 DLC 使用此簽章                        │
-└─────────────────────────────────────────────────┘
-         ↓
-階段 6：合約執行
-┌─────────────────────────────────────────────────┐
-│ 任一方可以：                                     │
-│ 1. 取得 oracle 簽章                             │
-│ 2. 計算完整的 CET 簽章                          │
-│ 3. 廣播對應的 CET                               │
-│ 4. 根據結果分配資金                              │
-└─────────────────────────────────────────────────┘</code></pre>
-  </div>
-
-  <h2 id="example">實際範例：BTC/USD 價格合約</h2>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">價格對賭合約</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>場景：Alice 和 Bob 對 BTC 價格打賭
-* 目前價格：$50,000
-* 到期日：30 天後
-* Alice 認為會漲，Bob 認為會跌
-* 各投入 1 BTC
-
-結果定義（簡化為 5 個區間）：
-┌─────────────────────────────────────────────────┐
-│ 結果      │ 價格區間        │ Alice │ Bob    │
-│───────────│─────────────────│───────│────────│
-│ outcome_1 │ &lt; $40,000       │ 0 BTC │ 2 BTC  │
-│ outcome_2 │ $40,000-$50,000 │ 0.5   │ 1.5    │
-│ outcome_3 │ $50,000-$60,000 │ 1     │ 1      │
-│ outcome_4 │ $60,000-$70,000 │ 1.5   │ 0.5    │
-│ outcome_5 │ &gt; $70,000       │ 2 BTC │ 0 BTC  │
-└─────────────────────────────────────────────────┘
-
-Oracle 公告：
-&#123;
-  "event_id": "btc_usd_2024_01_30",
-  "outcomes": ["&lt;40k", "40k-50k", "50k-60k", "60k-70k", "&gt;70k"],
-  "maturity": "2024-01-30T00:00:00Z",
-  "oracle_pubkey": "02abc...",
-  "nonce_point": "03def..."
-&#125;
-
-30 天後，BTC = $65,000
-Oracle 發布 outcome_4 的簽章
-Alice 可以廣播 CET_4，獲得 1.5 BTC</code></pre>
-  </div>
-
-  <h2 id="numeric-outcomes">數值結果處理</h2>
-
-  <p>對於連續數值（如價格），為每個可能值建立 CET 不切實際。 DLC 使用數字分解技術來處理：</p>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">
-      數字分解（Digit Decomposition）
-    </h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>// 假設價格範圍 0-99999，精度為 1 美元
-// 直接方式需要 100,000 個 CET！
-
-// 數字分解：使用 base-10 表示
-// 價格 65432 = [6, 5, 4, 3, 2]
-// 只需要 5 個 Oracle 簽章點，每個 10 種可能
-
-Oracle 為每個數字位發布承諾：
-┌─────────────────────────────────────────────────┐
-│ digit_0 (萬位): R_0, outcomes [0,1,2,3,4,5,6,7,8,9]
-│ digit_1 (千位): R_1, outcomes [0,1,2,3,4,5,6,7,8,9]
-│ digit_2 (百位): R_2, outcomes [0,1,2,3,4,5,6,7,8,9]
-│ digit_3 (十位): R_3, outcomes [0,1,2,3,4,5,6,7,8,9]
-│ digit_4 (個位): R_4, outcomes [0,1,2,3,4,5,6,7,8,9]
-└─────────────────────────────────────────────────┘
-
-CET 數量計算：
-* 5 位數字 x 10 種值 = 50 個 adaptor points
-* 使用區間最佳化後可進一步減少
-* 比 100,000 個 CET 高效得多！
-
-Oracle 發布：
-s_0 = sign(6)  // 萬位
-s_1 = sign(5)  // 千位
-s_2 = sign(4)  // 百位
-s_3 = sign(3)  // 十位
-s_4 = sign(2)  // 個位
-// 組合得到 65432</code></pre>
-  </div>
-
-  <h2 id="multi-oracle">多預言機支援</h2>
-
-  <p>為了降低單一預言機風險，DLC 支援多種多預言機配置：</p>
-
-  <div class="not-prose my-8 grid md:grid-cols-2 gap-4">
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">N-of-N</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        所有預言機必須同意。提供最高安全性，但任一預言機離線會導致合約無法執行。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">K-of-N</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        需要 K 個預言機同意。例如 2-of-3 提供容錯能力，同時維持去中心化。
-      </p>
-    </div>
-  </div>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">多預言機實作</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>// 2-of-3 預言機配置
-oracles = [Oracle_A, Oracle_B, Oracle_C]
-
-// 建立 CET 需要任意兩個預言機的簽章組合
-combinations = [
-  (Oracle_A, Oracle_B),
-  (Oracle_A, Oracle_C),
-  (Oracle_B, Oracle_C)
-]
-
-// 每個結果需要 3 組 adaptor signatures
-// CET 可以用任意一組完成
-
-// 容錯：即使一個預言機離線或作惡，
-// 合約仍可用其他兩個執行</code></pre>
-  </div>
-
-  <h2 id="use-cases">應用場景</h2>
-
-  <div class="not-prose my-8 space-y-4">
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">金融衍生品</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        期貨、期權、差價合約（CFD）。用戶可以對資產價格進行對沖或投機，
-        無需信任交易對手或中央清算所。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">預測市場</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        對選舉、體育賽事、天氣等事件結果進行預測。 預言機報告結果，資金自動分配給正確預測者。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">保險合約</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        參數化保險，如航班延誤、天氣災害保險。 當觸發條件發生時自動理賠，無需傳統保險流程。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">託管服務</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        條件託管，當預言機確認條件滿足時釋放資金。 可用於跨境交易、里程碑付款等。
-      </p>
-    </div>
-  </div>
-
-  <h2 id="comparison">與其他方案比較</h2>
-
-  <div class="not-prose my-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border-collapse"
-      aria-label="DLC 與其他方案比較：DLC、傳統託管和以太坊智能合約的特性對比"
-    >
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">DLC</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">傳統託管</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">以太坊智能合約</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">託管風險</td>
-          <td class="p-3 text-green-500">無</td>
-          <td class="p-3 text-red-500">高</td>
-          <td class="p-3 text-yellow-500">智能合約風險</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">隱私性</td>
-          <td class="p-3 text-green-500">高</td>
-          <td class="p-3 text-red-500">低</td>
-          <td class="p-3 text-red-500">低</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">預言機知情</td>
-          <td class="p-3 text-green-500">否</td>
-          <td class="p-3 text-red-500">是</td>
-          <td class="p-3 text-red-500">是</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">鏈上足跡</td>
-          <td class="p-3 text-green-500">最小</td>
-          <td class="p-3 text-yellow-500">中等</td>
-          <td class="p-3 text-red-500">大</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">靈活性</td>
-          <td class="p-3 text-yellow-500">中等</td>
-          <td class="p-3 text-green-500">高</td>
-          <td class="p-3 text-green-500">最高</td>
-        </tr>
-        <tr>
-          <td class="p-3">預先定義結果</td>
-          <td class="p-3">必須</td>
-          <td class="p-3">不需要</td>
-          <td class="p-3">不需要</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 id="implementation">實作工具</h2>
-
-  <div class="not-prose my-8 space-y-4">
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">rust-dlc</h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-2">
-        Rust 實作的 DLC 函式庫，提供完整的協議支援。
-      </p>
-      <code class="text-xs bg-[var(--bg-primary)] px-2 py-1 rounded">
-        github.com/p2pderivatives/rust-dlc
-      </code>
-    </div>
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">bitcoin-s</h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-2">
-        Scala 比特幣函式庫，包含 DLC 支援和錢包功能。
-      </p>
-      <code class="text-xs bg-[var(--bg-primary)] px-2 py-1 rounded">
-        github.com/bitcoin-s/bitcoin-s
-      </code>
-    </div>
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">DLC.Link</h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-2">提供 DLC 基礎設施，簡化開發者整合。</p>
-      <code class="text-xs bg-[var(--bg-primary)] px-2 py-1 rounded"> dlc.link </code>
-    </div>
-  </div>
-
-  <h2 id="specifications">標準規格</h2>
-
-  <p>DLC 有一套正在發展的標準規格，類似閃電網路的 BOLT：</p>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">DLC 規格列表</h3>
-    <ul class="space-y-2 text-[var(--text-secondary)] text-sm">
-      <li>* <strong>DLC Spec 0</strong>：介紹和術語定義</li>
-      <li>* <strong>DLC Spec 1</strong>：Oracle 公告和簽章格式</li>
-      <li>* <strong>DLC Spec 2</strong>：合約協商協議</li>
-      <li>* <strong>DLC Spec 3</strong>：交易結構（Funding, CET, Refund）</li>
-      <li>* <strong>DLC Spec 4</strong>：P2P 訊息格式</li>
-      <li>* <strong>DLC Spec 5</strong>：數值結果處理</li>
-    </ul>
-    <p class="mt-4 text-xs text-[var(--text-tertiary)]">
-      規格文件：github.com/discreetlogcontracts/dlcspecs
+  <TLDR tone="bitcoin">
+    <p>
+      ① DLC 讓兩方把錢鎖進一個 2-of-2 輸出，事先為<strong>每個可能結果</strong
+      >簽好一筆分帳交易（CET），之後由預言機公布的結果決定哪一筆能用。
     </p>
-  </div>
+    <p>
+      ② 預言機只是<strong>公開簽一則訊息</strong
+      >，例如某個數值；它不知道有誰拿這個簽章結算合約，鏈上也看不出這是一份合約。
+    </p>
+    <p>
+      ③
+      風險集中在預言機：它若簽錯或簽兩個結果，合約就會照錯的結果結算，所以實務上會用多個預言機或門檻。
+    </p>
+  </TLDR>
 
-  <h2 id="challenges">挑戰與限制</h2>
+  <h2>要解決的問題</h2>
+  <p>
+    兩個人想依某個外部事件分錢，例如一場比賽的結果、某天某個指數的數值。比特幣腳本看不到鏈外的世界，直覺的做法是找一位第三方保管資金，但那等於把錢交給對方。
+  </p>
+  <p>
+    Tadge Dryja 在 2017 年的論文提出<strong>謹慎日誌合約</strong>（Discreet Log
+    Contracts）：第三方只負責<strong>公布結果並簽名</strong
+    >，從不經手資金，也不需要知道有哪些合約依賴它。論文用 discreet
+    指「外部觀察者察覺不到合約的存在」，發音也呼應它所依賴的離散對數（discrete log）。
+  </p>
 
-  <div class="not-prose my-8 p-6 rounded-xl bg-yellow-500/5 border border-yellow-500/20">
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">目前挑戰</h3>
-    <ul class="space-y-3 text-[var(--text-secondary)]">
-      <li class="flex items-start gap-2">
-        <span class="text-yellow-500 font-bold">1.</span>
-        <span
-          ><strong>預言機可用性</strong>：需要可靠的預言機服務，且預言機必須在預定時間發布簽章</span
+  <h2>三個角色</h2>
+  <ul>
+    <li>
+      <strong>預言機</strong>：事先公告「某時刻我會用這個 nonce 點 R
+      簽某個事件的結果」，時間到了發布簽章。它不和合約雙方互動。
+    </li>
+    <li>
+      <strong>Alice 與 Bob</strong>：各出擔保金放進同一個
+      <a href="/learn/intermediate/multisig/">2-of-2 多簽</a>
+      輸出，並約定每個結果下各拿多少。
+    </li>
+    <li>
+      <strong>區塊鏈</strong>：只看到一筆普通的多簽資金交易，和之後一筆普通的花費交易。
+    </li>
+  </ul>
+
+  <h2>為什麼能事先準備好每個結果</h2>
+  <p>
+    關鍵在 <a href="/bips/bip-0340/">Schnorr 簽章</a>的形式。預言機公鑰是 P，事先公告的 nonce 點是
+    R，對結果 m 的簽章是一個數字 s，滿足
+  </p>
+  <p class="text-center font-mono">s·G = R + H(R ‖ P ‖ m)·P</p>
+  <p>
+    右邊的每一項 Alice 和 Bob <strong>現在就算得出來</strong>：對每個可能的 m，兩人都能先算出點 S<sub
+      >m</sub
+    > = s<sub>m</sub>·G，雖然還不知道 s<sub>m</sub> 本身。這個點就是「結果 m 的鎖」。
+  </p>
+  <p>
+    雙方為每個結果準備一筆分帳交易 CET（Contract Execution Transaction），並互相交換<strong
+      >適配器簽章</strong
+    >：這種簽章被 S<sub>m</sub> 「加密」，單獨拿著不能用；等預言機公布 s<sub>m</sub>，持有者加上 s<sub
+      >m</sub
+    > 就把它變成有效簽章。所以只有和實際結果對應的那筆 CET 能補全簽章、上鏈。這個機制和閃電網路未來的
+    <a href="/tech/lightning/ptlcs/">PTLC</a> 是同一類技巧。
+  </p>
+
+  <h2>一份合約的流程</h2>
+  <ol>
+    <li>
+      <strong>預言機公告</strong>：事件、時間、nonce 點 R（數值事件則每一位數各一個 nonce 點）。
+    </li>
+    <li>
+      <strong>協商</strong>：Alice 與 Bob 約定擔保金與結算規則，建立資金交易、所有 CET，以及一筆<strong
+        >退款交易</strong
+      >。
+    </li>
+    <li>
+      <strong>先簽後鎖</strong>：雙方交換所有 CET
+      的適配器簽章和退款交易的簽章，確認無誤後才簽資金交易並廣播。順序很重要：錢上鏈之前，每條出路都已經備好。
+    </li>
+    <li>
+      <strong>結算</strong>：預言機公布簽章，任一方補全對應 CET
+      的簽章並廣播。雙方也可以協商一筆合作結算交易，提早或更省手續費地結束。
+    </li>
+    <li>
+      <strong>退款</strong>：退款交易帶有 <a href="/tech/bitcoin-core/timelock/">nLockTime</a
+      >，到了約定的時間點之後才能上鏈。預言機若一直不出現，雙方各自取回擔保金。
+    </li>
+  </ol>
+
+  <h2>數值結果：把數字拆成位數</h2>
+  <p>
+    如果結果是 0 到 255 的整數，最直接的做法是 256 筆 CET。數值一大，例如精確到 1 的價格，CET
+    數量就會暴增。規格的做法是讓預言機<strong>逐位簽名</strong>：每一位數用一個獨立的 nonce
+    點。這樣一筆 CET 只要綁定「前幾位數」，就能一次涵蓋一整段區間。結算規則平坦的部分（例如「低於 L
+    全歸 Bob」）可以用少數幾個前綴蓋滿，只有分帳金額會隨數值變動的中間段，才需要逐值準備。
+  </p>
+  <p>
+    下圖是一份簡單的兩方合約：數值 ≤ L 時擔保金全歸 Bob，≥ H 時全歸
+    Alice，中間按比例線性分帳。調整參數，看看分帳結果與所需的 CET 數量。
+  </p>
+
+  <VizFrame
+    label="Fig. 1"
+    title="結算曲線與 CET 數量"
+    hint="8 位二進位 · 0–255"
+    tone="bitcoin"
+    caption="預言機以 8 個二進位位數公布 0–255 的整數。分帳金額取整到 sat，未計手續費。「位數前綴」的 CET 數是用最少的二進位前綴蓋滿 [0, L] 與 [H, 255] 兩段平坦區，加上中間 H − L − 1 個逐值結果。真實的規格還允許四捨五入區間，讓中間段也能合併，數量會更少。"
+  >
+    <div data-dlc>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="block">
+          <span class="flex justify-between text-[13px]"
+            ><span class="v-label">Alice 擔保金</span><span class="v-stat"
+              ><span data-o="ca"></span> BTC</span
+            ></span
+          >
+          <input
+            type="range"
+            min="1"
+            max="20"
+            value="5"
+            data-k="ca"
+            class="mt-2"
+            aria-label="Alice 擔保金，單位 0.05 BTC"
+          />
+        </label>
+        <label class="block">
+          <span class="flex justify-between text-[13px]"
+            ><span class="v-label">Bob 擔保金</span><span class="v-stat"
+              ><span data-o="cb"></span> BTC</span
+            ></span
+          >
+          <input
+            type="range"
+            min="1"
+            max="20"
+            value="5"
+            data-k="cb"
+            class="mt-2"
+            aria-label="Bob 擔保金，單位 0.05 BTC"
+          />
+        </label>
+        <label class="block">
+          <span class="flex justify-between text-[13px]"
+            ><span class="v-label">下限 L（以下全歸 Bob）</span><span class="v-stat" data-o="lo"
+            ></span></span
+          >
+          <input
+            type="range"
+            min="0"
+            max="254"
+            value="100"
+            data-k="lo"
+            class="mt-2"
+            aria-label="下限 L"
+          />
+        </label>
+        <label class="block">
+          <span class="flex justify-between text-[13px]"
+            ><span class="v-label">上限 H（以上全歸 Alice）</span><span class="v-stat" data-o="hi"
+            ></span></span
+          >
+          <input
+            type="range"
+            min="1"
+            max="255"
+            value="160"
+            data-k="hi"
+            class="mt-2"
+            aria-label="上限 H"
+          />
+        </label>
+      </div>
+      <label class="mt-4 block">
+        <span class="flex justify-between text-[13px]"
+          ><span class="v-label">預言機公布的數值</span><span class="v-stat"
+            ><span data-o="x"></span>（二進位 <span data-o="bits"></span>）</span
+          ></span
         >
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-yellow-500 font-bold">2.</span>
-        <span><strong>資本效率</strong>：資金在合約期間被鎖定，無法用於其他用途</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-yellow-500 font-bold">3.</span>
-        <span><strong>CET 數量</strong>：複雜合約可能需要大量 CET，增加協商時間</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-yellow-500 font-bold">4.</span>
-        <span><strong>用戶體驗</strong>：需要雙方同時在線進行協商</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-yellow-500 font-bold">5.</span>
-        <span><strong>預言機審查</strong>：預言機可能拒絕發布簽章（但無法知道合約內容）</span>
-      </li>
-    </ul>
-  </div>
+        <input
+          type="range"
+          min="0"
+          max="255"
+          value="130"
+          data-k="x"
+          class="mt-2"
+          aria-label="預言機公布的數值"
+        />
+      </label>
 
-  <h2 id="future">未來發展</h2>
+      <svg
+        data-o="svg"
+        class="mt-5 block h-auto w-full"
+        viewBox="0 0 360 200"
+        role="img"
+        aria-label="Alice 的分帳金額隨預言機數值變化的曲線"></svg>
 
-  <div class="not-prose my-8 grid md:grid-cols-2 gap-4">
-    <div class="p-4 rounded-lg bg-green-500/5 border border-green-500/20">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Taproot 整合</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使用 Taproot 可以大幅減少 CET 的鏈上足跡， 讓 DLC 交易看起來完全像普通支付。
-      </p>
+      <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-live="polite">
+        <div class="rounded-lg bg-[var(--accent-soft)] p-3">
+          <p class="v-label">Alice 拿到</p>
+          <p class="v-stat mt-1 text-lg text-[var(--accent-ink)]" data-o="pa"></p>
+        </div>
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">Bob 拿到</p>
+          <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-o="pb"></p>
+        </div>
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">逐值 CET 數</p>
+          <p class="v-stat mt-1 text-lg text-[var(--text-primary)]">256</p>
+        </div>
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">用位數前綴</p>
+          <p class="v-stat mt-1 text-lg text-[var(--text-primary)]" data-o="cets"></p>
+        </div>
+      </div>
+      <p class="mt-3 text-[13px] text-[var(--text-secondary)]" data-o="note"></p>
     </div>
-    <div class="p-4 rounded-lg bg-green-500/5 border border-green-500/20">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">閃電網路 DLC</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        在閃電網路通道內執行 DLC， 實現即時結算和更高的資本效率。
-      </p>
-    </div>
-  </div>
+  </VizFrame>
 
-  <h2 id="summary">總結</h2>
+  <h2>隱私：預言機和旁觀者各看到什麼</h2>
+  <ul>
+    <li>
+      <strong>預言機</strong
+      >只發布公告與簽章，不知道有誰、有多少份合約依賴它，也無法單獨針對某份合約說謊而不影響其他所有人。
+    </li>
+    <li>
+      <strong>鏈上</strong>只有一筆 2-of-2
+      資金交易和一筆花費交易，看不出結算依據的是哪個事件、哪位預言機。
+    </li>
+    <li>
+      <strong>對手方</strong>當然知道合約內容。雙方之間仍需要直接溝通來交換大量簽章。
+    </li>
+  </ul>
 
+  <h2>信任與風險</h2>
+  <ul>
+    <li>
+      <strong>預言機說謊</strong
+      >：它可以簽一個錯誤的結果，合約會照錯的結果結算。因為簽章公開，說謊會留下可公開驗證的證據，但損失無法挽回。常見的緩解是要求
+      k-of-n 個預言機同意，代價是 CET 組合變多。
+    </li>
+    <li>
+      <strong>預言機對同一事件簽兩個結果</strong>：用同一個 nonce
+      簽兩則不同訊息會洩漏它的私鑰（Schnorr 的基本性質），這反而是約束預言機的機制。
+    </li>
+    <li>
+      <strong>預言機缺席</strong>：靠退款交易的時間鎖兜底，雙方取回擔保金。
+    </li>
+    <li>
+      <strong>資金鎖定</strong
+      >：擔保金在合約期間不能動用；雙方都要在結算後及時廣播，並預留足夠的手續費調整空間。
+    </li>
+  </ul>
+
+  <h2>規格與實作</h2>
   <p>
-    DLC 代表了比特幣智能合約的重要進展。透過巧妙運用密碼學，
-    它實現了無需信任的條件支付，同時保護所有參與方（包括預言機）的隱私。
+    DLC 不需要任何共識變更，現在的比特幣就能做。互通格式由社群維護的 dlcspecs
+    規格描述，包括預言機公告與簽章格式、合約協商訊息、數值結果的位數拆分與四捨五入區間。規格目前的
+    CET 使用 ECDSA 適配器簽章，因此不依賴 Taproot；預言機的公告與結果則用 Schnorr
+    簽章。實作方面可以參考開源的 rust-dlc 函式庫。
   </p>
 
-  <p>
-    雖然 DLC 不如以太坊智能合約靈活，但它提供了更強的安全性和隱私保障。
-    隨著工具和基礎設施的成熟，DLC 有望成為比特幣生態系統中重要的金融基礎設施。
-  </p>
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://adiabat.github.io/dlc.pdf">Tadge Dryja：Discreet Log Contracts</a>（2017
+      原始論文）
+    </li>
+    <li>
+      <a href="https://github.com/discreetlogcontracts/dlcspecs">dlcspecs</a
+      >：預言機、協商訊息與數值結果的規格
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki"
+        >BIP-340：Schnorr 簽章</a
+      >
+    </li>
+    <li>
+      <a href="https://github.com/p2pderivatives/rust-dlc">rust-dlc</a>：開源 DLC 函式庫
+    </li>
+    <li>
+      本站深入頁：<a href="/tech/bitcoin-core/schnorr/">Schnorr 簽名</a>、<a href="/bips/bip-0340/"
+        >BIP-340</a
+      >、<a href="/tech/lightning/ptlcs/">PTLCs 點時間鎖定合約</a>、<a
+        href="/tech/bitcoin-core/timelock/">時間鎖</a
+      >
+    </li>
+  </ul>
 </ArticleLayout>
+
+<script>
+  const SAT = 100_000_000;
+  const STEP = 5_000_000; // 0.05 BTC per slider tick
+  const MAX = 255;
+  const btc = (s: number) => (s / SAT).toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+
+  /** Fewest binary prefixes (aligned power-of-two blocks) that exactly cover [lo, hi]. */
+  function cover(lo: number, hi: number) {
+    let c = 0;
+    while (lo <= hi) {
+      let k = 0;
+      while (lo % 2 ** (k + 1) === 0 && lo + 2 ** (k + 1) - 1 <= hi) k++;
+      c++;
+      lo += 2 ** k;
+    }
+    return c;
+  }
+
+  function payoutA(x: number, lo: number, hi: number, total: number) {
+    if (x <= lo) return 0;
+    if (x >= hi) return total;
+    return Math.floor((total * (x - lo)) / (hi - lo));
+  }
+
+  function mountDlc(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const k = (n: string) => root.querySelector<HTMLInputElement>(`[data-k="${n}"]`)!;
+    const svg = o('svg') as unknown as SVGSVGElement;
+    const NS = 'http://www.w3.org/2000/svg';
+    const el = (tag: string, attrs: Record<string, string | number>, style = '') => {
+      const e = document.createElementNS(NS, tag);
+      for (const [a, v] of Object.entries(attrs)) e.setAttribute(a, String(v));
+      if (style) e.setAttribute('style', style);
+      return e;
+    };
+
+    function render(changed?: string) {
+      let lo = Number(k('lo').value);
+      let hi = Number(k('hi').value);
+      if (hi <= lo) {
+        if (changed === 'hi') {
+          lo = hi - 1;
+          k('lo').value = String(lo);
+        } else {
+          hi = lo + 1;
+          k('hi').value = String(hi);
+        }
+      }
+      const ca = Number(k('ca').value) * STEP;
+      const cb = Number(k('cb').value) * STEP;
+      const total = ca + cb;
+      const x = Number(k('x').value);
+      const pa = payoutA(x, lo, hi, total);
+      const cets = cover(0, lo) + (hi - lo - 1) + cover(hi, MAX);
+
+      o('ca').textContent = btc(ca);
+      o('cb').textContent = btc(cb);
+      o('lo').textContent = String(lo);
+      o('hi').textContent = String(hi);
+      o('x').textContent = String(x);
+      o('bits').textContent = x.toString(2).padStart(8, '0');
+      o('pa').textContent = `${btc(pa)} BTC`;
+      o('pb').textContent = `${btc(total - pa)} BTC`;
+      o('cets').textContent = String(cets);
+      const net = pa - ca;
+      o('note').textContent =
+        `總擔保金 ${btc(total)} BTC。數值 ${x} 時 ${net === 0 ? '雙方剛好各自拿回擔保金' : `Alice ${net > 0 ? '多拿' : '少拿'} ${btc(Math.abs(net))} BTC`}。` +
+        `平坦區 [0, ${lo}] 用 ${cover(0, lo)} 個前綴、[${hi}, 255] 用 ${cover(hi, MAX)} 個前綴，中間 ${hi - lo - 1} 個結果逐值準備。`;
+
+      // chart
+      const W = 360;
+      const H = 200;
+      const pl = 34;
+      const pr = 10;
+      const pt = 12;
+      const pb = 26;
+      const sx = (v: number) => pl + (v / MAX) * (W - pl - pr);
+      const sy = (s: number) => pt + (1 - s / total) * (H - pt - pb);
+      svg.replaceChildren();
+      svg.appendChild(
+        el(
+          'line',
+          { x1: pl, y1: sy(0), x2: W - pr, y2: sy(0) },
+          'stroke:var(--border-strong);stroke-width:1'
+        )
+      );
+      svg.appendChild(
+        el(
+          'line',
+          { x1: pl, y1: pt, x2: pl, y2: sy(0) },
+          'stroke:var(--border-strong);stroke-width:1'
+        )
+      );
+      const label = (tx: string, ax: number, ay: number, anchor = 'middle') => {
+        const t = el(
+          'text',
+          { x: ax, y: ay, 'text-anchor': anchor },
+          'font:500 10px ui-sans-serif,system-ui;fill:var(--text-tertiary)'
+        );
+        t.textContent = tx;
+        svg.appendChild(t);
+      };
+      label('0', sx(0), H - 8);
+      label('255', sx(MAX), H - 8);
+      label(`L=${lo}`, sx(lo), H - 8);
+      label(`H=${hi}`, sx(hi), H - 8);
+      label(btc(total), pl - 4, sy(total) + 4, 'end');
+      label('0', pl - 4, sy(0) + 4, 'end');
+      // flat regions shading
+      svg.appendChild(
+        el(
+          'rect',
+          { x: sx(0), y: pt, width: sx(lo) - sx(0), height: sy(0) - pt },
+          'fill:var(--bg-secondary);opacity:0.8'
+        )
+      );
+      svg.appendChild(
+        el(
+          'rect',
+          { x: sx(hi), y: pt, width: sx(MAX) - sx(hi), height: sy(0) - pt },
+          'fill:var(--bg-secondary);opacity:0.8'
+        )
+      );
+      const pts = [0, lo, hi, MAX].map((v) => `${sx(v)},${sy(payoutA(v, lo, hi, total))}`);
+      svg.appendChild(
+        el(
+          'polyline',
+          { points: pts.join(' '), fill: 'none' },
+          'stroke:var(--accent);stroke-width:2.5'
+        )
+      );
+      svg.appendChild(
+        el(
+          'line',
+          { x1: sx(x), y1: pt, x2: sx(x), y2: sy(0) },
+          'stroke:var(--text-tertiary);stroke-width:1;stroke-dasharray:3 3'
+        )
+      );
+      svg.appendChild(
+        el(
+          'circle',
+          { cx: sx(x), cy: sy(pa), r: 5 },
+          'fill:var(--accent);stroke:var(--surface-elevated);stroke-width:2'
+        )
+      );
+      label('Alice 拿到的金額', pl + 6, pt + 10, 'start');
+    }
+
+    root
+      .querySelectorAll<HTMLInputElement>('[data-k]')
+      .forEach((inp) => inp.addEventListener('input', () => render(inp.dataset.k)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-dlc]').forEach(mountDlc);
+  });
+</script>

@@ -1,532 +1,375 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
 ---
 
 <ArticleLayout
   title="CoinJoin 隱私技術"
-  description="CoinJoin 是一種透過合併多個使用者交易來打破交易圖分析的隱私技術。本文將深入介紹其原理、主要協議實作和實務考量。"
+  description="多人合簽一筆交易為什麼能打斷鏈上追蹤：共同輸入假設、等額輸出與匿名集、找零為何破功、協調者協議的現況，以及混完之後怎麼花，附可調整的匿名集計算器。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '深入技術', href: '/learn/advanced/' },
     { label: 'CoinJoin' },
   ]}
   difficulty="advanced"
-  readingTime="25 分鐘"
-  prevPage={{ title: 'Silent Payments', href: '/learn/advanced/silent-payments' }}
-  nextPage={{ title: 'DLC', href: '/learn/advanced/dlc' }}
+  tags={['隱私', 'CoinJoin', '匿名集', 'PayJoin']}
+  readingTime="14 分鐘"
+  prevPage={{ title: 'Silent Payments 靜默支付', href: '/learn/advanced/silent-payments' }}
+  nextPage={{ title: '謹慎日誌合約（DLC）', href: '/learn/advanced/dlc' }}
 >
-  <h2 id="why-coinjoin">為什麼需要 CoinJoin？</h2>
+  <TLDR tone="bitcoin">
+    <p>
+      ① CoinJoin 是一筆普通的比特幣交易，只是輸入來自<strong>多個人</strong
+      >，每人只簽自己的輸入，沒有人能拿走別人的錢。
+    </p>
+    <p>
+      ② 隱私來自<strong>等額輸出</strong>：k 個金額相同的輸出，每個都可能屬於 k 人中任何一位；<strong
+        >找零</strong
+      >沒有這種保護。
+    </p>
+    <p>③ 混幣常在事後被自己破功：把混過的輸出合併花、和沒混過的幣一起用，都會把連結接回去。</p>
+  </TLDR>
 
-  <p>比特幣區塊鏈是完全公開的，任何人都可以追蹤交易流向。這種透明性帶來了嚴重的隱私問題：</p>
-
-  <div class="not-prose my-8 p-6 rounded-xl bg-red-500/5 border border-red-500/20">
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">鏈上隱私威脅</h3>
-    <ul class="space-y-2 text-[var(--text-secondary)]">
-      <li class="flex items-start gap-2">
-        <span class="text-red-500">*</span>
-        <span><strong>交易圖分析</strong>：追蹤資金從一個地址流向另一個地址</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-red-500">*</span>
-        <span><strong>共同輸入啟發法</strong>：假設同一交易的所有輸入屬於同一人</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-red-500">*</span>
-        <span><strong>找零輸出辨識</strong>：透過金額推斷哪個輸出是找零</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-red-500">*</span>
-        <span><strong>地址聚類</strong>：將多個地址關聯到同一實體</span>
-      </li>
-    </ul>
-  </div>
-
+  <h2>鏈分析靠的是什麼</h2>
   <p>
-    CoinJoin 的核心想法是打破「共同輸入啟發法」：讓多個不相關的使用者共同建構一筆交易，
-    使分析者無法確定哪個輸入對應哪個輸出。
+    比特幣帳本是公開的，追蹤資金的工具主要靠幾條經驗法則。最重要的一條是<strong>共同輸入假設</strong
+    >：同一筆交易的所有輸入，通常屬於同一個錢包，因為簽這些輸入需要所有對應的私鑰。另一條是<strong
+      >找零辨識</strong
+    >：整數金額多半是付款，零頭多半是找零，而找零的腳本類型常和輸入相同。
+  </p>
+  <p>
+    CoinJoin 直接攻擊第一條。Gregory Maxwell 在 2013 年的 Bitcointalk
+    貼文提出：如果不同的人把輸入放進同一筆交易，「共同輸入 = 同一人」就不再成立。
   </p>
 
-  <h2 id="basic-mechanism">基本原理</h2>
+  <h2>一筆 CoinJoin 怎麼組成</h2>
+  <p>
+    參與者各自提出要花的輸入，以及想收錢的新地址。有人（協調者，或其中一位參與者）把所有輸入與輸出組成一筆未簽名交易，發給每個人檢查。每個人確認自己的輸出確實在裡面，再用
+    <a href="/tech/bitcoin-core/sighash/">SIGHASH_ALL</a>
+    簽自己的輸入。這個簽章涵蓋整筆交易的所有輸出，所以交易一旦被改動，簽章就失效，沒有人能偷偷挪走別人的錢。
+  </p>
+  <p>
+    交易是原子的：缺了任何一個簽章就無法廣播，要嘛全部成立、要嘛什麼都沒發生。多方共同簽一筆交易的通用格式是
+    <a href="/tech/bitcoin-core/psbt/">PSBT</a>。
+  </p>
 
-  <p>CoinJoin 由 Gregory Maxwell 在 2013 年提出。其核心機制非常簡單：</p>
+  <h2>等額輸出與匿名集</h2>
+  <p>
+    如果每個人拿回和輸入一樣的金額，對一下數字就知道誰是誰，等於沒混。所以 CoinJoin
+    讓每位參與者都收到一個<strong>相同金額</strong>的輸出，多出來的部分再另外找零。
+  </p>
+  <p>
+    <strong>匿名集</strong>描述「某個輸出可能屬於多少人」。從輸出往回看叫<strong>後向匿名集</strong
+    >：它的錢可能來自多少個輸入；從輸入往前看叫<strong>前向匿名集</strong
+    >：它的錢可能流到多少個輸出。5 個等額輸出時，每個等額輸出的匿名集是 5，觀察者隨便猜中的機率是
+    1/5。找零的金額通常獨一無二，匿名集就是 1。
+  </p>
+  <p>
+    在下面的計算器裡改變每位參與者的輸入金額與面額，看看哪些輸出真的被藏起來了。找零欄位會實際比對：用「輸入
+    − 找零 − 手續費 = 面額」能連回幾個輸入。
+  </p>
 
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
+  <VizFrame
+    label="Fig. 1"
+    title="一輪等額輸出 CoinJoin 的匿名集"
+    hint="等額輸出 · 找零"
+    tone="bitcoin"
+    caption="簡化模型：每位參與者出一個輸入、收一個面額輸出，剩下的扣掉分攤手續費後成為找零；找零低於 1,000 sat 時併入手續費。匿名集 = 金額完全相同的輸出個數。「可連回的輸入」是滿足「輸入 − 找零 − 手續費 = 面額」的輸入個數，等於 1 代表這個找零可以直接追回原主。實際協議還有協調費、多種面額與多輪混幣，數字會不同。"
   >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">CoinJoin 交易結構</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>普通交易：
-Alice: 1 BTC → Alice': 0.7 BTC + 手續費
-Bob:   1 BTC → Bob':   0.8 BTC + 手續費
+    <div data-cj>
+      <p class="v-label">面額</p>
+      <div class="mt-2 flex flex-wrap gap-2" data-denoms></div>
 
-CoinJoin 交易：
-┌─────────────────────────────────────────┐
-│ 輸入                    輸出            │
-│ ─────                   ─────           │
-│ Alice: 1 BTC     →      0.5 BTC (?)     │
-│ Bob:   1 BTC     →      0.5 BTC (?)     │
-│                  →      0.5 BTC (?)     │
-│                  →      0.3 BTC (找零?) │
-│                  →      0.2 BTC (找零?) │
-└─────────────────────────────────────────┘
-觀察者無法確定哪個 0.5 BTC 屬於誰</code></pre>
-  </div>
+      <label class="mt-4 block">
+        <span class="flex items-baseline justify-between">
+          <span class="v-label">每人分攤的礦工手續費</span>
+          <span class="v-stat text-sm text-[var(--text-primary)]"
+            ><span data-o="fee"></span> sat</span
+          >
+        </span>
+        <input
+          type="range"
+          min="200"
+          max="5000"
+          step="100"
+          value="1000"
+          data-fee
+          class="mt-3"
+          aria-label="每人分攤的手續費（sat）"
+        />
+      </label>
 
-  <h3>關鍵特性</h3>
+      <p class="v-label mt-4">參與者的輸入（BTC）</p>
+      <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3" data-inputs></div>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button type="button" class="v-btn" data-preset="close">金額接近</button>
+        <button type="button" class="v-btn" data-preset="spread">金額差很多</button>
+        <button type="button" class="v-btn" data-preset="same">剛好等於面額＋手續費</button>
+      </div>
 
-  <ol>
-    <li>
-      <strong>無需信任</strong>：每個參與者只簽署自己的輸入，沒有人能偷取他人資金
-    </li>
-    <li>
-      <strong>等額輸出</strong>：相同金額的輸出無法被區分
-    </li>
-    <li>
-      <strong>原子性</strong>：交易要麼完全成功，要麼完全失敗
-    </li>
-  </ol>
+      <div class="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-live="polite">
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">參加的人數</p>
+          <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="joined"></p>
+        </div>
+        <div class="rounded-lg bg-[var(--accent-soft)] p-3">
+          <p class="v-label">等額輸出的匿名集</p>
+          <p class="v-stat mt-1 text-xl text-[var(--accent-ink)]" data-o="anon"></p>
+        </div>
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">隨機猜中機率</p>
+          <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="odds"></p>
+        </div>
+        <div class="rounded-lg bg-[var(--bg-secondary)] p-3">
+          <p class="v-label">可直接追回的找零</p>
+          <p class="v-stat mt-1 text-xl text-[var(--text-primary)]" data-o="linked"></p>
+        </div>
+      </div>
 
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">簽名流程</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>// 1. 協調者收集所有輸入和輸出
-inputs = [alice_utxo, bob_utxo, carol_utxo]
-outputs = [
-  alice_output,   // Alice 提供的輸出地址
-  bob_output,     // Bob 提供的輸出地址
-  carol_output,   // Carol 提供的輸出地址
-  alice_change,   // Alice 的找零
-  bob_change,     // Bob 的找零
-]
-
-// 2. 建構未簽名交易
-unsigned_tx = create_transaction(inputs, outputs)
-
-// 3. 每個參與者驗證並簽署自己的輸入
-alice_sig = alice.sign(unsigned_tx, alice_utxo)
-bob_sig = bob.sign(unsigned_tx, bob_utxo)
-carol_sig = carol.sign(unsigned_tx, carol_utxo)
-
-// 4. 組合所有簽名並廣播
-final_tx = combine_signatures(unsigned_tx, [alice_sig, bob_sig, carol_sig])
-broadcast(final_tx)</code></pre>
-  </div>
-
-  <h2 id="anonymity-set">匿名集 (Anonymity Set)</h2>
-
-  <p>匿名集是衡量 CoinJoin 隱私強度的關鍵指標：</p>
-
-  <div class="not-prose my-8 grid md:grid-cols-2 gap-4">
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">前向匿名集</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        從一個輸入往後看：它的錢可能流向多少個輸出？10 個等額輸出時，觀察者猜中去向的機率只有 1/10。
-      </p>
+      <div class="mt-5 overflow-x-auto">
+        <table class="w-full text-[13px]">
+          <thead>
+            <tr class="text-left text-[var(--text-tertiary)]">
+              <th class="py-1 pr-3 font-medium">輸出金額（BTC）</th>
+              <th class="py-1 pr-3 font-medium">類型</th>
+              <th class="py-1 pr-3 font-medium">匿名集</th>
+              <th class="py-1 font-medium">可連回的輸入</th>
+            </tr>
+          </thead>
+          <tbody data-o="rows"></tbody>
+        </table>
+      </div>
+      <p class="mt-3 text-[13px] text-[var(--text-secondary)]" data-o="note"></p>
     </div>
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">後向匿名集</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        從一個輸出往回看：它的錢可能來自多少個輸入？這決定了回溯資金來源的困難度。
-      </p>
-    </div>
-  </div>
+  </VizFrame>
 
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">匿名集計算</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>// 假設一筆 CoinJoin 有以下等額輸出
-outputs = [
-  0.1 BTC,  // 等額輸出
-  0.1 BTC,  // 等額輸出
-  0.1 BTC,  // 等額輸出
-  0.1 BTC,  // 等額輸出
-  0.1 BTC,  // 等額輸出
-  0.05 BTC, // 找零（可辨識）
-  0.03 BTC, // 找零（可辨識）
-]
-
-// 等額輸出的匿名集 = 5
-// 找零輸出的匿名集 = 1（可能被關聯到輸入）
-
-// 多輪 CoinJoin 後，匿名集會累積
-// 例如：5 x 5 x 5 = 125（三輪後）</code></pre>
-  </div>
-
-  <h2 id="protocols">主要協議實作</h2>
-
-  <h3>JoinMarket</h3>
-
-  <p>JoinMarket 採用做市商模式，分為 Maker（提供流動性）和 Taker（發起 CoinJoin）：</p>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">JoinMarket 架構</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>Maker（流動性提供者）：
-┌─────────────────────────────────────┐
-│ * 在訂單簿發布報價                  │
-│ * 提供 UTXO 參與 CoinJoin           │
-│ * 收取少量手續費（約 0.01-0.1%）    │
-│ * 被動等待 Taker 選擇               │
-└─────────────────────────────────────┘
-
-Taker（隱私需求者）：
-┌─────────────────────────────────────┐
-│ * 選擇多個 Maker 參與               │
-│ * 建構 CoinJoin 交易                │
-│ * 支付 Maker 手續費                 │
-│ * 獲得隱私保護                      │
-└─────────────────────────────────────┘
-
-優點：
-* 去中心化，沒有中央協調者
-* Maker 可以賺取收益
-* 任何時候都可以發起 CoinJoin
-
-缺點：
-* 需要技術知識設定
-* Taker 付費，Maker 獲益</code></pre>
-  </div>
-
-  <h3>Wasabi Wallet (WabiSabi)</h3>
-
+  <h2>找零是最大的漏洞</h2>
   <p>
-    <strong>現況：</strong>zkSNACKs 經營的官方協調者已於 2024 年 6 月停止；Wasabi
-    軟體仍可使用，但要自行選擇第三方協調者。
+    上圖可以看出：只要有找零，它幾乎一定能被追回原主，而且找零的去向也連帶曝光。常見的處理方式是：讓輸入金額盡量接近面額；把找零隔離在另一個帳戶，不和混過的輸出一起花；或像固定面額池那樣，先用一筆前置交易把資金切成面額，找零留在別處。
+  </p>
+  <p>
+    多輪混幣能讓匿名集繼續擴大，但不是單純相乘。參與者重疊、同一人在一輪裡有多個輸出，都會讓實際數字變小。
   </p>
 
+  <h2>協調者看得到什麼</h2>
   <p>
-    Wasabi Wallet 使用 WabiSabi 協議，這是一種基於 Keyed-Verification Anonymous Credentials
-    的進階方案：
+    多人要湊出同一筆交易，最常見的做法是由<strong>協調者</strong
+    >收集輸入與輸出。協調者看得到每個人的輸入，如果也知道每個人的輸出，它就成了最好的鏈分析者。現代協議因此用盲簽章或匿名憑證，讓參與者先登記輸入、換一個網路身分（通常經
+    <a href="/tech/bitcoin-core/tor/">Tor</a>）再登記輸出，協調者無法把兩者對起來。WabiSabi
+    協議用的是金額可以拆分組合的匿名憑證，因此不必所有輸出都同一面額。
   </p>
 
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">WabiSabi 協議</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>WabiSabi 流程：
+  <h2>幾種做法與現況（截至 2026 年 12 月）</h2>
+  <ul>
+    <li>
+      <strong>市場撮合（JoinMarket）</strong>：沒有中心協調者，Maker 掛出可提供的 UTXO 與費率，Taker
+      挑選幾位 Maker 組出交易並付費。主要實作 joinmarket-clientserver 的 GitHub 儲存庫已封存，README
+      警告有未修補的漏洞、不應再使用，其中包括傳送 PayJoin 時可能損失資金。
+    </li>
+    <li>
+      <strong>WabiSabi 協調者（Wasabi 等）</strong>：zkSNACKs 經營的官方協調者已於 2024 年 6
+      月停止；Wasabi 軟體仍在維護，但要自行選擇第三方協調者，隱私與可用性取決於那個協調者。
+    </li>
+    <li>
+      <strong>固定面額池（Whirlpool）</strong>：先用前置交易 Tx0
+      把資金切成固定面額、把找零隔離，之後免費重混。Samourai Wallet 開發者於 2024 年 4
+      月遭美國司法部起訴，官方協調者隨之關閉；這裡只把它當作設計範例。
+    </li>
+  </ul>
+  <p>Bitcoin Core 本身沒有內建 CoinJoin 協議，但它的 PSBT 與手動選幣是自行組多方交易的基本工具。</p>
 
-1. 輸入註冊階段
-   ┌─────────────────────────────────────┐
-   │ 用戶向協調者註冊輸入                │
-   │ 協調者簽發匿名憑證（代表金額）      │
-   │ 憑證隱藏實際金額                    │
-   └─────────────────────────────────────┘
-
-2. 輸出註冊階段
-   ┌─────────────────────────────────────┐
-   │ 用戶透過 Tor 以新身份連接           │
-   │ 使用憑證註冊輸出                    │
-   │ 協調者無法關聯輸入和輸出            │
-   └─────────────────────────────────────┘
-
-3. 簽名階段
-   ┌─────────────────────────────────────┐
-   │ 用戶驗證交易包含自己的輸出          │
-   │ 簽署自己的輸入                      │
-   │ 協調者廣播完整交易                  │
-   └─────────────────────────────────────┘
-
-特點：
-* 支援任意金額（不限於固定面額）
-* 協調者無法學習輸入輸出對應
-* 內建 Tor 匿名網路支援</code></pre>
-  </div>
-
-  <h3>Whirlpool (Samourai)</h3>
-
+  <h2>PayJoin：看起來像普通付款</h2>
   <p>
-    <strong>現況：</strong>Samourai Wallet 開發者於 2024 年 4 月遭美國司法部起訴，官方 Whirlpool
-    協調者隨之關閉；下面說明的是它的設計，作為固定面額池的範例。
+    等額輸出的 CoinJoin 很好認，有些服務會因此標記或拒收。<strong>PayJoin</strong>（<a
+      href="https://github.com/bitcoin/bips/blob/master/bip-0078.mediawiki">BIP-78</a
+    >，以及不需要收款人架伺服器的 <a href="https://github.com/bitcoin/bips/blob/master/bip-0077.md"
+      >BIP-77</a
+    >）走另一條路：付款時收款人也放一個自己的輸入進來。結果是一筆兩個輸入、兩個輸出的普通交易，但共同輸入假設是錯的，實際付款金額也看不出來。
+  </p>
+  <p>
+    PayJoin
+    的付款人必須檢查收款人改過的交易：簽名雜湊類型、輸出金額都要符合原本的付款，否則可能被騙簽出不涵蓋輸出的簽章。上面提到的
+    JoinMarket 漏洞就出在這裡。
   </p>
 
-  <p>Whirlpool 使用固定面額池（Pool）設計：</p>
+  <h2>混完之後怎麼花</h2>
+  <ul>
+    <li>
+      <strong>不要合併</strong>：把兩個混過的輸出放進同一筆交易，共同輸入假設又把它們連回同一人。用
+      <a href="/tech/bitcoin-core/coin-control/">手動選幣</a> 逐個花。
+    </li>
+    <li>
+      <strong>不要混用來源</strong
+      >：混過的幣和沒混過的（或交易所提出、已實名的）幣一起花，等於把標籤貼回去。
+    </li>
+    <li>
+      <strong>注意 Sybil</strong>：如果同一輪的其他參與者其實都是同一個攻擊者，你的匿名集實際上是
+      1。參與規模越大、混的輪數越多，越難做到。
+    </li>
+    <li>
+      <strong>網路層</strong>：登記與廣播時的 IP 也能被用來關聯，經 Tor 連線並避免固定的時間模式。
+    </li>
+  </ul>
+  <p>
+    CoinJoin
+    是合法的多方交易，但各地法規與交易所政策不同，部分交易所會標記或拒收混幣後的資金。使用前先了解所在地的規定。收款端的隱私則可以搭配
+    <a href="/learn/advanced/silent-payments/">靜默支付</a>。
+  </p>
 
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">Whirlpool 池設計</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>可用池：
-┌─────────────────────────────────────┐
-│ 池名稱        │ 面額      │ 最低輸入 │
-│ ─────────────│───────────│─────────│
-│ Pool 100k    │ 0.001 BTC │ ~0.001  │
-│ Pool 01      │ 0.01 BTC  │ ~0.0101 │
-│ Pool 05      │ 0.05 BTC  │ ~0.0505 │
-│ Pool 5       │ 0.5 BTC   │ ~0.505  │
-└─────────────────────────────────────┘
-
-交易結構（Tx0）：
-┌─────────────────────────────────────┐
-│ 輸入: 用戶原始 UTXO                 │
-│                                     │
-│ 輸出:                               │
-│ * 多個池面額 UTXO（準備混幣）       │
-│ * 協調者手續費                      │
-│ * 找零（送回錢包）                  │
-└─────────────────────────────────────┘
-
-混幣特點：
-* 每輪 5 個等額輸入 → 5 個等額輸出
-* 首次混幣付費，後續免費重混
-* 完美的等額輸出，無找零</code></pre>
-  </div>
-
-  <h2 id="equal-output-vs-payjoin">等額輸出 vs PayJoin</h2>
-
-  <h3>等額輸出 CoinJoin</h3>
-
-  <p>傳統 CoinJoin 要求等額輸出以確保不可區分性：</p>
-
-  <div class="not-prose my-8 p-6 rounded-xl bg-green-500/5 border border-green-500/20">
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">優點</h3>
-    <ul class="space-y-2 text-[var(--text-secondary)]">
-      <li>* 輸出完全不可區分</li>
-      <li>* 明確的匿名集</li>
-      <li>* 易於分析隱私增益</li>
-    </ul>
-  </div>
-
-  <div class="not-prose my-8 p-6 rounded-xl bg-yellow-500/5 border border-yellow-500/20">
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">缺點</h3>
-    <ul class="space-y-2 text-[var(--text-secondary)]">
-      <li>* 找零輸出會洩露資訊</li>
-      <li>* 明顯是 CoinJoin 交易</li>
-      <li>* 可能被某些服務拒絕</li>
-    </ul>
-  </div>
-
-  <h3>PayJoin (P2EP)</h3>
-
-  <p>PayJoin（Pay-to-EndPoint）是一種看起來像普通支付的 CoinJoin：</p>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">PayJoin 原理</h3>
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>普通支付：
-Alice (1 BTC) → Bob (0.3 BTC) + Alice 找零 (0.699 BTC)
-
-PayJoin：
-Alice (1 BTC) + Bob (0.5 BTC) →
-  Bob (0.8 BTC) +     // Bob 收款 + 他自己的輸入
-  Alice (0.699 BTC)   // Alice 找零
-
-分析者看到：
-* 2 個輸入，2 個輸出
-* 看起來像普通的雙輸入支付
-* 無法確定支付金額（0.3? 0.8? 其他?）
-* 打破「共同輸入啟發法」
-
-BIP-78 標準化了 PayJoin 協議</code></pre>
-  </div>
-
-  <h2 id="challenges">實務挑戰</h2>
-
-  <h3>協調問題</h3>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>挑戰：
-1. 參與者發現
-   * 如何找到其他想混幣的人？
-   * 中央協調者 vs 去中心化
-
-2. 拒絕服務攻擊
-   * 惡意參與者拒絕簽名
-   * 浪費其他人時間
-   * 解決方案：保證金、信譽系統
-
-3. 隱私洩露給協調者
-   * 協調者可能看到輸入輸出對應
-   * 解決方案：盲簽名、WabiSabi
-
-4. 時間協調
-   * 所有參與者必須同時在線
-   * 超時處理機制</code></pre>
-  </div>
-
-  <h3>找零問題</h3>
-
-  <p>找零輸出是 CoinJoin 最大的隱私漏洞：</p>
-
-  <div
-    class="not-prose my-8 p-6 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <pre
-      class="text-sm overflow-x-auto bg-[var(--bg-primary)] p-4 rounded-lg"><code>問題示例：
-┌─────────────────────────────────────┐
-│ 輸入              │ 輸出            │
-│ ─────────────────│─────────────────│
-│ Alice: 1.234 BTC │ 0.1 BTC (混合)  │
-│ Bob:   0.567 BTC │ 0.1 BTC (混合)  │
-│                  │ 0.1 BTC (混合)  │
-│                  │ 1.131 BTC (找零)│ ← 可推斷屬於 Alice
-│                  │ 0.464 BTC (找零)│ ← 可推斷屬於 Bob
-└─────────────────────────────────────┘
-
-解決策略：
-1. 選擇適當的池大小，最小化找零
-2. 將找零也納入後續混幣
-3. 使用找零作為 Maker 流動性
-4. 捐贈找零作為礦工費</code></pre>
-  </div>
-
-  <h3>合規風險</h3>
-
-  <div class="not-prose my-8 p-6 rounded-xl bg-yellow-500/5 border border-yellow-500/20">
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">注意事項</h3>
-    <ul class="space-y-2 text-[var(--text-secondary)]">
-      <li>* 某些交易所可能標記或拒絕 CoinJoin 輸出</li>
-      <li>* 不同司法管轄區對隱私工具有不同態度</li>
-      <li>* CoinJoin 本身是中性技術，用於合法隱私保護</li>
-      <li>* 建議了解當地法規再使用</li>
-    </ul>
-  </div>
-
-  <h2 id="comparison">協議比較</h2>
-
-  <div class="not-prose my-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border-collapse"
-      aria-label="CoinJoin 協議比較：JoinMarket、Wasabi 和 Whirlpool 的特性對比"
-    >
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">JoinMarket</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">Wasabi</th>
-          <th scope="col" class="text-left p-3 text-[var(--text-primary)]">Whirlpool</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">協調方式</td>
-          <td class="p-3">去中心化</td>
-          <td class="p-3">中央協調</td>
-          <td class="p-3">中央協調</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">輸出類型</td>
-          <td class="p-3">等額</td>
-          <td class="p-3">任意金額</td>
-          <td class="p-3">固定面額</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">費用模式</td>
-          <td class="p-3">Taker 付費</td>
-          <td class="p-3">協調費</td>
-          <td class="p-3">首次付費</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">最小金額</td>
-          <td class="p-3">靈活</td>
-          <td class="p-3">~0.01 BTC</td>
-          <td class="p-3">~0.001 BTC</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">找零處理</td>
-          <td class="p-3">可混幣</td>
-          <td class="p-3">自動處理</td>
-          <td class="p-3">隔離</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="p-3">技術門檻</td>
-          <td class="p-3">高</td>
-          <td class="p-3">低</td>
-          <td class="p-3">中</td>
-        </tr>
-        <tr>
-          <td class="p-3">現況（2026）</td>
-          <td class="p-3">仍在運作</td>
-          <td class="p-3">官方協調者 2024-06 停止，需自選協調者</td>
-          <td class="p-3">官方協調者 2024-04 關閉</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 id="best-practices">最佳實務</h2>
-
-  <div class="not-prose my-8 p-6 rounded-xl bg-green-500/5 border border-green-500/20">
-    <h3 class="text-lg font-semibold text-[var(--text-primary)] mb-4">CoinJoin 使用建議</h3>
-    <ul class="space-y-3 text-[var(--text-secondary)]">
-      <li class="flex items-start gap-2">
-        <span class="text-green-500 font-bold">1.</span>
-        <span><strong>多輪混幣</strong>：單次混幣提供有限保護，多輪累積匿名集</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500 font-bold">2.</span>
-        <span><strong>隔離找零</strong>：不要將找零與混合輸出合併使用</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500 font-bold">3.</span>
-        <span><strong>使用 Tor</strong>：隱藏 IP 地址，避免網路層關聯</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500 font-bold">4.</span>
-        <span><strong>等待時間</strong>：不要立即花費混合輸出，等待更多區塊確認</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500 font-bold">5.</span>
-        <span><strong>UTXO 管理</strong>：避免合併不同匿名集的輸出</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500 font-bold">6.</span>
-        <span><strong>金額考量</strong>：選擇適當的池大小，減少找零</span>
-      </li>
-    </ul>
-  </div>
-
-  <h2 id="related-technologies">相關技術</h2>
-
-  <div class="not-prose my-8 grid md:grid-cols-2 gap-4">
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Silent Payments</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        避免地址重用，每次收款使用新地址。與 CoinJoin 互補， 提供接收端隱私。
-      </p>
-      <a
-        href="/learn/advanced/silent-payments"
-        class="text-sm text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://bitcointalk.org/index.php?topic=279249.0"
+        >Gregory Maxwell：CoinJoin: Bitcoin privacy for the real world</a
+      >（2013，Bitcointalk；該站會擋自動抓取）
+    </li>
+    <li>
+      <a href="https://eprint.iacr.org/2021/206"
+        >WabiSabi: Centrally Coordinated CoinJoins with Variable Amounts</a
+      >（IACR ePrint 2021/206）
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0078.mediawiki">BIP-78：PayJoin</a
+      >、<a href="https://github.com/bitcoin/bips/blob/master/bip-0077.md">BIP-77：非同步 PayJoin</a
       >
-        了解更多 →
-      </a>
-    </div>
-    <div class="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">Taproot</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        使複雜腳本看起來像普通支付，提升 CoinJoin 和多簽的隱私性。
-      </p>
-      <a
-        href="/learn/advanced/taproot"
-        class="text-sm text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-      >
-        了解更多 →
-      </a>
-    </div>
-  </div>
-
-  <h2 id="summary">總結</h2>
-
-  <p>
-    CoinJoin 是目前最實用的比特幣鏈上隱私技術。通過讓多個使用者共同建構交易，
-    打破了交易圖分析的基本假設。雖然各協議有不同的權衡，但核心原理相同：
-    使觀察者無法確定輸入和輸出之間的對應關係。
-  </p>
-
-  <p>
-    隨著 WabiSabi 等新協議的發展，CoinJoin 變得更加靈活和隱私。 結合 Silent Payments 和
-    Taproot，比特幣的隱私工具箱正在不斷完善。
-  </p>
+    </li>
+    <li>
+      <a href="https://github.com/JoinMarket-Org/joinmarket-clientserver">joinmarket-clientserver</a
+      >（已封存，README 有安全警告）
+    </li>
+    <li><a href="https://github.com/WalletWasabi/WalletWasabi">WalletWasabi 原始碼</a></li>
+    <li>
+      本站深入頁：<a href="/tech/bitcoin-core/coinjoin/">混幣（CoinJoin）</a>、<a
+        href="/tech/bitcoin-core/address-reuse/">地址重用</a
+      >、<a href="/learn/intermediate/coin-selection/">選幣策略</a>
+    </li>
+  </ul>
 </ArticleLayout>
+
+<script>
+  const SAT = 100_000_000;
+  const DENOMS = [1_000_000, 5_000_000, 10_000_000, 50_000_000];
+  const CHANGE_MIN = 1000;
+  const PRESETS: Record<string, number[]> = {
+    close: [10_350_000, 10_120_000, 11_000_000, 10_480_000, 10_900_000, 12_000_000],
+    spread: [123_400_000, 56_700_000, 10_250_000, 33_000_000, 15_000_000, 4_000_000],
+    same: [10_001_000, 10_001_000, 10_001_000, 10_001_000, 10_001_000, 10_001_000],
+  };
+  const NAMES = ['Alice', 'Bob', 'Carol', 'Dave', 'Erin', 'Frank'];
+  const btc = (s: number) => (s / SAT).toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+
+  type Out = { v: number; kind: 'mix' | 'change'; owner: number };
+
+  function cjCompute(inputs: number[], denom: number, fee: number) {
+    const outs: Out[] = [];
+    const joined: number[] = [];
+    inputs.forEach((v, i) => {
+      if (v < denom + fee) return;
+      joined.push(i);
+      outs.push({ v: denom, kind: 'mix', owner: i });
+      const ch = v - denom - fee;
+      if (ch >= CHANGE_MIN) outs.push({ v: ch, kind: 'change', owner: i });
+    });
+    const count = new Map<number, number>();
+    outs.forEach((x) => count.set(x.v, (count.get(x.v) ?? 0) + 1));
+    const rows = outs
+      .map((x) => ({
+        ...x,
+        anon: count.get(x.v)!,
+        links:
+          x.kind === 'change'
+            ? joined.filter((i) => inputs[i] - x.v - fee === denom).length
+            : joined.length,
+      }))
+      .sort((p, q) => q.v - p.v);
+    return { joined, rows, mixCount: outs.filter((x) => x.kind === 'mix').length };
+  }
+
+  function mountCj(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const feeEl = root.querySelector<HTMLInputElement>('[data-fee]')!;
+    const inWrap = root.querySelector<HTMLElement>('[data-inputs]')!;
+    const dWrap = root.querySelector<HTMLElement>('[data-denoms]')!;
+    let denom = DENOMS[2];
+
+    DENOMS.forEach((d) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'v-btn';
+      b.dataset.d = String(d);
+      b.textContent = `${btc(d)} BTC`;
+      b.addEventListener('click', () => {
+        denom = d;
+        render();
+      });
+      dWrap.appendChild(b);
+    });
+
+    const fields: HTMLInputElement[] = NAMES.map((name, i) => {
+      const lab = document.createElement('label');
+      lab.className = 'block text-[12px] text-[var(--text-secondary)]';
+      lab.textContent = name;
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.min = '0';
+      inp.step = '0.0001';
+      inp.value = btc(PRESETS.close[i]);
+      inp.setAttribute('aria-label', `${name} 的輸入金額（BTC）`);
+      inp.className =
+        'v-stat mt-1 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-primary)] px-2 py-1 text-[13px] text-[var(--text-primary)]';
+      inp.addEventListener('input', render);
+      lab.appendChild(inp);
+      inWrap.appendChild(lab);
+      return inp;
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const p = PRESETS[b.dataset.preset!];
+        fields.forEach((f, i) => (f.value = btc(p[i])));
+        render();
+      })
+    );
+    feeEl.addEventListener('input', render);
+
+    function render() {
+      const fee = Number(feeEl.value);
+      o('fee').textContent = fee.toLocaleString('en-US');
+      dWrap
+        .querySelectorAll<HTMLButtonElement>('[data-d]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.d) === denom)));
+      const inputs = fields.map((f) => Math.max(0, Math.round(Number(f.value || 0) * SAT)));
+      const r = cjCompute(inputs, denom, fee);
+      o('joined').textContent = `${r.joined.length} / ${NAMES.length}`;
+      o('anon').textContent = r.mixCount ? String(r.mixCount) : '—';
+      o('odds').textContent = r.mixCount ? `1 / ${r.mixCount}` : '—';
+      const changes = r.rows.filter((x) => x.kind === 'change');
+      const linked = changes.filter((x) => x.links === 1).length;
+      o('linked').textContent = `${linked} / ${changes.length}`;
+      o('rows').innerHTML = r.rows
+        .map(
+          (x) =>
+            `<tr class="border-t border-[var(--border-default)]"><td class="v-stat py-1 pr-3">${btc(x.v)}</td>` +
+            `<td class="py-1 pr-3">${x.kind === 'mix' ? '等額輸出' : '找零'}</td>` +
+            `<td class="v-stat py-1 pr-3" style="color:${x.anon > 1 ? 'var(--ok-ink)' : 'var(--danger-ink)'}">${x.anon}</td>` +
+            `<td class="v-stat py-1">${x.kind === 'mix' ? `${x.links}（任一參與者）` : x.links === 1 ? `1（${NAMES[x.owner]}）` : x.links}</td></tr>`
+        )
+        .join('');
+      const out = NAMES.filter((_, i) => !r.joined.includes(i));
+      o('note').textContent =
+        (out.length
+          ? `${out.join('、')} 的輸入不足 ${btc(denom + fee)} BTC（面額＋手續費），這一輪無法參加。`
+          : '') +
+        (r.mixCount < 2 && r.joined.length < 2 ? '少於兩人參加，這筆交易沒有任何混合效果。' : '');
+    }
+
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-cj]').forEach(mountCj);
+  });
+</script>

@@ -1,412 +1,239 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Bc3MultisigSize from '@/components/doc/Bc3MultisigSize.astro';
 ---
 
 <ArticleLayout
   title="MuSig2 多簽聚合詳解"
-  description="MuSig2 是一個兩輪多簽協議，允許多個參與者共同產生一個與單一簽章無法區分的聚合簽章，提供極佳的隱私性和效率。"
+  description="MuSig2（BIP-327）如何把 n 把公鑰合成一把、用兩輪互動產生一個普通的 Schnorr 簽名：係數防止惡意公鑰、兩個 nonce 防止並行攻擊，以及鏈上省下多少空間。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '深入技術', href: '/learn/advanced/' },
     { label: 'MuSig2' },
   ]}
   difficulty="advanced"
-  readingTime="25 分鐘"
-  prevPage={{ title: '上一篇：Schnorr 簽章', href: '/learn/advanced/schnorr-signatures' }}
-  nextPage={{ title: '下一篇：Miniscript', href: '/learn/advanced/miniscript' }}
+  readingTime="14 分鐘"
+  tags={['MuSig2', 'BIP-327', 'Schnorr', 'Taproot', '多簽']}
+  prevPage={{ title: 'Schnorr 簽章詳解', href: '/learn/advanced/schnorr-signatures' }}
+  nextPage={{ title: 'Miniscript 腳本語言', href: '/learn/advanced/miniscript' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">為什麼需要 MuSig2？</h2>
+  <TLDR tone="bitcoin">
+    <p>
+      ① MuSig2 把 n 把公鑰<strong>加權聚合</strong>成一把公鑰 Q，最後產生的是對 Q 有效的普通 64
+      位元組 Schnorr 簽名——鏈上看起來和單簽一模一樣。
+    </p>
+    <p>
+      ② 簽名要<strong>兩輪</strong>互動：先交換
+      nonce（每人兩個），再交換部分簽名；第一輪可以在還不知道要簽什麼時就先做。
+    </p>
+    <p>
+      ③ 它是 <strong>n-of-n</strong>：少一個人就簽不出來，所以實務上會在 Taproot
+      腳本路徑留備援。nonce 一旦重用就會洩漏私鑰。
+    </p>
+  </TLDR>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">傳統多簽的問題</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    傳統的 OP_CHECKMULTISIG 雖然功能強大，但有幾個明顯的缺點：
+  <h2>傳統多簽在鏈上長什麼樣</h2>
+  <p>
+    Taproot 之前的多簽用 <code>OP_CHECKMULTISIG</code>（包在 P2SH 或 P2WSH 裡）。花費時，見證要放進<strong
+      >全部 n 把公鑰</strong
+    >和 <strong>m 個簽名</strong>，再加上整段腳本。後果有兩個：
   </p>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <ul>
     <li>
-      <strong class="text-[var(--text-primary)]">隱私問題</strong>：鏈上暴露所有參與者的公鑰
+      <strong>貴</strong>：資料量隨 n 與 m 線性成長，每多一個簽名者就多 33
+      位元組公鑰，每多一個必要簽名就多約 72 位元組。
     </li>
     <li>
-      <strong class="text-[var(--text-primary)]">空間浪費</strong>：需要存儲 n 個公鑰和 m 個簽章
+      <strong>顯眼</strong>：任何人都看得出「這是
+      2-of-3」，連參與者的公鑰都公開了，可以拿來追蹤同一群人的其他交易。
     </li>
-    <li>
-      <strong class="text-[var(--text-primary)]">費用高昂</strong>：更大的交易體積意味著更高的費用
-    </li>
-    <li><strong class="text-[var(--text-primary)]">可追蹤性</strong>：多簽交易一眼可辨</li>
   </ul>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">2-of-3 多簽比較</p>
-    <div class="grid grid-cols-2 gap-4 text-sm">
-      <div>
-        <p class="text-[var(--text-tertiary)] mb-2">傳統 P2SH 多簽</p>
-        <ul class="text-[var(--text-secondary)] space-y-1">
-          <li>3 個公鑰（99 bytes）</li>
-          <li>2 個簽章（~144 bytes）</li>
-          <li>OP_CHECKMULTISIG</li>
-          <li class="text-red-500">總計 ~250+ bytes</li>
-        </ul>
-      </div>
-      <div>
-        <p class="text-[var(--text-tertiary)] mb-2">MuSig2 + Taproot</p>
-        <ul class="text-[var(--text-secondary)] space-y-1">
-          <li>1 個聚合公鑰（32 bytes）</li>
-          <li>1 個聚合簽章（64 bytes）</li>
-          <li>看起來像單簽</li>
-          <li class="text-green-500">總計 96 bytes</li>
-        </ul>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">MuSig 的演進</h2>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="MuSig 演進：MuSig1、MuSig2 和 MuSig-DN 版本比較">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">版本</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">輪數</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特點</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">狀態</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">MuSig1</td>
-          <td class="py-2">3 輪</td>
-          <td class="py-2">需要 commitment 輪</td>
-          <td class="py-2 text-yellow-500">已過時</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">MuSig2</td>
-          <td class="py-2 text-green-500">2 輪</td>
-          <td class="py-2">Nonce 可預生成</td>
-          <td class="py-2 text-green-500">BIP-327</td>
-        </tr>
-        <tr>
-          <td class="py-2">MuSig-DN</td>
-          <td class="py-2 text-green-500">2 輪</td>
-          <td class="py-2">確定性 nonce</td>
-          <td class="py-2 text-blue-500">研究中</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">密鑰聚合</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    MuSig2 的第一步是將所有參與者的公鑰聚合成單一公鑰。 但簡單的加法聚合是不安全的。
+  <p>
+    MuSig2 的目標是讓 n 個人合作產生<strong>一把公鑰、一個簽名</strong>，鏈上只留下 32 位元組的
+    x-only 公鑰與 64 位元組的簽名。
   </p>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">惡意密鑰攻擊</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    假設 Alice 和 Bob 想建立 2-of-2 多簽。如果簡單聚合 P = P_A + P_B， Bob 可以選擇 P_B = P_B' -
-    P_A，則聚合公鑰變成 P_B'，Bob 可以單獨花費。
+  <h2>Schnorr 的線性：直接相加為什麼不行</h2>
+  <p>
+    Schnorr 簽名是線性的：簽名 s = k + e·x 裡，k 是 nonce、x 是私鑰、e
+    是挑戰值。把兩個人的公鑰相加、nonce 相加、s
+    相加，看起來就能得到對「公鑰之和」有效的簽名。可惜直接相加有兩個漏洞。
+  </p>
+  <p>
+    第一個是<strong>惡意公鑰攻擊</strong>（rogue-key attack）。Alice 先公布 P<sub>A</sub>，Bob
+    等看到後公布 P<sub>B</sub> = P′ − P<sub>A</sub>。聚合公鑰 P<sub>A</sub> + P<sub>B</sub> 就等於 P′，而
+    P′ 的私鑰只有 Bob 知道——Bob 一個人就能花掉「兩人共管」的錢。
+  </p>
+  <p>第二個漏洞出在 nonce，下面兩節分別處理。</p>
+
+  <h2>金鑰聚合：每把公鑰乘上一個係數</h2>
+  <p>
+    MuSig2 的 KeyAgg 先把所有公鑰串起來雜湊成 L，再替每把公鑰算一個係數 a<sub>i</sub> = H(L ‖ P<sub
+      >i</sub
+    >)，最後 Q = Σ a<sub>i</sub>·P<sub>i</sub>。係數取決於<strong>整份公鑰列表</strong>，Bob
+    改動自己的公鑰，所有係數都跟著變，「事先算好一把抵消別人的公鑰」就做不到了。
+  </p>
+  <p>
+    聚合只需要公鑰，不需要互動，建立錢包時做一次即可。所有人必須用<strong>同一個順序</strong
+    >的公鑰列表；BIP-327 提供 KeySort 先排序，避免順序不同算出不同的 Q。
   </p>
 
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>攻擊示例：</strong>
-    </p>
-    <div class="font-mono text-xs mt-2 text-red-700 dark:text-red-400">
-      <p>Alice 公鑰：P_A</p>
-      <p>Bob 惡意公鑰：P_B = P_B' - P_A</p>
-      <p>聚合公鑰：P = P_A + P_B = P_A + P_B' - P_A = P_B'</p>
-      <p class="mt-2">Bob 現在可以用 x_B' 單獨簽署！</p>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">KeyAgg 演算法</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    MuSig2 使用係數來防止惡意密鑰攻擊：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># 密鑰聚合 KeyAgg</p>
-    <p class="text-[var(--text-secondary)]">L = H("KeyAgg/list", P₁ || P₂ || ... || Pₙ)</p>
-    <p class="text-[var(--text-secondary)] mt-2">a_i = H("KeyAgg/coef", L || Pᵢ)</p>
-    <p class="text-[var(--text-secondary)] mt-2 text-green-500">P = a₁·P₁ + a₂·P₂ + ... + aₙ·Pₙ</p>
-  </div>
-
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    每個公鑰都乘以一個取決於所有公鑰的係數。攻擊者無法在不知道其他人公鑰的情況下
-    選擇一個「抵消」的惡意公鑰，因為係數會隨之改變。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">簽章協議</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">協議概覽</h3>
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <div class="space-y-6 text-sm">
-      <!-- Setup -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-10 h-10 rounded-full bg-[var(--surface-elevated)] text-[var(--text-primary)] flex items-center justify-center font-bold border border-[var(--border-default)]"
-        >
-          0
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">設定（一次性）</p>
-          <p class="text-[var(--text-secondary)]">所有參與者交換公鑰，計算聚合公鑰 P</p>
-          <p class="text-xs text-[var(--text-tertiary)] mt-1">P = KeyAgg(P₁, P₂, ..., Pₙ)</p>
-        </div>
-      </div>
-
-      <!-- Round 1 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-10 h-10 rounded-full bg-yellow-500 text-white flex items-center justify-center font-bold"
-        >
-          1
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">第一輪：Nonce 交換</p>
-          <p class="text-[var(--text-secondary)]">每個參與者生成兩對 nonce 並分享公開部分</p>
-          <div class="text-xs text-[var(--text-tertiary)] mt-1 font-mono">
-            <p>r_i,1, r_i,2 ← 隨機</p>
-            <p>R_i,1 = r_i,1·G, R_i,2 = r_i,2·G</p>
-            <p>廣播 (R_i,1, R_i,2)</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Round 2 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-10 h-10 rounded-full bg-green-500 text-white flex items-center justify-center font-bold"
-        >
-          2
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">第二輪：部分簽章</p>
-          <p class="text-[var(--text-secondary)]">收到所有 nonce 後，每個參與者計算部分簽章</p>
-          <div class="text-xs text-[var(--text-tertiary)] mt-1 font-mono">
-            <p>b = H(R₁,₁||...||Rₙ,₂||P||m)</p>
-            <p>R = ∑(R_i,1 + b·R_i,2)</p>
-            <p>c = H(R||P||m)</p>
-            <p>s_i = r_i,1 + b·r_i,2 + c·a_i·x_i</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Aggregation -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-10 h-10 rounded-full bg-bitcoin-500 text-white flex items-center justify-center font-bold"
-        >
-          ✓
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">聚合</p>
-          <p class="text-[var(--text-secondary)]">聚合所有部分簽章得到最終簽章</p>
-          <p class="text-xs text-[var(--text-tertiary)] mt-1 font-mono">s = s₁ + s₂ + ... + sₙ</p>
-          <p class="text-xs text-green-500 mt-1">最終簽章 σ = (R, s) 是標準 BIP-340 簽章</p>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">為什麼需要兩個 Nonce？</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    MuSig2 使用兩個 nonce 來防止 Wagner 攻擊。這種攻擊允許惡意參與者 在並發簽名會話中操控聚合
-    nonce，進而偽造簽章。
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-2">Nonce 組合</p>
-    <p class="text-sm text-[var(--text-secondary)] mb-4">
-      兩個 nonce 通過取決於消息的係數 b 組合：
-    </p>
-    <div class="font-mono text-xs text-[var(--text-secondary)]">
-      <p>r_eff = r₁ + b·r₂</p>
-      <p>R_eff = R₁ + b·R₂</p>
-    </div>
-    <p class="text-xs text-[var(--text-tertiary)] mt-2">
-      由於 b 取決於消息，攻擊者無法預先計算有利的 nonce
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">Nonce 預生成</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    MuSig2 的一大優勢是允許在不知道消息的情況下預生成 nonce。 這對需要離線參與的場景非常有用。
-  </p>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-    <p class="text-sm text-green-700 dark:text-green-400">
-      <strong>應用場景：</strong>
-      <ul class="mt-2 space-y-1">
-        <li>硬體錢包可以預生成 nonce，減少互動次數</li>
-        <li>冷儲存可以批量準備 nonce</li>
-        <li>閃電網路可以預先準備承諾交易的 nonce</li>
-      </ul>
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">安全考量</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">Nonce 絕對不能重用</h3>
-  <div class="not-prose mb-8 p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-    <p class="text-sm text-red-700 dark:text-red-400">
-      <strong>警告：</strong> 在 Schnorr/MuSig 中重用 nonce 會直接洩露私鑰！
-    </p>
-    <div class="font-mono text-xs mt-3 text-red-700 dark:text-red-400">
-      <p># 如果用相同 nonce 簽署 m₁ 和 m₂：</p>
-      <p>s₁ = r + c₁·x</p>
-      <p>s₂ = r + c₂·x</p>
-      <p class="mt-2"># 攻擊者可以計算：</p>
-      <p>x = (s₁ - s₂) / (c₁ - c₂)</p>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">並發會話風險</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    同時執行多個簽名會話時需要特別小心。攻擊者可能試圖利用 不同會話之間的關聯來提取私鑰。BIP-327
-    建議限制並發會話數量。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">部分簽章驗證</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    在聚合之前驗證每個部分簽章是重要的。惡意參與者可能提交無效的部分簽章， 導致最終簽章無效。
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)]"># 驗證部分簽章</p>
-    <p class="text-[var(--text-secondary)]">s_i·G == R_i,1 + b·R_i,2 + c·a_i·P_i ?</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">與 FROST 比較</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    FROST 是另一個多簽方案，支持門限簽章（t-of-n）。
-  </p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="MuSig2 與 FROST 比較：多簽方案的特性對比">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">MuSig2</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">FROST</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">門限類型</td>
-          <td class="py-2">n-of-n</td>
-          <td class="py-2 text-green-500">t-of-n</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">通訊輪數</td>
-          <td class="py-2">2</td>
-          <td class="py-2">2</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">設定複雜度</td>
-          <td class="py-2 text-green-500">簡單</td>
-          <td class="py-2">需要 DKG</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">容錯</td>
-          <td class="py-2 text-red-500">所有人必須在線</td>
-          <td class="py-2 text-green-500">可容忍缺席</td>
-        </tr>
-        <tr>
-          <td class="py-2">BIP 狀態</td>
-          <td class="py-2 text-green-500">BIP-327</td>
-          <td class="py-2">尚無 BIP</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">實際應用</h2>
-
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">Taproot 密鑰路徑</strong>：多方共同控制的
-        Taproot 地址</span
-      >
+  <h2>兩輪簽名</h2>
+  <ol>
+    <li>
+      <strong>第一輪：交換 nonce。</strong>每人產生兩個秘密 nonce k₁、k₂，只公開對應的點 R₁、R₂（共
+      66 位元組）。這一步不需要知道訊息，可以預先做好。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">閃電網路通道</strong>：2-of-2 通道資金控制</span
-      >
+    <li>
+      <strong>第二輪：部分簽名。</strong>收齊所有 nonce 後，每人用訊息與全體 nonce 算出係數
+      b，得到這次的 nonce R = ΣR₁ + b·ΣR₂，再算出 32 位元組的部分簽名 s<sub>i</sub>。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span><strong class="text-[var(--text-primary)]">企業金庫</strong>：多重簽章保護公司資金</span
-      >
+    <li>
+      <strong>聚合。</strong>任何人（BIP-327 稱為 aggregator，不需要被信任）把部分簽名相加，得到 (R,
+      s)——一個普通的 BIP-340 簽名。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span><strong class="text-[var(--text-primary)]">原子交換</strong>：跨鏈交易的簽章協調</span>
+  </ol>
+  <p>
+    收到部分簽名時可以逐一驗證，找出送來壞簽名的人。aggregator
+    作惡只能讓這次簽名失敗，無法偽造簽名。
+  </p>
+
+  <h2>為什麼每人要兩個 nonce</h2>
+  <p>
+    如果每人只送一個 nonce，攻擊者可以同時開很多個簽名工作階段，看完別人的 nonce 再挑自己的，用
+    Wagner 演算法湊出偽造簽名。MuSig2 讓實際使用的 nonce 變成 R₁ + b·R₂，而 b 由<strong
+      >所有人的 nonce 加上訊息</strong
+    >決定：攻擊者一改自己的 nonce，b 就變，預先湊好的組合跟著失效。
+  </p>
+  <p>
+    更早的 MuSig 用「先承諾 nonce、再揭露」的三輪流程解決同一個問題；MuSig2
+    把它壓到兩輪，而且第一輪能預先完成，實際上只剩一輪需要在線。
+  </p>
+
+  <h2>鏈上省下多少</h2>
+  <p>
+    下圖計算花費一個 m-of-n 輸入的大小。MuSig2 走的是最下面那一列「key path」：不論 n
+    多大，見證永遠只有一個 64 位元組簽名。拖動滑桿，比較它和 P2SH、P2WSH、Taproot 腳本路徑的差距。
+  </p>
+
+  <Bc3MultisigSize label="Fig. 1" title="同一個多簽，四種寫法的輸入大小" m={3} n={3} />
+
+  <p>
+    注意 key path 這一列只在 m = n 時屬於 MuSig2：它需要所有人都簽。把 m 調得比 n
+    小時，圖會註明這只能靠 FROST 之類的門檻簽名，或改走腳本路徑。
+  </p>
+
+  <h2>n-of-n 的限制與 Taproot 備援</h2>
+  <p>
+    MuSig2 只能做 n-of-n。要「3 人中任 2 人」又想保留單簽外觀，常見做法是把 MuSig2 聚合公鑰放在
+    Taproot 的內部公鑰（key path），再在腳本樹裡放備援條件：
+  </p>
+  <ul>
+    <li>每一種 2 人組合各自聚合成一把公鑰，放成一片葉子；</li>
+    <li>或用 <code>multi_a</code> 寫一片 k-of-n 葉子；</li>
+    <li>或加一片時間鎖恢復葉子，防止有人失聯讓資金卡住。</li>
+  </ul>
+  <p>
+    所有人都在時走 key path，外界看不出這是多簽；只有合作破局時才會揭露用到的那片葉子。BIP-327
+    支援對聚合公鑰做 Taproot 的 tweak，所以 key path 簽完仍是對輸出公鑰有效的簽名。真正的 t-of-n
+    門檻簽名需要 FROST 之類的方案，它以秘密分享產生單一公鑰，金鑰產生與簽名流程都比 MuSig2 複雜。
+  </p>
+
+  <h2>簽到一半有人離線怎麼辦</h2>
+  <p>
+    MuSig2 的每一次簽名都是一個工作階段：每個人的秘密 nonce
+    只屬於這一次，用完立刻刪除。如果第一輪交換完 nonce 後有人沒回應，其他人<strong>不能</strong
+    >拿已經交換過的 nonce
+    改簽別的東西，也不能等對方回來後換一則訊息再簽；正確做法是丟掉這一輪，所有人重新產生 nonce
+    再來一次。
+  </p>
+  <p>
+    這也是 MuSig2 在硬體錢包上比單簽麻煩的地方：裝置要記住「哪組 nonce
+    已經用過」，而且這份狀態不能因為斷電或還原而回到過去。對驗證者來說則完全沒有差別——全節點只看到一把公鑰和一個
+    BIP-340 簽名，用的是和單簽相同的驗證程式。
+  </p>
+  <p>
+    換句話說，MuSig2
+    把多簽的複雜度從鏈上搬到了簽名者之間：鏈上更省、更隱私，代價是參與者的軟體必須正確處理 nonce
+    與工作階段狀態。
+  </p>
+
+  <h2>三條安全規則</h2>
+  <ul>
+    <li>
+      <strong>絕不重用 nonce。</strong>以單簽為例：同一個 k 簽兩則訊息，得到 s₁ = k + e₁·x、s₂ = k +
+      e₂·x，兩式相減就解出 x = (s₁ − s₂) / (e₁ − e₂)。MuSig2 裡重用 secnonce 同樣會洩漏私鑰。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span><strong class="text-[var(--text-primary)]">聯合託管</strong>：用戶和服務商共同控制</span
-      >
+    <li>
+      <strong>不要照搬單簽的確定性 nonce。</strong>BIP-340 單簽可以從私鑰與訊息導出
+      nonce；多簽時其他人的 nonce 可以變，你卻會重複使用同一個 k。BIP-327 只允許最後一個產生
+      nonce、且已拿到其他所有人 nonce 的簽名者使用確定性 nonce。
+    </li>
+    <li>
+      <strong>secnonce 不要存進可能被還原的地方。</strong
+      >虛擬機快照或備份還原，都可能讓軟體在不知情下用同一組 nonce 再簽一次。
     </li>
   </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">實作資源</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li><strong>libsecp256k1-zkp</strong>：C 語言參考實作</li>
-    <li><strong>secp256k1-py</strong>：Python 綁定</li>
-    <li><strong>bitcoin-core/secp256k1</strong>：正在整合中</li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">相關資源</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
+  <h2>現在在哪裡用得到</h2>
+  <ul>
     <li>
-      <a
-        href="/bips/bip-0327"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >BIP-327</a
-      >：MuSig2 規範
+      <strong>函式庫</strong>：Bitcoin Core 使用的 libsecp256k1 從 0.6.0（2024 年 11 月）起內建依
+      BIP-327 實作的 musig 模組。
     </li>
     <li>
-      <a
-        href="/bips/bip-0340"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >BIP-340</a
-      >：Schnorr 簽章
+      <strong>描述符</strong>：BIP-390 定義了 <code>musig()</code> 金鑰表達式，例如 <code
+        >tr(musig(A,B,C))</code
+      >；截至 2026 年 12 月，Bitcoin Core 的描述符文件已列入這個語法，只能用在 <code>tr()</code> 裡。
     </li>
     <li>
-      <a
-        href="/learn/advanced/schnorr-signatures"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >Schnorr 簽章詳解</a
-      >
-    </li>
-    <li>
-      <a
-        href="/learn/advanced/taproot"
-        class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-        >Taproot 詳解</a
-      >
+      <strong>閃電網路</strong>：Simple Taproot Channels 用 MuSig2
+      合簽通道資金輸出，讓合作關閉看起來像普通的單簽花費；LND 已實作，細節見 <a
+        href="/tech/lightning/musig2/">MuSig2 在閃電網路</a
+      >。
     </li>
   </ul>
+  <p>
+    想看完整的簽名訊息流程與 libsecp256k1 呼叫順序，見 <a href="/tech/bitcoin-core/musig2/"
+      >MuSig2 多方 Schnorr 簽名</a
+    >；BIP 本身的逐段解說在 <a href="/bips/bip-0327/">BIP-327</a>。
+  </p>
 
-  <div class="mt-8 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>延伸閱讀：</strong> MuSig2 結合 Taproot 可以實現高效、隱私的多簽錢包。 了解 <a
-        href="/learn/intermediate/multisig"
-        class="underline hover:no-underline">多簽錢包基礎</a
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki"
+        >BIP-327：MuSig2 for BIP340-compatible Multi-Signatures</a
       >
-      可以幫助你更好地理解這些概念。
-    </p>
-  </div>
+    </li>
+    <li>
+      <a href="https://eprint.iacr.org/2020/1261"
+        >Nick、Ruffing、Seurin：MuSig2: Simple Two-Round Schnorr Multi-Signatures（論文）</a
+      >
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0390.mediawiki"
+        >BIP-390：musig() 描述符金鑰表達式</a
+      >
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin-core/secp256k1/blob/master/include/secp256k1_musig.h"
+        >libsecp256k1 musig 模組 API</a
+      >（<a href="https://github.com/bitcoin-core/secp256k1/blob/master/CHANGELOG.md"
+        >CHANGELOG：0.6.0</a
+      >）
+    </li>
+    <li>
+      <a href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch08_signatures.adoc"
+        >Mastering Bitcoin 第三版第 8 章：數位簽章</a
+      >
+    </li>
+    <li>
+      站內：<a href="/tech/bitcoin-core/musig2/">MuSig2 技術頁</a>、<a
+        href="/tech/bitcoin-core/multisig/">多重簽名</a
+      >、<a href="/tech/bitcoin-core/key-path/">Key Path</a>、<a href="/bips/bip-0340/">BIP-340</a
+      >、<a href="/learn/intermediate/multisig/">多簽錢包入門</a>
+    </li>
+  </ul>
 </ArticleLayout>

@@ -1,352 +1,239 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Bc3TapTree from '@/components/doc/Bc3TapTree.astro';
+
+const leaves = [
+  {
+    id: 'A',
+    label: '一年後 Alice 單獨取回',
+    script: '<52560> OP_CHECKSEQUENCEVERIFY OP_DROP <pk_Alice> OP_CHECKSIG',
+    witness: '<sig_Alice>（nSequence ≥ 52560，且交易 nVersion ≥ 2）',
+  },
+  {
+    id: 'B',
+    label: 'Alice + 第三方',
+    script: '<pk_Alice> OP_CHECKSIGVERIFY <pk_第三方> OP_CHECKSIG',
+    witness: '<sig_第三方> <sig_Alice>',
+  },
+  {
+    id: 'C',
+    label: 'Bob + 第三方',
+    script: '<pk_Bob> OP_CHECKSIGVERIFY <pk_第三方> OP_CHECKSIG',
+    witness: '<sig_第三方> <sig_Bob>',
+  },
+];
 ---
 
 <ArticleLayout
   title="Taproot 升級"
-  description="全面解析 Taproot 升級，包括 Schnorr 簽章、MAST 和腳本路徑。"
+  description="Taproot 怎麼讓一個輸出同時藏著「大家同意」與多條備案：內部公鑰與腳本樹如何合成一把輸出公鑰、key path 與 script path 各揭露什麼，以及它省下多少空間。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '深入技術', href: '/learn/advanced/' },
     { label: 'Taproot 升級' },
   ]}
   difficulty="advanced"
-  readingTime="35 分鐘"
+  readingTime="13 分鐘"
+  tags={['Taproot', 'BIP-341', 'BIP-342', 'Schnorr', 'MAST', 'P2TR']}
   prevPage={{ title: 'Script 語言', href: '/learn/advanced/script-language' }}
-  nextPage={{ title: 'Schnorr 簽章', href: '/learn/advanced/schnorr-signatures' }}
+  nextPage={{ title: 'Schnorr 簽章詳解', href: '/learn/advanced/schnorr-signatures' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Taproot 概述</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Taproot 是比特幣自 SegWit 以來最重要的升級，於 2021 年 11 月在區塊高度 709,632 啟用。
-    它由三個相關的 BIP 組成：BIP-340（Schnorr 簽名）、BIP-341（Taproot）和 BIP-342（Tapscript）。
-    這次升級大幅提升了比特幣的隱私性、效率和智能合約能力。
+  <TLDR tone="bitcoin">
+    <p>
+      ① Taproot 輸出看起來只是一把 32 bytes 的公鑰，但它可以同時承諾一個「大家同意」的公鑰和一整棵<strong
+        >腳本樹</strong
+      >。
+    </p>
+    <p>
+      ② 大家同意時走 <strong>key path</strong>：一個 64 bytes 的 Schnorr
+      簽名就花掉，旁人分不出背後有沒有腳本。
+    </p>
+    <p>
+      ③ 談不攏時走 <strong>script path</strong>：只揭露用到的那片葉子和它的 Merkle
+      路徑，其他備案永遠不上鏈。
+    </p>
+  </TLDR>
+
+  <h2>一次軟分叉，三份規格</h2>
+  <p>
+    Taproot 在區塊高度 <strong>709,632</strong>（2021 年 11 月）啟用，啟用參數隨 Bitcoin Core 0.21.1
+    發布，礦工以 90% 門檻的 Speedy Trial 在 2021 年 6 月鎖定。它由三份 BIP 組成：
   </p>
-
-  <div class="grid md:grid-cols-3 gap-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <div class="text-2xl mb-2">BIP-340</div>
-      <h3 class="font-semibold text-[var(--text-primary)] mb-1">Schnorr 簽名</h3>
-      <p class="text-sm text-[var(--text-secondary)]">更高效的數字簽名方案</p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <div class="text-2xl mb-2">BIP-341</div>
-      <h3 class="font-semibold text-[var(--text-primary)] mb-1">Taproot</h3>
-      <p class="text-sm text-[var(--text-secondary)]">新的輸出類型和花費規則</p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-      <div class="text-2xl mb-2">BIP-342</div>
-      <h3 class="font-semibold text-[var(--text-primary)] mb-1">Tapscript</h3>
-      <p class="text-sm text-[var(--text-secondary)]">升級版的腳本語言</p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Schnorr 簽名 (BIP-340)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Schnorr 簽名是一種比 ECDSA 更優雅的簽名算法，由 Claus Schnorr 發明。
-    由於專利已過期，比特幣終於可以採用這項技術。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">Schnorr vs ECDSA</h3>
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="Schnorr 與 ECDSA 比較：兩種簽名演算法的特性對比"
-    >
-      <thead class="bg-[var(--bg-secondary)]">
-        <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">ECDSA</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">Schnorr</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">簽名大小</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">70-72 位元組</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">64 位元組</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">密鑰聚合</td>
-          <td class="px-4 py-3 text-red-600 dark:text-red-400">不支持</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">原生支持</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">批量驗證</td>
-          <td class="px-4 py-3 text-red-600 dark:text-red-400">不支持</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">支持</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">延展性</td>
-          <td class="px-4 py-3 text-yellow-600 dark:text-yellow-400">需要額外處理</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">原生不可延展</td>
-        </tr>
-        <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">安全證明</td>
-          <td class="px-4 py-3 text-yellow-600 dark:text-yellow-400">複雜</td>
-          <td class="px-4 py-3 text-green-600 dark:text-green-400">簡潔優雅</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">密鑰聚合</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Schnorr 簽名最強大的特性是線性密鑰聚合。多個公鑰可以組合成單一聚合公鑰：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`# MuSig2 密鑰聚合
-P_agg = P_1 + P_2 + P_3
-
-# 聚合簽名
-s_agg = s_1 + s_2 + s_3
-
-優勢：
-- n-of-n 多簽看起來像單一簽名
-- 鏈上無法區分單簽和多簽
-- 節省空間和費用`}
-    </pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Taproot 結構 (BIP-341)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Taproot 輸出（P2TR）結合了密鑰路徑和腳本路徑兩種花費方式：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`Taproot 輸出公鑰：
-Q = P + H(P || merkle_root) * G
-
-其中：
-P = 內部密鑰（可用於密鑰路徑花費）
-merkle_root = 腳本樹的 Merkle 根
-G = 橢圓曲線生成點
-H = tagged hash 函數`}
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">花費路徑</h3>
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-green-500/30 bg-green-500/10">
-      <h4 class="font-semibold text-green-700 dark:text-green-400 mb-2">密鑰路徑 (Key Path)</h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-2">
-        直接使用內部密鑰簽名花費。這是最高效的方式，看起來與普通單簽交易完全相同。
-        適用於合作花費場景。
-      </p>
-      <div class="font-mono text-xs text-[var(--text-tertiary)]">見證資料: [schnorr_signature]</div>
-    </div>
-    <div class="p-4 rounded-lg border border-bitcoin-500/30 bg-bitcoin-500/10">
-      <h4 class="font-semibold text-bitcoin-700 dark:text-bitcoin-400 mb-2">
-        腳本路徑 (Script Path)
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)] mb-2">
-        揭示並執行腳本樹中的特定腳本。需要提供控制塊和 Merkle 證明。 適用於非合作場景或複雜條件。
-      </p>
-      <div class="font-mono text-xs text-[var(--text-tertiary)]">
-        見證資料: [script_args...] [script] [control_block]
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">
-    MAST（Merkle 化抽象語法樹）
-  </h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    MAST 允許將多個腳本組織成 Merkle 樹，花費時只需揭示使用的腳本：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`                    Merkle Root
-                   /            \\
-              Hash(AB)          Hash(CD)
-              /     \\          /      \\
-         Hash(A)  Hash(B)  Hash(C)  Hash(D)
-            |        |        |        |
-         Script A Script B Script C Script D
-
-花費 Script B 需要：
-- Script B 本身
-- Hash(A) 作為兄弟證明
-- Hash(CD) 作為叔節點證明
-
-優勢：
-- 只揭示使用的腳本
-- 其他腳本保持隱私
-- 證明大小為 O(log n)`}
-    </pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">Tapscript (BIP-342)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Tapscript 是 Taproot 腳本路徑中使用的腳本版本，對傳統 Script 進行了改進：
-  </p>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">OP_CHECKSIGADD</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        替代 OP_CHECKMULTISIG，使用計數器累加方式實現多重簽名， 更高效且避免了原本的 off-by-one
-        bug。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">OP_SUCCESS</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        預留的升級操作碼（OP_SUCCESS80-254），未來可以通過軟分叉添加新功能， 而不影響現有腳本。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">簽名驗證改進</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        所有簽名操作碼使用 Schnorr 簽名，64 位元組固定大小， 支持批量驗證以提高性能。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">移除限制</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        移除了 201 操作碼限制和 520 位元組元素限制（在腳本路徑中）， 允許更複雜的腳本邏輯。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實際應用場景</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">閃電網路通道</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    使用 MuSig2 聚合雙方公鑰，通道開啟和合作關閉看起來像普通交易：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`Key Path: Alice + Bob 聚合密鑰
-Script Path:
-  - Alice + timelock（單方面關閉）
-  - Bob + timelock（單方面關閉）
-  - 懲罰腳本`}
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">多簽錢包</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    3-of-5 多簽在合作情況下看起來像單簽：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`Key Path: 所有 5 人的 MuSig 聚合（需要 5/5）
-Script Path: 10 個 3-of-3 組合的 MAST
-  - A+B+C, A+B+D, A+B+E
-  - A+C+D, A+C+E, A+D+E
-  - B+C+D, B+C+E, B+D+E
-  - C+D+E`}
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">繼承規劃</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    結合時間鎖和多重簽名的遺產繼承方案：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`Key Path: 所有者密鑰（日常使用）
-Script Path:
-  - 所有者 + 配偶（緊急情況）
-  - 配偶 + 2年時間鎖（所有者失聯）
-  - 3-of-5 繼承人 + 5年時間鎖（最後手段）`}
-    </pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">隱私提升</h2>
-  <div class="p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30 mb-8">
-    <h4 class="font-semibold text-bitcoin-700 dark:text-bitcoin-400 mb-2">Taproot 的隱私優勢</h4>
-    <ul class="space-y-2 text-sm text-bitcoin-700/80 dark:text-bitcoin-400/80">
-      <li>所有密鑰路徑花費看起來相同，無法區分單簽、多簽或複雜合約</li>
-      <li>腳本路徑只揭示使用的分支，其他條件保持隱私</li>
-      <li>合作關閉的閃電通道與普通交易無法區分</li>
-      <li>Taproot 輸出統一使用 bc1p 地址前綴</li>
-    </ul>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">未來發展</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    Taproot 為未來的比特幣改進奠定了基礎：
-  </p>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">OP_CAT</span>
-      <span>重新啟用字符串連接，啟用更強大的合約能力</span>
+  <ul>
+    <li>
+      <a href="/bips/bip-0340/">BIP-340</a>：Schnorr 簽名，固定 64 bytes，公鑰只存 32 bytes 的 x
+      座標。見<a href="/learn/advanced/schnorr-signatures/">Schnorr 簽章詳解</a>。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">SIGHASH_ANYPREVOUT</span>
-      <span>支持 Eltoo 等更優雅的閃電網路協議</span>
+    <li>
+      <a href="/bips/bip-0341/">BIP-341</a>：Taproot 本體，也就是 SegWit 版本 1
+      的輸出（P2TR）與它的花費規則。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">OP_VAULT</span>
-      <span>原生保險庫支持</span>
+    <li><a href="/bips/bip-0342/">BIP-342</a>：Tapscript，腳本樹葉子裡使用的腳本規則。</li>
+  </ul>
+
+  <h2>要解決的問題</h2>
+  <p>
+    在 Taproot
+    之前，帶條件的錢（多簽、時間鎖備案、閃電通道）花費時必須把整段腳本放上鏈：所有分支、所有公鑰都公開，即使這次只用到其中一條。這有兩個代價：
+  </p>
+  <ul>
+    <li><strong>隱私</strong>：任何人都看得出這是多簽或合約，也看得到你沒用到的備案。</li>
+    <li><strong>費用</strong>：腳本越複雜，花費時的見證越大。</li>
+  </ul>
+  <p>
+    觀察到的事實是：多數合約在多數時候是「所有參與者都同意」收場的，備案很少用到。Taproot
+    讓這種最常見的情況變成最便宜、也最不顯眼的一條路。
+  </p>
+
+  <h2>一把公鑰怎麼承諾兩件事</h2>
+  <p>
+    錢包先準備兩樣東西：<strong>內部公鑰 P</strong>（例如 Alice 和 Bob 用 <a
+      href="/learn/advanced/musig2/">MuSig2</a
+    > 聚合出來的公鑰），以及<strong>腳本樹的 Merkle 根</strong>。然後把根「揉」進公鑰：
+  </p>
+  <pre><code>{`t = hash_TapTweak(P || Merkle 根)
+Q = P + t·G        # 輸出公鑰，scriptPubKey = OP_1 <Q 的 x 座標>`}</code></pre>
+  <p>
+    Q 就是鏈上看到的那把公鑰。因為 t 由 P 和 Merkle 根決定，事後無法換一棵樹而得到同一個
+    Q；反過來，知道 P 的私鑰 d 的人，也能算出 Q 的私鑰 d + t，直接簽名花費。地址用 <a
+      href="/bips/bip-0350/">Bech32m</a
+    >（BIP-350）編碼，主網以
+    <code>bc1p</code> 開頭。
+  </p>
+
+  <h2>兩條路，揭露的東西不同</h2>
+  <p>
+    下面是一個共同帳戶：內部公鑰是 Alice 與 Bob 的 MuSig2 聚合公鑰；腳本樹裡放三個備案。先看 key
+    path，再點各片葉子，比較見證裡要放什麼、控制塊多大。
+  </p>
+
+  <Bc3TapTree
+    label="Fig. 1"
+    title="共同帳戶的備案：花費時揭露什麼"
+    tree={['A', ['B', 'C']]}
+    leaves={leaves}
+    internalKey="內部公鑰 P = MuSig2(Alice, Bob)"
+    caption="葉子 A 的深度是 1，控制塊 33 + 32 = 65 bytes；B、C 深度 2，控制塊 97 bytes。最可能用到的備案放在較淺的位置，花費時見證較小。不論走哪片葉子，其他葉子都只以雜湊出現。"
+  />
+
+  <p>
+    控制塊的大小是 <code>33 + 32 × 深度</code> bytes：33 bytes 放內部公鑰（加上葉子版本與 Q 的 y 奇偶位元），每往下一層多一個
+    32 bytes 的兄弟雜湊。BIP-341 允許的最大深度是 128。
+  </p>
+
+  <h2>不需要腳本時</h2>
+  <p>
+    一般單簽錢包沒有腳本樹。BIP-341 建議這時仍做一次調整：<code>t = hash_TapTweak(P)</code
+    >。這樣可以證明輸出裡沒有藏任何腳本，避免多人共用的公鑰裡被某一方偷偷塞進只有自己知道的後門。BIP-86
+    定義了這類單簽錢包的衍生路徑 <code>m/86'/0'/0'</code>，也就是常見的 <code>bc1p…</code> 單簽地址。
+  </p>
+
+  <h2>費用：輸入變小，輸出變大</h2>
+  <p>
+    一個 key path 輸入約 <strong>57.5 vB</strong>（41 bytes 非見證資料 × 4 + 66 bytes 見證 = 230
+    WU），比 P2WPKH 輸入的約 68 vB 小。代價是 P2TR 輸出 43 bytes，比 P2WPKH 輸出的 31 bytes
+    大，因為它直接放 32 bytes 公鑰而不是 20 bytes
+    雜湊。對多簽來說差距更明顯：不論幾個人，只要大家同意，花費時的見證仍然只有一個簽名。計算細節見<a
+      href="/tech/bitcoin-core/key-path/">Key path 花費</a
+    >與<a href="/tech/bitcoin-core/vbytes/">虛擬位元組</a>。
+  </p>
+
+  <h2>隱私的界線</h2>
+  <ul>
+    <li>
+      <strong>key path</strong>：單簽、MuSig2
+      多簽、閃電通道的合作關閉，在鏈上長得一樣，都是一個簽名。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">跨輸入聚合</span>
-      <span>進一步提升多輸入交易的效率</span>
+    <li>
+      <strong>script path</strong
+      >：旁人看得出這次用了腳本，也看得到被用到的那片葉子，但看不到其他葉子的內容與數量（只能看到路徑長度）。
+    </li>
+    <li>
+      <strong>不變的部分</strong>：金額、輸入與輸出的關聯、地址重用等線索仍然存在。Taproot
+      只隱藏了「條件」，不隱藏交易圖。
     </li>
   </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">延伸閱讀</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0340"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-340</a
-        >：Schnorr 簽名規範</span
-      >
+  <h2>Tapscript 帶來的改變</h2>
+  <p>
+    葉子裡的腳本用 BIP-342 的規則執行，與傳統腳本有幾點不同：簽名改用 Schnorr、公鑰是 32 bytes 的 x
+    座標；<code>OP_CHECKMULTISIG</code> 停用，改用 <code>OP_CHECKSIGADD</code>；取消 10,000 bytes
+    腳本大小與 201 個操作碼上限，改成簽名預算；未定義的操作碼變成 <code>OP_SUCCESSx</code
+    >，預留給未來的軟分叉。每片葉子還帶一個<strong>葉子版本</strong>（目前是 0xc0），未來可以在不動
+    Taproot 本身的情況下引入新的腳本語言。腳本的寫法見<a href="/learn/advanced/script-language/"
+      >Script 語言</a
+    >。
+  </p>
+
+  <h2>錢包怎麼記下一個 Taproot 輸出</h2>
+  <p>
+    要重建一個帶腳本樹的 Taproot
+    錢包，只有助記詞不夠：還要知道內部公鑰、每片葉子的腳本和樹的形狀，少一樣都算不出同一個
+    Q，也就找不到錢。<a href="/learn/advanced/output-descriptors/">輸出描述符</a
+    >用一行文字把這些全部寫下來：
+  </p>
+  <pre><code>{`tr(KEY)                          # 只有 key path，等同 BIP-86 單簽
+tr(KEY, {葉子A, {葉子B, 葉子C}})   # 大括號就是樹的形狀，與 Fig. 1 相同`}</code></pre>
+  <p>
+    語法定義在 BIP-386。上圖那棵樹寫成描述符時，葉子 A 單獨一邊、B 和 C 成對，順序與巢狀結構都會影響
+    Merkle 根，備份時要原樣保存。
+  </p>
+
+  <h2>三個常見的誤解</h2>
+  <ul>
+    <li>
+      <strong>「Taproot 隱藏了金額」</strong
+      >：沒有。金額、輸入與輸出仍然公開，隱私改善只在「花費條件」這一層。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0341"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-341</a
-        >：Taproot 規範</span
-      >
+    <li>
+      <strong>「用 Taproot 就分不出多簽」</strong>：只有走 key path 時成立。走 script path
+      時，揭露的葉子會讓人看到這是哪一種條件。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0342"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-342</a
-        >：Tapscript 規範</span
-      >
+    <li>
+      <strong>「公鑰直接放在輸出裡比較不安全」</strong>：BIP-341
+      的說明是，舊格式只放雜湊帶來的保護很弱：交易在等待確認期間公鑰本來就會公開，而且已有大量比特幣存在公鑰已公開的輸出裡。真正的抗量子方案需要不同的密碼學假設，不在
+      Taproot 的範圍內。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/tech/lightning/"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >閃電網路</a
-        >：了解 Taproot 如何改進閃電網路</span
-      >
+  </ul>
+
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki">BIP-341</a>：Taproot
+      輸出與花費規則，含調整公式、控制塊格式與深度上限
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki">BIP-342</a
+      >：Tapscript
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki">BIP-340</a>：Schnorr
+      簽名
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki">BIP-86</a>：單金鑰
+      P2TR 的衍生路徑
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0386.mediawiki">BIP-386</a>：<code
+        >tr()</code
+      > 描述符語法
+    </li>
+    <li>
+      <a href="https://bitcoincore.org/en/releases/0.21.1/">Bitcoin Core 0.21.1 發布說明</a
+      >：Taproot 啟用參數
+    </li>
+    <li>
+      <a
+        href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch07_authorization-authentication.adoc"
+        >Mastering Bitcoin 第 3 版 第 7 章</a
+      >：MAST 與 Taproot
+    </li>
+    <li>
+      站內：<a href="/tech/bitcoin-core/taproot/">Taproot：一把公鑰藏起整棵腳本樹</a>、<a
+        href="/tech/bitcoin-core/script-path/">Script path 花費</a
+      >、<a href="/tech/bitcoin-core/softforks/">軟分叉啟用</a>
     </li>
   </ul>
 </ArticleLayout>
