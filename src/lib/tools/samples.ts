@@ -1,0 +1,40 @@
+/**
+ * Sample transactions for /tools/tx-decoder/. All three are real mainnet
+ * transactions; the hex was fetched from mempool.space (/api/tx/<txid>/hex)
+ * on 2026-12-23, and tests/tools-tx.test.ts recomputes each txid from the hex.
+ */
+export interface SampleTx {
+  id: string;
+  label: string;
+  note: string;
+  txid: string;
+  block: number;
+  hex: string;
+}
+
+export const sampleTxs: SampleTx[] = [
+  {
+    id: 'legacy',
+    label: 'Legacy：區塊 170',
+    note: '區塊鏈上第一筆不是 coinbase 的交易：中本聰付 10 BTC 給 Hal Finney。輸入花的是 P2PK 輸出，兩個輸出也都是 P2PK。',
+    txid: 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16',
+    block: 170,
+    hex: '0100000001c997a5e56e104102fa209c6a852dd90660a20b2d9c352423edce25857fcd3704000000004847304402204e45e16932b8af514961a1d3a1a25fdf3f4f7732e9d624c6c61548ab5fb8cd410220181522ec8eca07de4860a4acdd12909d831cc56cbbac4622082221a8768d1d0901ffffffff0200ca9a3b00000000434104ae1a62fe09c5f51b13905f07f06b99a2f7159b2225f374cd378d71302fa28414e7aab37397f554a7df5f142c21c1b7303b8a0626f1baded5c72a704f7e6cd84cac00286bee0000000043410411db93e1dcdb8a016b49840f8c53bc1eb68a382e97b1482ecad7b148a6909a5cb2e0eaddfb84ccf9744464f82e160bfa9b8b64f9d4c03f999b8643f656b412a3ac00000000',
+  },
+  {
+    id: 'segwit',
+    label: 'SegWit v0：P2WPKH',
+    note: 'Taproot 啟用的第一個區塊（709,632）裡的交易：花一個 P2WPKH 輸出，建立一個 P2TR 輸出和一則 OP_RETURN「Taproot FTW! @bitbug42」。',
+    txid: '5849051cf3ce36257a1d844e28959f368a35adc9520fb9679175f6cdf8c1f1d1',
+    block: 709632,
+    hex: '01000000000101b9cb0da76784960e000d63f0453221aeeb6df97f2119d35c3051065bc9881eab0000000000fdffffff020000000000000000186a16546170726f6f74204654572120406269746275673432a059010000000000225120339ce7e165e67d93adb3fef88a6d4beed33f01fa876f05a225242b82a631abc00247304402204bf50f2fea3a2fbf4db8f0de602d9f41665fe153840c1b6f17c0c0abefa42f0b0220631fe0968b166b00cb3027c8817f50ce8353e9d5de43c29348b75b6600f231fc012102b14f0e661960252f8f37486e7fe27431c9f94627a617da66ca9678e6a2218ce1ffd30a00',
+  },
+  {
+    id: 'taproot',
+    label: 'Taproot：key-path',
+    note: '花掉上一筆範例建立的 P2TR 輸出（5849…f1d1:1）。見證只有一個 64 位元組的 Schnorr 簽章：這就是 key-path 花費。',
+    txid: '33e794d097969002ee05d336686fc03c9e15a597c1b9827669460fac98799036',
+    block: 709635,
+    hex: '01000000000101d1f1c1f8cdf6759167b90f52c9ad358a369f95284e841d7a2536cef31c0549580100000000fdffffff020000000000000000316a2f49206c696b65205363686e6f7272207369677320616e6420492063616e6e6f74206c69652e204062697462756734329e06010000000000225120a37c3903c8d0db6512e2b40b0dffa05e5a3ab73603ce8c9c4b7771e5412328f90140a60c383f71bac0ec919b1d7dbc3eb72dd56e7aa99583615564f9f99b8ae4e837b758773a5b2e4c51348854c8389f008e05029db7f464a5ff2e01d5e6e626174affd30a00',
+  },
+];
