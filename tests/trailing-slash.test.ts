@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error plain .mjs integration without types
 import { addSlash } from '../integrations/trailing-slash.mjs';
-// @ts-expect-error plain .mjs integration without types
 import { sourcesFor } from '../integrations/git-dates.mjs';
 
 describe('addSlash', () => {
