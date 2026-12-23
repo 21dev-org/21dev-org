@@ -106,6 +106,13 @@ export function generateTechArticleSchema(article: TechArticleData) {
     author: article.author
       ? { '@type': 'Person', name: article.author }
       : { '@type': 'Organization', name: siteConfig.name, url: baseUrl },
+    ...(siteConfig.owner.editor && {
+      editor: {
+        '@type': 'Person',
+        name: siteConfig.owner.editor.name,
+        ...(siteConfig.owner.editor.url && { url: siteConfig.owner.editor.url }),
+      },
+    }),
     publisher: {
       '@type': 'Organization',
       name: siteConfig.name,

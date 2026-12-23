@@ -2,7 +2,7 @@ export const siteConfig = {
   name: '21dev.org',
   title: '21dev.org | 比特幣技術教育平台',
   description:
-    '華語中文圈最全面的比特幣技術教育平台，涵蓋 Bitcoin Core、閃電網路、Nostr 等核心技術領域。',
+    '以繁體中文寫成的比特幣技術教育網站：互動圖解、BIP 解說、Bitcoin Core、閃電網路與 Nostr 技術文件，每個說法附原始出處。',
   url: 'https://21dev.org',
   locale: 'zh-Hant',
   author: '21dev.org Community',
@@ -15,8 +15,18 @@ export const siteConfig = {
       'https://signal.group/#CjQKIKEW5NtKmgLKX9JOei4GOaTCl1enEIOpFC1R6vjm5_RCEhD3TXZew1_1HSLkD9sh8r5K',
   },
 
-  // Facebook App ID (for Open Graph)
-  fbAppId: '680aborwei21',
+  /**
+   * Owner-supplied values. Each stays empty until the site owner provides it;
+   * empty means the matching byline / signup / profile link is not rendered.
+   */
+  owner: {
+    /** Named editor shown on /about/ and in article JSON-LD, e.g. { name, url } */
+    editor: null as null | { name: string; url?: string },
+    /** Newsletter signup page (e.g. a Buttondown form URL) */
+    newsletterUrl: '',
+    /** Nostr profile, e.g. 'npub1…'; shown in the follow box */
+    nostrNpub: '',
+  },
 
   // Default Open Graph image (PNG for social media compatibility)
   ogImage: '/og-image.png',
@@ -30,8 +40,8 @@ export const siteConfig = {
   ],
 
   secondaryLinks: [
-    { label: '關於', href: '/about' },
-    { label: '貢獻', href: '/contribute' },
+    { label: '關於', href: '/about/' },
+    { label: '貢獻', href: '/contribute/' },
   ],
 };
 
