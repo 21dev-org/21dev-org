@@ -143,6 +143,7 @@
   interface PagefindResult {
     url: string;
     excerpt: string;
+    content?: string;
     meta: {
       title?: string;
       image?: string;
@@ -371,10 +372,23 @@
       // Save to recent searches
       saveRecentSearch(query);
 
-      // Load result data
-      const resultsData = await Promise.all(
-        search.results.slice(0, 15).map((r: PagefindSearchResult) => r.data())
+      // Load result data. Pagefind splits CJK queries into single characters,
+      // so pages that merely share a character can outrank the page about the
+      // term; re-rank so exact matches in the title, then in the text, lead.
+      const loaded = await Promise.all(
+        search.results.slice(0, 40).map((r: PagefindSearchResult) => r.data())
       );
+      const q = query.trim().toLowerCase();
+      const score = (d: (typeof loaded)[number]) => {
+        const title = (d.meta?.title || '').toLowerCase();
+        const text = (d.content || '').toLowerCase();
+        return (title.includes(q) ? 4 : 0) + (text.includes(q) ? 2 : 0);
+      };
+      const resultsData = loaded
+        .map((d, i) => ({ d, i, s: score(d) }))
+        .sort((a, b) => b.s - a.s || a.i - b.i)
+        .slice(0, 15)
+        .map((x) => x.d);
 
       // Group results by category
       const grouped = groupResultsByCategory(resultsData);
