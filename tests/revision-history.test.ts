@@ -9,6 +9,7 @@ import {
 } from '../integrations/git-dates.mjs';
 import { revisionDay, revisionLabel } from '../src/lib/updated';
 
+type Rev = { date: string; sha: string; type: string };
 const RS = '\x1e';
 const sha = (c: string) => c.repeat(40);
 const commit = (date: string, s: string, subject: string, files: string[]) =>
@@ -31,8 +32,8 @@ describe('parseLog', () => {
   const revs = parseLog(LOG, new Set([sha('c')]));
 
   it('lists substantive revisions newest first, skipping style and ignored commits', () => {
-    expect(revs.get('p/a.astro')!.map((r) => r.sha)).toEqual([sha('b'), sha('e')]);
-    expect(revs.get('p/b.astro')!.map((r) => r.sha)).toEqual([sha('d')]);
+    expect(revs.get('p/a.astro')!.map((r: Rev) => r.sha)).toEqual([sha('b'), sha('e')]);
+    expect(revs.get('p/b.astro')!.map((r: Rev) => r.sha)).toEqual([sha('d')]);
   });
 
   it('leaves out files touched only by skipped commits', () => {
@@ -60,7 +61,7 @@ describe('parseLog', () => {
     ).join('');
     const list = parseLog(many).get('p/m.astro')!;
     expect(list).toHaveLength(12);
-    expect(list.slice(0, 8).map((r) => r.date.slice(8, 10))).toEqual([
+    expect(list.slice(0, 8).map((r: Rev) => r.date.slice(8, 10))).toEqual([
       '28',
       '27',
       '26',
