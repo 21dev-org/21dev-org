@@ -39,7 +39,7 @@ describe('BIP 173 / BIP 350 invalid addresses', () => {
     // last data char of the BIP 173 example flipped
     const r = decodeAddress('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5');
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toContain('校驗碼錯誤：可能打錯字');
+    if (!r.ok) expect(r.error).toContain('檢查碼錯誤');
   });
   it('characters outside the bech32 charset are rejected', () => {
     const r = decodeAddress('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3tb');
@@ -110,7 +110,7 @@ describe('Base58Check', () => {
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.kind).toBe('checksum');
-      expect(r.error).toContain('校驗碼錯誤：可能打錯字');
+      expect(r.error).toContain('檢查碼錯誤');
     }
   });
   it('0, O, I, l are not Base58', () => {

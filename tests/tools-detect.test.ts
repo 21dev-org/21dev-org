@@ -14,7 +14,7 @@ describe('detect: what it is', () => {
     expect(kind('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa')).toBe('address');
     expect(kind('bc1pfeessrawgf')).toBe('address');
     expect(kind('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5')).toBe('address-bad');
-    expect(detect('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5')!.reason).toContain('校驗碼錯誤');
+    expect(detect('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5')!.reason).toContain('檢查碼錯誤');
     expect(kind('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb')).toBe('address-bad');
   });
   it('BIP 21 URI keeps the address and amount', () => {

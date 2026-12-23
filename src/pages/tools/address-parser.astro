@@ -16,8 +16,8 @@ const examples = [
 ---
 
 <PageLayout
-  title="比特幣地址解析器：驗證校驗碼、看出類型與 scriptPubKey"
-  description="貼上比特幣地址，在瀏覽器裡驗證 Base58Check 或 Bech32/Bech32m 校驗碼，顯示網路、類型（P2PKH、P2SH、P2WPKH、P2WSH、P2TR、P2A）、見證版本與 scriptPubKey。"
+  title="比特幣地址解析器：驗證檢查碼、看出類型與 scriptPubKey"
+  description="貼上比特幣地址，在瀏覽器裡驗證 Base58Check 或 Bech32/Bech32m 檢查碼，顯示網路、類型（P2PKH、P2SH、P2WPKH、P2WSH、P2TR、P2A）、見證版本與 scriptPubKey。"
 >
   <section class="page-hero py-14 md:py-20">
     <div class="container-wide">
@@ -28,7 +28,7 @@ const examples = [
           地址解析器
         </h1>
         <p class="text-xl text-[var(--text-secondary)]">
-          驗證校驗碼，拆出網路、類型、見證程式與鎖定腳本（scriptPubKey）。打錯一個字元也會被抓出來。
+          驗證檢查碼，拆出網路、類型、見證程式與鎖定腳本（scriptPubKey）。打錯一個字元也會被抓出來。
         </p>
         <p class="text-sm text-[var(--text-tertiary)] mt-3">
           全部在瀏覽器本地執行，不會上傳任何資料。
@@ -77,7 +77,7 @@ const examples = [
               <h2 class="text-lg font-semibold text-[var(--text-primary)] !m-0">解析結果</h2>
               <span
                 class="text-xs rounded-full px-2 py-0.5 bg-green-500/10 text-green-700 dark:text-green-400"
-                >校驗碼正確</span
+                >檢查碼正確</span
               >
             </div>
             <dl id="address-rows" class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[9rem_1fr]"></dl>
@@ -97,6 +97,14 @@ const examples = [
             hidden
           >
             <p id="error-message" class="!m-0"></p>
+            <div id="error-where" class="mt-3" hidden>
+              <p
+                id="error-address"
+                class="!m-0 px-3 py-2 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border-default)] font-mono text-sm text-[var(--text-primary)] break-all"
+              >
+              </p>
+              <p id="error-positions" class="!mt-2 !mb-0 text-sm"></p>
+            </div>
           </div>
         </div>
 
@@ -108,16 +116,18 @@ const examples = [
             <li>
               <code>1…</code> / <code>3…</code>（測試網路 <code>m…</code>
               <code>n…</code> / <code>2…</code>）：Base58Check。解碼成 25 位元組：1 個版本位元組、20
-              位元組雜湊、4 位元組校驗碼；校驗碼是前 21 位元組做兩次 SHA-256 的前 4 位元組。
+              位元組雜湊、4 位元組檢查碼；檢查碼是前 21 位元組做兩次 SHA-256 的前 4 位元組。
               <a href="/tech/bitcoin-core/base58/" class="text-[var(--accent-ink)] underline"
                 >Base58Check</a
               >
             </li>
             <li>
               <code>bc1…</code> / <code>tb1…</code> / <code>bcrt1…</code>：SegWit 地址。最後 6
-              個字元是校驗碼；見證版本 0 必須用 Bech32、程式長度 20（P2WPKH）或
+              個字元是檢查碼；見證版本 0 必須用 Bech32、程式長度 20（P2WPKH）或
               32（P2WSH）位元組；版本 1 以上必須用 Bech32m（BIP 350），版本 1 加 32 位元組就是
-              P2TR。
+              P2TR。檢查碼錯誤時，依 Pieter Wuille 的參考實作最多標出 2
+              個可能打錯的位置（只標位置，不會替你改正）；Base58Check
+              的檢查碼只能看出有錯，無法指出位置。
               <a href="/tech/bitcoin-core/bech32/" class="text-[var(--accent-ink)] underline"
                 >Bech32 與 Bech32m</a
               >
@@ -134,7 +144,7 @@ const examples = [
 </PageLayout>
 
 <script>
-  import { decodeAddress } from '@/lib/tools/address';
+  import { decodeAddress, type AddressDiagnosis } from '@/lib/tools/address';
   import { prefill } from '@/lib/tools/query';
 
   const input = document.getElementById('address-input') as HTMLInputElement;
@@ -144,6 +154,50 @@ const examples = [
   const doc = document.getElementById('address-doc') as HTMLAnchorElement;
   const errBox = document.getElementById('address-error') as HTMLElement;
   const errMsg = document.getElementById('error-message') as HTMLElement;
+  const errWhere = document.getElementById('error-where') as HTMLElement;
+  const errAddr = document.getElementById('error-address') as HTMLElement;
+  const errPos = document.getElementById('error-positions') as HTMLElement;
+
+  const CAUSE: Record<AddressDiagnosis['cause'], string> = {
+    checksum: '可能打錯的位置',
+    'invalid-char': '無效的字元',
+    'mixed-case': '大小寫和其他字元不同的位置',
+    length: '',
+    'base58-checksum': '',
+  };
+
+  /** The address as typed, suspect characters in <mark>. Text nodes only. */
+  function showWhere(d: AddressDiagnosis | undefined) {
+    if (!d || !d.positions.length) {
+      errWhere.hidden = true;
+      errAddr.replaceChildren();
+      errPos.textContent = '';
+      return;
+    }
+    const at = new Set(d.positions);
+    const parts: Node[] = [];
+    let run = '';
+    d.input.split('').forEach((c, i) => {
+      if (!at.has(i)) {
+        run += c;
+        return;
+      }
+      if (run) parts.push(document.createTextNode(run));
+      run = '';
+      const m = document.createElement('mark');
+      m.className =
+        'rounded-sm px-0.5 bg-red-600 text-white font-bold dark:bg-red-500 dark:text-white';
+      m.textContent = c.trim() ? c : '␣';
+      parts.push(m);
+    });
+    if (run) parts.push(document.createTextNode(run));
+    errAddr.replaceChildren(...parts);
+    const list = d.positions
+      .map((p) => `第 ${p + 1} 個字元「${d.input[p].trim() ? d.input[p] : '空白'}」`)
+      .join('、');
+    errPos.textContent = `${CAUSE[d.cause]}：${list}。標出的是推測的位置，本工具不會替你改正地址。`;
+    errWhere.hidden = false;
+  }
 
   function row(label: string, value: string, mono = true) {
     const dt = document.createElement('dt');
@@ -165,6 +219,7 @@ const examples = [
     const r = decodeAddress(v);
     if (!r.ok) {
       errMsg.textContent = r.error;
+      showWhere(r.diagnosis);
       errBox.hidden = false;
       result.hidden = true;
       return;
