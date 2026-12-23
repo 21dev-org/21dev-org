@@ -410,7 +410,7 @@ export const hardwareHistory: Chip[] = [
     year: 2021,
     qubits: 127,
     name: 'IBM Eagle',
-    url: 'https://newsroom.ibm.com/2022-11-09-IBM-Unveils-400-Qubit-Plus-Quantum-Processor-and-Next-Generation-IBM-Quantum-System-Two',
+    url: 'https://newsroom.ibm.com/2021-11-16-IBM-Unveils-Breakthrough-127-Qubit-Quantum-Processor',
   },
   {
     year: 2022,
@@ -537,5 +537,12 @@ export const quantumChapters: QuantumChapter[] = [
 ];
 
 /** Largest announced gate-based chip so far, and the one gap figure the whole site uses. */
+/**
+ * Largest gate-model superconducting chip. Neutral-atom arrays are larger
+ * (Caltech, 6,100 trapped-atom qubits, Nature 2025:
+ * https://www.pma.caltech.edu/news/caltech-team-sets-record-with-6100-qubit-array)
+ * but were shown without entangling gates across the array, so they are not
+ * the same yardstick.
+ */
 export const largestChip = hardwareHistory.reduce((a, b) => (b.qubits > a.qubits ? b : a));
 export const qubitGap = Math.round(ecdlpEstimate.physicalQubits / largestChip.qubits);
