@@ -241,6 +241,7 @@ export const footerNav = {
     title: '關於',
     links: [
       { label: '關於我們', href: '/about/' },
+      { label: '隱私權說明', href: '/privacy/' },
       { label: 'GitHub', href: 'https://github.com/21dev-org' },
     ],
   },

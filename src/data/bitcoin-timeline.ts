@@ -32,11 +32,11 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
   // ===== 前比特幣時代 (Pre-Bitcoin Era) =====
   {
     id: 'chaum-blind-signatures',
-    date: '1983-01-01',
+    date: '1982-08-01',
     title: 'David Chaum 發明盲簽章',
     titleEn: 'David Chaum Invents Blind Signatures',
     description:
-      "David Chaum 的論文〈Blind Signatures for Untraceable Payments〉收錄於 Crypto '82 會議論文集（1983 年出版，此處日期以年計），提出讓付款無法被追蹤的盲簽章，成為後來電子現金研究的基礎。",
+      "David Chaum 的論文〈Blind Signatures for Untraceable Payments〉在 1982 年 8 月的 Crypto '82 會議發表（論文集 1983 年出版，此處日期以月計），提出讓付款無法被追蹤的盲簽章，成為後來電子現金研究的基礎。",
     category: 'genesis',
     significance: 'notable',
     links: [
