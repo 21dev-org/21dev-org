@@ -1,252 +1,166 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import RouteMath from '@/components/doc/RouteMath.astro';
+import LnB5SuccessProb from '@/components/doc/LnB5SuccessProb.astro';
 ---
 
 <ArticleLayout
   title="閃電網路路由入門：付款怎麼找到路"
-  description="閃電網路是一個動態的支付網路。了解節點如何發現路徑並成功轉發支付。"
+  description="閃電付款由付款方自己找路：通道圖從哪來、每一跳的手續費與時間鎖怎麼從收款方往回算、看不到餘額時怎麼估成功機率，以及失敗後如何重試與拆單。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '閃電網路', href: '/learn/lightning/' },
     { label: '路由與尋路' },
   ]}
   difficulty="intermediate"
-  readingTime="15 分鐘"
-  prevPage={{ title: '上一篇：HTLC', href: '/learn/lightning/htlc' }}
-  nextPage={{ title: '下一篇：發票格式', href: '/learn/lightning/invoices' }}
+  readingTime="14 分鐘"
+  tags={['路由', '尋路', 'gossip', '手續費', 'MPP', '洋蔥路由', 'BOLT 4', 'BOLT 7']}
+  prevPage={{ title: 'HTLC 入門：閃電網路怎麼跨節點付款', href: '/learn/lightning/htlc/' }}
+  nextPage={{ title: '發票格式 (BOLT-11)', href: '/learn/lightning/invoices/' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">閃電網路拓撲</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路是由節點和通道組成的圖狀結構。每個節點都維護著這個網路的「地圖」，
-    稱為「路由表」或「網路圖」。
-  </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">網路組成</p>
-    <div class="grid md:grid-cols-2 gap-4 text-sm">
-      <div class="p-3 rounded bg-[var(--bg-primary)] border border-[var(--border-default)]">
-        <p class="font-semibold text-bitcoin-500 mb-2">節點 (Nodes)</p>
-        <p class="text-[var(--text-secondary)]">執行閃電網路軟體的實體</p>
-        <p class="text-xs text-[var(--text-tertiary)]">由公鑰識別</p>
-      </div>
-      <div class="p-3 rounded bg-[var(--bg-primary)] border border-[var(--border-default)]">
-        <p class="font-semibold text-bitcoin-500 mb-2">通道 (Channels)</p>
-        <p class="text-[var(--text-secondary)]">兩個節點之間的支付通道</p>
-        <p class="text-xs text-[var(--text-tertiary)]">由資金交易的 TXID 識別</p>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">Gossip 協議</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    節點通過 gossip 協議互相交換網路資訊，傳播三類消息：
-  </p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="Gossip 協議消息類型">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">消息類型</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">內容</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">作用</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono">node_announcement</td>
-          <td class="py-2">節點公鑰、別名、地址</td>
-          <td class="py-2">宣布節點存在</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2 font-mono">channel_announcement</td>
-          <td class="py-2">通道 ID、兩端節點</td>
-          <td class="py-2">宣布新通道</td>
-        </tr>
-        <tr>
-          <td class="py-2 font-mono">channel_update</td>
-          <td class="py-2">費率、時間鎖、啟用狀態</td>
-          <td class="py-2">更新通道參數</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>注意：</strong> Gossip 只傳播公開通道的資訊。 「私有通道」不會在網路中廣播，只有通道雙方知道它的存在。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 閃電網路是<strong>來源路由</strong
+      >：付款方在自己電腦上的通道圖裡算出整條路徑，中間節點只負責照指示轉送。
     </p>
-  </div>
+    <p>
+      ② 通道圖來自 gossip，只有容量和費率，<strong>看不到每條通道兩側的即時餘額</strong
+      >，所以找路是「估機率、試試看、失敗就換路」。
+    </p>
+    <p>
+      ③ 路徑用<strong>洋蔥加密</strong
+      >包起來：每個中間節點只知道上一跳和下一跳，不知道誰付錢、付給誰。
+    </p>
+  </TLDR>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">尋路算法</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    發送支付時，節點需要找到一條從自己到收款人的路徑。 這是一個經典的圖論問題，通常使用 Dijkstra
-    算法的變體。
+  <h2>網路是一張圖</h2>
+  <p>
+    把每個節點看成點、每條公開通道看成線，閃電網路就是一張圖。每條通道有兩個方向，各自有獨立的手續費、時間鎖要求與
+    HTLC 金額上下限——Bob 往 Carol 的方向收多少，和 Carol 往 Bob 的方向收多少，是兩回事。
+  </p>
+  <p>這張圖靠 BOLT 7 的 <strong>gossip</strong> 協定在節點之間傳播，主要有三種訊息：</p>
+  <ul>
+    <li>
+      <code>channel_announcement</code
+      >：宣告一條新通道與兩端節點。收到的人會到鏈上確認資金交易真的存在，所以無法憑空捏造通道。
+    </li>
+    <li>
+      <code>channel_update</code>：某一個方向的費率、<code>cltv_expiry_delta</code>、HTLC
+      上下限，或暫時停用。
+    </li>
+    <li><code>node_announcement</code>：節點的別名、網路位址與支援的功能。</li>
+  </ul>
+  <p>
+    沒有公告的<strong>私有通道</strong
+    >不會出現在圖上，要收款時再由發票告訴付款方怎麼走到最後一跳（路由提示），見後文。
   </p>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">路徑選擇考量</h3>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">費用</strong>：總路由費用最低</span>
+  <h2>手續費與時間鎖：從收款方往回算</h2>
+  <p>每個轉送節點對每筆付款收：</p>
+  <pre><code>手續費 = fee_base_msat + 轉出金額 × fee_proportional_millionths / 1,000,000</code></pre>
+  <p>
+    因為手續費取決於「轉出去的金額」，付款方必須從收款方往回算：先決定最後一跳要送到多少，再一跳一跳往前加上手續費；時間鎖也一樣，從收款方要求的最後一跳下限開始，每經過一個節點就加上它的
+    <code>cltv_expiry_delta</code>。改改下圖的費率，看總成本怎麼變：
+  </p>
+
+  <RouteMath label="Fig. 1" />
+
+  <p>
+    比例費常用 ppm（百萬分之一）表示：1,000 ppm 就是
+    0.1%。路徑越長、越貴的節點越多，總手續費和總時間鎖都越大；時間鎖越長，付款卡住時資金被鎖得越久。費率怎麼訂見
+    <a href="/tech/lightning/fees/">費用與經濟</a>。
+  </p>
+
+  <h2>看不到餘額，只能估機率</h2>
+  <p>
+    gossip 只告訴你一條通道的<strong>容量</strong>，不告訴你兩側各有多少。一條 1,000,000 sat
+    的通道，可能 990,000 sat 在你需要的那一側，也可能幾乎沒有。圖上走得通的路，實際上可能過不去。
+  </p>
+  <p>
+    所以現代的尋路演算法不只找「最便宜」的路，也估「成功機率」：在什麼都不知道時，假設餘額在 0
+    到容量之間均勻分布，付款金額占容量的比例越高，那一跳越可能失敗；整條路的機率是每一跳相乘。每次成功或失敗，付款方都會更新對各通道的估計。點點看下圖的成功／失敗按鈕：
+  </p>
+
+  <LnB5SuccessProb label="Fig. 2" />
+
+  <p>
+    實作會把手續費、成功機率、時間鎖長度與過去的經驗合成一個成本，再用最短路徑演算法找出成本最低的路。詳見
+    <a href="/tech/lightning/pathfinding/">路徑搜尋</a> 與 <a
+      href="/tech/lightning/channel-scoring/">通道評分</a
+    >。
+  </p>
+
+  <h2>失敗、重試與拆單</h2>
+  <p>
+    付款失敗時，出錯的節點回傳加密的錯誤訊息，例如 <code>temporary_channel_failure</code
+    >（多半是餘額不足）或 <code>fee_insufficient</code>（手續費給太少）。HTLC
+    沿路撤回，錢回到原處；付款方記住「這個金額過不了這一跳」，換一條路再試。
+  </p>
+  <p>
+    大額付款更容易失敗，因為要找一條每一跳都有足夠餘額的路。<strong>多路徑付款（MPP）</strong
+    >把一筆付款拆成幾份，走不同路線，收款方收齊全部才一起結算。用的是同一個
+    payment_hash，所以仍然是全成或全敗。見 <a href="/tech/lightning/mpp/">多路徑付款</a>。
+  </p>
+
+  <h2>洋蔥路由：中間節點知道多少</h2>
+  <p>
+    付款方把每一跳的指示（往哪條通道轉、轉多少、到期高度）用該跳的金鑰一層層加密，包成一個固定 1,366
+    位元組的<strong>洋蔥封包</strong
+    >。每個節點只能剝開屬於自己的那一層，看到下一跳是誰，然後把剩下的轉出去。
+  </p>
+  <ul>
+    <li>中間節點不知道自己是第幾跳，也不知道前面或後面還有幾跳。</li>
+    <li>封包每經過一跳都會補上填充，長度不變，無法從大小推測位置。</li>
+    <li>錯誤訊息也沿原路加密傳回，只有付款方解得開。</li>
+  </ul>
+  <p>
+    洋蔥保護的是「誰付給誰」；但整條路用同一個
+    payment_hash，以及時間與金額的關聯，仍可能洩漏資訊。見 <a href="/tech/lightning/sphinx/"
+      >Sphinx 洋蔥封包</a
+    >。
+  </p>
+
+  <h2>收款方怎麼被找到</h2>
+  <ul>
+    <li>
+      <strong>路由提示</strong
+      >：收款方只有私有通道時，在發票裡附上「最後一段怎麼走」，付款方把它接在自己算出的路徑後面。見
+      <a href="/tech/lightning/route-hints/">Route Hints</a>。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">可靠性</strong>：節點在線率和成功率</span>
+    <li>
+      <strong>盲化路徑</strong
+      >：收款方自己算好最後幾跳並加密，付款方只知道入口節點，看不到收款方是誰。BOLT 12
+      發票一定附上盲化路徑。見 <a href="/tech/lightning/blinded-paths/">Blinded Paths</a>。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">跳數</strong
-        >：較少的跳數意味著較低的延遲和時間鎖</span
-      >
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span><strong class="text-[var(--text-primary)]">容量</strong>：通道必須有足夠的流動性</span>
+    <li>
+      <strong>蹦床路由</strong>：手機錢包不想同步整張圖，只指定幾個蹦床節點，讓它們代為找路。截至
+      2026 年 12 月仍是提案，尚未併入 BOLT。見 <a href="/tech/lightning/trampoline/">Trampoline</a
+      >。
     </li>
   </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">流動性挑戰</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    尋路的最大挑戰是：節點只知道通道的總容量，不知道餘額分布。
-    因此可能選擇的路徑實際上沒有足夠的流動性。
-  </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">流動性問題示例</p>
-    <div class="text-sm text-[var(--text-secondary)]">
-      <p>通道容量：1 BTC</p>
-      <p>實際分布：Alice 0.1 BTC ⟷ Bob 0.9 BTC</p>
-      <p class="text-yellow-500 mt-2">→ Alice 最多只能發送 0.1 BTC，儘管通道容量是 1 BTC</p>
-    </div>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">解決方案</h3>
-
-  <h4 class="text-lg font-semibold text-[var(--text-primary)] mt-6 mb-2">1. 探測 (Probing)</h4>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    發送虛假支付來探測路徑是否有足夠流動性。這會暴露網路資訊但幫助找到可行路徑。
-  </p>
-
-  <h4 class="text-lg font-semibold text-[var(--text-primary)] mt-6 mb-2">2. 多路徑支付 (MPP)</h4>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    將大額支付拆分成多個小額支付，通過不同路徑發送。這大大提高了大額支付的成功率。
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">MPP 示例</p>
-    <div class="text-sm text-[var(--text-secondary)]">
-      <p>目標：支付 1 BTC</p>
-      <p class="mt-2">路徑 1: Alice → Bob → Carol (0.4 BTC)</p>
-      <p>路徑 2: Alice → Dave → Carol (0.3 BTC)</p>
-      <p>路徑 3: Alice → Eve → Carol (0.3 BTC)</p>
-    </div>
-  </div>
-
-  <h4 class="text-lg font-semibold text-[var(--text-primary)] mt-6 mb-2">3. 重試機制</h4>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    如果支付失敗，節點會記住失敗原因，避開有問題的通道，嘗試其他路徑。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">洋蔥路由</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    閃電網路使用「洋蔥路由」(Onion Routing) 保護支付隱私。
-    每個節點只知道前一跳和下一跳，不知道完整路徑。
-  </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">洋蔥結構</p>
-    <div class="font-mono text-xs text-[var(--text-secondary)] space-y-1">
-      <p>Layer 4 (外層): [加密: Bob 的下一跳資訊]</p>
-      <p class="pl-4">Layer 3: [加密: Carol 的下一跳資訊]</p>
-      <p class="pl-8">Layer 2: [加密: Dave 的下一跳資訊]</p>
-      <p class="pl-12">Layer 1 (核心): [payment_hash, amount]</p>
-    </div>
-    <p class="text-xs text-[var(--text-tertiary)] mt-3">
-      每個節點只能解密自己的那一層，然後轉發給下一跳
-    </p>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">隱私保護</h3>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>中間節點不知道發送者是誰</li>
-    <li>中間節點不知道接收者是誰</li>
-    <li>中間節點不知道支付在路徑中的位置</li>
-    <li>路徑長度被填充到固定大小（1300 bytes）</li>
-  </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">路由提示 (Route Hints)</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    對於使用私有通道的接收者，發票中可以包含「路由提示」， 告訴發送者如何到達最後一跳。
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-xs overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]"
-      set:html={`
-路由提示示例：
-{
-  "pubkey": "02abc...",      // 最後一個公開節點
-  "short_channel_id": "...",  // 私有通道 ID
-  "fee_base_msat": 1000,
-  "fee_proportional_millionths": 1,
-  "cltv_expiry_delta": 40
-}`}
-    />
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">Trampoline 路由</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    對於輕客戶端，維護完整的網路圖太昂貴。Trampoline 路由允許將尋路工作委託給中間節點：
-  </p>
-
-  <ol class="space-y-3 text-[var(--text-secondary)] mb-6 list-decimal list-inside">
-    <li>發送者只指定幾個「Trampoline 節點」</li>
-    <li>Trampoline 節點負責找到到下一個 Trampoline 的路徑</li>
-    <li>支付在 Trampoline 節點之間跳轉，最終到達目的地</li>
-  </ol>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">路由節點運營</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">運營路由節點需要考慮：</p>
-
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">費率設定</strong>：太高沒人用，太低不賺錢</span
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/07-routing-gossip.md"
+        >BOLT 7：通道圖的 gossip 與費率公式</a
       >
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">流動性管理</strong>：定期 rebalance 通道</span
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/04-onion-routing.md"
+        >BOLT 4：洋蔥封包、錯誤回傳與 MPP 欄位</a
       >
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span><strong class="text-[var(--text-primary)]">節點連接</strong>：與活躍節點建立通道</span>
+    <li>
+      <a href="https://github.com/lnbook/lnbook/blob/develop/12_path_finding.asciidoc"
+        >Mastering the Lightning Network 第 12 章：尋路與付款遞送</a
+      >
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span><strong class="text-[var(--text-primary)]">正常執行時間</strong>：7×24 在線</span>
+    <li>
+      站內：<a href="/tech/lightning/routing/">路由與尋路</a>、<a href="/tech/lightning/gossip/"
+        >Gossip 協議</a
+      >、<a href="/tech/lightning/payment-probes/">支付探測</a>
     </li>
   </ul>
-
-  <div class="not-prose mb-6 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>延伸閱讀：</strong> 了解 <a href="/learn/lightning/invoices" class="underline"
-        >閃電發票格式</a
-      >， 學習如何解碼和創建閃電網路支付請求。
-    </p>
-  </div>
 </ArticleLayout>

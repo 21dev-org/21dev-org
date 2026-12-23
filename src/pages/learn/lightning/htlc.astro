@@ -1,329 +1,191 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import LnB3HashLock from '@/components/doc/LnB3HashLock.astro';
+import LnB4CltvLadder from '@/components/doc/LnB4CltvLadder.astro';
 ---
 
 <ArticleLayout
   title="HTLC 入門：閃電網路怎麼跨節點付款"
-  description="學習 Hash Time-Locked Contract 如何實現跨通道的原子化支付。"
+  description="HTLC 用一個雜湊鎖加一個時間鎖，讓錢經過不認識的中間節點也偷不走：收款方的秘密怎麼沿原路傳回、每一跳的時間鎖為什麼要遞減，以及付款失敗時錢怎麼退回。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '閃電網路', href: '/learn/lightning/' },
     { label: 'HTLC' },
   ]}
   difficulty="intermediate"
-  readingTime="18 分鐘"
-  prevPage={{ title: '支付通道', href: '/learn/lightning/channels' }}
-  nextPage={{ title: '路由與尋路', href: '/learn/lightning/routing' }}
+  readingTime="14 分鐘"
+  tags={['HTLC', 'payment_hash', 'preimage', 'CLTV', 'BOLT 2', 'BOLT 3']}
+  prevPage={{ title: '支付通道原理', href: '/learn/lightning/channels/' }}
+  nextPage={{ title: '閃電網路路由入門：付款怎麼找到路', href: '/learn/lightning/routing/' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">什麼是 HTLC？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    HTLC（Hash Time-Locked Contract）是一種智能合約，結合了雜湊鎖和時間鎖：
+  <TLDR tone="bitcoin">
+    <p>
+      ① HTLC = <strong>雜湊鎖</strong>（拿出 preimage 就能領）+ <strong>時間鎖</strong
+      >（過了某個區塊高度就退回）。
+    </p>
+    <p>
+      ② 一筆多跳付款的每一跳都鎖在<strong>同一個 payment_hash</strong
+      >；中間節點必須先付給下一跳、拿到 preimage，才能向上一跳領錢。
+    </p>
+    <p>
+      ③ 時間鎖越靠近收款方越短，讓每個中間節點都有時間把 preimage
+      往回傳。付款因此整條成功或整條退回。
+    </p>
+  </TLDR>
+
+  <h2>要解決的問題</h2>
+  <p>
+    Alice 想付 Carol，但兩人沒有通道；Alice—Bob、Bob—Carol 各有一條。最直覺的做法是「Alice 先付
+    Bob，Bob 再付 Carol」，但這要 Alice 信任 Bob 會轉。反過來「Bob 先墊錢給 Carol，再找 Alice
+    要」，則要 Bob 信任 Alice。
   </p>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">雜湊鎖</strong>：接收者必須提供正確的
-        preimage（原像）才能領取資金</span
-      >
+  <p>
+    HTLC（Hash Time-Locked Contract，雜湊時間鎖定合約）把兩邊綁在一起：Bob 從 Alice
+    那裡領錢的條件，剛好就是 Bob 付給 Carol 時會拿到的東西。
+  </p>
+
+  <h2>雜湊鎖：一個只有收款方知道的秘密</h2>
+  <p>
+    Carol 隨機產生一個 32 位元組的 <strong>preimage</strong>（原像），計算
+    <code>payment_hash = SHA256(preimage)</code>，把雜湊放進發票交給
+    Alice。雜湊公開沒有關係：從雜湊推不回 preimage，但任何人拿到 preimage
+    都能立刻驗證它對不對。試試看：
+  </p>
+
+  <LnB3HashLock label="Fig. 1" />
+
+  <p>
+    付款完成後 Alice 也會拿到 preimage。因為只有 Carol 一開始知道它，這就成了 Alice
+    已經付款的證明。詳見
+    <a href="/tech/lightning/payment-hash/">Payment Hash</a>。
+  </p>
+
+  <h2>多跳付款的五個步驟</h2>
+  <ol>
+    <li>Carol 產生 preimage R，把 H = SHA256(R) 放進發票。</li>
+    <li>
+      Alice 在和 Bob 的通道裡加一個 HTLC：「誰出示 H 的原像，就能拿走 1,000 sat 加手續費；到了高度
+      T₁ 還沒人出示，錢退回 Alice。」
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">時間鎖</strong
-        >：如果超時未領取，發送者可以取回資金</span
-      >
+    <li>
+      Bob 在和 Carol 的通道裡加一個同樣以 H 鎖住的 HTLC，金額 1,000 sat，到期高度 T₂ 比 T₁ 早。
     </li>
-  </ul>
+    <li>Carol 出示 R，領走 Bob 給的 1,000 sat。Bob 因此得知 R。</li>
+    <li>Bob 用同一個 R 向 Alice 領回 1,000 sat 加手續費，Alice 也拿到 R 作為付款證明。</li>
+  </ol>
+  <p>
+    Bob 的手續費就是兩個 HTLC 的差額。Bob 沒有任何一刻需要信任別人：在拿到 R 之前，Bob 給 Carol
+    的錢還鎖著；拿到 R 之後，Bob 向 Alice 領錢的條件已經滿足。
+  </p>
+  <p>
+    實務上，這些 HTLC 不會立刻上鏈。它們是承諾交易裡多出來的輸出，雙方在鏈下用
+    <code>update_add_htlc</code>、<code>update_fulfill_htlc</code> 等訊息更新通道狀態，結算後 HTLC 輸出就併回雙方餘額。只有在對方不合作時，才需要把
+    HTLC 送上鏈領取。
+  </p>
 
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">HTLC 邏輯</p>
-    <div class="font-mono text-sm text-[var(--text-secondary)]">
-      <p class="text-[var(--text-tertiary)] mb-2"># 偽代碼</p>
-      <p>如果 提供 preimage 且 hash(preimage) == payment_hash:</p>
-      <p class="pl-4">Bob 可以領取</p>
-      <p>否則 如果 當前時間 &gt; timeout:</p>
-      <p class="pl-4">Alice 可以取回</p>
-    </div>
-  </div>
+  <h2>時間鎖：為什麼要一跳比一跳短</h2>
+  <p>
+    設想 T₂（Bob→Carol）和 T₁（Alice→Bob）一樣長。Carol 可以拖到最後一刻才出示 R，Bob
+    拿到之後已經沒有時間向 Alice 領錢，Alice 的 HTLC 就到期退回了，Bob 白白損失 1,000 sat。
+  </p>
+  <p>
+    所以每個轉送節點都會公告自己的 <code>cltv_expiry_delta</code>：上游 HTLC
+    至少要比下游晚這麼多個區塊到期。BOLT 2 認為至少 34 個區塊是合理的。拖動下圖的滑桿，看看兩個 HTLC
+    在時間軸上的位置：
+  </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">HTLC 腳本結構</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">HTLC 在比特幣腳本中的實現：</p>
+  <LnB4CltvLadder
+    label="Fig. 2"
+    title="兩跳付款的到期高度"
+    hops={[
+      { from: 'Alice', to: 'Bob', expiry: 120 },
+      { from: 'Bob', to: 'Carol', expiry: 40 },
+    ]}
+    caption="到期高度以「付款開始後經過的區塊」表示：最後一跳 40，Bob 的 <code>cltv_expiry_delta</code> 為 80，所以 Alice→Bob 在 120 到期。紅色區段是到期前的結算期限（BOLT 2 認為 18 個區塊合理）：下游節點若已交出 preimage 卻還沒在鏈下結清，就要在這段強制關閉、上鏈領款；到期後再過 1–2 個區塊仍未解決，上游節點就強制關閉、走逾時路徑取回。"
+  />
 
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-xs overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-# HTLC 腳本（簡化版）
-OP_IF
-    # 成功路徑：提供正確的 preimage
-    OP_HASH256 &lt;payment_hash&gt; OP_EQUALVERIFY
-    &lt;receiver_pubkey&gt;
+  <p>
+    收款方的最後一跳也有下限，由發票的 <code>c</code> 欄位指定（未指定時預設 18 個區塊）。計算方式見
+    <a href="/tech/lightning/cltv-expiry/">CLTV Expiry Delta</a>。
+  </p>
+
+  <h2>付款失敗時</h2>
+  <p>
+    如果路上某個節點餘額不夠、離線或拒絕轉送，它會回傳 <code>update_fail_htlc</code
+    >，錯誤原因沿原路加密傳回 Alice。每一跳把 HTLC
+    移除，錢回到原處，不必等時間鎖到期。只有中間節點失聯、HTLC
+    卡住時，才要等到期高度後走逾時路徑取回——這也是付款偶爾會「卡住」數小時的原因。
+  </p>
+
+  <h2>寫成腳本長什麼樣</h2>
+  <p>HTLC 輸出是一段比特幣腳本，核心是兩條花費路徑（以下省略撤銷路徑與簽章細節）：</p>
+  <pre><code>OP_IF
+    # 成功路徑：接收方出示 preimage
+    OP_HASH160 &lt;RIPEMD160(payment_hash)&gt; OP_EQUALVERIFY
+    &lt;接收方公鑰&gt; OP_CHECKSIG
 OP_ELSE
-    # 超時路徑：時間到了發送者可以取回
-    &lt;timeout&gt; OP_CHECKLOCKTIMEVERIFY OP_DROP
-    &lt;sender_pubkey&gt;
-OP_ENDIF
-OP_CHECKSIG</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">多跳支付流程</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    HTLC 讓支付可以安全地跨越多個通道。讓我們看一個 Alice → Bob → Carol 的支付：
+    # 逾時路徑：到期高度之後退回提供方
+    &lt;cltv_expiry&gt; OP_CHECKLOCKTIMEVERIFY OP_DROP
+    &lt;提供方公鑰&gt; OP_CHECKSIG
+OP_ENDIF</code></pre>
+  <p>
+    BOLT 3 在鏈上比對的是 <code>RIPEMD160(payment_hash)</code>，比直接放 32 位元組雜湊省空間；逾時用 <a
+      href="/bips/bip-0065/">OP_CHECKLOCKTIMEVERIFY</a
+    > 檢查絕對區塊高度。實際腳本還多了撤銷路徑，並且要經過第二階段交易才能領取，見 <a
+      href="/tech/lightning/htlc-scripts/">HTLC 腳本</a
+    >。
   </p>
 
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-4">步驟詳解</p>
-
-    <div class="space-y-6 text-sm">
-      <!-- Step 1 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-8 h-8 rounded-full bg-bitcoin-500 text-white flex items-center justify-center font-bold"
-        >
-          1
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">Carol 創建發票</p>
-          <p class="text-[var(--text-secondary)]">生成隨機 preimage R，計算 hash H = hash(R)</p>
-          <p class="font-mono text-xs text-[var(--text-tertiary)] mt-1">
-            R = "secret123..." → H = "abc123..."
-          </p>
-        </div>
-      </div>
-
-      <!-- Step 2 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-8 h-8 rounded-full bg-bitcoin-500 text-white flex items-center justify-center font-bold"
-        >
-          2
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">Alice 創建 HTLC 給 Bob</p>
-          <p class="text-[var(--text-secondary)]">條件：Bob 提供 preimage for H，timeout = T+2</p>
-        </div>
-      </div>
-
-      <!-- Step 3 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-8 h-8 rounded-full bg-bitcoin-500 text-white flex items-center justify-center font-bold"
-        >
-          3
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">Bob 創建 HTLC 給 Carol</p>
-          <p class="text-[var(--text-secondary)]">條件：Carol 提供 preimage for H，timeout = T+1</p>
-          <p class="text-xs text-[var(--text-tertiary)] mt-1">
-            注意：Bob 的 timeout 比 Alice 給的短
-          </p>
-        </div>
-      </div>
-
-      <!-- Step 4 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-8 h-8 rounded-full bg-green-500 text-white flex items-center justify-center font-bold"
-        >
-          4
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">Carol 揭示 preimage</p>
-          <p class="text-[var(--text-secondary)]">Carol 提供 R 給 Bob，領取 HTLC</p>
-        </div>
-      </div>
-
-      <!-- Step 5 -->
-      <div class="flex gap-4">
-        <div
-          class="flex-shrink-0 w-8 h-8 rounded-full bg-green-500 text-white flex items-center justify-center font-bold"
-        >
-          5
-        </div>
-        <div>
-          <p class="font-semibold text-[var(--text-primary)]">Bob 轉發 preimage</p>
-          <p class="text-[var(--text-secondary)]">Bob 現在知道 R，向 Alice 領取 HTLC</p>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">時間鎖階梯</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    為確保安全，HTLC 的 timeout 必須沿路由遞減。這確保中間節點有足夠時間取回資金。
-  </p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <p class="font-semibold text-[var(--text-primary)] mb-3">Timeout 階梯示例</p>
-    <div class="flex items-center justify-between text-sm text-[var(--text-secondary)]">
-      <div class="text-center">
-        <p class="font-semibold text-[var(--text-primary)]">Alice</p>
-        <p class="font-mono text-bitcoin-500">T + 3</p>
-      </div>
-      <span class="text-[var(--text-tertiary)]">→</span>
-      <div class="text-center">
-        <p class="font-semibold text-[var(--text-primary)]">Bob</p>
-        <p class="font-mono text-bitcoin-500">T + 2</p>
-      </div>
-      <span class="text-[var(--text-tertiary)]">→</span>
-      <div class="text-center">
-        <p class="font-semibold text-[var(--text-primary)]">Carol</p>
-        <p class="font-mono text-bitcoin-500">T + 1</p>
-      </div>
-      <span class="text-[var(--text-tertiary)]">→</span>
-      <div class="text-center">
-        <p class="font-semibold text-[var(--text-primary)]">Dave</p>
-        <p class="font-mono text-green-500">接收者</p>
-      </div>
-    </div>
-    <p class="text-xs text-[var(--text-tertiary)] mt-4 text-center">
-      每一跳減少一個區塊間隔，確保上游節點有時間響應
-    </p>
-  </div>
-
-  <div class="not-prose mb-8 p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-    <p class="text-sm text-yellow-700 dark:text-yellow-400">
-      <strong>為什麼需要 timeout 階梯？</strong><br />
-      如果 Carol 在 timeout 前揭示 preimage 給 Bob，Bob 需要足夠時間向 Alice 揭示 preimage。 如果 Bob
-      和 Alice 的 timeout 相同，Bob 可能來不及取回資金。
-    </p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">原子性保證</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    HTLC 確保支付要麼完全成功，要麼完全失敗：
-  </p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="HTLC 原子性保證情況說明">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">情況</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">結果</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">Carol 揭示 preimage</td>
-          <td class="py-2 text-green-500">所有節點依次領取 HTLC，支付成功</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">Carol 不揭示（超時）</td>
-          <td class="py-2 text-yellow-500">所有 HTLC 超時，資金返回發送者</td>
-        </tr>
-        <tr>
-          <td class="py-2">中間節點作弊</td>
-          <td class="py-2 text-red-500">不可能：沒有 preimage 無法領取</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">HTLC 在承諾交易中</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    HTLC 作為承諾交易的額外輸出存在，直到被解決（成功或超時）：
-  </p>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-xs overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-承諾交易結構（有 HTLC 時）：
-├── 輸出 1: to_local (延遲輸出)
-├── 輸出 2: to_remote (立即輸出)
-├── 輸出 3: HTLC #1 (等待解決)
-├── 輸出 4: HTLC #2 (等待解決)
-└── 輸出 5: HTLC #3 (等待解決)</pre>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">路由費用</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    中間節點可以收取少量費用來轉發支付。費用結構通常包括：
-  </p>
-
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li><strong>基本費用 (base_fee)</strong>：每筆支付的固定費用，例如 1 sat</li>
-    <li><strong>費率 (fee_rate)</strong>：按支付金額的比例，例如 0.0001 (0.01%)</li>
-  </ul>
-
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># 費用計算</p>
-    <p class="text-[var(--text-secondary)]">fee = base_fee + (amount × fee_rate)</p>
-    <p class="text-[var(--text-tertiary)] mt-2"># 例如：轉發 100,000 sats</p>
-    <p class="text-[var(--text-secondary)]">fee = 1 + (100000 × 0.0001) = 11 sats</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">PTLCs：HTLC 的改進</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Point Time-Locked Contracts (PTLCs) 是 HTLC 的下一代版本，
-    使用適配器簽章代替雜湊鎖，提供更好的隱私性。
-  </p>
-
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table class="w-full text-sm" aria-label="HTLC 與 PTLC 特性比較">
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">HTLC</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">PTLC</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">鎖定機制</td>
-          <td class="py-2">Hash lock</td>
-          <td class="py-2">Point lock (Schnorr)</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">路徑隱私</td>
-          <td class="py-2 text-red-500">同一 payment_hash</td>
-          <td class="py-2 text-green-500">每跳不同的 point</td>
-        </tr>
-        <tr>
-          <td class="py-2">需要</td>
-          <td class="py-2">SegWit</td>
-          <td class="py-2">Taproot + Schnorr</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">安全注意事項</h2>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span>節點必須監控鏈上交易，及時響應強制關閉</span>
+  <h2>限制</h2>
+  <ul>
+    <li>
+      <strong>數量上限</strong>：每條通道每個方向最多同時掛 483 個 HTLC（BOLT 2
+      的上限），部分實作的預設值更低。攻擊者可以故意塞滿這些位置或讓 HTLC 久久不結算，這叫<a
+        href="/tech/lightning/channel-jamming/">通道阻塞</a
+      >。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span>HTLC 超時前必須解決，否則可能損失資金</span>
+    <li>
+      <strong>小額付款</strong>：金額低於粉塵限制的 HTLC
+      上鏈不划算，不會成為承諾交易的輸出，而是併入手續費。強制關閉時這部分會損失。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span>使用瞭望塔服務確保離線時的安全</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-yellow-500">△</span>
-      <span>大額支付可能面臨流動性限制</span>
+    <li>
+      <strong>隱私</strong>：整條路徑用同一個
+      payment_hash，如果兩個中間節點屬於同一人，就能認出這是同一筆付款。
     </li>
   </ul>
+  <p>
+    最後一點的改進方案是 <a href="/tech/lightning/ptlcs/">PTLC</a
+    >：用橢圓曲線點與適配器簽名取代雜湊，讓每一跳看到不同的值。它需要先有 Taproot 通道，截至 2026 年
+    12 月仍在設計中、尚未部署。
+  </p>
 
-  <div class="not-prose mb-6 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>延伸閱讀：</strong> 了解 <a href="/learn/lightning/routing" class="underline"
-        >路由與尋路</a
-      >， 學習閃電網路如何找到最佳支付路徑。
-    </p>
-  </div>
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/02-peer-protocol.md"
+        >BOLT 2：update_add_htlc、cltv_expiry_delta 的選擇與 HTLC 上限</a
+      >
+    </li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/03-transactions.md"
+        >BOLT 3：offered／received HTLC 的腳本</a
+      >
+    </li>
+    <li>
+      <a href="https://github.com/lnbook/lnbook/blob/develop/08_routing_htlcs.asciidoc"
+        >Mastering the Lightning Network 第 8 章：路由與 HTLC</a
+      >
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0065.mediawiki"
+        >BIP-65：OP_CHECKLOCKTIMEVERIFY</a
+      >
+    </li>
+    <li>
+      站內：<a href="/tech/lightning/htlc/">HTLC 詳解</a>、<a href="/tech/lightning/timelocks/"
+        >時間鎖</a
+      >、<a href="/learn/intermediate/timelock/">時間鎖機制</a>
+    </li>
+  </ul>
 </ArticleLayout>
