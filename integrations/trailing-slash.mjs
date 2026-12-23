@@ -20,6 +20,19 @@ export function addSlash(html) {
   });
 }
 
+// Long identifiers in table cells (max_accepted_htlcs, option_support_large_channel)
+// may break after an underscore instead of mid-word or not at all: insert <wbr>
+// after "_" inside <code> in <td>. Text only — attributes are untouched.
+const TD = /<td\b[^>]*>[\s\S]*?<\/td>/g;
+const CODE = /(<code\b[^>]*>)([^<]*)(<\/code>)/g;
+export function tableBreaks(html) {
+  return html.replace(TD, (cell) =>
+    cell.replace(CODE, (m, open, text, close) =>
+      text.length > 12 ? open + text.replace(/_(?=[A-Za-z0-9])/g, '_<wbr>') + close : m
+    )
+  );
+}
+
 const walk = (dir) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith('.html') ? [join(dir, e.name)] : []
@@ -33,7 +46,7 @@ export default function trailingSlash() {
         let files = 0;
         for (const f of walk(fileURLToPath(dir))) {
           const src = readFileSync(f, 'utf8');
-          const out = addSlash(src);
+          const out = tableBreaks(addSlash(src));
           if (out !== src) {
             writeFileSync(f, out);
             files++;
