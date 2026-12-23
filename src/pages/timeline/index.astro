@@ -431,91 +431,243 @@ const categories = Object.entries(categoryLabels) as [keyof typeof categoryLabel
 </PageLayout>
 
 <script>
-  // State
-  let currentCategory = 'all';
-  let currentSignificance = 'all';
-  let searchQuery = '';
+  // Module scripts run once per session; client-side navigation swaps the page
+  // under them, so set up again on every visit.
+  document.addEventListener('astro:page-load', () => {
+    if (location.pathname.replace(/\/$/, '') !== '/timeline') return;
+    // State
+    let currentCategory = 'all';
+    let currentSignificance = 'all';
+    let searchQuery = '';
 
-  // Elements
-  const decadeTabs = document.querySelectorAll('.decade-tab');
-  const decadeContents = document.querySelectorAll('.decade-content');
-  const milestoneItems = document.querySelectorAll('.milestone-item');
-  const yearSections = document.querySelectorAll('.year-section');
-  const yearToggles = document.querySelectorAll('.year-toggle');
-  const searchInput = document.getElementById('timeline-search') as HTMLInputElement;
-  const searchCount = document.getElementById('timeline-search-count');
-  const categorySelect = document.getElementById('category-select') as HTMLSelectElement;
-  const significanceSelect = document.getElementById('significance-select') as HTMLSelectElement;
+    // Elements
+    const decadeTabs = document.querySelectorAll('.decade-tab');
+    const decadeContents = document.querySelectorAll('.decade-content');
+    const milestoneItems = document.querySelectorAll('.milestone-item');
+    const yearSections = document.querySelectorAll('.year-section');
+    const yearToggles = document.querySelectorAll('.year-toggle');
+    const searchInput = document.getElementById('timeline-search') as HTMLInputElement;
+    const searchCount = document.getElementById('timeline-search-count');
+    const categorySelect = document.getElementById('category-select') as HTMLSelectElement;
+    const significanceSelect = document.getElementById('significance-select') as HTMLSelectElement;
 
-  // Decade tab functionality
-  decadeTabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const decade = tab.getAttribute('data-decade');
-      if (!decade) return;
+    // Decade tab functionality
+    decadeTabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const decade = tab.getAttribute('data-decade');
+        if (!decade) return;
 
-      // Update tab styles
-      decadeTabs.forEach((t) => {
-        t.classList.remove('border-bitcoin-500', 'text-[var(--accent-ink)]');
-        t.classList.add('border-transparent', 'text-[var(--text-secondary)]');
+        // Update tab styles
+        decadeTabs.forEach((t) => {
+          t.classList.remove('border-bitcoin-500', 'text-[var(--accent-ink)]');
+          t.classList.add('border-transparent', 'text-[var(--text-secondary)]');
+        });
+        tab.classList.remove('border-transparent', 'text-[var(--text-secondary)]');
+        tab.classList.add('border-bitcoin-500', 'text-[var(--accent-ink)]');
+
+        // Show/hide decade contents
+        decadeContents.forEach((content) => {
+          if (content.getAttribute('data-decade') === decade) {
+            content.classList.remove('hidden');
+          } else {
+            content.classList.add('hidden');
+          }
+        });
       });
-      tab.classList.remove('border-transparent', 'text-[var(--text-secondary)]');
-      tab.classList.add('border-bitcoin-500', 'text-[var(--accent-ink)]');
+    });
 
-      // Show/hide decade contents
-      decadeContents.forEach((content) => {
-        if (content.getAttribute('data-decade') === decade) {
-          content.classList.remove('hidden');
-        } else {
-          content.classList.add('hidden');
+    // Year toggle functionality
+    yearToggles.forEach((toggle) => {
+      toggle.addEventListener('click', () => {
+        const yearSection = toggle.closest('.year-section');
+        const content = yearSection?.querySelector('.year-content') as HTMLElement;
+        const isExpanded = toggle.getAttribute('aria-expanded') === 'true';
+
+        if (content) {
+          if (isExpanded) {
+            content.classList.add('hidden');
+            toggle.setAttribute('aria-expanded', 'false');
+          } else {
+            content.classList.remove('hidden');
+            toggle.setAttribute('aria-expanded', 'true');
+          }
         }
       });
     });
-  });
 
-  // Year toggle functionality
-  yearToggles.forEach((toggle) => {
-    toggle.addEventListener('click', () => {
-      const yearSection = toggle.closest('.year-section');
-      const content = yearSection?.querySelector('.year-content') as HTMLElement;
-      const isExpanded = toggle.getAttribute('aria-expanded') === 'true';
+    // Search covers the title, English title and description of each card,
+    // read from the card itself and lowercased once.
+    const searchCache = new WeakMap<Element, string>();
+    function searchText(item: Element) {
+      let t = searchCache.get(item);
+      if (t === undefined) {
+        t = [...item.querySelectorAll('.tl-title, .tl-en, .tl-desc')]
+          .map((e) => e.textContent ?? '')
+          .join('\n')
+          .toLowerCase();
+        searchCache.set(item, t);
+      }
+      return t;
+    }
 
-      if (content) {
-        if (isExpanded) {
-          content.classList.add('hidden');
-          toggle.setAttribute('aria-expanded', 'false');
-        } else {
-          content.classList.remove('hidden');
-          toggle.setAttribute('aria-expanded', 'true');
+    // Filter function
+    function filterMilestones() {
+      let visibleCount = 0;
+      const isFiltering =
+        currentCategory !== 'all' || currentSignificance !== 'all' || searchQuery !== '';
+
+      // When filtering, show all decades and expand all years
+      if (isFiltering) {
+        decadeContents.forEach((content) => content.classList.remove('hidden'));
+        yearToggles.forEach((toggle) => {
+          const yearSection = toggle.closest('.year-section');
+          const content = yearSection?.querySelector('.year-content') as HTMLElement;
+          if (content) {
+            content.classList.remove('hidden');
+            toggle.setAttribute('aria-expanded', 'true');
+          }
+        });
+      }
+
+      milestoneItems.forEach((item) => {
+        const itemCategory = item.getAttribute('data-category');
+        const itemSignificance = item.getAttribute('data-significance');
+        const matchesCategory = currentCategory === 'all' || itemCategory === currentCategory;
+        const matchesSignificance =
+          currentSignificance === 'all' || itemSignificance === currentSignificance;
+        const matchesSearch = searchQuery === '' || searchText(item).includes(searchQuery);
+
+        const isVisible = matchesCategory && matchesSignificance && matchesSearch;
+        (item as HTMLElement).style.display = isVisible ? '' : 'none';
+
+        if (isVisible) visibleCount++;
+      });
+
+      // Hide year sections with no visible items
+      yearSections.forEach((section) => {
+        const visibleItems = section.querySelectorAll('.milestone-item');
+        let hasVisible = false;
+        visibleItems.forEach((item) => {
+          if ((item as HTMLElement).style.display !== 'none') {
+            hasVisible = true;
+          }
+        });
+        (section as HTMLElement).style.display = hasVisible ? '' : 'none';
+      });
+
+      // Update the result count
+      if (searchCount) {
+        searchCount.textContent = isFiltering ? `找到 ${visibleCount} 個相關事件` : '';
+        searchCount.classList.toggle('mb-4', isFiltering);
+      }
+    }
+
+    // Category select
+    categorySelect?.addEventListener('change', (e) => {
+      currentCategory = (e.target as HTMLSelectElement).value;
+      filterMilestones();
+    });
+
+    // Significance select
+    significanceSelect?.addEventListener('change', (e) => {
+      currentSignificance = (e.target as HTMLSelectElement).value;
+      filterMilestones();
+    });
+
+    // Search functionality
+    if (searchInput) {
+      searchInput.addEventListener('input', (e) => {
+        searchQuery = (e.target as HTMLInputElement).value.toLowerCase().trim();
+        filterMilestones();
+      });
+    }
+
+    // Open the decade and year that hold #m-<event> or #year-<y>, then scroll to it
+    function revealHash() {
+      const id = decodeURIComponent(location.hash.slice(1));
+      if (!/^(m-|year-)/.test(id)) return;
+      const target = document.getElementById(id);
+      if (!target) return;
+      const decade = target.closest<HTMLElement>('.decade-content');
+      if (decade?.classList.contains('hidden')) {
+        document
+          .querySelector<HTMLElement>(`.decade-tab[data-decade="${decade.dataset.decade}"]`)
+          ?.click();
+      }
+      const section = target.closest<HTMLElement>('.year-section');
+      const content = section?.querySelector<HTMLElement>('.year-content');
+      if (content?.classList.contains('hidden'))
+        section?.querySelector<HTMLElement>('.year-toggle')?.click();
+      setTimeout(() => target.scrollIntoView({ block: 'start', behavior: 'instant' }), 150);
+    }
+    revealHash();
+    window.addEventListener('hashchange', revealHash);
+
+    // Smooth scroll for year links and expand the year
+    const yearLinks = document.querySelectorAll('.year-link');
+    yearLinks.forEach((link) => {
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        const href = link.getAttribute('href');
+        if (href) {
+          const yearId = href.replace('#year-', '');
+          const year = parseInt(yearId);
+
+          // Determine which decade this year belongs to and switch to it
+          let targetDecade = '2020s';
+          if (year >= 2020) targetDecade = '2020s';
+          else if (year >= 2010) targetDecade = '2010s';
+          else if (year >= 2000) targetDecade = '2000s';
+          else targetDecade = '1990s';
+
+          // Switch to the correct decade tab
+          const decadeTab = document.querySelector(`.decade-tab[data-decade="${targetDecade}"]`);
+          if (decadeTab) {
+            (decadeTab as HTMLElement).click();
+          }
+
+          // Wait a bit for the decade to show, then scroll
+          setTimeout(() => {
+            const target = document.querySelector(href);
+            if (target) {
+              const toggle = target.querySelector('.year-toggle');
+              const content = target.querySelector('.year-content') as HTMLElement;
+              if (toggle && content && content.classList.contains('hidden')) {
+                content.classList.remove('hidden');
+                toggle.setAttribute('aria-expanded', 'true');
+              }
+              target.scrollIntoView({
+                behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+                  ? 'instant'
+                  : 'smooth',
+              });
+              history.pushState(null, '', href);
+            }
+          }, 50);
         }
+      });
+    });
+
+    // Keyboard shortcut: / to focus search
+    document.addEventListener('keydown', (e) => {
+      const typing = (e.target as HTMLElement | null)?.closest?.(
+        'input, textarea, select, [contenteditable]'
+      );
+      if (e.key === '/' && !typing && searchInput?.isConnected) {
+        e.preventDefault();
+        searchInput?.focus();
       }
     });
-  });
 
-  // Search covers the title, English title and description of each card,
-  // read from the card itself and lowercased once.
-  const searchCache = new WeakMap<Element, string>();
-  function searchText(item: Element) {
-    let t = searchCache.get(item);
-    if (t === undefined) {
-      t = [...item.querySelectorAll('.tl-title, .tl-en, .tl-desc')]
-        .map((e) => e.textContent ?? '')
-        .join('\n')
-        .toLowerCase();
-      searchCache.set(item, t);
-    }
-    return t;
-  }
+    // Expand/Collapse all buttons (only affect current decade)
+    const expandAllBtn = document.getElementById('expand-all');
+    const collapseAllBtn = document.getElementById('collapse-all');
 
-  // Filter function
-  function filterMilestones() {
-    let visibleCount = 0;
-    const isFiltering =
-      currentCategory !== 'all' || currentSignificance !== 'all' || searchQuery !== '';
+    expandAllBtn?.addEventListener('click', () => {
+      const activeDecade = document.querySelector('.decade-content:not(.hidden)');
+      if (!activeDecade) return;
 
-    // When filtering, show all decades and expand all years
-    if (isFiltering) {
-      decadeContents.forEach((content) => content.classList.remove('hidden'));
-      yearToggles.forEach((toggle) => {
+      activeDecade.querySelectorAll('.year-toggle').forEach((toggle) => {
         const yearSection = toggle.closest('.year-section');
         const content = yearSection?.querySelector('.year-content') as HTMLElement;
         if (content) {
@@ -523,164 +675,20 @@ const categories = Object.entries(categoryLabels) as [keyof typeof categoryLabel
           toggle.setAttribute('aria-expanded', 'true');
         }
       });
-    }
-
-    milestoneItems.forEach((item) => {
-      const itemCategory = item.getAttribute('data-category');
-      const itemSignificance = item.getAttribute('data-significance');
-      const matchesCategory = currentCategory === 'all' || itemCategory === currentCategory;
-      const matchesSignificance =
-        currentSignificance === 'all' || itemSignificance === currentSignificance;
-      const matchesSearch = searchQuery === '' || searchText(item).includes(searchQuery);
-
-      const isVisible = matchesCategory && matchesSignificance && matchesSearch;
-      (item as HTMLElement).style.display = isVisible ? '' : 'none';
-
-      if (isVisible) visibleCount++;
     });
 
-    // Hide year sections with no visible items
-    yearSections.forEach((section) => {
-      const visibleItems = section.querySelectorAll('.milestone-item');
-      let hasVisible = false;
-      visibleItems.forEach((item) => {
-        if ((item as HTMLElement).style.display !== 'none') {
-          hasVisible = true;
+    collapseAllBtn?.addEventListener('click', () => {
+      const activeDecade = document.querySelector('.decade-content:not(.hidden)');
+      if (!activeDecade) return;
+
+      activeDecade.querySelectorAll('.year-toggle').forEach((toggle) => {
+        const yearSection = toggle.closest('.year-section');
+        const content = yearSection?.querySelector('.year-content') as HTMLElement;
+        if (content) {
+          content.classList.add('hidden');
+          toggle.setAttribute('aria-expanded', 'false');
         }
       });
-      (section as HTMLElement).style.display = hasVisible ? '' : 'none';
-    });
-
-    // Update the result count
-    if (searchCount) {
-      searchCount.textContent = isFiltering ? `找到 ${visibleCount} 個相關事件` : '';
-      searchCount.classList.toggle('mb-4', isFiltering);
-    }
-  }
-
-  // Category select
-  categorySelect?.addEventListener('change', (e) => {
-    currentCategory = (e.target as HTMLSelectElement).value;
-    filterMilestones();
-  });
-
-  // Significance select
-  significanceSelect?.addEventListener('change', (e) => {
-    currentSignificance = (e.target as HTMLSelectElement).value;
-    filterMilestones();
-  });
-
-  // Search functionality
-  if (searchInput) {
-    searchInput.addEventListener('input', (e) => {
-      searchQuery = (e.target as HTMLInputElement).value.toLowerCase().trim();
-      filterMilestones();
-    });
-  }
-
-  // Open the decade and year that hold #m-<event> or #year-<y>, then scroll to it
-  function revealHash() {
-    const id = decodeURIComponent(location.hash.slice(1));
-    if (!/^(m-|year-)/.test(id)) return;
-    const target = document.getElementById(id);
-    if (!target) return;
-    const decade = target.closest<HTMLElement>('.decade-content');
-    if (decade?.classList.contains('hidden')) {
-      document
-        .querySelector<HTMLElement>(`.decade-tab[data-decade="${decade.dataset.decade}"]`)
-        ?.click();
-    }
-    const section = target.closest<HTMLElement>('.year-section');
-    const content = section?.querySelector<HTMLElement>('.year-content');
-    if (content?.classList.contains('hidden'))
-      section?.querySelector<HTMLElement>('.year-toggle')?.click();
-    setTimeout(() => target.scrollIntoView({ block: 'start', behavior: 'instant' }), 150);
-  }
-  revealHash();
-  window.addEventListener('hashchange', revealHash);
-
-  // Smooth scroll for year links and expand the year
-  const yearLinks = document.querySelectorAll('.year-link');
-  yearLinks.forEach((link) => {
-    link.addEventListener('click', (e) => {
-      e.preventDefault();
-      const href = link.getAttribute('href');
-      if (href) {
-        const yearId = href.replace('#year-', '');
-        const year = parseInt(yearId);
-
-        // Determine which decade this year belongs to and switch to it
-        let targetDecade = '2020s';
-        if (year >= 2020) targetDecade = '2020s';
-        else if (year >= 2010) targetDecade = '2010s';
-        else if (year >= 2000) targetDecade = '2000s';
-        else targetDecade = '1990s';
-
-        // Switch to the correct decade tab
-        const decadeTab = document.querySelector(`.decade-tab[data-decade="${targetDecade}"]`);
-        if (decadeTab) {
-          (decadeTab as HTMLElement).click();
-        }
-
-        // Wait a bit for the decade to show, then scroll
-        setTimeout(() => {
-          const target = document.querySelector(href);
-          if (target) {
-            const toggle = target.querySelector('.year-toggle');
-            const content = target.querySelector('.year-content') as HTMLElement;
-            if (toggle && content && content.classList.contains('hidden')) {
-              content.classList.remove('hidden');
-              toggle.setAttribute('aria-expanded', 'true');
-            }
-            target.scrollIntoView({
-              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
-                ? 'instant'
-                : 'smooth',
-            });
-            history.pushState(null, '', href);
-          }
-        }, 50);
-      }
-    });
-  });
-
-  // Keyboard shortcut: / to focus search
-  document.addEventListener('keydown', (e) => {
-    if (e.key === '/' && document.activeElement !== searchInput) {
-      e.preventDefault();
-      searchInput?.focus();
-    }
-  });
-
-  // Expand/Collapse all buttons (only affect current decade)
-  const expandAllBtn = document.getElementById('expand-all');
-  const collapseAllBtn = document.getElementById('collapse-all');
-
-  expandAllBtn?.addEventListener('click', () => {
-    const activeDecade = document.querySelector('.decade-content:not(.hidden)');
-    if (!activeDecade) return;
-
-    activeDecade.querySelectorAll('.year-toggle').forEach((toggle) => {
-      const yearSection = toggle.closest('.year-section');
-      const content = yearSection?.querySelector('.year-content') as HTMLElement;
-      if (content) {
-        content.classList.remove('hidden');
-        toggle.setAttribute('aria-expanded', 'true');
-      }
-    });
-  });
-
-  collapseAllBtn?.addEventListener('click', () => {
-    const activeDecade = document.querySelector('.decade-content:not(.hidden)');
-    if (!activeDecade) return;
-
-    activeDecade.querySelectorAll('.year-toggle').forEach((toggle) => {
-      const yearSection = toggle.closest('.year-section');
-      const content = yearSection?.querySelector('.year-content') as HTMLElement;
-      if (content) {
-        content.classList.add('hidden');
-        toggle.setAttribute('aria-expanded', 'false');
-      }
     });
   });
 </script>

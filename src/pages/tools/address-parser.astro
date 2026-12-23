@@ -147,116 +147,122 @@ const examples = [
   import { decodeAddress, type AddressDiagnosis } from '@/lib/tools/address';
   import { prefill } from '@/lib/tools/query';
 
-  const input = document.getElementById('address-input') as HTMLInputElement;
-  const result = document.getElementById('address-result') as HTMLElement;
-  const rows = document.getElementById('address-rows') as HTMLElement;
-  const notes = document.getElementById('address-notes') as HTMLElement;
-  const doc = document.getElementById('address-doc') as HTMLAnchorElement;
-  const errBox = document.getElementById('address-error') as HTMLElement;
-  const errMsg = document.getElementById('error-message') as HTMLElement;
-  const errWhere = document.getElementById('error-where') as HTMLElement;
-  const errAddr = document.getElementById('error-address') as HTMLElement;
-  const errPos = document.getElementById('error-positions') as HTMLElement;
+  // Module scripts run once per session; client-side navigation swaps the page
+  // under them, so set up again on every visit.
+  document.addEventListener('astro:page-load', () => {
+    if (location.pathname.replace(/\/$/, '') !== '/tools/address-parser') return;
 
-  const CAUSE: Record<AddressDiagnosis['cause'], string> = {
-    checksum: '可能打錯的位置',
-    'invalid-char': '無效的字元',
-    'mixed-case': '大小寫和其他字元不同的位置',
-    length: '',
-    'base58-checksum': '',
-  };
+    const input = document.getElementById('address-input') as HTMLInputElement;
+    const result = document.getElementById('address-result') as HTMLElement;
+    const rows = document.getElementById('address-rows') as HTMLElement;
+    const notes = document.getElementById('address-notes') as HTMLElement;
+    const doc = document.getElementById('address-doc') as HTMLAnchorElement;
+    const errBox = document.getElementById('address-error') as HTMLElement;
+    const errMsg = document.getElementById('error-message') as HTMLElement;
+    const errWhere = document.getElementById('error-where') as HTMLElement;
+    const errAddr = document.getElementById('error-address') as HTMLElement;
+    const errPos = document.getElementById('error-positions') as HTMLElement;
 
-  /** The address as typed, suspect characters in <mark>. Text nodes only. */
-  function showWhere(d: AddressDiagnosis | undefined) {
-    if (!d || !d.positions.length) {
-      errWhere.hidden = true;
-      errAddr.replaceChildren();
-      errPos.textContent = '';
-      return;
-    }
-    const at = new Set(d.positions);
-    const parts: Node[] = [];
-    let run = '';
-    d.input.split('').forEach((c, i) => {
-      if (!at.has(i)) {
-        run += c;
+    const CAUSE: Record<AddressDiagnosis['cause'], string> = {
+      checksum: '可能打錯的位置',
+      'invalid-char': '無效的字元',
+      'mixed-case': '大小寫和其他字元不同的位置',
+      length: '',
+      'base58-checksum': '',
+    };
+
+    /** The address as typed, suspect characters in <mark>. Text nodes only. */
+    function showWhere(d: AddressDiagnosis | undefined) {
+      if (!d || !d.positions.length) {
+        errWhere.hidden = true;
+        errAddr.replaceChildren();
+        errPos.textContent = '';
         return;
       }
+      const at = new Set(d.positions);
+      const parts: Node[] = [];
+      let run = '';
+      d.input.split('').forEach((c, i) => {
+        if (!at.has(i)) {
+          run += c;
+          return;
+        }
+        if (run) parts.push(document.createTextNode(run));
+        run = '';
+        const m = document.createElement('mark');
+        m.className =
+          'rounded-sm px-0.5 bg-red-600 text-white font-bold dark:bg-red-500 dark:text-white';
+        m.textContent = c.trim() ? c : '␣';
+        parts.push(m);
+      });
       if (run) parts.push(document.createTextNode(run));
-      run = '';
-      const m = document.createElement('mark');
-      m.className =
-        'rounded-sm px-0.5 bg-red-600 text-white font-bold dark:bg-red-500 dark:text-white';
-      m.textContent = c.trim() ? c : '␣';
-      parts.push(m);
-    });
-    if (run) parts.push(document.createTextNode(run));
-    errAddr.replaceChildren(...parts);
-    const list = d.positions
-      .map((p) => `第 ${p + 1} 個字元「${d.input[p].trim() ? d.input[p] : '空白'}」`)
-      .join('、');
-    errPos.textContent = `${CAUSE[d.cause]}：${list}。標出的是推測的位置，本工具不會替你改正地址。`;
-    errWhere.hidden = false;
-  }
+      errAddr.replaceChildren(...parts);
+      const list = d.positions
+        .map((p) => `第 ${p + 1} 個字元「${d.input[p].trim() ? d.input[p] : '空白'}」`)
+        .join('、');
+      errPos.textContent = `${CAUSE[d.cause]}：${list}。標出的是推測的位置，本工具不會替你改正地址。`;
+      errWhere.hidden = false;
+    }
 
-  function row(label: string, value: string, mono = true) {
-    const dt = document.createElement('dt');
-    dt.className = 'text-[var(--text-secondary)]';
-    dt.textContent = label;
-    const dd = document.createElement('dd');
-    dd.className = `${mono ? 'font-mono text-xs ' : ''}text-[var(--text-primary)] break-all !m-0`;
-    dd.textContent = value;
-    rows.append(dt, dd);
-  }
+    function row(label: string, value: string, mono = true) {
+      const dt = document.createElement('dt');
+      dt.className = 'text-[var(--text-secondary)]';
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.className = `${mono ? 'font-mono text-xs ' : ''}text-[var(--text-primary)] break-all !m-0`;
+      dd.textContent = value;
+      rows.append(dt, dd);
+    }
 
-  function render() {
-    const v = input.value;
-    if (!v.trim()) {
-      result.hidden = true;
+    function render() {
+      const v = input.value;
+      if (!v.trim()) {
+        result.hidden = true;
+        errBox.hidden = true;
+        return;
+      }
+      const r = decodeAddress(v);
+      if (!r.ok) {
+        errMsg.textContent = r.error;
+        showWhere(r.diagnosis);
+        errBox.hidden = false;
+        result.hidden = true;
+        return;
+      }
+      const i = r.info;
+      rows.replaceChildren();
+      row('類型', i.typeLabel, false);
+      row('網路', i.networkLabel, false);
+      row('編碼', i.encoding, false);
+      if (i.versionByte !== undefined)
+        row('版本位元組', `0x${i.versionByte.toString(16).padStart(2, '0')}`);
+      if (i.witnessVersion !== undefined) row('見證版本', String(i.witnessVersion));
+      row(
+        i.witnessVersion !== undefined ? '見證程式' : '雜湊（HASH160）',
+        `${i.program}（${i.programLength} 位元組）`
+      );
+      row('scriptPubKey', i.scriptPubKey);
+      row('ASM', i.asm);
+      notes.replaceChildren(
+        ...i.notes.map((n) => {
+          const li = document.createElement('li');
+          li.textContent = n;
+          return li;
+        })
+      );
+      doc.href = i.doc.href;
+      doc.textContent = i.doc.label;
+      result.hidden = false;
       errBox.hidden = true;
-      return;
     }
-    const r = decodeAddress(v);
-    if (!r.ok) {
-      errMsg.textContent = r.error;
-      showWhere(r.diagnosis);
-      errBox.hidden = false;
-      result.hidden = true;
-      return;
-    }
-    const i = r.info;
-    rows.replaceChildren();
-    row('類型', i.typeLabel, false);
-    row('網路', i.networkLabel, false);
-    row('編碼', i.encoding, false);
-    if (i.versionByte !== undefined)
-      row('版本位元組', `0x${i.versionByte.toString(16).padStart(2, '0')}`);
-    if (i.witnessVersion !== undefined) row('見證版本', String(i.witnessVersion));
-    row(
-      i.witnessVersion !== undefined ? '見證程式' : '雜湊（HASH160）',
-      `${i.program}（${i.programLength} 位元組）`
-    );
-    row('scriptPubKey', i.scriptPubKey);
-    row('ASM', i.asm);
-    notes.replaceChildren(
-      ...i.notes.map((n) => {
-        const li = document.createElement('li');
-        li.textContent = n;
-        return li;
+
+    input.addEventListener('input', render);
+    document.querySelectorAll<HTMLButtonElement>('.addr-example').forEach((b) =>
+      b.addEventListener('click', () => {
+        input.value = b.dataset.q || '';
+        render();
       })
     );
-    doc.href = i.doc.href;
-    doc.textContent = i.doc.label;
-    result.hidden = false;
-    errBox.hidden = true;
-  }
-
-  input.addEventListener('input', render);
-  document.querySelectorAll<HTMLButtonElement>('.addr-example').forEach((b) =>
-    b.addEventListener('click', () => {
-      input.value = b.dataset.q || '';
-      render();
-    })
-  );
-  prefill(input);
+    prefill(input);
+  });
 </script>

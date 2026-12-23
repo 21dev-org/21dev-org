@@ -7,6 +7,10 @@
  */
 let snap: { path: string; search: string; hash: string } | null = null;
 
+// A client-side visit to the same tool with new data must be read afresh.
+if (typeof document !== 'undefined')
+  document.addEventListener('astro:after-swap', () => (snap = null));
+
 /**
  * Read the tool's URL parameters once per page, then strip them from the
  * address bar, so nothing that reads the URL later (analytics history-change
