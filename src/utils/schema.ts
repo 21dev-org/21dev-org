@@ -41,6 +41,13 @@ export interface WebPageData {
   dateModified?: string;
 }
 
+/** Bylines that mean the site itself (not a named person): emitted as the Organization. */
+const SITE_AUTHORS = new Set(['21dev', '21dev.org', '21dev.org 編輯部']);
+
+export function isSiteAuthor(author: string): boolean {
+  return SITE_AUTHORS.has(author.trim());
+}
+
 // ============================================
 // Schema 生成函數
 // ============================================
@@ -103,9 +110,10 @@ export function generateTechArticleSchema(article: TechArticleData) {
     ...(article.dateModified && { dateModified: article.dateModified }),
     ...(article.image && { image: article.image }),
     ...(article.about && { about: article.about }),
-    author: article.author
-      ? { '@type': 'Person', name: article.author }
-      : { '@type': 'Organization', name: siteConfig.name, url: baseUrl },
+    author:
+      article.author && !isSiteAuthor(article.author)
+        ? { '@type': 'Person', name: article.author }
+        : { '@type': 'Organization', name: siteConfig.name, url: baseUrl },
     ...(siteConfig.owner.editor && {
       editor: {
         '@type': 'Person',
