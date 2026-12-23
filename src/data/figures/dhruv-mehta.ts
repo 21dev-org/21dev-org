@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'BIP 324（v2 P2P 加密傳輸協定）的共同作者之一。',
   summary:
-    'Dhruv Mehta（GitHub：dhruv）與 Tim Ruffing、Jonas Schnelli、Pieter Wuille 共同撰寫 BIP 324，為比特幣節點之間的連線加入機會式加密，略為節省頻寬，並讓雙方能在交換訊息前協商升級。2022 年在郵件列表發表更新後的提案，邀請社群審查規格與對應的 Bitcoin Core 程式碼；2023 年的 Bitcoin Core 26.0 開始實驗性支援這套 v2 傳輸協定。Dhruv Mehta 也曾直接修改 Bitcoin Core，例如 2021 年 22.0 版移除了 RewindBlockIndex 邏輯。',
+    'Dhruv Mehta（GitHub：dhruv）與 Tim Ruffing、Jonas Schnelli、Pieter Wuille 共同撰寫 BIP 324，為比特幣節點之間的連線加入機會式加密，略為節省頻寬，並讓雙方能在交換訊息前協商升級。2022 年在郵件列表發表更新後的提案，邀請社群審查規格與對應的 Bitcoin Core 程式碼；2023 年的 Bitcoin Core 26.0 開始實驗性支援這套 v2 傳輸協定。Mehta 也曾直接修改 Bitcoin Core，例如 2021 年 22.0 版移除了 RewindBlockIndex 邏輯。',
   roles: [
     {
       label: 'BIP 324 共同作者',

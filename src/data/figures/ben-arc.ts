@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: 'LNbits 的創辦人，也自己動手做比特幣硬體。',
   summary:
-    'Ben Arc 創辦了 LNbits，這個專案始於 2019 年，2022 年成立公司。Ben Arc 也自己製作比特幣硬體，GitHub（arcbtc）上的作品包括閃電網路銷售終端 M5StackSats 與 DIY 比特幣硬體錢包 Bowser。',
+    'Ben Arc 創辦了 LNbits，這個專案始於 2019 年，2022 年成立公司。Arc 也自己製作比特幣硬體，GitHub（arcbtc）上的作品包括閃電網路銷售終端 M5StackSats 與 DIY 比特幣硬體錢包 Bowser。',
   roles: [
     {
       label: '創辦人',

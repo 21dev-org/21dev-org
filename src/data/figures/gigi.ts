@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'education',
   tagline: '《21 Lessons》作者，OpenSats 總裁兼執行長。',
   summary:
-    'Gigi 是《21 Lessons》的作者，2021 年發表的〈Bitcoin Is Time〉則是當時撰寫中的新書《21 Ways》其中一章。Gigi 目前擔任 OpenSats 的總裁兼執行長；2019 年與共同主持人創辦德語比特幣 Podcast「Einundzwanzig」，2023 年發起面向自由科技開發者的 Sovereign Engineering 計畫。',
+    'Gigi 是《21 Lessons》的作者，目前擔任 OpenSats 的總裁兼執行長。2021 年發表的〈Bitcoin Is Time〉是當時撰寫中的新書《21 Ways》其中一章。此外，2019 年與共同主持人創辦德語比特幣 Podcast「Einundzwanzig」，2023 年發起面向自由科技開發者的 Sovereign Engineering 計畫。',
   roles: [
     {
       label: '總裁兼執行長（President & Executive Director）',

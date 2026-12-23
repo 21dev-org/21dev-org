@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'pioneer',
   tagline: '早期 BIP 的作者，寫下規範 BIP 用途與準則的 BIP 1。',
   summary:
-    'Amir Taaki 撰寫了 2011 年的 BIP 1（BIP Purpose and Guidelines），說明比特幣改進提案（BIP）的用途與撰寫準則。2011 到 2013 年間，Amir Taaki 也寫了多份早期 BIP，包括 BIP 15（Aliases）、BIP 33（Stratized Nodes）與 BIP 60。2014 年 Amir Taaki 參與 Dark Wallet 錢包專案，擔任其中的「Bitcoin expert」。',
+    'Amir Taaki 撰寫了 2011 年的 BIP 1（BIP Purpose and Guidelines），說明比特幣改進提案（BIP）的用途與撰寫準則。2011 到 2013 年間也寫了多份早期 BIP，包括 BIP 15（Aliases）、BIP 33（Stratized Nodes）與 BIP 60。2014 年參與 Dark Wallet 錢包專案，擔任其中的「Bitcoin expert」。',
   roles: [
     {
       label: 'BIP 1 作者',

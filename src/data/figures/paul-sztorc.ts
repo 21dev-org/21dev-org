@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Drivechain 提出者，BIP 300 與 BIP 301 的共同作者。',
   summary:
-    'Paul Sztorc 2015 年在部落格文章〈Drivechain - The Simple Two Way Peg〉中提出 Drivechain，一種以 SPV 證明做雙向錨定的方案。也與 CryptAxe 合著 2017 年的 BIP 300（Hashrate Escrows）與 2019 年的 BIP 301（Blind Merged Mining）。Paul Sztorc 的專案 Truthcoin 後來更名為 Hivemind；2026 年時是 LayerTwo Labs 的 Owner 與軟體開發者。',
+    'Paul Sztorc 2015 年在部落格文章〈Drivechain - The Simple Two Way Peg〉中提出 Drivechain，一種以 SPV 證明做雙向錨定的方案。也與 CryptAxe 合著 2017 年的 BIP 300（Hashrate Escrows）與 2019 年的 BIP 301（Blind Merged Mining）。Sztorc 的專案 Truthcoin 後來更名為 Hivemind；2026 年時是 LayerTwo Labs 的 Owner 與軟體開發者。',
   roles: [
     {
       label: '團隊頁列名（Owner、Software developer）',

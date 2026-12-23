@@ -8,7 +8,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: 'Lightning Labs 的閃電網路流動性負責人，曾撰文推出 Lightning Loop。',
   summary:
-    'Alex Bosworth 是 Lightning Labs 的閃電網路流動性負責人（Head of Lightning Liquidity）。2019 年與 2020 年，Alex Bosworth 先後撰文推出 Lightning Loop 的 Alpha 與 Beta 版：Loop 讓使用者更容易在閃電網路上收款，Beta 公告稱之為閃電網路的出入口（on and off ramp）。Alex Bosworth 的 GitHub 上也有在 LND 上處理餘額的工具 Balance of Satoshis（bos）。',
+    'Alex Bosworth 是 Lightning Labs 的閃電網路流動性負責人（Head of Lightning Liquidity）。2019 年與 2020 年先後撰文推出 Lightning Loop 的 Alpha 與 Beta 版：Loop 讓使用者更容易在閃電網路上收款，Beta 公告稱之為閃電網路的出入口（on and off ramp）。Bosworth 的 GitHub 上也有在 LND 上處理餘額的工具 Balance of Satoshis（bos）。',
   roles: [
     {
       label: 'Head of Lightning Liquidity',

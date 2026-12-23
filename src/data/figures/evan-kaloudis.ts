@@ -8,7 +8,7 @@ export const figure: Figure = {
   group: 'wallet',
   tagline: '比特幣與閃電網路行動錢包 ZEUS 的創辦人。',
   summary:
-    'Evan Kaloudis 2019 年開始開發比特幣與閃電網路行動錢包 ZEUS，是這個專案的創辦人，至今仍以 ZEUS 為主要工作。Evan Kaloudis 也撰寫 ZEUS 的版本公告，例如 2023 年 12 月發布的 ZEUS v0.8.0。',
+    'Evan Kaloudis 2019 年開始開發比特幣與閃電網路行動錢包 ZEUS，是這個專案的創辦人，至今仍以 ZEUS 為主要工作。也撰寫 ZEUS 的版本公告，例如 2023 年 12 月發布的 ZEUS v0.8.0。',
   roles: [
     {
       label: '創辦人',

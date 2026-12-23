@@ -12,7 +12,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: '曾任 Bitcoin Core 記憶池（mempool）維護者，BIP 331、BIP 431 作者。',
   summary:
-    'Gloria Zhao（GitHub：glozow）多年投入比特幣的記憶池與交易轉發政策。2021 年 1 月成為第一位受 Brink 資助的工程師，2022 年 7 月成為 Bitcoin Core 負責 mempool 與 policy 程式碼的維護者，2026 年 2 月卸任。Gloria Zhao 撰寫了交易包中繼的 BIP 331（Ancestor Package Relay），以及針對 pinning 問題訂出拓撲限制的 BIP 431；1P1C relay、TRUC 交易與 1P1C package RBF 等成果在 2024 年隨 Bitcoin Core 28.0 推出。',
+    'Gloria Zhao（GitHub：glozow）多年投入比特幣的記憶池與交易轉發政策。2021 年 1 月成為第一位受 Brink 資助的工程師，2022 年 7 月成為 Bitcoin Core 負責 mempool 與 policy 程式碼的維護者，2026 年 2 月卸任。Zhao 撰寫了交易包中繼的 BIP 331（Ancestor Package Relay），以及針對 pinning 問題訂出拓撲限制的 BIP 431；1P1C relay、TRUC 交易與 1P1C package RBF 等成果在 2024 年隨 Bitcoin Core 28.0 推出。',
   roles: [
     {
       label: '維護者（mempool 與 policy）',

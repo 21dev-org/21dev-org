@@ -8,8 +8,18 @@ export const figure: Figure = {
   group: 'education',
   tagline: '曾在比特幣技術演講現場手打逐字稿，也提出預簽交易式金庫。',
   summary:
-    'Bryan Bishop（kanzure）過去會在比特幣技術演講現場即時打逐字稿，一人完成了 900 多份。2019 年 Bryan Bishop 在 bitcoin-dev 提出一種不需軟分叉就能實作的比特幣金庫，稱為 pre-signed vaults；2020 年發布了以預簽交易加上安全刪除金鑰實作鏈上金庫的開源原型 python-vaults。',
+    'Bryan Bishop（kanzure）是現任 BIP 編輯之一，過去也會在比特幣技術演講現場即時打逐字稿，一人完成了 900 多份。2019 年在 bitcoin-dev 提出一種不需軟分叉就能實作的比特幣金庫，稱為 pre-signed vaults；2020 年發布了以預簽交易加上安全刪除金鑰實作鏈上金庫的開源原型 python-vaults。',
   roles: [
+    {
+      label: 'BIP 編輯（BIP Editor）',
+      org: 'Bitcoin Improvement Proposals',
+      current: true,
+      source: {
+        url: 'https://raw.githubusercontent.com/bitcoin/bips/0eb2775bd8fffe05fabc61a6a263db0f9f503a1a/bip-0003.md',
+        quote: 'The current BIP Editors are: * Bryan Bishop',
+        fetched: '2026-12-23',
+      },
+    },
     {
       label: '比特幣技術演講逐字稿記錄者',
       ended: true,

@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Bitcoin Knots 首席維護者，getblocktemplate 等多份 BIP 的作者。',
   summary:
-    'Luke Dashjr（GitHub：luke-jr）是 Bitcoin Knots 的首席維護者。2012 年撰寫了挖礦用的 getblocktemplate 規範（BIP 22、23），2016 年再寫支援 SegWit 的更新版 BIP 145，同年也撰寫了修訂版 BIP 流程（BIP 2）。2015 年 10 月下旬，Luke Dashjr 提出讓 SegWit 以軟分叉方式實作的方法；2017 年與 Shaolin Fry 合著以區塊高度鎖定的版本位元啟用機制 BIP 8。',
+    'Luke Dashjr（GitHub：luke-jr）是 Bitcoin Knots 的首席維護者。2012 年撰寫了挖礦用的 getblocktemplate 規範（BIP 22、23），2016 年再寫支援 SegWit 的更新版 BIP 145，同年也撰寫了修訂版 BIP 流程（BIP 2）。2015 年 10 月下旬，Dashjr 提出讓 SegWit 以軟分叉方式實作的方法；2017 年與 Shaolin Fry 合著以區塊高度鎖定的版本位元啟用機制 BIP 8。',
   roles: [
     {
       label: '首席維護者',

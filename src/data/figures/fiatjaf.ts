@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'nostr',
   tagline: '最早描述 Nostr 構想的人，也參與 LNURL 規範。',
   summary:
-    'Nostr 這個協定構想的最初描述，就刊在 fiatjaf 的個人網站 fiatjaf.com。2020 年 11 月，fiatjaf 在 nostr 儲存庫提交了基本的 relay 伺服器程式碼，以及說明整個構想的 README。2021 年 7 月，fiatjaf 在 LNURL 規範文件 LUDs 的儲存庫提交了第一個 commit。',
+    'fiatjaf 在 2020 年 11 月向 nostr 儲存庫提交了基本的 relay 伺服器程式碼，以及說明整個構想的 README；Nostr 這個協定構想的最初描述，則刊在其個人網站 fiatjaf.com。2021 年 7 月，又在 LNURL 規範文件 LUDs 的儲存庫提交了第一個 commit。',
   roles: [
     {
       label: 'Nostr 構想的最初描述刊於 fiatjaf.com',

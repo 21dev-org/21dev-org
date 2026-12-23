@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'education',
   tagline: '2016 年創立研究公司 Lyn Alden Investment Strategy，著有《Broken Money》。',
   summary:
-    'Lyn Alden 2016 年創立研究公司 Lyn Alden Investment Strategy，2017 年 11 月寫下第一篇加密貨幣文章，2020 年初重新研究比特幣。之後陸續撰文討論比特幣的能源使用（2021 年）以及 Bitcoin 與 Nostr 等開放協定（2023 年），並在 2023 年出版《Broken Money》。Lyn Alden 2022 年起擔任創投 Ego Death Capital 的 general partner，2025 年加入 Bakkt 董事會，2026 年共同創立以比特幣作為庫藏、收購並長期持有現金流企業的 Orange Juice。',
+    'Lyn Alden 2016 年創立研究公司 Lyn Alden Investment Strategy，2017 年 11 月寫下第一篇加密貨幣文章，2020 年初重新研究比特幣。之後陸續撰文討論比特幣的能源使用（2021 年）以及 Bitcoin 與 Nostr 等開放協定（2023 年），並在 2023 年出版《Broken Money》。2022 年起擔任創投 Ego Death Capital 的 general partner，2025 年加入 Bakkt 董事會，2026 年共同創立以比特幣作為庫藏、收購並長期持有現金流企業的 Orange Juice。',
   roles: [
     {
       label: '創辦人',

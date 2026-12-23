@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'education',
   tagline: '比特幣教育者、創業者與投資人，常在演講與訪談中談 RGB。',
   summary:
-    'Giacomo Zucco 是比特幣教育者、創業者與投資人。2017 年撰文說明自己為何支持以 BIP148 與 UASF 啟用 SegWit，同年在巴黎 Breaking Bitcoin 演講〈Bitcoin and Banks〉。Giacomo Zucco 也持續談 RGB：2020 年在 Podcast 談 sidechains、分層與 RGB，2025 年在 Baltic Honeybadger 接受〈RGB live on mainnet〉的訪談。',
+    'Giacomo Zucco 是比特幣教育者、創業者與投資人。2017 年撰文說明自己為何支持以 BIP148 與 UASF 啟用 SegWit，同年在巴黎 Breaking Bitcoin 演講〈Bitcoin and Banks〉。之後也持續談 RGB：2020 年在 Podcast 談 sidechains、分層與 RGB，2025 年在 Baltic Honeybadger 接受〈RGB live on mainnet〉的訪談。',
   roles: [
     {
       label: '比特幣教育者、創業者與投資人',

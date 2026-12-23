@@ -13,7 +13,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: '曾主持 Confidential Transactions 研究，BIP 9、173 共同作者。',
   summary:
-    'Gregory Maxwell（GitHub：gmaxwell）曾為 Bitcoin Core 貢獻程式碼，例如 2016 年 0.12.0 版中防止對等節點灌爆 inv 請求佇列的修改，以及讓剪枝模式免重新掃描即可匯入錢包金鑰。Gregory Maxwell 曾擔任 Elements 專案 Confidential Transactions 研究的主持人，並與 Pieter Wuille 等人合著定義版本位元部署機制的 BIP 9，以及原生見證輸出地址格式 BIP 173。在密碼學研究上，Gregory Maxwell 名列〈Bulletproofs〉（2017）與〈Simple Schnorr Multi-Signatures with Applications to Bitcoin〉（2018）兩篇論文的作者。',
+    'Gregory Maxwell（GitHub：gmaxwell）曾為 Bitcoin Core 貢獻程式碼，例如 2016 年 0.12.0 版中防止對等節點灌爆 inv 請求佇列的修改，以及讓剪枝模式免重新掃描即可匯入錢包金鑰。Maxwell 也曾擔任 Elements 專案 Confidential Transactions 研究的主持人，並與 Pieter Wuille 等人合著定義版本位元部署機制的 BIP 9，以及原生見證輸出地址格式 BIP 173。在密碼學研究上，名列〈Bulletproofs〉（2017）與〈Simple Schnorr Multi-Signatures with Applications to Bitcoin〉（2018）兩篇論文的作者。',
   roles: [
     {
       label: '貢獻者',

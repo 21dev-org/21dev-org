@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'pioneer',
   tagline: '2009–2011 年參與比特幣開發，為 Bitcoin 0.2 做出 Linux 版本。',
   summary:
-    'Martti Malmi 在 2009 至 2011 年間參與比特幣開發。2009 年 11 月，Satoshi Nakamoto 表示 Martti 的 Linux 移植已併入主程式碼分支；同年 12 月發布的 Bitcoin 0.2，新功能中有多項出自 Martti Malmi：最小化到系統匣、開機自動啟動、新的選項視窗、Windows 安裝程式，以及在 Ubuntu 上測試過的 Linux 版本。',
+    'Martti Malmi 在 2009 至 2011 年間參與比特幣開發。2009 年 11 月，Satoshi Nakamoto 表示 Malmi 的 Linux 移植已併入主程式碼分支；同年 12 月發布的 Bitcoin 0.2，新功能中有多項出自 Malmi：最小化到系統匣、開機自動啟動、新的選項視窗、Windows 安裝程式，以及在 Ubuntu 上測試過的 Linux 版本。',
   roles: [
     {
       label: '比特幣開發',

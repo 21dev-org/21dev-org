@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'lightning',
   tagline: '發表閃電網路的 eltoo 更新機制，2026 年時負責 Core Lightning 多個模組。',
   summary:
-    'Christian Decker 與 Roger Wattenhofer 合作發表過比特幣網路資訊傳播（獲 P2P 2013 最佳論文獎）、交易延展性與 MtGox、duplex micropayment channels 等論文，博士論文題為〈On the Scalability and Security of Bitcoin〉。2018 年 Christian Decker 在 Blockstream 部落格發表 eltoo，替閃電網路與鏈下合約簡化狀態更新；2021 年公布 Blockstream 的閃電網路服務 Greenlight。2026 年時，Christian Decker 是 Core Lightning 中 cln-grpc、cln-rpc 等模組的程式碼負責人。',
+    'Christian Decker 與 Roger Wattenhofer 合作發表過比特幣網路資訊傳播（獲 P2P 2013 最佳論文獎）、交易延展性與 MtGox、duplex micropayment channels 等論文，博士論文題為〈On the Scalability and Security of Bitcoin〉。2018 年在 Blockstream 部落格發表 eltoo，替閃電網路與鏈下合約簡化狀態更新；2021 年公布 Blockstream 的閃電網路服務 Greenlight。2026 年時，Decker 是 Core Lightning 中 cln-grpc、cln-rpc 等模組的程式碼負責人。',
   roles: [
     {
       label: '程式碼負責人（cln-grpc、cln-rpc 等模組）',

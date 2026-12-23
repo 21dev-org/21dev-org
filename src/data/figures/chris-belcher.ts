@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'privacy',
   tagline: '推出 CoinJoin 市場 JoinMarket，之後開發 CoinSwap 實作 Teleport。',
   summary:
-    'Chris Belcher 在 2015 年推出 JoinMarket，以 taker 與 maker 組成的市場來設定 CoinJoin 的誘因，被認為是第一個可用的 CoinJoin 協定實作。2019 年 Chris Belcher 提出以 fidelity bond（時間鎖定地址）提升 JoinMarket 抵抗女巫攻擊的能力。2020 年起投入 CoinSwap，先在 bitcoin-dev 發表實作設計，再開發能做多交易、多跳 CoinSwap 的 Teleport Transactions，2022 年發布第一個 alpha 版。另一個作品是 Electrum Personal Server。',
+    'Chris Belcher 在 2015 年推出 JoinMarket，以 taker 與 maker 組成的市場來設定 CoinJoin 的誘因，被認為是第一個可用的 CoinJoin 協定實作。2019 年又提出以 fidelity bond（時間鎖定地址）提升 JoinMarket 抵抗女巫攻擊的能力。2020 年起投入 CoinSwap，先在 bitcoin-dev 發表實作設計，再開發能做多交易、多跳 CoinSwap 的 Teleport Transactions，2022 年發布第一個 alpha 版。另一個作品是 Electrum Personal Server。',
   roles: [
     {
       label: '實作者',

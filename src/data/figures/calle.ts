@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'privacy',
   tagline: 'ecash 協定 Cashu 的創造者。',
   summary:
-    'Calle 創造了 Cashu 協定，以 ecash 的方式在比特幣閃電網路上提供注重隱私的小額支付。Cashu 的協定規範稱為 NUTs，Nutshell 則是兼具錢包與 mint 的實作。2026 年 Calle 介紹了開源比特幣支付終端 Numopay，提供類似法幣支付的感應付款體驗。',
+    'Calle 創造了 Cashu 協定，以 ecash 的方式在比特幣閃電網路上提供注重隱私的小額支付。Cashu 的協定規範稱為 NUTs，Nutshell 則是兼具錢包與 mint 的實作。2026 年又介紹了開源比特幣支付終端 Numopay，提供類似法幣支付的感應付款體驗。',
   roles: [
     {
       label: '創造者',

@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'CHECKTEMPLATEVERIFY（BIP 119）作者，Sapio 智慧合約框架的開發者。',
   summary:
-    'Jeremy Rubin 2020 年提出 BIP 119（CHECKTEMPLATEVERIFY），同年發表 Sapio，一套用來建構可組合、多交易比特幣智慧合約的框架。之後持續撰寫新的腳本操作碼提案：2024 年與 Brandon Black 合著 BIP 348（CHECKSIGFROMSTACK）與 BIP 349（OP_INTERNALKEY），2026 年撰寫 BIP 449（OP_TWEAKADD）。Jeremy Rubin 曾共同創辦 MIT Digital Currency Initiative 與 Scaling Bitcoin，2015 年擔任 Scaling Bitcoin 蒙特婁會議的議程主席；目前正在打造比特幣 Layer 2 的去中心化共享排序器 Char Network。',
+    'Jeremy Rubin 2020 年提出 BIP 119（CHECKTEMPLATEVERIFY），同年發表 Sapio，一套用來建構可組合、多交易比特幣智慧合約的框架。之後持續撰寫新的腳本操作碼提案：2024 年與 Brandon Black 合著 BIP 348（CHECKSIGFROMSTACK）與 BIP 349（OP_INTERNALKEY），2026 年撰寫 BIP 449（OP_TWEAKADD）。Rubin 曾共同創辦 MIT Digital Currency Initiative 與 Scaling Bitcoin，2015 年擔任 Scaling Bitcoin 蒙特婁會議的議程主席；目前正在打造比特幣 Layer 2 的去中心化共享排序器 Char Network。',
   roles: [
     {
       label: '打造 Char Network（比特幣 Layer 2 的去中心化共享排序器）',

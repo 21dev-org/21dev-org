@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'education',
   tagline: '《Programming Bitcoin》作者，教開發者用 Python 從零打造比特幣交易。',
   summary:
-    'Jimmy Song 是《Programming Bitcoin》（O’Reilly，2019）等五本比特幣書籍的作者，這本書以 Python 深入講解比特幣程式設計；也開設 Programming Blockchain 研討會，用兩天的實體課程帶開發者從零打造比特幣交易。Jimmy Song 主持 Bitcoin Fixes This podcast，並自 2017 年起撰寫 Bitcoin Tech Talk 電子報。曾任 Armory Technologies 工程副總裁與 Paxos 首席架構師，撰寫了 BIP 176（Bits Denomination），並與 Justus Ranvier 合著 BIP 80。',
+    'Jimmy Song 是《Programming Bitcoin》（O’Reilly，2019）等五本比特幣書籍的作者，這本書以 Python 深入講解比特幣程式設計；也開設 Programming Blockchain 研討會，用兩天的實體課程帶開發者從零打造比特幣交易。Song 主持 Bitcoin Fixes This podcast，並自 2017 年起撰寫 Bitcoin Tech Talk 電子報。曾任 Armory Technologies 工程副總裁與 Paxos 首席架構師，撰寫了 BIP 176（Bits Denomination），並與 Justus Ranvier 合著 BIP 80。',
   roles: [
     {
       label: '作者、主持人（Bitcoin Fixes This podcast）與電子報作者（Bitcoin Tech Talk）',

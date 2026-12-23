@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'BIP 編輯之一、BIP 3 作者，Bitcoin Stack Exchange 版主。',
   summary:
-    'Murch 是現任 BIP 編輯之一，也是 Bitcoin Stack Exchange 的版主；2025 年撰寫了更新 BIP 流程的 BIP 3（Updated BIP Process）。Murch 也研究 coin selection：2018 年的 Bitcoin Core 0.17.0 收錄了以 Murch 演算法進行 coin selection 的修改，2022 年也在個人部落格解釋 coin selection 的 waste 指標。2020 年另撰文說明以 Pay-to-Taproot 實作 2-of-3 輸入。',
+    'Murch 是現任 BIP 編輯之一，也是 Bitcoin Stack Exchange 的版主；2025 年撰寫了更新 BIP 流程的 BIP 3（Updated BIP Process），同年在 Bitcoin Optech 的 podcast 自述任職於 Localhost Research。在 coin selection 方面，2018 年的 Bitcoin Core 0.17.0 收錄了以 Murch 演算法進行 coin selection 的修改，2022 年又在個人部落格解釋 coin selection 的 waste 指標。2020 年另撰文說明以 Pay-to-Taproot 實作 2-of-3 輸入。',
   roles: [
     {
       label: 'BIP 編輯（BIP Editor）',
@@ -31,6 +31,15 @@ export const figure: Figure = {
         url: 'https://bitcoin.stackexchange.com/users/5406/murch',
         quote: 'Murch Moderator',
         fetched,
+      },
+    },
+    {
+      label: '任職於 Localhost Research',
+      asOf: '2025-03-11',
+      source: {
+        url: 'https://bitcoinops.org/en/podcast/2025/03/11/',
+        quote: 'Mark Erhardt : Hi, I’m Murch, I work at Localhost Research.',
+        fetched: '2026-12-23',
       },
     },
   ],
@@ -54,6 +63,17 @@ export const figure: Figure = {
         url: 'https://murch.one/posts/2-of-3-using-p2tr/',
         quote: 'This article was originally published on my medium page on 2020-08-18.',
         fetched,
+      },
+    },
+    {
+      date: '2024-10-29',
+      kind: 'event',
+      event: '在 Bitcoin Optech 的 podcast 宣布在美國西岸成立新辦公室 Localhost Research。',
+      source: {
+        url: 'https://bitcoinops.org/en/podcast/2024/10/29/',
+        quote:
+          'we just announced that we’re founding a new office on the West Coast, Localhost Research.',
+        fetched: '2026-12-23',
       },
     },
     {

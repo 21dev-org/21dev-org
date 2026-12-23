@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Compact Block Relay（BIP 152）作者，LDK lightning crate 的作者。',
   summary:
-    'Matt Corallo（GitHub：TheBlueMatt）撰寫或合著了多份 BIP，從 2012 年的 BIP 21（URI Scheme）與 BIP 37（Bloom filtering），到 2016 年定義 Compact Block Relay 的 BIP 152，以及 2024 年的 BIP 353（DNS Payment Instructions）和 2025 年的 BIP 54（Consensus Cleanup）。Matt Corallo 的 Bitcoin Relay Network 後來由 FIBRE 網路接續；2016 年 Bitcoin Core 0.12.0 的記憶體池大小上限功能，由 Matt Corallo 與 Suhas Daftuar 完成，2018 年則在 CVE-2018-17144 的處理中確認該漏洞含有通膨問題。2026 年時是 Lightning Development Kit（rust-lightning）lightning crate 的作者，並在 LDK 部落格撰寫行動裝置上的非託管閃電網路、路徑搜尋等文章。',
+    'Matt Corallo（GitHub：TheBlueMatt）撰寫或合著了多份 BIP，從 2012 年的 BIP 21（URI Scheme）與 BIP 37（Bloom filtering），到 2016 年定義 Compact Block Relay 的 BIP 152，以及 2024 年的 BIP 353（DNS Payment Instructions）和 2025 年的 BIP 54（Consensus Cleanup）。Corallo 的 Bitcoin Relay Network 後來由 FIBRE 網路接續。在 Bitcoin Core 方面，2016 年 0.12.0 版的記憶體池大小上限功能是與 Suhas Daftuar 合作完成，2018 年則在 CVE-2018-17144 的處理中確認該漏洞含有通膨問題。2026 年時是 Lightning Development Kit（rust-lightning）lightning crate 的作者，並在 LDK 部落格撰寫行動裝置上的非託管閃電網路、路徑搜尋等文章。',
   roles: [
     {
       label: 'lightning crate 列名作者',

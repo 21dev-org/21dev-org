@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'MuSig、Bulletproofs 與 Miniscript 的共同作者之一。',
   summary:
-    'Andrew Poelstra 2011 年加入比特幣社群，2023 年時是 Blockstream 的研究總監（Director of Research）。Andrew Poelstra 共同撰寫了兩篇與比特幣相關的密碼學論文：2017 年替機密交易提供簡短證明的 Bulletproofs，以及 2018 年的 Schnorr 多重簽章方案 MuSig；也與 Pieter Wuille 等人共同撰寫 Miniscript 規範（BIP 379）。',
+    'Andrew Poelstra 2011 年加入比特幣社群，2023 年時是 Blockstream 的研究總監（Director of Research）。Poelstra 共同撰寫了兩篇與比特幣相關的密碼學論文：2017 年替機密交易提供簡短證明的 Bulletproofs，以及 2018 年的 Schnorr 多重簽章方案 MuSig；也與 Pieter Wuille 等人共同撰寫 Miniscript 規範（BIP 379）。',
   roles: [
     {
       label: 'Director of Research',

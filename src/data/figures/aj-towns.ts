@@ -9,7 +9,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: 'Taproot 規範 BIP 341、342 的共同作者，也撰文討論軟分叉啟用。',
   summary:
-    'Anthony Towns（GitHub：ajtowns）與 Pieter Wuille、Jonas Nick 共同撰寫了 Taproot 的規範 BIP 341 與 BIP 342。2020 到 2021 年間，Anthony Towns 在個人部落格寫了〈Activating Soft forks in Bitcoin〉、〈Fixing UASF〉等文章，討論軟分叉與 Taproot 該如何啟用。2026 年又提出 BIP 434（Peer Feature Negotiation），處理對等節點之間的功能協商。',
+    'Anthony Towns（GitHub：ajtowns）與 Pieter Wuille、Jonas Nick 共同撰寫了 Taproot 的規範 BIP 341 與 BIP 342。2020 到 2021 年間在個人部落格寫了〈Activating Soft forks in Bitcoin〉、〈Fixing UASF〉等文章，討論軟分叉與 Taproot 該如何啟用。2026 年又提出 BIP 434（Peer Feature Negotiation），處理對等節點之間的功能協商。',
   roles: [
     {
       label: 'Taproot 規範共同作者',

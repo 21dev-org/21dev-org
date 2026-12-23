@@ -9,10 +9,20 @@ export const figure: Figure = {
   slug: 'nicolas-dorier',
   name: 'Nicolas Dorier',
   group: 'wallet',
-  tagline: 'BIP 78（Payjoin）作者，2026 年持續發布 BTCPay Server 新版本。',
+  tagline: 'BTCPay Server 專案創辦人，Payjoin 規範 BIP 78 的作者。',
   summary:
-    'Nicolas Dorier 撰寫了 Payjoin 規範 BIP 78（2019 年），也是相對時間鎖 BIP 68 的作者之一。2026 年時在 GitHub 發布 BTCPay Server 的新版本（例如 10 月的 v2.4.7），也與 Pavlenex 一起在 BTCPay Server 部落格發布版本公告，同時維護 .NET 比特幣函式庫 NBitcoin 的 NuGet 套件。個人部落格上有〈Erosion of the Meaning of Custody〉（2024 年）與〈Does BTCPay Server Still Serve a Purpose?〉（2026 年）等文章。',
+    'Nicolas Dorier 是 BTCPay Server 專案的創辦人，也撰寫了 Payjoin 規範 BIP 78（2019 年），並是相對時間鎖 BIP 68 的作者之一。2026 年時在 GitHub 發布 BTCPay Server 的新版本（例如 10 月的 v2.4.7），並與 Pavlenex 一起在專案部落格發布版本公告，同時維護 .NET 比特幣函式庫 NBitcoin 的 NuGet 套件。個人部落格上有〈Erosion of the Meaning of Custody〉（2024 年）與〈Does BTCPay Server Still Serve a Purpose?〉（2026 年）等文章。',
   roles: [
+    {
+      label: '專案創辦人',
+      org: 'BTCPay Server',
+      current: true,
+      source: {
+        url: 'https://foundation.btcpayserver.org/about-us.html',
+        quote: 'Nicolas Dorier, founder of the BTCPay Server Project, shall possess two votes',
+        fetched: '2026-12-23',
+      },
+    },
     {
       label: '版本發布者（GitHub releases）',
       org: 'BTCPay Server',
