@@ -1,0 +1,259 @@
+---
+import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import MigrationTreeCompare from '@/components/viz/MigrationTreeCompare.astro';
+import { treeHelper, type Tree } from '@/components/doc/Bp4Taproot';
+import { segwitAddress } from '@/lib/btc-keys';
+import { bytesToHex, hexToBytes } from '@/lib/sha256';
+
+// Vector "p2mr_three_leaf_complex" of bip-0360/ref-impl/common/tests/data/p2mr_construction.json
+// at bitcoin/bips@79c931ea252c154f3afee2e2ca2c174f329e97cc.
+const leafScripts = [
+  '2072ea6adcf1d371dea8fba1035a09f3d24ed5a059799bae114084130ee5898e69ac',
+  '202352d137f2f3ab38d1eaa976758873377fa5ebb817372c71e2c542313d4abda8ac',
+  '207337c0dd4253cb86f2c43a2351aadd82cccb12a172cd120452b9bb8324f2186aac',
+];
+const tree: Tree = [
+  { id: 0, script: leafScripts[0], leafVersion: 0xc0 },
+  [
+    { id: 1, script: leafScripts[1], leafVersion: 0xc0 },
+    { id: 2, script: leafScripts[2], leafVersion: 0xc0 },
+  ],
+];
+const expected = {
+  merkleRoot: 'ccbd66c6f7e8fdab47b3a486f59d28262be857f30d4773f2d5ea47f7761ce0e2',
+  scriptPubKey: '5220ccbd66c6f7e8fdab47b3a486f59d28262be857f30d4773f2d5ea47f7761ce0e2',
+  address: 'bc1zej7kd3hhar76k3an5jr0t8fgyc47s4lnp4rh8uk4afrlwasuur3qzgewqq',
+  controlBlocks: [
+    'c1ffe578e9ea769027e4f5a3de40732f75a88a6353a09d767ddeb66accef85e553',
+    'c19e31407bffa15fefbf5090b149d53959ecdf3f62b1246780238c24501d5ceaf62645a02e0aac1fe69d69755733a9b7621b694bb5b5cde2bbfc94066ed62b9817',
+    'c1ba982a91d4fc552163cb1c0da03676102d5b7a014304c01f0c77b2b8e888de1c2645a02e0aac1fe69d69755733a9b7621b694bb5b5cde2bbfc94066ed62b9817',
+  ],
+};
+
+// Recompute with the BIP 341 tree helper (P2MR reuses TapLeaf/TapBranch) and compare with the vector.
+const check = (name: string, got: string, want: string) => {
+  if (got !== want) throw new Error(`BIP-360 vector mismatch at ${name}: ${got} ≠ ${want}`);
+  return got;
+};
+const scripts = new Map(leafScripts.map((s, i) => [i, hexToBytes(s)]));
+const { leaves, h } = treeHelper(tree as Exclude<Tree, null>, scripts);
+const root = check('merkle root', bytesToHex(h), expected.merkleRoot);
+const spk = check('scriptPubKey', '5220' + root, expected.scriptPubKey);
+const address = check('address', segwitAddress('bc', 2, h), expected.address);
+// P2MR control block: one control byte (leaf version | 1) followed by the Merkle path; no internal key.
+const controls = leaves
+  .sort((x, y) => x.id - y.id)
+  .map((l, i) =>
+    check(
+      `control block ${i}`,
+      bytesToHex(new Uint8Array([l.leafVersion | 1, ...l.path])),
+      expected.controlBlocks[i]
+    )
+  );
+const leaf1 = leaves.find((l) => l.id === 1)!;
+const cb1 = controls[1];
+const depth1 = leaf1.path.length / 32;
+const witnessBytes = 1 + (1 + 64) + (1 + leaf1.script.length) + (1 + cb1.length / 2);
+if (witnessBytes !== 103 + 32 * depth1) throw new Error('BIP-360 witness size formula mismatch');
+
+const sp = (x: string) => x.replace(/(..)(?!$)/g, '$1 ');
+const short = (x: string) => `${x.slice(0, 16)}…${x.slice(-8)}`;
+---
+
+<BipLayout number={360}>
+  <TLDR tone="quantum">
+    <p>
+      ① P2MR 是 SegWit 版本 2 的輸出（地址 <code>bc1z…</code>）：和 P2TR 一樣用 Tapscript 腳本樹，但<strong
+        >沒有 key path</strong
+      >，輸出只放腳本樹的 32 位元組 Merkle root。
+    </p>
+    <p>
+      ② 它擋的是<strong>長時間曝險</strong
+      >攻擊：鏈上沒有長期公開的公鑰。花費時葉腳本裡的公鑰仍會在交易等待確認時公開，P2MR 本身<em
+        >不</em
+      >加入後量子簽章。
+    </p>
+    <p>③ 狀態是 Draft，需要軟分叉才能使用；BIP 沒有提出啟用方式或日期。</p>
+  </TLDR>
+
+  <h2>長時間曝險與短時間曝險</h2>
+  <p>
+    BIP-360 先區分兩種量子攻擊：<strong>長時間曝險</strong
+    >攻擊針對已經公開在鏈上的資料（例如已公開的公鑰、已花費輸出的腳本），攻擊者有充裕時間從公鑰算出私鑰；<strong
+      >短時間曝險</strong
+    >攻擊則必須在交易待在
+    mempool、尚未確認的那段時間內完成，需要更快的量子電腦。原文認為長時間曝險攻擊可能最早出現，所以先提出一種能抵禦它、又支援腳本樹的輸出。
+  </p>
+  <p>
+    原文的表列出：P2PK、裸多簽（P2MS）與 P2TR 本身就暴露在長時間曝險之下；P2PKH、P2SH、P2WPKH、P2WSH
+    與 P2MR 只有在腳本公開了公鑰之後（例如地址重用）才會暴露。在已啟用的輸出類型裡，只有 Taproot
+    支援腳本樹與 Tapscript，而它的輸出本身就是一把公鑰。原文也提醒，xpub
+    與錢包描述符同樣會洩漏公鑰資訊。
+  </p>
+  <MigrationTreeCompare />
+  <p>
+    上圖出自本站的<a href="/quantum/migration/">後量子遷移路線</a>：P2TR 的輸出是調整後公鑰 Q，P2MR
+    的輸出只是一個雜湊。
+  </p>
+
+  <h2>輸出怎麼算</h2>
+  <p>
+    腳本樹的雜湊方式完全沿用 <a href="/bips/bip-0341/">BIP-341</a>：葉子用 <code>TapLeaf</code> 標籤雜湊，分支把兩個子節點依字典序排序後用
+    <code>TapBranch</code> 雜湊。差別只在最後一步：P2TR 拿 Merkle root 去調整內部公鑰，P2MR 沒有內部公鑰、也沒有
+    TapTweak，直接把 Merkle root 當作見證程式。
+  </p>
+  <pre><code>{`leaf    = hash_TapLeaf(leaf_version || compact_size(len(script)) || script)
+branch  = hash_TapBranch(min(A, B) || max(A, B))
+root    = 單一葉子時是那片葉子的雜湊，否則是最上層的 branch
+
+scriptPubKey = OP_2 OP_PUSHBYTES_32 <root>      # 34 位元組，SegWit 版本 2`}</code></pre>
+  <ByteLayout
+    label="Fig. 2"
+    tone="quantum"
+    title="原文測試向量 p2mr_three_leaf_complex 的輸出：34 位元組"
+    fields={[
+      { name: 'OP_2', bytes: 1, desc: 'SegWit 版本 2（0x52）。', hex: '52' },
+      { name: 'PUSH32', bytes: 1, desc: '推入 32 位元組（0x20）。', hex: '20' },
+      {
+        name: 'Merkle root',
+        bytes: 32,
+        desc: '三片葉子的腳本樹 <code>[A, [B, C]]</code> 的根。P2TR 這裡放的是調整後公鑰，P2MR 放的是雜湊。',
+        hex: sp(root),
+      },
+    ]}
+    total={`scriptPubKey ${short(spk)}；地址 ${short(address)}`}
+    caption="三片葉子都是 <code><32 位元組公鑰> OP_CHECKSIG</code>，葉子版本 0xc0。頁面建置時用站內 BIP-341 樹雜湊程式碼從三個葉腳本重算 Merkle root、scriptPubKey、bech32m 地址與三個控制區塊，全部與 bitcoin/bips@79c931e 的 bip-0360/ref-impl/common/tests/data/p2mr_construction.json 一致。"
+  />
+
+  <h2>花費：只有腳本路徑</h2>
+  <p>P2MR 的見證就是 P2TR 腳本路徑花費少了內部公鑰：</p>
+  <ul>
+    <li>
+      見證堆疊至少要有兩個元素；最後一個元素若以 <code>0x50</code> 開頭且元素數至少三個，就是 annex，先移除。
+    </li>
+    <li>
+      最後一個元素是<strong>控制區塊</strong>，長度必須是 <code>1 + 32·m</code>（m 介於 0 到
+      128）。第一個位元組的高 7 位元是葉子版本，最低位元在 P2MR 裡沒有作用、但必須是 1（P2TR
+      用它記公鑰的奇偶）。
+    </li>
+    <li>
+      倒數第二個元素是葉腳本；從葉子雜湊沿著路徑算回根，與見證程式不同就失敗，相同就依 BIP-342
+      規則執行腳本。
+    </li>
+  </ul>
+  <ByteLayout
+    label="Fig. 3"
+    tone="quantum"
+    title={`花費同一個輸出的葉子 B（深度 ${depth1}）：見證 ${witnessBytes} 位元組`}
+    fields={[
+      { name: '元素數', bytes: 1, desc: '見證堆疊有 3 個元素。', hex: '03' },
+      {
+        name: '簽章',
+        bytes: 65,
+        desc: '1 位元組長度 + 64 位元組 Schnorr 簽章。測試向量只涵蓋建立輸出，不含這個簽章，所以這裡沒有位元組。',
+      },
+      {
+        name: '葉腳本',
+        bytes: 1 + leaf1.script.length,
+        desc: '1 位元組長度 + <code>OP_PUSHBYTES_32 &lt;公鑰&gt; OP_CHECKSIG</code>。這把公鑰會在花費時公開。',
+        hex: sp('22' + bytesToHex(leaf1.script)),
+      },
+      {
+        name: '控制區塊',
+        bytes: 1 + cb1.length / 2,
+        desc: `1 位元組長度 + 控制位元組 <code>0xc1</code>（葉子版本 0xc0，最低位元 1）+ ${depth1} 個 32 位元組的兄弟節點雜湊。P2TR 在這裡還要多放 32 位元組的內部公鑰。`,
+        hex: sp(cb1.slice(0, 2 + 32)) + ' …',
+      },
+    ]}
+    total={`${witnessBytes} 位元組 = 103 + 32 × ${depth1}`}
+    caption="控制區塊與葉腳本的位元組是頁面建置時算出、並與測試向量的 scriptPathControlBlocks 比對過的值。原文的公式：簽一個 OP_CHECKSIG 葉腳本的 P2MR 見證是 103 + 32·m 位元組（m ≤ 7；m ≥ 8 時長度前綴變成 3 位元組，再加 2）。"
+  />
+
+  <h2>大小與隱私的取捨</h2>
+  <KeyFacts
+    facts={[
+      { label: 'P2TR key path 見證', value: '66 位元組', note: '元素數 1 + 簽章 65' },
+      {
+        label: 'P2MR 深度 0 見證',
+        value: '103 位元組',
+        note: '單一 OP_CHECKSIG 葉子，比 key path 多 37 位元組',
+      },
+      {
+        label: '與 P2TR 腳本路徑相比',
+        value: '少 32 位元組',
+        note: '控制區塊省掉內部公鑰；m = 7 時因長度前綴少 34 位元組',
+      },
+    ]}
+  />
+  <ul>
+    <li>輸出大小與 P2TR 相同；驗證是 P2TR 腳本路徑花費的子集，原文說運算上略快。</li>
+    <li>
+      隱私：P2TR 用 key path 花費時，外人看不出有沒有腳本樹；P2MR
+      只能走腳本路徑，每次花費都會揭露「這是一棵腳本樹」。兩者都走腳本路徑時隱私相同。
+    </li>
+    <li>
+      深度 0 的樹（只有一片葉子）：0.12.0
+      版曾把它改成任何人可花費，以免較小的見證誘使協定放棄合作花費路徑；0.13.0
+      版（2026-12-04）恢復正常執行，改由錢包與轉送政策去勸阻。
+    </li>
+  </ul>
+
+  <h2>它沒有做什麼</h2>
+  <Callout type="warning" title="P2MR 不等於後量子簽章">
+    <p>
+      P2MR 的葉腳本照樣使用現行的 Schnorr 簽章，花費時公鑰仍會在 mempool 裡公開，所以它<strong
+        >不防短時間曝險</strong
+      >。原文說完整的保護可能需要後量子簽章，作者打算另外提案；選擇保留 Tapscript，是因為 <code
+        >OP_SUCCESSx</code
+      > 提供了日後加入後量子簽章操作碼的升級路徑，而 P2WSH 沒有。
+    </p>
+  </Callout>
+  <ul>
+    <li>
+      保護的前提是使用者不重用公鑰；P2MR 用 256 位元雜湊，碰撞抗性 128 位元、原像抗性 256 位元，與
+      P2WSH 相同。
+    </li>
+    <li>
+      未升級的節點把 SegWit 版本 2 輸出當成任何人可花費，但一般不會轉送或挖出這類交易；依
+      BIP-350，舊錢包應該能把錢付到版本 2 地址。
+    </li>
+    <li>
+      這份 BIP 只描述輸出類型與驗證規則。如何退場既有的 ECDSA／Schnorr 輸出，是 <a
+        href="/bips/bip-0361/">BIP-361</a
+      > 另外提出的計畫。
+    </li>
+  </ul>
+
+  <h2>名稱與版本</h2>
+  <p>
+    依原文的 Changelog，這份提案最早叫 P2QRH，0.10.0 版（2025-09-17）改名 P2TSH，0.11.0
+    版（2026-02-10）改名 P2MR；0.8.0 版（2025-07-07）起才變成「拿掉 key path 的 P2TR」，0.9.0
+    版把見證版本從 3 改為 2。本頁依據的是 0.13.0 版。
+  </p>
+
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki"
+        >BIP-360：Pay-to-Merkle-Root (P2MR)</a
+      >（Status: Draft，Version 0.13.0，Assigned 2024-12-18）
+    </li>
+    <li>
+      <a
+        href="https://github.com/bitcoin/bips/blob/79c931ea252c154f3afee2e2ca2c174f329e97cc/bip-0360/ref-impl/common/tests/data/p2mr_construction.json"
+        >bip-0360 測試向量 p2mr_construction.json</a
+      >（Fig. 2、Fig. 3 的位元組來源）
+    </li>
+    <li>
+      站內：<a href="/quantum/migration/">BIP-360／361：比特幣的後量子遷移路線</a>、<a
+        href="/quantum/exposure/">哪些比特幣會被量子電腦威脅</a
+      >、<a href="/bips/bip-0341/">BIP-341 Taproot</a>、<a href="/bips/bip-0342/"
+        >BIP-342 Tapscript</a
+      >
+    </li>
+  </ul>
+</BipLayout>

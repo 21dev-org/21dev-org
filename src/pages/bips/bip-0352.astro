@@ -1,0 +1,357 @@
+---
+import BipLayout from '@/layouts/BipLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import Callout from '@/components/ui/Callout.astro';
+import ByteLayout from '@/components/doc/ByteLayout.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
+import {
+  N,
+  pointAdd,
+  pointMul,
+  liftX,
+  compressPub,
+  taggedHash,
+  concat,
+  fromHex,
+  hex,
+  big32,
+  toBig,
+  P as FIELD_P,
+  type Pt,
+} from '@/lib/btc-keys';
+import {
+  polymod,
+  hrpExpand,
+  convertBits,
+  CHARSET,
+  BECH32M_CONST,
+} from '@/components/doc/Bp3Bech32';
+
+// Vector "Simple send: two inputs" (the first entry) of
+// bip-0352/send_and_receive_test_vectors.json at bitcoin/bips@79c931ea252c154f3afee2e2ca2c174f329e97cc.
+const vin = [
+  {
+    txid: 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16',
+    vout: 0,
+    priv: 'eadc78165ff1f8ea94ad7cfdc54990738a4c53f6e0507b42154201b8e5dff3b1',
+  },
+  {
+    txid: 'a1075db55d416d3ca199f55b6084e2115b9345e16c5cf302fc80e9d5fbf5d48d',
+    vout: 0,
+    priv: '93f5ed907ad5b2bdbbdcb5d9116ebc0a4e1f92f910d5260237fa45a9408aad16',
+  },
+];
+const vec = {
+  address:
+    'sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv',
+  scanPub: '0220bcfac5b99e04ad1a06ddfb016ee13582609d60b6291e98d01a9bc9a16c96d4',
+  spendPub: '025cc9856d6f8375350e123978daac200c260cb5b5ae83106cab90484dcd8fcf36',
+  scanPriv: '0f694e068028a717f8af6b9411f9a133dd3565258714cc226594b34db90c1f2c',
+  privSum: '7ed265a6dac7aba8508a32d6d6b84c7f1dbd0a0941dd01088d69e8d556345f86',
+  pubSum: '032562c1ab2d6bd45d7ca4d78f569999e5333dffd3ac5263924fd00d00dedc4bee',
+  sharedSecret: '028158aff7d61ea66b2fa7f555bc3c5937d1debbde16423d630f9aa7943e14d80d',
+  tweak: '024ac253c216532e961988e2a8ce266a447c894c781e52ef6cee902361db960004',
+  privKeyTweak: 'f438b40179a3c4262de12986c0e6cce0634007cdc79c1dcd3e20b9ebc2e7eef6',
+  output: '3e9fce73d4e77a4809908e3c3a2e54ee147b9312dc5044a193d1fc85de46e3c1',
+};
+
+// Everything below is recomputed at build time and compared with the vector.
+const expect = (name: string, got: string, want: string) => {
+  if (got !== want) throw new Error(`BIP-352 vector mismatch at ${name}: ${got} ≠ ${want}`);
+  return got;
+};
+const lift33 = (h: string): Pt => {
+  const b = fromHex(h);
+  const p = liftX(toBig(b.slice(1)))!;
+  return (b[0] & 1) === Number(p.y & 1n) ? p : { x: p.x, y: FIELD_P - p.y };
+};
+const ser32 = (k: number) => new Uint8Array([k >>> 24, (k >>> 16) & 255, (k >>> 8) & 255, k & 255]);
+const outpoint = (txid: string, vout: number) =>
+  concat(
+    fromHex(txid).reverse(),
+    new Uint8Array([vout & 255, (vout >>> 8) & 255, (vout >>> 16) & 255, vout >>> 24])
+  );
+
+const a = vin.reduce((s, i) => (s + toBig(fromHex(i.priv))) % N, 0n);
+expect('a', hex(big32(a)), vec.privSum);
+const A = pointMul(a);
+expect('A', hex(compressPub(A)), vec.pubSum);
+const outpoints = vin.map((i) => hex(outpoint(i.txid, i.vout))).sort();
+const outpointL = outpoints[0];
+const inputHash = toBig(
+  await taggedHash('BIP0352/Inputs', concat(fromHex(outpointL), compressPub(A)))
+);
+const Bscan = lift33(vec.scanPub);
+const Bspend = lift33(vec.spendPub);
+const S = pointMul((inputHash * a) % N, Bscan);
+expect('S', hex(compressPub(S)), vec.sharedSecret);
+const t0 = toBig(await taggedHash('BIP0352/SharedSecret', concat(compressPub(S), ser32(0))));
+expect('t0', hex(big32(t0)), vec.privKeyTweak);
+const P0 = pointAdd(Bspend, pointMul(t0));
+expect('P0', hex(big32(P0!.x)), vec.output);
+// receiver side: input_hash·A is the 33-byte tweak data, and b_scan·(input_hash·A) = S
+const tweakPt = pointMul(inputHash, A);
+expect('tweak', hex(compressPub(tweakPt)), vec.tweak);
+expect(
+  'S (receiver)',
+  hex(compressPub(pointMul(toBig(fromHex(vec.scanPriv)), tweakPt))),
+  vec.sharedSecret
+);
+// address: bech32m over HRP "sp", version 0, B_scan ‖ B_spend
+const words = [
+  0,
+  ...(convertBits([...fromHex(vec.scanPub + vec.spendPub)], 8, 5, true) as { out: number[] }).out,
+];
+const pm = polymod([...hrpExpand('sp'), ...words, 0, 0, 0, 0, 0, 0]) ^ BECH32M_CONST;
+const checksum = Array.from({ length: 6 }, (_, i) => (pm >>> (5 * (5 - i))) & 31);
+const address = expect(
+  'address',
+  'sp1' + [...words, ...checksum].map((d) => CHARSET[d]).join(''),
+  vec.address
+);
+
+const sp = (h: string) => h.replace(/(..)(?!$)/g, '$1 ');
+const short = (h: string) => `${h.slice(0, 16)}…${h.slice(-8)}`;
+---
+
+<BipLayout number={352}>
+  <TLDR tone="bitcoin">
+    <p>
+      ① 收款人公開一個固定的 <code>sp1q…</code> 地址，裡面是兩把公鑰：掃描用的 B<sub>scan</sub> 與花費用的
+      B<sub>spend</sub>。
+    </p>
+    <p>
+      ② 付款人用自己輸入的私鑰總和與 B<sub>scan</sub> 做 ECDH，導出一個全新的 Taproot 輸出；不需要互動，也沒有鏈上通知交易。
+    </p>
+    <p>
+      ③ 代價落在收款人：每筆合格交易都要做一次 ECDH 才知道是不是給自己的。全節點做得到，輕客戶端仍是
+      BIP 明說的開放研究問題。
+    </p>
+  </TLDR>
+
+  <h2>要解決的問題</h2>
+  <p>
+    重複使用同一個地址，所有收入都能被串在一起；每次給新地址，又需要付款人和收款人先溝通。BIP-352
+    之前的靜態付款碼方案多半靠鏈上的「通知交易」告訴收款人有錢進來，通知本身就留下關聯線索。BIP-352
+    列出的目標包括：交易不變大、看起來和其他比特幣交易一樣、外部觀察者無法把交易連到靜默支付地址、付款雙方不需互動、同一付款人的多筆付款無法被串起來，並把掃描與花費的權限分開。
+  </p>
+
+  <h2>地址：兩把公鑰</h2>
+  <ByteLayout
+    label="Fig. 1"
+    title="原文測試向量的 sp1q… 地址：資料部分 66 位元組"
+    fields={[
+      {
+        name: 'HRP',
+        bytes: 'var',
+        size: '2 字元',
+        desc: '人類可讀前綴：主網 <code>sp</code>、測試網 <code>tsp</code>，後面接分隔符 <code>1</code>。',
+        hex: 'sp 1',
+      },
+      {
+        name: '版本',
+        bytes: 'var',
+        size: '5 bit',
+        desc: '一個 Bech32 字元。本 BIP 定義版本 0，編碼為 <code>q</code>。',
+        hex: 'q',
+      },
+      {
+        name: 'B_scan',
+        bytes: 33,
+        desc: '壓縮公鑰。對應的 b<sub>scan</sub> 用來偵測付款，可以放在連網裝置上。',
+        hex: sp(vec.scanPub),
+      },
+      {
+        name: 'B_spend',
+        bytes: 33,
+        desc: '壓縮公鑰。對應的 b<sub>spend</sub> 才能花費收到的錢，可以留在冷儲存。用了標籤時這裡放 B<sub>m</sub>。',
+        hex: sp(vec.spendPub),
+      },
+    ]}
+    total="資料 66 位元組，以 Bech32m 編碼；v0 主網地址共 116 個字元"
+    caption={`兩把公鑰取自 bip-0352/send_and_receive_test_vectors.json 第一個向量（Simple send: two inputs，bitcoin/bips@79c931e）。頁面建置時把它們重新編碼成地址，結果與向量的 <code>${short(address)}</code> 一致。BIP-173 限制 SegWit 地址最多 90 字元，靜默支付地址至少 116 字元，所以 BIP-352 只沿用 Bech32m 編碼、另訂 1023 字元的上限。`}
+  />
+
+  <h2>付款與偵測</h2>
+  <p>
+    下圖每一步的數值都是頁面建置時用站內的 secp256k1 程式碼，從同一個測試向量的兩個 P2PKH
+    輸入私鑰重新算出，並逐項與向量的 <code>expected</code> 欄位比對；任何一項不同，頁面就無法建置。<code
+      >input_hash</code
+    > 不在向量裡，是依公式算出的中間值。
+  </p>
+  <SeqFlow
+    label="Fig. 2"
+    title="原文測試向量：付款人導出輸出，收款人用 b_scan 認出它"
+    legend={{ secret: '用到私鑰或共享秘密', onchain: '寫上鏈的資料' }}
+    actors={['付款人', '區塊鏈', '收款人']}
+    messages={[
+      {
+        from: '付款人',
+        to: '付款人',
+        label: '加總輸入私鑰 a',
+        note: `兩個輸入都在合格清單內（P2PKH），<code>a = a₁ + a₂ mod n = ${short(hex(big32(a)))}</code>，對應公鑰 <code>A = a·G = ${short(hex(compressPub(A)))}</code>。`,
+        kind: 'secret',
+      },
+      {
+        from: '付款人',
+        to: '付款人',
+        label: '算 input_hash',
+        note: `<code>outpoint<sub>L</sub></code> 是字典序最小的 outpoint（txid 反轉 ‖ vout 小端序）：<code>${short(outpointL)}</code>。<code>input_hash = hash<sub>BIP0352/Inputs</sub>(outpoint<sub>L</sub> ‖ A) = ${short(hex(big32(inputHash)))}</code>。`,
+      },
+      {
+        from: '付款人',
+        to: '付款人',
+        label: 'ECDH：S = input_hash·a·B_scan',
+        note: `共享秘密 <code>S = ${short(vec.sharedSecret)}</code>，與向量的 <code>shared_secrets</code> 相同。`,
+        kind: 'secret',
+      },
+      {
+        from: '付款人',
+        to: '付款人',
+        label: 't₀ 與 P₀ = B_spend + t₀·G',
+        note: `<code>t₀ = hash<sub>BIP0352/SharedSecret</sub>(ser<sub>P</sub>(S) ‖ ser<sub>32</sub>(0)) = ${short(hex(big32(t0)))}</code>。同一筆交易再付給同一個 B<sub>scan</sub> 時 k 改為 1、2…。`,
+        kind: 'secret',
+      },
+      {
+        from: '付款人',
+        to: '區塊鏈',
+        label: '廣播：P2TR 輸出 x(P₀)',
+        note: `輸出公鑰 <code>${short(vec.output)}</code>，就是一個普通的 <code>OP_1 &lt;32 位元組&gt;</code> 輸出，看不出與地址的關係。`,
+        kind: 'onchain',
+      },
+      {
+        from: '區塊鏈',
+        to: '收款人',
+        label: '取出輸入公鑰，算 input_hash·A',
+        note: `收款人從 scriptSig 讀出兩把輸入公鑰加總成 A，自己算 input_hash，得到 33 位元組的 <code>input_hash·A = ${short(vec.tweak)}</code>（向量的 <code>tweak</code> 欄位；輕客戶端可以向伺服器索取這個值）。`,
+      },
+      {
+        from: '收款人',
+        to: '收款人',
+        label: 'b_scan·(input_hash·A) = S',
+        note: '因為 <code>b<sub>scan</sub>·A = a·B<sub>scan</sub></code>，收款人得到同一個 S，算出同一個 P₀；鏈上真的有 x(P₀) 這個輸出，就是給自己的，再接著試 k = 1。',
+        kind: 'secret',
+      },
+      {
+        from: '收款人',
+        to: '收款人',
+        label: '花費私鑰 d = b_spend + t₀',
+        note: '只有持有 b<sub>spend</sub> 的人能花；用了標籤時再加上標籤的 tweak。',
+        kind: 'secret',
+      },
+    ]}
+    caption="向量取自 bitcoin/bips@79c931e 的 bip-0352/send_and_receive_test_vectors.json。共享秘密混入了最小的 outpoint，所以同一把私鑰在不同交易裡付給同一個地址，導出的輸出也不同。"
+  />
+
+  <h2>哪些輸入、哪些交易算數</h2>
+  <p>
+    付款人與收款人都只用下列四種輸入的公鑰導出共享秘密，其他輸入照樣可以拿來付款，但不參與計算：
+  </p>
+  <ul>
+    <li>
+      <strong>P2TR</strong
+      >：用輸出公鑰（調整後的公鑰）對應的私鑰。腳本路徑花費也一樣；唯一例外是內部公鑰為 BIP-341 的
+      NUMS 點 H 的輸入，直接略過。
+    </li>
+    <li><strong>P2WPKH</strong>、<strong>P2SH-P2WPKH</strong>：公鑰取自最後一個見證項目。</li>
+    <li>
+      <strong>P2PKH</strong>：公鑰從 scriptSig 解析；即使 scriptSig
+      不符合標準樣板，收款人也必須照樣解析，以對付 P2PKH scriptSig 的第三方可塑性。
+    </li>
+  </ul>
+  <p>
+    只接受壓縮公鑰與 x-only 公鑰。多重簽章或帶條件分支的輸入被排除：在 CoinJoin
+    這類多人協作的交易裡，惡意參與者可能在輸出導出後改用另一組公鑰重新簽章。
+  </p>
+  <p>收款人必須掃描、而且只掃描同時符合下列條件的交易（v0）：</p>
+  <ul>
+    <li>交易符合共識規則；</li>
+    <li>
+      至少有一個 BIP-341 Taproot 輸出（只想找未花費的錢時，可以只看有未花費 Taproot 輸出的交易）；
+    </li>
+    <li>至少有一個上面清單裡的輸入；</li>
+    <li>沒有花費 SegWit 版本大於 1 的輸出，留給未來版本升級。</li>
+  </ul>
+
+  <h2>收款人要付出什麼</h2>
+  <p>
+    BIP-352
+    把交易成本維持在零增加，代價是收款人必須掃描區塊鏈。原文直說：這對全節點大致可行，對輕客戶端是挑戰，輕客戶端支援被列為開放研究領域。
+  </p>
+  <KeyFacts
+    facts={[
+      {
+        label: '每筆合格交易',
+        value: '一次 ECDH',
+        note: '收款人必須對每筆符合條件的交易算 input_hash·b_scan·A，再逐個比對輸出',
+      },
+      {
+        label: 'K_max',
+        value: '2,323',
+        note: '同一 B_scan 群組的輸出上限；1.1.0 版（2026-03-02）加入，避免惡意區塊讓掃描變成平方時間',
+      },
+      {
+        label: '輕客戶端的 tweak 資料',
+        value: '每筆 33 位元組',
+        note: '伺服器預先算好 input_hash·A；原文附錄 A 的估算，不在 BIP 規範範圍內',
+      },
+    ]}
+  />
+  <ul>
+    <li>
+      <strong>掃描金鑰要連網</strong>：b<sub>scan</sub> 必須放在能讀區塊鏈的裝置上。它不能花錢，但持有它的人（例如代為掃描的伺服器）能看出所有付給這個地址的錢。
+    </li>
+    <li>
+      <strong>輕客戶端的流量</strong>：附錄 A 假設每個區塊約 3,500 筆交易且全部合格，tweak
+      資料約每區塊 100 kB、每月約 450 MB；依 2023 年 1 月至 2024 年 7 月的資料，實際約每區塊 7–12
+      kB（每月 30–50 MB）。拿到 tweak 資料後，還要用 <a href="/bips/bip-0158/">BIP-158</a> 區塊過濾器確認輸出是否存在。
+    </li>
+    <li>
+      <strong>恢復錢包要重新掃描</strong
+      >：每個輸出都是獨立導出的，從種子恢復時要從錢包建立的高度開始掃描；只想找回未花費的錢，可以只掃有未花費
+      Taproot 輸出的交易。用過標籤就應該把標籤記在備份裡；不確定時，原文建議預先算出大量標籤（例如
+      10 萬個）再掃描。
+    </li>
+    <li>
+      <strong>標籤不是匿名身分</strong>：同一個 b<sub>scan</sub> 可以搭配標籤 m 產生 B<sub>m</sub> = B<sub
+        >spend</sub
+      > + hash<sub>BIP0352/Label</sub>(b<sub>scan</sub> ‖ m)·G，讓收款人分辨錢從哪個地址來，掃描成本幾乎不變；但所有加了標籤的地址共用同一個
+      B<sub>scan</sub>，外人看得出它們屬於同一人。m = 0 保留給找零。
+    </li>
+  </ul>
+  <Callout type="info" title="金鑰推導">
+    <p>
+      用 BIP-32 時必須使用強化推導：掃描私鑰在 <code>m/352'/coin_type'/account'/1'/0</code
+      >，花費私鑰在
+      <code>m/352'/coin_type'/account'/0'/0</code>。
+    </p>
+  </Callout>
+
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki"
+        >BIP-352：Silent Payments</a
+      >（Status: Complete，Version 1.1.3，Assigned 2023-03-09）
+    </li>
+    <li>
+      <a
+        href="https://github.com/bitcoin/bips/blob/79c931ea252c154f3afee2e2ca2c174f329e97cc/bip-0352/send_and_receive_test_vectors.json"
+        >bip-0352/send_and_receive_test_vectors.json</a
+      >（本頁兩張圖的數值來源）
+    </li>
+    <li>
+      <a href="https://gist.github.com/RubenSomsen/c43b79517e7cb701ebf77eec6dbb46b8"
+        >2022-03-13 的原始提案</a
+      >（BIP header 的 Discussion 欄）
+    </li>
+    <li>
+      站內：<a href="/tech/bitcoin-core/silent-payments/">靜默支付</a>、<a
+        href="/tech/bitcoin-core/taproot/">Taproot</a
+      >、<a href="/tech/bitcoin-core/tagged-hashes/">標籤雜湊</a>、<a
+        href="/tech/bitcoin-core/address-reuse/">地址重用</a
+      >、<a href="/bips/bip-0353/">BIP-353 DNS 付款指示</a>
+    </li>
+  </ul>
+</BipLayout>
