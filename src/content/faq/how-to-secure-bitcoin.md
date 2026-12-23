@@ -19,13 +19,13 @@ tags: [安全, 備份]
 **金額變大後**
 
 - **密語（passphrase）**：在助記詞之外再加一段文字，有人拿到紙本助記詞也花不了錢。代價是忘了密語就救不回來。
-- **多重簽名**：例如 2-of-3，三把鑰匙放不同裝置、不同地點。丟一把、被偷一把都不會失去資金，但要另外備份錢包描述符。
+- **多重簽章**：例如 2-of-3，三把鑰匙放不同裝置、不同地點。丟一把、被偷一把都不會失去資金，但要另外備份錢包描述符。
 - **繼承安排**：讓家人知道備份在哪、怎麼還原，但不要讓同一個人能單獨拿到全部。
 
 **最常見的損失原因**
 
 技術上被破解的案例很少，多數損失來自詐騙：假客服、假錢包 App、假空投網站、要求「驗證錢包」的訊息。幾乎所有詐騙最後都只有兩個要求：給我你的助記詞，或把幣轉到這個地址。另外，不要公開談論自己持有多少，避免成為實體威脅的目標。
 
-延伸閱讀：[安全基礎](/learn/basics/security-basics/)、[錢包使用指南](/learn/basics/wallet-guide/)、[助記詞要怎麼備份](/faq/#seed-backup)、[多重簽名](/learn/intermediate/multisig/)。
+延伸閱讀：[安全基礎](/learn/basics/security-basics/)、[錢包使用指南](/learn/basics/wallet-guide/)、[助記詞要怎麼備份](/faq/#seed-backup)、[多重簽章](/learn/intermediate/multisig/)。
 
 原始資料：[BIP-39（助記詞與密語）](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki)、[Bitcoin Core 下載與簽章驗證](https://bitcoincore.org/en/download/)。

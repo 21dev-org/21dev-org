@@ -17,13 +17,13 @@ tags: [錢包, 安全]
 
 - **手機或電腦熱錢包**：免費、方便，適合日常小額。風險是裝置中毒、遺失或被別人解鎖。
 - **硬體錢包**：私鑰存在專用裝置，簽名在裝置內完成，電腦只拿到簽好的交易。收付款時以裝置螢幕顯示的地址為準。
-- **多重簽名**：例如 2-of-3，三把鑰匙分放三地，任兩把可動用。丟一把或被偷一把都不會失去資金，代價是設定與還原較複雜。
+- **多重簽章**：例如 2-of-3，三把鑰匙分放三地，任兩把可動用。丟一把或被偷一把都不會失去資金，代價是設定與還原較複雜。
 - **閃電錢包**：即時小額付款用。有些是自我保管，有些由服務商代管。
 
 **怎麼選**
 
 依金額與使用頻率決定：零用錢放熱錢包，長期存款用硬體錢包，大到怕單點失誤時改用多簽。很多人兩種並用。無論哪一種，都只從官方網站或官方 App 商店下載，硬體錢包只向原廠或授權通路購買。
 
-延伸閱讀：[錢包使用指南](/learn/basics/wallet-guide/)、[HD 錢包與助記詞](/learn/intermediate/hd-wallets/)、[多重簽名](/learn/intermediate/multisig/)、[硬體錢包](/tech/bitcoin-core/hardware-wallet/)。
+延伸閱讀：[錢包使用指南](/learn/basics/wallet-guide/)、[HD 錢包與助記詞](/learn/intermediate/hd-wallets/)、[多重簽章](/learn/intermediate/multisig/)、[硬體錢包](/tech/bitcoin-core/hardware-wallet/)。
 
 原始資料：[BIP-39 助記詞規格](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki)。

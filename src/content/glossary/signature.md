@@ -1,8 +1,8 @@
 ---
-term: 數位簽名
+term: 數位簽章
 termEn: Digital Signature
-short: 數位簽名是用私鑰對一段資料計算出的證明，任何人都能用對應的公鑰驗證它，確認資料確實經私鑰持有者授權且未被改動。
-aliases: [簽名, Signature]
+short: 數位簽章是用私鑰對一段資料計算出的證明，任何人都能用對應的公鑰驗證它，確認資料確實經私鑰持有者授權且未被改動。
+aliases: [數位簽名, 簽名, Signature]
 category: cryptography
 difficulty: intermediate
 relatedTerms: [private-key, public-key, transaction, schnorr]
@@ -18,6 +18,6 @@ relatedTerms: [private-key, public-key, transaction, schnorr]
 
 ## 深入閱讀
 
-- [數位簽名入門](/learn/advanced/digital-signatures/)
+- [數位簽章入門](/learn/advanced/digital-signatures/)
 - [Sighash 類型](/tech/bitcoin-core/sighash/)
 - [用地址簽署訊息](/tech/bitcoin-core/signmessage/)

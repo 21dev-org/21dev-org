@@ -1282,7 +1282,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'Taproot 提案公開',
     titleEn: 'Taproot Proposal Published',
     description:
-      'Pieter Wuille 在 bitcoin-dev 郵件列表發布 Taproot 與 Tapscript 的 BIP 草案（搭配先前的 Schnorr 簽名提案），開始公開審查。',
+      'Pieter Wuille 在 bitcoin-dev 郵件列表發布 Taproot 與 Tapscript 的 BIP 草案（搭配先前的 Schnorr 簽章提案），開始公開審查。',
     category: 'technical',
     significance: 'major',
     relatedBips: ['bip-0340', 'bip-0341', 'bip-0342'],
@@ -1604,7 +1604,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'Taproot 啟用',
     titleEn: 'Taproot Activation',
     description:
-      'Taproot 軟分叉自區塊 709,632 起啟用，引入 Schnorr 簽名（BIP-340）、Taproot（BIP-341）與 Tapscript（BIP-342），改善多簽與複雜腳本的隱私與效率。',
+      'Taproot 軟分叉自區塊 709,632 起啟用，引入 Schnorr 簽章（BIP-340）、Taproot（BIP-341）與 Tapscript（BIP-342），改善多簽與複雜腳本的隱私與效率。',
     category: 'technical',
     significance: 'critical',
     relatedBips: ['bip-0340', 'bip-0341', 'bip-0342'],
@@ -2230,10 +2230,10 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: 'Taproot 日',
     nameEn: 'Taproot Day',
     description:
-      '紀念 2021 年 Taproot 升級啟用，引入 Schnorr 簽名，改善比特幣多簽與複雜腳本的隱私與效率。',
+      '紀念 2021 年 Taproot 升級啟用，引入 Schnorr 簽章，改善比特幣多簽與複雜腳本的隱私與效率。',
     origin: '2021 年 11 月 14 日',
     icon: '🌳',
-    celebrationIdeas: ['學習 Schnorr 簽名', '探索 Tapscript', '研究 MAST 結構'],
+    celebrationIdeas: ['學習 Schnorr 簽章', '探索 Tapscript', '研究 MAST 結構'],
   },
   {
     id: 'first-halving-day',

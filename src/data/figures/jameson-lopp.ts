@@ -37,7 +37,7 @@ export const figure: Figure = {
       date: '2024-05-27',
       kind: 'event',
       event:
-        'BIP 94（Testnet 4）獲指派編號，其動機一節引用 Jameson Lopp 在郵件列表上指出 testnet3 已運行 13 年的貼文。',
+        'BIP 94（Testnet 4）獲指派編號，其動機一節引用 Jameson Lopp 在郵件列表上指出 testnet3 已執行 13 年的貼文。',
       source: {
         url: `${BIPS}/bip-0094.mediawiki`,
         quote:

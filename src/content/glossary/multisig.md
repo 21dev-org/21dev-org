@@ -1,7 +1,7 @@
 ---
-term: 多重簽名
+term: 多重簽章
 termEn: Multisig
-short: 多重簽名要求 n 把金鑰中至少 m 把簽名才能動用資金，例如 2-of-3，可以同時防止單把金鑰被盜或遺失造成損失。
+short: 多重簽章要求 n 把金鑰中至少 m 把簽名才能動用資金，例如 2-of-3，可以同時防止單把金鑰被盜或遺失造成損失。
 aliases: [多簽, Multi-signature]
 category: security
 difficulty: intermediate
@@ -18,6 +18,6 @@ relatedTerms: [wallet, private-key, transaction, psbt, taproot, descriptor]
 
 ## 深入閱讀
 
-- [多重簽名入門](/learn/intermediate/multisig/)
+- [多重簽章入門](/learn/intermediate/multisig/)
 - [多簽的腳本與限制](/tech/bitcoin-core/multisig/)
 - [MuSig2](/learn/advanced/musig2/)

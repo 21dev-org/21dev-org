@@ -10,9 +10,9 @@ export const figure: Figure = {
   name: 'Jeremy Rubin',
   group: 'core',
   tagline:
-    'BIP 119（CHECKTEMPLATEVERIFY）作者，Sapio 智能合約框架開發者，曾共同創辦 MIT DCI 與 Scaling Bitcoin。',
+    'BIP 119（CHECKTEMPLATEVERIFY）作者，Sapio 智慧合約框架開發者，曾共同創辦 MIT DCI 與 Scaling Bitcoin。',
   summary:
-    'Jeremy Rubin 撰寫 BIP 119（CHECKTEMPLATEVERIFY），並與 Brandon Black 共同撰寫 BIP 348（CHECKSIGFROMSTACK）與 BIP 349（OP_INTERNALKEY），也撰寫 BIP 449（OP_TWEAKADD）。Jeremy Rubin 開發多交易比特幣智能合約框架 Sapio，曾共同創辦 MIT Digital Currency Initiative 與 Scaling Bitcoin，2015 年擔任 Scaling Bitcoin 蒙特婁會議的議程主席；目前在打造 Char Network。',
+    'Jeremy Rubin 撰寫 BIP 119（CHECKTEMPLATEVERIFY），並與 Brandon Black 共同撰寫 BIP 348（CHECKSIGFROMSTACK）與 BIP 349（OP_INTERNALKEY），也撰寫 BIP 449（OP_TWEAKADD）。Jeremy Rubin 開發多交易比特幣智慧合約框架 Sapio，曾共同創辦 MIT Digital Currency Initiative 與 Scaling Bitcoin，2015 年擔任 Scaling Bitcoin 蒙特婁會議的議程主席；目前在打造 Char Network。',
   roles: [
     {
       label: '打造 Char Network（比特幣 Layer 2 的去中心化共享排序器）',
@@ -63,7 +63,7 @@ export const figure: Figure = {
     {
       date: '2020-06-01',
       kind: 'work',
-      event: '在個人網站發表 Sapio：用來建構可組合、多交易比特幣智能合約的框架。',
+      event: '在個人網站發表 Sapio：用來建構可組合、多交易比特幣智慧合約的框架。',
       source: {
         url: 'https://rubin.io/projects/sapio/',
         quote:

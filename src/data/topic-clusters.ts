@@ -92,7 +92,7 @@ export const topicClusters: TopicCluster[] = [
     pillarPage: '/learn/advanced/taproot/',
     relatedPages: [
       { href: '/learn/advanced/taproot/', title: 'Taproot 詳解', type: 'article' },
-      { href: '/learn/advanced/schnorr-signatures/', title: 'Schnorr 簽名', type: 'article' },
+      { href: '/learn/advanced/schnorr-signatures/', title: 'Schnorr 簽章', type: 'article' },
       { href: '/bips/bip-0340/', title: 'BIP-340: Schnorr', type: 'bip' },
       { href: '/bips/bip-0341/', title: 'BIP-341: Taproot', type: 'bip' },
       { href: '/bips/bip-0342/', title: 'BIP-342: Tapscript', type: 'bip' },

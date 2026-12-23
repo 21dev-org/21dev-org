@@ -1,16 +1,16 @@
 ---
 term: Taproot
 termEn: Taproot
-short: Taproot 是 2021 年 11 月啟用的軟分叉，結合 Schnorr 簽名與腳本樹，讓一個輸出同時承諾單簽路徑和多個備用腳本，平常只需公開一個簽名。
+short: Taproot 是 2021 年 11 月啟用的軟分叉，結合 Schnorr 簽章與腳本樹，讓一個輸出同時承諾單簽路徑和多個備用腳本，平常只需公開一個簽名。
 aliases: [BIP-341]
 category: protocol
 difficulty: advanced
 relatedTerms: [schnorr, segwit, script, signature, soft-fork]
 ---
 
-Taproot 由 BIP 340（Schnorr 簽名）、BIP 341（Taproot 輸出與花費規則）、BIP 342（Tapscript）組成。輸出是一把經過調整的公鑰，同時承諾一棵可選的腳本樹（MAST）。
+Taproot 由 BIP 340（Schnorr 簽章）、BIP 341（Taproot 輸出與花費規則）、BIP 342（Tapscript）組成。輸出是一把經過調整的公鑰，同時承諾一棵可選的腳本樹（MAST）。
 
-花費方式有兩種。金鑰路徑：直接出示一個 Schnorr 簽名，若這把公鑰是 MuSig2 聚合出的多簽金鑰，鏈上也看不出差別。腳本路徑：公開實際用到的那一個腳本，加上它在樹中的 Merkle 證明，其他沒用到的條件都不必曝光。
+花費方式有兩種。金鑰路徑：直接出示一個 Schnorr 簽章，若這把公鑰是 MuSig2 聚合出的多簽金鑰，鏈上也看不出差別。腳本路徑：公開實際用到的那一個腳本，加上它在樹中的 Merkle 證明，其他沒用到的條件都不必曝光。
 
 Taproot 在高度 709,632（2021 年 11 月）以 Speedy Trial 啟用，地址以 bc1p 開頭。
 

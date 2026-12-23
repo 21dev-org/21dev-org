@@ -11,9 +11,9 @@ export const figure: Figure = {
   name: 'Tim Ruffing',
   group: 'core',
   tagline:
-    '2026 年時為 libsecp256k1 維護者之一，Schnorr 簽名（BIP 340）、MuSig2（BIP 327）與 BIP 324 加密傳輸協定的共同作者。',
+    '2026 年時為 libsecp256k1 維護者之一，Schnorr 簽章（BIP 340）、MuSig2（BIP 327）與 BIP 324 加密傳輸協定的共同作者。',
   summary:
-    'Blockstream 在 2026 年 3 月的文章中稱 Tim Ruffing 為密碼學函式庫 libsecp256k1 的維護者之一；Tim Ruffing 也在 bitcoindev 郵件列表發布 libsecp256k1 新版本的公告。與 Pieter Wuille、Jonas Nick 共同撰寫 Schnorr 簽名規範 BIP 340，與 Jonas Nick、Yannick Seurin 發表 MuSig2 論文，並共同撰寫 MuSig2 的 BIP 327、v2 P2P 加密傳輸協定 BIP 324 與簽名半聚合 BIP 458。',
+    'Blockstream 在 2026 年 3 月的文章中稱 Tim Ruffing 為密碼學函式庫 libsecp256k1 的維護者之一；Tim Ruffing 也在 bitcoindev 郵件列表發布 libsecp256k1 新版本的公告。與 Pieter Wuille、Jonas Nick 共同撰寫 Schnorr 簽章規範 BIP 340，與 Jonas Nick、Yannick Seurin 發表 MuSig2 論文，並共同撰寫 MuSig2 的 BIP 327、v2 P2P 加密傳輸協定 BIP 324 與簽名半聚合 BIP 458。',
   roles: [
     {
       label: '維護者',
