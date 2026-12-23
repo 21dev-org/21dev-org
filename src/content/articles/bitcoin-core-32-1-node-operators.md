@@ -24,7 +24,7 @@ Bitcoin Core 32.1 在 2026 年 10 月 27 日發布（日期依 [bitcoincore.org 
 | [CVE-2026-117349](https://bitcoincore.org/en/2026/10/28/disclose-fpausesend-oom/)   | 中     | 假裝不支援 BIP 31 的對等節點，可讓待送佇列緩慢但無上限地成長                                               | 29.5、30.4、31.2、32.1                |
 | [CVE-2026-117348](https://bitcoincore.org/en/2026/11/20/disclose-orphan-inv-stall/) | 中     | 重複宣告同一筆孤兒交易，讓節點暫時無法處理區塊與交易；影響 29.0 起的版本                                   | 30.5、31.3、32.1（29.x 不會修）       |
 | [CVE-2026-117346](https://bitcoincore.org/en/2026/10/28/disclose-undo-overflow/)    | 低     | 復原檔（`rev*.dat`）過大時溢位，在 64 位元系統上難以實際利用；32 位元系統與把區塊存在 FAT32 的節點仍受影響 | 29.5、30.4、31.2、32.1（64 位元系統） |
-| [CVE-2025-62861](https://bitcoincore.org/en/2026/11/10/disclose-cve-2025-62861/)    | 高     | 鏈重組時 TRUC 的 sibling eviction 造成記憶池不一致，礦工無法產生區塊範本；影響 28.0–28.2 與 29.0–29.1      | 30.0                                  |
+| [CVE-2025-62861](https://bitcoincore.org/en/2026/11/10/disclose-cve-2025-62861/)    | 高     | 鏈重組時 TRUC 的 sibling eviction 造成記憶池不一致，礦工無法產生區塊範本；影響 28.0–28.2 與 29.0–29.1      | 30.0；舊分支為 29.2、28.3             |
 | [CVE-2025-62859](https://bitcoincore.org/en/2026/11/10/disclose-cve-2025-62859/)    | 中     | 惡意對等節點可在某些條件下拖住區塊處理                                                                     | 29.2、30.0                            |
 | [CVE-2025-62860](https://bitcoincore.org/en/2026/11/10/disclose-cve-2025-62860/)    | 中     | `-whitelist` 設成 IP 範圍時，經本機 Tor 進來的連線可能一併取得白名單權限                                   | 28.3、29.2、30.0                      |
 

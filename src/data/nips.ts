@@ -109,7 +109,7 @@ export const nips: NIP[] = [
     titleZh: '中繼器資訊',
     status: 'Final',
     category: 'relay',
-    summary: '中繼器通過 HTTP 提供元資料的規範。',
+    summary: '中繼器通過 HTTP 提供中繼資料的規範。',
     importance: 'important',
   },
   {
@@ -434,7 +434,7 @@ export const nips: NIP[] = [
     titleZh: '禮物包裝',
     status: 'Final',
     category: 'messaging',
-    summary: '隱藏事件元資料的加密包裝。',
+    summary: '隱藏事件中繼資料的加密包裝。',
     importance: 'important',
   },
   {
@@ -545,10 +545,10 @@ export const nips: NIP[] = [
   {
     number: 94,
     title: 'File Metadata',
-    titleZh: '文件元資料',
+    titleZh: '文件中繼資料',
     status: 'Final',
     category: 'content',
-    summary: '文件的元資料規範。',
+    summary: '文件的中繼資料規範。',
   },
   {
     number: 96,
