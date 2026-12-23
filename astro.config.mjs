@@ -11,7 +11,7 @@ export default defineConfig({
   integrations: [
     tailwind(),
     sitemap({
-      filter: (page) => !page.endsWith('/search/') && !page.endsWith('/events/'),
+      filter: (page) => !['/search/', '/events/'].includes(new URL(page).pathname),
       i18n: {
         defaultLocale: 'zh-Hant',
         locales: {
