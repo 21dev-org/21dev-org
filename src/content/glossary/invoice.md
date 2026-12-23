@@ -1,7 +1,7 @@
 ---
 term: 發票
 termEn: Invoice
-short: 閃電發票是收款方產生的付款請求字串，主網以 lnbc 開頭，內含付款雜湊、金額、到期時間與收款節點的簽章，只能付一次。
+short: 閃電發票是收款方產生的付款請求字串，主網以 lnbc 開頭，內含付款雜湊、到期時間、可選的金額與收款節點的簽章，只能付一次。
 aliases: [閃電發票, Lightning Invoice, BOLT11]
 category: lightning
 difficulty: beginner

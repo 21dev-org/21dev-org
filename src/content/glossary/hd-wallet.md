@@ -1,7 +1,7 @@
 ---
 term: HD 錢包
 termEn: Hierarchical Deterministic Wallet
-short: HD 錢包是依 BIP 32 從單一種子確定地推導出整棵金鑰樹的錢包，同一組助記詞永遠推出同樣的地址，因此備份一次就能還原全部資金。
+short: HD 錢包是依 BIP 32 從單一種子確定地推導出整棵金鑰樹的錢包，同一顆種子沿同一條衍生路徑永遠推出同樣的金鑰，因此備份一次種子（與所用路徑）就能還原全部資金。
 aliases: [階層確定性錢包, 分層確定性錢包, BIP-32]
 category: wallet
 difficulty: intermediate

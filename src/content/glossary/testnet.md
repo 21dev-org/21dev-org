@@ -1,7 +1,7 @@
 ---
 term: 測試網路
 termEn: Testnet
-short: 測試網路是規則與主網幾乎相同、但幣沒有價值的公開比特幣網路，供開發者測試軟體與交易，目前主要使用 testnet4，地址以 tb1 開頭。
+short: 測試網路是規則與主網幾乎相同、但幣沒有價值的公開比特幣網路，供開發者測試軟體與交易，截至 2026 年 12 月主要使用 testnet4 與 signet，SegWit 地址以 tb1 開頭。
 aliases: [測試網, Testnet3, Testnet4]
 category: development
 difficulty: beginner

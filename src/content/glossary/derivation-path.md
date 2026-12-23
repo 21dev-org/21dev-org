@@ -1,7 +1,7 @@
 ---
 term: 衍生路徑
 termEn: Derivation Path
-short: 衍生路徑是 HD 錢包從主金鑰推出某把子金鑰的位置描述，例如 m/84'/0'/0'/0/0，各層依序代表用途、幣種、帳戶、找零與地址索引。
+short: 衍生路徑是 HD 錢包從主金鑰推出某把子金鑰的位置描述，例如 m/84'/0'/0'/0/0，依 BIP 44 的慣例各層依序代表用途、幣種、帳戶、找零與地址索引。
 aliases: [推導路徑, BIP-44, BIP-84]
 category: wallet
 difficulty: intermediate

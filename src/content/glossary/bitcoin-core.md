@@ -1,7 +1,7 @@
 ---
 term: Bitcoin Core
 termEn: Bitcoin Core
-short: Bitcoin Core 是承接中本聰原始程式碼的開源比特幣節點軟體，也是網路上最多節點採用的實作，包含全節點、錢包與圖形介面，截至 2026 年 12 月的最新版本為 32.1。
+short: Bitcoin Core 是承接中本聰原始程式碼的開源比特幣節點軟體，包含全節點、錢包與圖形介面，截至 2026 年 12 月的最新版本為 32.1。
 aliases: [比特幣核心, bitcoind, Bitcoin-Qt]
 category: development
 difficulty: beginner

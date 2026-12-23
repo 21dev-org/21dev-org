@@ -1,7 +1,7 @@
 ---
 term: 區塊補貼
 termEn: Block Subsidy
-short: 區塊補貼是礦工每挖出一個區塊可憑空領取的新比特幣，金額只由區塊高度決定，目前為 3.125 BTC，每 210,000 個區塊減半一次。
+short: 區塊補貼是礦工每挖出一個區塊可憑空領取的新比特幣，金額只由區塊高度決定，自 2024 年 4 月起為 3.125 BTC，每 210,000 個區塊減半一次。
 aliases: [新幣發行, Subsidy]
 category: mining
 difficulty: beginner

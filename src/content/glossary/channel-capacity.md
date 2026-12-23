@@ -1,7 +1,7 @@
 ---
 term: 通道容量
 termEn: Channel Capacity
-short: 通道容量是一條閃電通道的注資交易鎖定的總金額；雙方的餘額加上進行中的 HTLC 與承諾交易手續費，合計就等於這個容量。
+short: 通道容量是一條閃電通道的注資交易鎖定的總金額；雙方的餘額加上進行中的 HTLC、承諾交易手續費與錨定輸出（若有），合計就等於這個容量。
 aliases: [Channel Capacity, 容量]
 category: lightning
 difficulty: beginner

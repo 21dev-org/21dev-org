@@ -1,7 +1,7 @@
 ---
 term: BOLT 12 Offer
 termEn: BOLT 12 Offers
-short: BOLT 12 Offer 是可重複使用的閃電網路收款碼，付款方掃描後透過洋蔥訊息向收款方索取一次性發票，收款方不必每次重新產生發票，還能隱藏自己的節點。
+short: BOLT 12 Offer 是可重複使用的閃電網路收款碼，付款方掃描後透過洋蔥訊息向收款方索取一次性發票，收款方不必事先為每筆付款產生發票，也可用盲化路徑隱藏自己的節點。
 aliases: [Offers, BOLT12, lno]
 category: lightning
 difficulty: intermediate

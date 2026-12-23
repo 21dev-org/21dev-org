@@ -1,7 +1,7 @@
 ---
 term: CoinJoin
 termEn: CoinJoin
-short: CoinJoin 是多位使用者把各自的輸入合併成一筆交易、產生等額輸出的隱私技術，讓外人難以判斷哪個輸入付給哪個輸出。
+short: CoinJoin 是多位使用者把各自的輸入合併成一筆交易、通常產生多個等額輸出的隱私技術，讓外人難以判斷哪個輸入付給哪個輸出。
 aliases: [混幣]
 category: security
 difficulty: advanced
