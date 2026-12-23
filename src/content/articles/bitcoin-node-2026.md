@@ -62,7 +62,9 @@ gpg --verify SHA256SUMS.asc SHA256SUMS
 
 ```bash
 tar xzf bitcoin-$VER-x86_64-linux-gnu.tar.gz
-sudo install -m 0755 -o root -g root -t /usr/local/bin bitcoin-$VER/bin/*
+# 照發布說明複製 bin/ 與 libexec/：bitcoind、bitcoin-cli 在 bin/，
+# 30.0 起新增的 bitcoin 指令會到 libexec/ 找 bitcoin-node 等程式
+sudo cp -r bitcoin-$VER/bin bitcoin-$VER/libexec /usr/local/
 bitcoind -daemon
 bitcoin-cli getblockchaininfo   # 看同步進度：verificationprogress
 ```
