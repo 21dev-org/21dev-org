@@ -15,6 +15,74 @@ export interface Correction {
 export const corrections: Correction[] = [
   {
     date: '2026-12-23',
+    page: '/learn/intermediate/blockchain/',
+    pageTitle: '區塊與區塊鏈',
+    before: '區塊時間戳不得超前「節點的網路調整時間」2 小時以上。',
+    after:
+      '改為不得超過節點自己的時鐘 2 小時以上；Bitcoin Core 27.0 起，共識程式碼不再使用網路調整時間。',
+    source: {
+      label:
+        'Bitcoin Core 27.0 發布說明（Network-adjusted time has been removed from consensus code）',
+      url: 'https://github.com/bitcoin/bitcoin/blob/master/doc/release-notes/release-notes-27.0.md',
+    },
+  },
+  {
+    date: '2026-12-23',
+    page: '/tech/lightning/htlc-limits/',
+    pageTitle: 'HTLC 限制（HTLC Limits）',
+    before: '協定硬上限是每方向 483 個 HTLC。',
+    after: '483 個適用於一般通道；zero_fee_commitments 通道的上限是 114 個。',
+    source: {
+      label: 'BOLT 2（max_accepted_htlcs）',
+      url: 'https://github.com/lightning/bolts/blob/master/02-peer-protocol.md',
+    },
+  },
+  {
+    date: '2026-12-23',
+    page: '/glossary/seed-phrase/',
+    pageTitle: '助記詞',
+    before: '助記詞是從詞表中選出的 12 或 24 個字。',
+    after: 'BIP 39 允許 12、15、18、21 或 24 個字，最常見的是 12 與 24。',
+    source: {
+      label: 'BIP 39',
+      url: 'https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki',
+    },
+  },
+  {
+    date: '2026-12-23',
+    page: '/glossary/hd-wallet/',
+    pageTitle: 'HD 錢包',
+    before: '同一組助記詞永遠推出同樣的地址。',
+    after: '同一顆種子沿同一條衍生路徑才會推出同樣的金鑰；還原時路徑也要相同。',
+    source: {
+      label: 'BIP 32',
+      url: 'https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki',
+    },
+  },
+  {
+    date: '2026-12-23',
+    page: '/glossary/invoice/',
+    pageTitle: '發票',
+    before: '把金額列為閃電發票的固定內容。',
+    after: '金額是可選的；沒有寫金額的發票由付款方決定付多少。',
+    source: {
+      label: 'BOLT 11（amount: optional number in that currency）',
+      url: 'https://github.com/lightning/bolts/blob/master/11-payment-encoding.md',
+    },
+  },
+  {
+    date: '2026-12-23',
+    page: '/notable-figures/antoine-poinsot/',
+    pageTitle: 'Antoine Poinsot',
+    before: 'BIP 54 只列 Antoine Poinsot 一位作者。',
+    after: 'BIP 54 由 Antoine Poinsot 與 Matt Corallo 共同撰寫。',
+    source: {
+      label: 'BIP 54 檔頭的 Authors 欄位',
+      url: 'https://github.com/bitcoin/bips/blob/master/bip-0054.md',
+    },
+  },
+  {
+    date: '2026-12-23',
     page: '/tech/nostr/nips-overview/',
     pageTitle: 'NIP 總覽',
     before: '官方 README 目前列出 96 個 NIP，並附一張 kind 對照表。',
