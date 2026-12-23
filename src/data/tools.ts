@@ -77,7 +77,7 @@ export const tools: Tool[] = [
     id: 'invoice-decoder',
     name: '閃電發票解碼器',
     description:
-      'BOLT 11 發票逐段拆解：網路、金額、建立與到期時間、付款雜湊、描述、路由提示與簽章，並驗證 bech32 檢查碼（不驗證簽章）。',
+      'BOLT 11 發票逐段拆解：網路、金額、建立與到期時間、付款雜湊、描述、路由提示與簽章，驗證 bech32 檢查碼，並從簽章還原收款節點公鑰。',
     group: 'inspect',
     accepts: 'lnbc / lntb 開頭的閃電發票',
     doc: { href: '/tech/lightning/invoice-encoding/', label: '發票逐段解碼' },

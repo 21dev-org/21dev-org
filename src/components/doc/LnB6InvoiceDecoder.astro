@@ -4,8 +4,7 @@
  *
  * Splits a bech32 invoice into human-readable part, timestamp, tagged fields,
  * signature and checksum; click any coloured segment to see what it encodes.
- * The bech32 checksum is verified; the signature is shown but NOT verified
- * (that needs secp256k1, which this page does not load).
+ * The bech32 checksum is verified; the payee key is recovered from the signature (src/lib/tools/invoice-sig.ts)
  *
  * Presets are copied verbatim from the BOLT 11 test vectors.
  */
@@ -48,7 +47,7 @@ const start = presets[initial] ?? presets[1];
   title={title}
   hint="點彩色片段"
   tone="bitcoin"
-  caption="範例發票直接取自 BOLT 11 規格的測試向量。解碼器會驗證 bech32 checksum，但<strong>不驗證簽章</strong>（需要 secp256k1）。也可以貼上你自己的 <code>lnbc…</code> 發票——所有計算都在瀏覽器內完成，不會送出。"
+  caption="範例發票直接取自 BOLT 11 規格的測試向量。解碼器會驗證 bech32 checksum，並從簽章還原收款節點公鑰（有 n 欄位時比對兩者）。也可以貼上你自己的 <code>lnbc…</code> 發票——所有計算都在瀏覽器內完成，不會送出。"
 >
   <div data-lnb6-inv data-focus={focus}>
     <div class="flex flex-wrap gap-2">
@@ -143,6 +142,8 @@ const start = presets[initial] ?? presets[1];
 </style>
 
 <script>
+  import { checkInvoiceSignature } from '@/lib/tools/invoice-sig';
+
   const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
   const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
 
@@ -304,11 +305,25 @@ const start = presets[initial] ?? presets[1];
     }
 
     const sig = toBytes(words.slice(sigStart, sigStart + 104));
+    const nField = fields.find((f) => f.tag === 'n')?.value;
+    const check = checkInvoiceSignature(
+      hrp,
+      words.slice(0, sigStart),
+      Uint8Array.from(sig),
+      nField
+    );
+    const sigNote = !check.ok
+      ? `✗ 簽章無法還原公鑰：${check.error}。`
+      : check.matchesN === false
+        ? `✗ 從簽章還原的公鑰 <code>${check.pubkey}</code> 與 n 欄位不符：發票被改過，或簽章錯誤。`
+        : check.matchesN
+          ? `✓ 從簽章還原的公鑰與 n 欄位相同。`
+          : `從簽章還原出收款節點公鑰 <code>${check.pubkey}</code>（發票沒有 n 欄位，錢包就以這把公鑰為收款方）。`;
     segs.push({
       text: dataStr.slice(sigStart, sigStart + 104),
       name: '簽章',
       color: 'var(--quantum-2)',
-      html: `<strong>signature</strong>  104 個字元 = 520 bits：64 bytes 簽章（r‖s）加 1 byte recovery id（${sig[64]}）。簽的是前綴與資料的 SHA-256；此處未驗證。<br><span class="font-mono text-xs break-all">${hex(sig.slice(0, 64))}</span>`,
+      html: `<strong>signature</strong>  104 個字元 = 520 bits：64 bytes 簽章（r‖s）加 1 byte recovery id（${sig[64]}）。簽的是前綴與資料的 SHA-256。${sigNote}<br><span class="font-mono text-xs break-all">${hex(sig.slice(0, 64))}</span>`,
     });
     segs.push({
       text: dataStr.slice(-6),
@@ -327,6 +342,7 @@ const start = presets[initial] ?? presets[1];
       cltvSet,
       msat,
       fields,
+      check,
     };
   }
 
@@ -350,8 +366,11 @@ const start = presets[initial] ?? presets[1];
       );
       try {
         const r = decode(input.value);
-        status.textContent = `${r.segs.length - 5} 個 tagged field · checksum ${r.checksumOk ? '通過' : '失敗'}`;
-        status.style.color = r.checksumOk ? 'var(--text-tertiary)' : 'var(--danger-ink)';
+        status.textContent = `${r.segs.length - 5} 個 tagged field · checksum ${r.checksumOk ? '通過' : '失敗'} · 簽章${!r.check.ok ? '無法還原公鑰' : r.check.matchesN === false ? '與 n 欄位不符' : r.check.matchesN ? '與 n 欄位相符' : '已還原收款公鑰'}`;
+        status.style.color =
+          r.checksumOk && r.check.ok && r.check.matchesN !== false
+            ? 'var(--text-tertiary)'
+            : 'var(--danger-ink)';
         segBox.innerHTML = '';
         segNav.innerHTML = '';
         r.segs.forEach((sg, k) => {
