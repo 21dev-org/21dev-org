@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'privacy',
   tagline: 'Silent Payments（BIP 352）作者之一，Bitcoin Core 貢獻者，2140 共同創辦人。',
   summary:
-    'Josie Baker（GitHub：josibake）是 Bitcoin Core 貢獻者，與 Ruben Somsen、Sebastian Falbesoner 共同撰寫 Silent Payments 規範（BIP 352），也是 BIP 375（Sending Silent Payments with PSBTs）的作者之一。2023 年獲得 OpenSats 的長期支持（LTS）資助，也是 2140 的共同創辦人。',
+    'Josie Baker（GitHub：josibake）是 Bitcoin Core 貢獻者，與 Ruben Somsen、Sebastian Falbesoner 共同撰寫 Silent Payments 規範（BIP 352），也是 BIP 375（Sending Silent Payments with PSBTs）的作者之一。2023 年獲得 OpenSats 的長期支援（LTS）資助，也是 2140 的共同創辦人。',
   roles: [
     {
       label: '共同創辦人',
@@ -41,7 +41,7 @@ export const figure: Figure = {
     {
       date: '2023-08-16',
       kind: 'event',
-      event: 'OpenSats 宣布 Josie Baker 獲得長期支持（LTS）資助，持續從事 Bitcoin Core 工作。',
+      event: 'OpenSats 宣布 Josie Baker 獲得長期支援（LTS）資助，持續從事 Bitcoin Core 工作。',
       source: {
         url: 'https://opensats.org/blog/josi-baker-receives-opensats-lts-grant',
         quote:

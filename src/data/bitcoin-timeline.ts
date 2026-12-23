@@ -1410,7 +1410,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
   {
     id: 'paypal-bitcoin',
     date: '2020-10-21',
-    title: 'PayPal 支持比特幣',
+    title: 'PayPal 支援比特幣',
     titleEn: 'PayPal Enables Bitcoin',
     description: 'PayPal 宣布美國使用者可在帳戶內買賣與持有比特幣等加密貨幣，服務由 Paxos 提供。',
     category: 'adoption',
