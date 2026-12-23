@@ -1,91 +1,108 @@
 ---
 title: '2026 年架設比特幣全節點指南'
-description: '從零開始架設比特幣全節點，包含硬體選擇、軟體安裝和安全設定。'
+description: '在 Linux 上安裝 Bitcoin Core 32.1：硬體怎麼挑、下載後如何用 SHA256SUMS 與 GPG 簽章驗證、第一次同步要多久、bitcoin.conf 的安全設定，以及磁碟不夠時的修剪模式。'
 date: 2026-01-15
+updatedDate: 2026-12-23
 author: '21dev'
 tags: ['bitcoin-core', '全節點', '教學', '入門']
 difficulty: 'beginner'
 readingTime: 15
 ---
 
-## 為什麼要執行全節點？
+全節點會自己下載並驗證每一個區塊，不必相信任何人告訴你的餘額或交易狀態。這篇以 Linux（x86_64）為例，安裝截至 2026 年 12 月的最新版 Bitcoin Core 32.1。其他平台的下載檔與步驟見 [bitcoincore.org 下載頁](https://bitcoincore.org/en/download/)。
 
-執行自己的比特幣全節點意味著你不需要信任任何第三方來驗證交易。你的節點會獨立驗證每一筆交易和每一個區塊，確保沒有人能欺騙你。
+想先弄懂節點做什麼、要不要自己架，讀[執行一個全節點](/learn/basics/running-node/)。
 
-主要好處：
+## 硬體
 
-1. **驗證你自己的交易** - 不需要信任他人
-2. **保護隱私** - 不會向第三方服務洩露你的地址
-3. **支持網路** - 幫助比特幣網路更去中心化
-4. **學習** - 深入了解比特幣的運作方式
+| 項目   | 建議                                                                           |
+| ------ | ------------------------------------------------------------------------------ |
+| 儲存   | **2 TB SSD**。完整節點目前需要 800 GB 以上，每年還多約 80 GB；不要用傳統硬碟。 |
+| 記憶體 | 8 GB 以上，同步時可以給更多快取                                                |
+| CPU    | 近年的 4 核心處理器                                                            |
+| 網路   | 第一次同步要下載 800 GB 以上；之後每月約數十到上百 GB，視連線數而定            |
 
-## 硬體需求
+磁碟只有 1 TB 或更小？可以開修剪模式，只留最近的區塊，一樣完整驗證整條鏈（見下方「磁碟不夠時」）。
 
-### 最低需求
-
-| 項目 | 規格           |
-| ---- | -------------- |
-| CPU  | 4 核心         |
-| RAM  | 4 GB           |
-| 儲存 | 1 TB SSD       |
-| 網路 | 穩定的寬頻連線 |
-
-### 推薦配置
-
-- **Raspberry Pi 5 (8GB)** + 2TB NVMe SSD
-- **Intel NUC** 或同類迷你電腦
-- 任何閒置的桌上型電腦
-
-## 安裝 Bitcoin Core
-
-### Linux (Ubuntu/Debian)
+## 1. 下載
 
 ```bash
-# 下載 Bitcoin Core
-wget https://bitcoincore.org/bin/bitcoin-core-27.0/bitcoin-27.0-x86_64-linux-gnu.tar.gz
-
-# 驗證簽名（重要！）
-wget https://bitcoincore.org/bin/bitcoin-core-27.0/SHA256SUMS
-wget https://bitcoincore.org/bin/bitcoin-core-27.0/SHA256SUMS.asc
-sha256sum --check SHA256SUMS --ignore-missing
-
-# 解壓並安裝
-tar xzf bitcoin-27.0-x86_64-linux-gnu.tar.gz
-sudo install -m 0755 bitcoin-27.0/bin/* /usr/local/bin/
-
-# 啟動
-bitcoind -daemon
+VER=32.1
+wget https://bitcoincore.org/bin/bitcoin-core-$VER/bitcoin-$VER-x86_64-linux-gnu.tar.gz
+wget https://bitcoincore.org/bin/bitcoin-core-$VER/SHA256SUMS
+wget https://bitcoincore.org/bin/bitcoin-core-$VER/SHA256SUMS.asc
 ```
 
-### 初始區塊下載 (IBD)
+ARM 主機（例如 Raspberry Pi 5）改下載 `bitcoin-$VER-aarch64-linux-gnu.tar.gz`。
 
-首次同步需要下載整個區塊鏈（約 600 GB），這可能需要數天時間。建議：
+## 2. 驗證：這一步不要跳過
 
-- 使用 SSD（不要用 HDD）
-- 保持網路連線穩定
-- 設定 `dbcache=4096` 加速同步
+驗證分兩層。只做第一層，等於相信下載網站沒有被竄改。
 
-## 基本設定
+**第一層：檔案和 SHA256SUMS 相符**
 
-建立設定檔 `~/.bitcoin/bitcoin.conf`：
+```bash
+sha256sum --ignore-missing --check SHA256SUMS
+# 應該看到：bitcoin-32.1-x86_64-linux-gnu.tar.gz: OK
+```
+
+**第二層：SHA256SUMS 確實由 Bitcoin Core 的建置者簽署**
+
+Bitcoin Core 採用可重現建置，多位建置者各自編譯、各自簽署同一份 SHA256SUMS。先匯入他們的公鑰，再驗證簽章：
+
+```bash
+git clone https://github.com/bitcoin-core/guix.sigs
+gpg --import guix.sigs/builder-keys/*
+gpg --verify SHA256SUMS.asc SHA256SUMS
+```
+
+輸出會列出多個 `Good signature from "…"`。看到 `WARNING: This key is not certified with a trusted signature!` 是正常的：它只代表你沒有在 GPG 裡手動信任這些金鑰。要確認的是有好幾個你認得的建置者簽了名，而且沒有任何 `BAD signature`。
+
+## 3. 安裝並啟動
+
+```bash
+tar xzf bitcoin-$VER-x86_64-linux-gnu.tar.gz
+sudo install -m 0755 -o root -g root -t /usr/local/bin bitcoin-$VER/bin/*
+bitcoind -daemon
+bitcoin-cli getblockchaininfo   # 看同步進度：verificationprogress
+```
+
+## 4. 第一次同步（IBD）
+
+節點要從創世區塊驗證到最新區塊。在 SSD 和一般寬頻上通常需要一到數天，瓶頸多半是磁碟與 CPU。可以先把快取調大，同步完再調回：
 
 ```ini
-# 網路設定
-listen=1
-maxconnections=40
-
-# 效能
-dbcache=2048
-par=4
-
-# RPC（如果需要）
-server=1
-rpcuser=your_username
-rpcpassword=your_secure_password
+dbcache=4096   # 單位 MB；依可用記憶體調整
 ```
+
+Bitcoin Core 預設會略過一段已知歷史區塊的腳本檢查（[assumevalid](/tech/bitcoin-core/assumevalid/)），其餘規則照常全部驗證。
+
+## 5. 設定檔
+
+`~/.bitcoin/bitcoin.conf` 的最小範例：
+
+```ini
+server=1        # 開放本機 RPC，給 bitcoin-cli 與錢包軟體用
+txindex=0       # 不需要查任意交易就保持關閉，省空間
+# prune=10000   # 磁碟不夠時打開，單位 MB（見下方）
+```
+
+**RPC 認證不要寫明文密碼。**只在本機使用時，`bitcoin-cli` 會自動讀取資料目錄裡的 `.cookie`，不用設任何帳密。需要讓別的程式連線時，用原始碼裡的 `share/rpcauth/rpcauth.py` 產生一行 `rpcauth=…` 放進設定檔，而不是 `rpcuser` / `rpcpassword`。RPC 埠不要對外開放。詳見 [RPC 指南](/tech/bitcoin-core/rpc-guide/)。
+
+## 磁碟不夠時：修剪模式
+
+```ini
+prune=10000   # 保留約 10 GB 的區塊檔，最小 550
+```
+
+修剪節點一樣從頭驗證每個區塊，只是驗證完就刪掉舊的區塊檔。代價是不能提供歷史區塊給其他節點，也不能用 `txindex`，錢包若要掃描很久以前的交易會需要重新下載。細節見[修剪模式](/tech/bitcoin-core/pruning/)。
+
+## 升級
+
+新版本發布時，重複第 1 到 3 步（下載、兩層驗證、安裝），停掉 `bitcoind` 再啟動新版即可，區塊資料會沿用。先讀該版的發行說明，留意被移除或改名的設定。
 
 ## 延伸閱讀
 
-- [Bitcoin Core 完整文件](/tech/bitcoin-core/)
-- [執行節點入門](/learn/basics/running-node)
-- [安全基礎](/learn/basics/security-basics)
+- [Bitcoin Core 下載頁與驗證說明](https://bitcoincore.org/en/download/)
+- [bitcoin-core/guix.sigs](https://github.com/bitcoin-core/guix.sigs)：建置者公鑰與簽章
+- 本站：[執行一個全節點](/learn/basics/running-node/)、[初始區塊下載](/tech/bitcoin-core/ibd/)、[資料目錄](/tech/bitcoin-core/data-directory/)、[修剪模式](/tech/bitcoin-core/pruning/)
