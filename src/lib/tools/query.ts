@@ -5,7 +5,25 @@
  * Every value read here is untrusted: callers put it in input values or
  * textContent only.
  */
-export function readParam(name: string, loc: Pick<Location, 'search' | 'hash'> = location) {
+let snap: { path: string; search: string; hash: string } | null = null;
+
+/**
+ * Read the tool's URL parameters once per page, then strip them from the
+ * address bar, so nothing that reads the URL later (analytics history-change
+ * page views, a copied address, a screenshot) ever sees what was pasted.
+ */
+function snapshot(): Pick<Location, 'search' | 'hash'> {
+  if (!snap || snap.path !== location.pathname) {
+    snap = { path: location.pathname, search: location.search, hash: location.hash };
+    if (location.search || /(^#|&)(q|in|from|unit)=/.test(location.hash)) {
+      history.replaceState(history.state, '', location.pathname);
+    }
+  }
+  return snap;
+}
+
+export function readParam(name: string, loc?: Pick<Location, 'search' | 'hash'>) {
+  loc ??= snapshot();
   const fromSearch = new URLSearchParams(loc.search).get(name);
   if (fromSearch !== null) return fromSearch;
   return new URLSearchParams(loc.hash.replace(/^#/, '')).get(name);
