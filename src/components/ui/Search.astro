@@ -140,6 +140,8 @@
 </div>
 
 <script>
+  import { leadingTitleMatches, rankResults } from '../../lib/search-rank';
+
   interface PagefindResult {
     url: string;
     excerpt: string;
@@ -287,6 +289,14 @@
       books: { label: '推薦書籍', color: '#EC4899' },
       'notable-figures': { label: '重要人物', color: '#F7931A' },
       events: { label: '活動', color: '#14B8A6' },
+      // Own groups for these too: a catch-all 「其他」 group would pull every
+      // transcript and blog hit up beside the top-ranked glossary entry.
+      glossary: { label: '術語詞典', color: '#06B6D4' },
+      quantum: { label: '量子安全', color: '#A855F7' },
+      faq: { label: '常見問題', color: '#22C55E' },
+      tools: { label: '線上工具', color: '#64748B' },
+      blog: { label: '文章', color: '#EC4899' },
+      videos: { label: '影片', color: '#78716C' },
     };
 
     function getCategoryFromUrl(url: string): { label: string; color: string } | null {
@@ -374,29 +384,31 @@
 
       // Load result data. Pagefind splits CJK queries into single characters,
       // so pages that merely share a character can outrank the page about the
-      // term; re-rank so exact matches in the title, then in the text, lead.
+      // term; re-rank (src/lib/search-rank.ts) so the explainer titled with the
+      // term leads and transcripts, book pages and list pages follow.
       const loaded = await Promise.all(
         search.results.slice(0, 40).map((r: PagefindSearchResult) => r.data())
       );
-      const q = query.trim().toLowerCase();
-      const score = (d: (typeof loaded)[number]) => {
-        const title = (d.meta?.title || '').toLowerCase();
-        const text = (d.content || '').toLowerCase();
-        // List pages (/updates/, /learn/, /glossary/ …) mention many terms only
-        // as link text; rank the page about the term above them.
-        const path = new URL(d.url, location.origin).pathname;
-        const isList =
-          path === '/' || /^\/[a-z-]+\/$/.test(path) || /^\/(learn|tech)\/[a-z-]+\/$/.test(path);
-        return (title.includes(q) ? 4 : 0) + (text.includes(q) ? 2 : 0) - (isList ? 3 : 0);
-      };
-      const resultsData = loaded
-        .map((d, i) => ({ d, i, s: score(d) }))
-        .sort((a, b) => b.s - a.s || a.i - b.i)
-        .slice(0, 15)
-        .map((x) => x.d);
+      const resultsData = rankResults(
+        query,
+        loaded.map((d) => ({ ...d, title: d.meta?.title }))
+      ).slice(0, 15);
 
-      // Group results by category
-      const grouped = groupResultsByCategory(resultsData);
+      // The pages titled with the query lead in rank order under 「最相關」;
+      // grouping them by section would let a weak hit in the first section
+      // (a glossary entry that only mentions the term) jump above them.
+      const best = leadingTitleMatches(query, resultsData, 5);
+      const grouped = new Map<string, GroupedResult[]>();
+      if (best.length > 0) {
+        const bestCategory = { label: '最相關', color: '#F7931A' };
+        grouped.set(
+          bestCategory.label,
+          best.map((r) => ({ ...r, category: bestCategory }))
+        );
+      }
+      for (const [k, v] of groupResultsByCategory(resultsData.slice(best.length))) {
+        grouped.set(k, v);
+      }
 
       // Render grouped results
       let html = '';
