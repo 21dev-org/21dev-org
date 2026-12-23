@@ -161,3 +161,10 @@ describe('detect: PSBT and descriptors', () => {
     }
   });
 });
+
+it('a private key with a typo still gets the secrecy warning and no link', () => {
+  const d = detect('L4rK1yDtCWekvXuE6oXD9jCYfFNV2cWRpVuPLBcCU2z8TrisoyY2')!;
+  expect(d.kind).toBe('private-bad');
+  expect(d.tools).toEqual([]);
+  expect(d.warning).toContain('私密資料');
+});

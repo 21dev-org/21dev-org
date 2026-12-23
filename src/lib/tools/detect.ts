@@ -93,9 +93,9 @@ const DOC = {
 const PRIVATE =
   '這是私密資料：持有它的人可以花掉你的幣。不要貼到任何網站（包括這裡），也不要傳給任何人。本頁沒有把它送出，也不會產生含有它的連結。';
 
-/** Rough current height for disambiguating integers: block 840,000 ≈ 2024-04-20. */
+/** Today's height, estimated from block 981,291 (2026-12-23 08:46 UTC, mempool.space) at 10 min each. */
 export function estimateHeight(now = Date.now()) {
-  return 840_000 + Math.floor((now - Date.UTC(2024, 3, 20, 0, 9)) / 600_000);
+  return 981_291 + Math.max(0, Math.floor((now - Date.UTC(2026, 11, 23, 8, 46)) / 600_000));
 }
 
 /** The last block with a subsidy (halving 33 starts at 6,930,000 and pays 0). */
@@ -265,6 +265,21 @@ export function detect(raw: string): Detection | null {
         kind: 'wif',
         title: 'WIF 格式私鑰',
         reason: `Base58Check、版本位元組 0x${chk.version.toString(16)}（${chk.version === 0x80 ? '主網' : '測試網路'}私鑰）${chk.payload.length === 33 ? '、帶壓縮公鑰旗標' : ''}。`,
+        tools: [],
+        docs: [DOC.backup],
+        warning: PRIVATE,
+      };
+    // A private key with a typo is still a secret: warn, link nothing.
+    if (
+      /^([59][1-9A-HJ-NP-Za-km-z]{50}|[KLc][1-9A-HJ-NP-Za-km-z]{51}|[xyztuv]prv[1-9A-HJ-NP-Za-km-z]{100,110})$/.test(
+        s
+      )
+    )
+      return {
+        kind: 'private-bad',
+        title: '看起來像私鑰，但檢查碼不符',
+        reason:
+          '長度與開頭符合 WIF 私鑰或擴展私鑰，但無法通過 Base58Check 檢查，可能打錯或漏了字元。',
         tools: [],
         docs: [DOC.backup],
         warning: PRIVATE,

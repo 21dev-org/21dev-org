@@ -444,7 +444,9 @@ export function decodeAddress(input: string): AddressResult {
         ? '這是 Nostr 的 NIP-19 識別碼。'
         : hrp === 'ltc'
           ? '這是萊特幣（Litecoin）的地址。'
-          : '';
+          : /^t?sp$/.test(hrp)
+            ? '這是 BIP 352 靜默支付地址：裡面是掃描公鑰與花費公鑰，付款方每次會算出不同的 Taproot 輸出，所以它不對應單一的鏈上腳本。'
+            : '';
     return {
       ok: false,
       kind: 'format',
