@@ -188,7 +188,7 @@ function main() {
 
   // The integration's single sitemap-0.xml is now split into the files above;
   // left in place it would be an orphan duplicate of every URL.
-  fs.unlinkSync(sitemapPath);
+  fs.unlinkSync(path.join(DIST_DIR, 'sitemap-0.xml'));
 
   // 統計
   console.log('\n=== Sitemap 統計 ===');
