@@ -1,0 +1,431 @@
+---
+import PageLayout from '@/layouts/PageLayout.astro';
+import Breadcrumb from '@/components/ui/Breadcrumb.astro';
+import f174 from '../../../tests/fixtures/bip174-vectors.json';
+import f370 from '../../../tests/fixtures/bip370-vectors.json';
+
+// presets: BIP 174's worked example (one PSBT per role) and a BIP 370 vector
+const pick = (
+  fx: { vectors: { group: string; hex: string; line: number | null }[] },
+  f: (v: { group: string; line: number | null }) => boolean
+) => fx.vectors.find(f)!.hex;
+const b64 = (hex: string) => Buffer.from(hex, 'hex').toString('base64');
+const examples = [
+  { label: 'Creator：剛建立', q: b64(pick(f174, (v) => v.group === 'role:creator')) },
+  { label: 'Updater：補上 UTXO', q: b64(pick(f174, (v) => v.group === 'role:updater')) },
+  { label: 'Combiner：2-of-2 都簽了', q: b64(pick(f174, (v) => v.group === 'role:combiner')) },
+  { label: 'Finalizer：可以萃取', q: b64(pick(f174, (v) => v.group === 'role:finalizer')) },
+  { label: 'PSBTv2（BIP 370）', q: b64(pick(f370, (v) => v.line === 416)) },
+  { label: '無效：重複的 key', q: b64(pick(f174, (v) => v.line === 634)) },
+];
+---
+
+<PageLayout
+  title="PSBT 檢視器：逐欄解碼 BIP 174 / 370，看簽章進度與手續費"
+  description="貼上 Base64 或十六進位的 PSBT（v0 BIP 174、v2 BIP 370），在瀏覽器裡列出全域、每個輸入與輸出的欄位名稱與內容，看出哪些輸入已簽章或已完成，附上 UTXO 時算出手續費。"
+>
+  <section class="page-hero py-14 md:py-20">
+    <div class="container-wide">
+      <Breadcrumb items={[{ label: '線上工具', href: '/tools/' }, { label: 'PSBT 檢視器' }]} />
+      <div class="max-w-3xl">
+        <span class="eyebrow">PSBT · BIP 174 / 370 / 371</span>
+        <h1 class="mt-4 text-4xl md:text-5xl font-bold text-[var(--text-primary)] mb-6">
+          PSBT 檢視器
+        </h1>
+        <p class="text-xl text-[var(--text-secondary)]">
+          把部分簽署的交易拆開：每個欄位叫什麼、裡面是什麼、還差誰的簽章，以及這筆交易付多少手續費。
+        </p>
+        <p class="text-sm text-[var(--text-tertiary)] mt-3">
+          全部在瀏覽器裡完成，不會上傳任何資料。PSBT 會透露你的地址與金額，請不要貼到不信任的網站。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section id="psbt-inspector" class="py-12 md:py-16">
+    <div class="container-wide">
+      <div class="tool-panel max-w-3xl">
+        <label for="psbt-input" class="block text-sm font-medium text-[var(--text-secondary)] mb-1"
+          >PSBT（Base64 或十六進位）</label
+        >
+        <textarea
+          id="psbt-input"
+          rows="5"
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="off"
+          placeholder="cHNidP8B… 或 70736274ff…"
+          class="w-full px-4 py-3 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] text-[var(--text-primary)] font-mono text-xs break-all focus:outline-none focus:ring-2 focus:ring-bitcoin-500/50 focus:border-bitcoin-500"
+        ></textarea>
+        <div class="mt-3 flex flex-wrap items-center gap-3">
+          <label class="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+            地址顯示為
+            <select
+              id="psbt-net"
+              class="rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1 text-[var(--text-primary)]"
+            >
+              <option value="mainnet">主網</option>
+              <option value="testnet">測試網路（tb）</option>
+              <option value="regtest">regtest</option>
+            </select>
+          </label>
+        </div>
+        <div class="mt-4">
+          <p class="text-sm text-[var(--text-secondary)] mb-2">
+            範例（BIP 174 逐步示範的每個角色，與 BIP 370 測試向量；都是測試網路）：
+          </p>
+          <div class="flex flex-wrap gap-2" role="group" aria-label="範例 PSBT">
+            {
+              examples.map((e) => (
+                <button
+                  type="button"
+                  class="psbt-example px-3 py-1 text-sm rounded-lg bg-bitcoin-500/10 text-[var(--accent-ink)] hover:bg-bitcoin-500/20 transition-colors"
+                  data-q={e.q}
+                >
+                  {e.label}
+                </button>
+              ))
+            }
+          </div>
+        </div>
+
+        <div aria-live="polite">
+          <div
+            id="psbt-error"
+            class="mt-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-700 dark:text-red-400"
+            hidden
+          >
+            <p id="psbt-error-msg" class="!m-0"></p>
+            <p id="psbt-error-rule" class="!mt-1 !mb-0 text-xs" hidden></p>
+            <a id="psbt-error-tx" class="mt-2 text-sm underline" hidden>用交易解碼器打開</a>
+          </div>
+
+          <div id="psbt-result" class="mt-6 space-y-6" hidden>
+            <div
+              class="p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]"
+            >
+              <h2 class="text-lg font-semibold text-[var(--text-primary)] mb-4">摘要</h2>
+              <dl id="psbt-summary" class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[9rem_1fr]">
+              </dl>
+              <ul
+                id="psbt-warnings"
+                class="mt-4 space-y-1 text-sm text-amber-800 dark:text-amber-300"
+              >
+              </ul>
+            </div>
+            <div>
+              <h2 class="text-lg font-semibold text-[var(--text-primary)] mb-3">
+                輸入 <span id="psbt-in-count" class="text-[var(--text-tertiary)] font-normal"
+                ></span>
+              </h2>
+              <div id="psbt-inputs" class="space-y-3"></div>
+            </div>
+            <div>
+              <h2 class="text-lg font-semibold text-[var(--text-primary)] mb-3">
+                輸出 <span id="psbt-out-count" class="text-[var(--text-tertiary)] font-normal"
+                ></span>
+              </h2>
+              <div id="psbt-outputs" class="space-y-3"></div>
+            </div>
+            <div>
+              <h2 class="text-lg font-semibold text-[var(--text-primary)] mb-3">全域欄位</h2>
+              <div id="psbt-global"></div>
+            </div>
+          </div>
+        </div>
+
+        <div
+          class="mt-8 p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]"
+        >
+          <h2 class="text-base font-semibold text-[var(--text-primary)] mb-3">怎麼判斷的</h2>
+          <ul class="space-y-2 text-sm text-[var(--text-secondary)]">
+            <li>
+              PSBT 以 <code>70 73 62 74 ff</code>（「psbt」加
+              0xff）開頭，接著是全域、每個輸入、每個輸出各一個 map；每筆是 key type、key data 與
+              value。BIP 174 與 BIP 370 的必填、禁止、長度與重複 key
+              規則都會檢查，錯了會指出是哪一條。
+            </li>
+            <li>
+              狀態：有 <code>PSBT_IN_FINAL_SCRIPTSIG</code> 或 <code
+                >PSBT_IN_FINAL_SCRIPTWITNESS</code
+              > 算「已完成」；有部分簽章（<code>PARTIAL_SIG</code>、<code>TAP_KEY_SIG</code>、<code
+                >TAP_SCRIPT_SIG</code
+              >）算「已簽章」。這裡不驗證簽章本身。
+            </li>
+            <li>
+              手續費 = 輸入總額 − 輸出總額。每個輸入都要附上它花掉的輸出才算得出來；<code
+                >NON_WITNESS_UTXO</code
+              > 會先確認那筆交易的 txid 就是輸入要花的。全部輸入都完成時，再算出萃取後交易的大小與費率。
+            </li>
+            <li>
+              未簽署交易的 txid 只有在所有輸入都是原生 SegWit 時才等於最終 txid；P2PKH、P2SH
+              包裝的輸入簽完後 scriptSig 會改變 txid。
+            </li>
+          </ul>
+        </div>
+
+        <div
+          class="mt-6 p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]"
+        >
+          <h2 class="text-base font-semibold text-[var(--text-primary)] mb-3">延伸閱讀</h2>
+          <ul class="space-y-1 text-sm">
+            <li>
+              <a href="/learn/intermediate/psbt/" class="text-[var(--accent-ink)] underline"
+                >PSBT 入門</a
+              >：Creator、Updater、Signer、Combiner、Finalizer、Extractor 各做什麼
+            </li>
+            <li>
+              <a href="/bips/bip-0174/" class="text-[var(--accent-ink)] underline">BIP 174</a>：PSBT
+              格式與每個欄位
+            </li>
+            <li>
+              <a href="/bips/bip-0370/" class="text-[var(--accent-ink)] underline">BIP 370</a
+              >：PSBTv2，不再內含整筆未簽署交易
+            </li>
+            <li>
+              <a href="/tech/bitcoin-core/psbt/" class="text-[var(--accent-ink)] underline"
+                >Bitcoin Core 的 PSBT 指令</a
+              >：walletprocesspsbt、finalizepsbt 等
+            </li>
+            <li>
+              <a href="/tools/fee-calculator/" class="text-[var(--accent-ink)] underline"
+                >手續費計算器</a
+              >：還沒簽章前，先估簽完的大小與手續費
+            </li>
+            <li>
+              <a href="/tools/tx-decoder/" class="text-[var(--accent-ink)] underline">交易解碼器</a
+              >：萃取出的完整交易
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</PageLayout>
+
+<script>
+  import { inspectPsbt, type FieldView, type PsbtView } from '@/lib/tools/psbt';
+  import { formatBtc } from '@/lib/tools/tx';
+  import type { Net } from '@/lib/tools/address';
+  import { prefill } from '@/lib/tools/query';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement;
+  const input = $('psbt-input') as HTMLTextAreaElement;
+  const net = $('psbt-net') as HTMLSelectElement;
+  const result = $('psbt-result');
+  const errBox = $('psbt-error');
+
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function dlRow(dl: HTMLElement, label: string, value: string, extra?: string, mono = true) {
+    const dd = el('dd', '!m-0 text-[var(--text-primary)]');
+    dd.append(el('span', `${mono ? 'font-mono text-xs ' : ''}break-all`, value));
+    if (extra) dd.append(el('div', 'mt-1 text-xs text-[var(--text-secondary)]', extra));
+    dl.append(el('dt', 'text-[var(--text-secondary)]', label), dd);
+  }
+  const btc = (v: bigint) => `${formatBtc(v)} BTC（${v.toLocaleString('en-US')} 聰）`;
+
+  const STATUS = {
+    final: ['已完成', 'bg-green-500/10 text-green-700 dark:text-green-400'],
+    signed: ['已簽章', 'bg-sky-500/10 text-sky-700 dark:text-sky-300'],
+    unsigned: [
+      '未簽章',
+      'bg-[var(--surface-elevated)] text-[var(--text-secondary)] border border-[var(--border-default)]',
+    ],
+  } as const;
+
+  function fieldList(fields: FieldView[]) {
+    const wrap = el('div', 'mt-3 space-y-2');
+    for (const f of fields) {
+      const box = el('div', 'p-2 rounded-lg border border-[var(--border-default)] text-xs');
+      const head = el('div', 'flex flex-wrap items-baseline gap-x-2');
+      head.append(
+        el('span', 'font-mono font-semibold text-[var(--text-primary)] break-all', f.name)
+      );
+      head.append(
+        el(
+          'span',
+          'text-[var(--text-tertiary)]',
+          `0x${f.type.toString(16).padStart(2, '0')}${f.title ? ` · ${f.title}` : ''}${f.bip ? ` · BIP ${f.bip}` : ''}`
+        )
+      );
+      box.append(head);
+      for (const line of f.decoded)
+        box.append(el('div', 'mt-1 font-mono text-[var(--text-secondary)] break-all', line));
+      const det = el('details', 'mt-1');
+      det.append(el('summary', 'cursor-pointer text-[var(--text-tertiary)]', '原始位元組'));
+      if (f.keydata)
+        det.append(
+          el('div', 'font-mono break-all text-[var(--text-tertiary)]', `key data：${f.keydata}`)
+        );
+      det.append(
+        el(
+          'div',
+          'font-mono break-all text-[var(--text-tertiary)]',
+          `value：${f.value || '（空）'}`
+        )
+      );
+      box.append(det);
+      wrap.append(box);
+    }
+    return wrap;
+  }
+
+  function render(v: PsbtView) {
+    const sum = $('psbt-summary');
+    sum.replaceChildren();
+    dlRow(sum, 'PSBT 版本', v.version === 2 ? '2（BIP 370）' : '0（BIP 174）', undefined, false);
+    dlRow(
+      sum,
+      '編碼',
+      `${v.enc === 'base64' ? 'Base64' : '十六進位'}，${v.bytes.toLocaleString('en-US')} 位元組`,
+      undefined,
+      false
+    );
+    dlRow(sum, '交易版本', String(v.txVersion));
+    dlRow(sum, 'nLockTime', v.locktime === null ? '算不出來' : String(v.locktime), v.locktimeHow);
+    if (v.txid)
+      dlRow(
+        sum,
+        '未簽署 txid',
+        v.txid,
+        v.final ? undefined : '有 P2PKH 或 P2SH 包裝的輸入時，簽完後 txid 會變。'
+      );
+    const counts = { final: 0, signed: 0, unsigned: 0 };
+    v.inputs.forEach((i) => counts[i.status]++);
+    dlRow(
+      sum,
+      '簽章進度',
+      `${v.inputs.length} 個輸入：${counts.final} 個已完成、${counts.signed} 個已簽章、${counts.unsigned} 個未簽章`,
+      counts.final === v.inputs.length && v.inputs.length
+        ? '每個輸入都完成了：Extractor 可以把它變成完整交易廣播。'
+        : undefined,
+      false
+    );
+    if (v.inTotal !== null) dlRow(sum, '輸入總額', btc(v.inTotal));
+    dlRow(sum, '輸出總額', btc(v.outTotal));
+    if (v.fee !== null) {
+      const extra = v.final
+        ? `萃取後 ${v.final.vsize} vB（weight ${v.final.weight} WU），費率 ${(Number(v.fee) / v.final.vsize).toFixed(2)} sat/vB。`
+        : '還沒全部完成，看不出最終大小；可以用手續費計算器估算簽完的 vsize。';
+      dlRow(sum, '手續費', btc(v.fee), extra);
+    } else dlRow(sum, '手續費', '—', v.feeNote, false);
+    if (v.final) dlRow(sum, '最終 txid', v.final.txid);
+    $('psbt-warnings').replaceChildren(...v.warnings.map((w) => el('li', '', w)));
+
+    $('psbt-in-count').textContent = `${v.inputs.length} 個`;
+    $('psbt-out-count').textContent = `${v.outputs.length} 個`;
+    $('psbt-inputs').replaceChildren(
+      ...v.inputs.map((i) => {
+        const card = el(
+          'div',
+          'p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] text-sm'
+        );
+        const head = el('div', 'flex flex-wrap items-center justify-between gap-2 mb-2');
+        head.append(el('span', 'font-semibold text-[var(--text-primary)]', `#${i.index}`));
+        const [label, cls] = STATUS[i.status];
+        const sigText =
+          i.status === 'signed'
+            ? `${label} ${i.sigs}${i.multisig ? ` / ${i.multisig.m}（${i.multisig.m}-of-${i.multisig.n}）` : ''}`
+            : label;
+        head.append(el('span', `text-xs rounded-full px-2 py-0.5 ${cls}`, sigText));
+        card.append(head);
+        const dl = el('dl', 'grid gap-x-4 gap-y-2 sm:grid-cols-[7rem_1fr]');
+        dlRow(dl, '花掉的輸出', `${i.prevTxid}:${i.vout}`);
+        dlRow(dl, 'nSequence', `0x${i.sequence.toString(16).padStart(8, '0')}`);
+        if (i.utxo) {
+          dlRow(
+            dl,
+            '金額',
+            btc(i.utxo.amount),
+            i.utxo.source === 'witness'
+              ? '來自 PSBT_IN_WITNESS_UTXO'
+              : '來自 PSBT_IN_NON_WITNESS_UTXO（txid 已核對）'
+          );
+          dlRow(dl, '類型', i.utxo.type, undefined, false);
+          if (i.utxo.address) dlRow(dl, '地址', i.utxo.address);
+        } else
+          dlRow(
+            dl,
+            '金額',
+            i.utxoMismatch ? '附上的前一筆交易不符' : '沒有附上 UTXO',
+            undefined,
+            false
+          );
+        card.append(dl, fieldList(i.fields));
+        return card;
+      })
+    );
+    $('psbt-outputs').replaceChildren(
+      ...v.outputs.map((o) => {
+        const card = el(
+          'div',
+          'p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] text-sm'
+        );
+        const head = el('div', 'flex flex-wrap justify-between gap-2 mb-2');
+        head.append(el('span', 'font-semibold text-[var(--text-primary)]', `#${o.index}`));
+        head.append(el('span', 'font-mono text-[var(--accent-ink)]', `${formatBtc(o.amount)} BTC`));
+        card.append(head);
+        const dl = el('dl', 'grid gap-x-4 gap-y-2 sm:grid-cols-[7rem_1fr]');
+        dlRow(dl, '類型', o.type, undefined, false);
+        if (o.address) dlRow(dl, '地址', o.address);
+        dlRow(dl, 'scriptPubKey', o.spk || '（空）');
+        card.append(dl);
+        if (o.fields.length) card.append(fieldList(o.fields));
+        return card;
+      })
+    );
+    const g = el(
+      'div',
+      'p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]'
+    );
+    g.append(fieldList(v.global));
+    $('psbt-global').replaceChildren(g);
+  }
+
+  function run() {
+    const s = input.value.trim();
+    if (!s) {
+      result.hidden = errBox.hidden = true;
+      return;
+    }
+    const r = inspectPsbt(s, net.value as Net);
+    if (!r.ok) {
+      $('psbt-error-msg').textContent = r.error;
+      const rule = $('psbt-error-rule');
+      rule.textContent = r.rule
+        ? `依據：bip-0${r.rule.replace(':', '.mediawiki 第 ')} 行（bitcoin/bips@0eb2775）`
+        : '';
+      rule.hidden = !r.rule;
+      const tx = $('psbt-error-tx') as HTMLAnchorElement;
+      tx.hidden = r.hint !== 'raw-tx';
+      if (r.hint === 'raw-tx') tx.href = `/tools/tx-decoder/#q=${r.hex}`;
+      errBox.hidden = false;
+      result.hidden = true;
+      return;
+    }
+    render(r.view);
+    errBox.hidden = true;
+    result.hidden = false;
+  }
+
+  input.addEventListener('input', run);
+  net.addEventListener('change', run);
+  document.querySelectorAll<HTMLButtonElement>('.psbt-example').forEach((b) =>
+    b.addEventListener('click', () => {
+      input.value = b.dataset.q || '';
+      net.value = 'testnet';
+      run();
+    })
+  );
+  prefill(input, () => {
+    // 沒編碼的 ?q= 裡，Base64 的「+」會被讀成空白；PSBT 的 Base64 不會有空白，換回來再解。
+    if (/^cHNidP/.test(input.value) && input.value.includes(' '))
+      input.value = input.value.replace(/ /g, '+');
+    run();
+  });
+</script>

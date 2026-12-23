@@ -17,7 +17,7 @@ export const toolGroups: { key: ToolGroup; label: string; blurb: string }[] = [
     label: '拆開來看',
     blurb: '手上有一串地址、交易或腳本，想知道它是什麼、每個位元組代表什麼。',
   },
-  { key: 'convert', label: '換算', blurb: '金額單位、區塊高度與補貼。' },
+  { key: 'convert', label: '換算', blurb: '金額單位、區塊高度與補貼、交易大小與手續費。' },
   {
     key: 'encode',
     label: '雜湊與編碼',
@@ -54,6 +54,36 @@ export const tools: Tool[] = [
     accepts: '原始交易 hex',
     doc: { href: '/tech/bitcoin-core/transaction/', label: '交易結構' },
     icon: `<svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>`,
+  },
+  {
+    id: 'psbt-inspector',
+    name: 'PSBT 檢視器',
+    description:
+      'BIP 174 / 370 的 PSBT 逐欄解碼：每個輸入的 UTXO、簽章進度與是否完成，附上 UTXO 時算出手續費。',
+    group: 'inspect',
+    accepts: 'Base64 或 hex 的 PSBT',
+    doc: { href: '/learn/intermediate/psbt/', label: 'PSBT' },
+    icon: `<svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>`,
+  },
+  {
+    id: 'descriptor-checker',
+    name: '描述符檢查器',
+    description:
+      '驗證輸出描述符的 #檢查碼並給出正確值，列出腳本類型、金鑰指紋與路徑、/* 範圍與 /<0;1> 多路徑，衍生出前幾個地址。',
+    group: 'inspect',
+    accepts: '輸出描述符，例如 wpkh([…]xpub…/<0;1>/*)',
+    doc: { href: '/tech/bitcoin-core/descriptors/', label: '輸出描述符' },
+    icon: `<svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>`,
+  },
+  {
+    id: 'fee-calculator',
+    name: '手續費計算器',
+    description:
+      '依輸入輸出類型（P2PKH、P2SH-P2WPKH、P2WPKH、P2WSH 多簽、P2TR）算出 weight 與 vsize，乘上 sat/vB 得到手續費。',
+    group: 'convert',
+    accepts: '例如 p2wpkh > 2 p2wpkh @ 5',
+    doc: { href: '/tech/bitcoin-core/vbytes/', label: 'vbytes' },
+    icon: `<svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>`,
   },
   {
     id: 'hash-calculator',

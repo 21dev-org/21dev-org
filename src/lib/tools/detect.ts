@@ -16,7 +16,9 @@ export type ToolId =
   | 'encoding-converter'
   | 'unit-converter'
   | 'block-reward'
-  | 'invoice-decoder';
+  | 'invoice-decoder'
+  | 'psbt-inspector'
+  | 'descriptor-checker';
 
 export interface Link {
   href: string;
@@ -83,6 +85,8 @@ const DOC = {
   backup: { href: '/tech/bitcoin-core/backup-recovery/', label: '備份與復原' },
   wtxid: { href: '/tech/bitcoin-core/wtxid/', label: 'txid 與 wtxid' },
   subsidy: { href: '/tech/bitcoin-core/block-subsidy/', label: '區塊補貼' },
+  psbt: { href: '/tech/bitcoin-core/psbt/', label: 'PSBT' },
+  descriptors: { href: '/tech/bitcoin-core/descriptors/', label: '輸出描述符' },
   hash: { href: '/learn/intermediate/keys-and-addresses/', label: '金鑰與地址：雜湊怎麼用' },
 };
 
@@ -118,6 +122,34 @@ export function detect(raw: string): Detection | null {
       tools,
       docs: d?.docs ?? [DOC.addresses],
       warning: d?.warning,
+    };
+  }
+
+  /* PSBT (BIP 174 / 370): magic bytes "psbt" 0xff, in Base64 or hex */
+  const packed = s.replace(/\s+/g, '');
+  if (/^cHNidP[89+/][A-Za-z0-9+/]+={0,2}$/.test(packed) || /^70736274ff[0-9a-f]+$/i.test(packed))
+    return {
+      kind: 'psbt',
+      title: '部分簽章交易（PSBT）',
+      reason: `開頭是 PSBT 的識別位元組 70736274ff（${/^7073/.test(packed) ? '十六進位' : 'Base64 編碼'}）。檢視器會列出每個輸入、輸出與已有的簽章。`,
+      tools: [T('psbt-inspector', '用 PSBT 檢視器拆開', packed)],
+      docs: [DOC.psbt],
+    };
+
+  /* Output descriptor (BIP 380) */
+  if (
+    /^(pk|pkh|wpkh|sh|wsh|tr|rawtr|combo|multi|sortedmulti|addr|raw)\(.+\)(#[a-z0-9]{8})?$/.test(s)
+  ) {
+    // xprv/tprv or a WIF key as one of the key expressions
+    const priv =
+      /[xt]prv[1-9A-HJ-NP-Za-km-z]{20,}|[(,\]{][5KL9c][1-9A-HJ-NP-Za-km-z]{50,51}(?=[),}])/.test(s);
+    return {
+      kind: 'descriptor',
+      title: priv ? '含私鑰的輸出描述符' : '輸出描述符（descriptor）',
+      reason: `形如 ${s.slice(0, s.indexOf('('))}(…)：BIP 380 的輸出描述符${/#[a-z0-9]{8}$/.test(s) ? '，結尾附 8 個字元的檢查碼' : '，沒有附檢查碼'}。`,
+      tools: priv ? [] : [T('descriptor-checker', '用描述符檢查器驗證', s)],
+      docs: [DOC.descriptors],
+      warning: priv ? PRIVATE : undefined,
     };
   }
 

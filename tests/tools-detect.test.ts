@@ -131,3 +131,33 @@ describe('parseAmount', () => {
     expect(parseAmount('abc')).toBeNull();
   });
 });
+
+describe('detect: PSBT and descriptors', () => {
+  const psbts = JSON.parse(readFileSync(resolve(__dirname, 'fixtures/bip174-vectors.json'), 'utf8'))
+    .vectors as { hex: string }[];
+  const valid = psbts.map((v) => v.hex).filter((h) => h.startsWith('70736274ff'));
+
+  it('PSBT in hex and Base64', () => {
+    expect(valid.length).toBeGreaterThan(5);
+    for (const hex of valid) {
+      expect(best(hex)).toBe('psbt-inspector');
+      expect(best(Buffer.from(hex, 'hex').toString('base64'))).toBe('psbt-inspector');
+    }
+  });
+  it('public descriptors link to the checker', () => {
+    const d = 'wpkh(02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9)';
+    expect(best(d)).toBe('descriptor-checker');
+    expect(best('raw(deadbeef)#89f8spxm')).toBe('descriptor-checker');
+  });
+  it('descriptors with a private key get a warning and no link', () => {
+    const xprv =
+      'xprvA1RpRA33e1JQ7ifknakTFpgNXPmW2YvmhqLQYMmrj4xJXXWYpDPS3xz7iAxn8L39njGVyuoseXzU6rcxFLJ8HFsTjSyQbLYnMpCqE2VbFWc';
+    const wif = 'L4rK1yDtCWekvXuE6oXD9jCYfFNV2cWRpVuPLBcCU2z8TrisoyY1';
+    for (const s of [`wpkh(${xprv}/0/*)`, `pkh(${wif})`, `wsh(multi(1,${wif}))`]) {
+      const r = detect(s)!;
+      expect(r.kind).toBe('descriptor');
+      expect(r.tools).toEqual([]);
+      expect(r.warning).toContain('私密資料');
+    }
+  });
+});

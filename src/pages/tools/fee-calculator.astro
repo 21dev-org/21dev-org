@@ -1,0 +1,577 @@
+---
+import PageLayout from '@/layouts/PageLayout.astro';
+import Breadcrumb from '@/components/ui/Breadcrumb.astro';
+
+const presets = [
+  { label: '1 進 2 出（P2WPKH）', q: 'p2wpkh > 2 p2wpkh @ 5' },
+  { label: '1 進 1 出（P2TR）', q: 'p2tr > p2tr @ 5' },
+  { label: '舊式 P2PKH 1 進 2 出', q: 'p2pkh > 2 p2pkh @ 5' },
+  { label: '2-of-3 多簽花費', q: 'p2wsh-2of3 > p2wpkh, p2wsh @ 5' },
+  { label: '合併 10 個 UTXO', q: '10 p2wpkh > p2tr @ 2' },
+];
+const inputTypes = [
+  ['p2pkh', 'P2PKH（1…）'],
+  ['p2sh-p2wpkh', 'P2SH-P2WPKH（3…，包裝 SegWit）'],
+  ['p2wpkh', 'P2WPKH（bc1q…）'],
+  ['p2wsh-multi', 'P2WSH m-of-n 多簽（bc1q…，長）'],
+  ['p2tr', 'P2TR key path（bc1p…）'],
+];
+const outputTypes = [
+  ['p2pkh', 'P2PKH（1…）'],
+  ['p2sh', 'P2SH（3…）'],
+  ['p2wpkh', 'P2WPKH（bc1q…）'],
+  ['p2wsh', 'P2WSH（bc1q…，長）'],
+  ['p2tr', 'P2TR（bc1p…）'],
+  ['op_return', 'OP_RETURN（資料）'],
+];
+const field =
+  'rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1.5 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-bitcoin-500/50';
+---
+
+<PageLayout
+  title="手續費計算器：依輸入輸出類型算出 vbytes、weight 與手續費"
+  description="選擇輸入與輸出的類型與數量（P2PKH、P2SH-P2WPKH、P2WPKH、P2WSH 多簽、P2TR），在瀏覽器裡算出交易的 weight、vsize，乘上 sat/vB 費率得到手續費，並逐項列出每個位元組怎麼來。"
+>
+  <section class="page-hero py-14 md:py-20">
+    <div class="container-wide">
+      <Breadcrumb items={[{ label: '線上工具', href: '/tools/' }, { label: '手續費計算器' }]} />
+      <div class="max-w-3xl">
+        <span class="eyebrow">手續費 · BIP 141</span>
+        <h1 class="mt-4 text-4xl md:text-5xl font-bold text-[var(--text-primary)] mb-6">
+          手續費計算器
+        </h1>
+        <p class="text-xl text-[var(--text-secondary)]">
+          還沒簽章，先知道簽完多大：依輸入輸出的類型算出 weight 與
+          vsize，乘上費率就是手續費。每個位元組怎麼來都列在下面。
+        </p>
+        <p class="text-sm text-[var(--text-tertiary)] mt-3">
+          全部在瀏覽器裡完成，不會上傳任何資料，也不會去查即時費率。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section id="fee-calculator" class="py-12 md:py-16">
+    <div class="container-wide">
+      <div class="tool-panel max-w-3xl">
+        <div class="flex flex-wrap gap-2" role="group" aria-label="常見交易">
+          {
+            presets.map((p) => (
+              <button
+                type="button"
+                class="fee-preset px-3 py-1 text-sm rounded-lg bg-bitcoin-500/10 text-[var(--accent-ink)] hover:bg-bitcoin-500/20 transition-colors"
+                data-q={p.q}
+              >
+                {p.label}
+              </button>
+            ))
+          }
+        </div>
+
+        <fieldset class="mt-6">
+          <legend class="text-base font-semibold text-[var(--text-primary)]"
+            >輸入（花掉的 UTXO）</legend
+          >
+          <div id="fee-ins" class="mt-2 space-y-2"></div>
+          <button
+            id="fee-add-in"
+            type="button"
+            class="mt-2 px-3 py-1 text-sm rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >＋ 新增輸入</button
+          >
+        </fieldset>
+
+        <fieldset class="mt-6">
+          <legend class="text-base font-semibold text-[var(--text-primary)]">輸出</legend>
+          <div id="fee-outs" class="mt-2 space-y-2"></div>
+          <button
+            id="fee-add-out"
+            type="button"
+            class="mt-2 px-3 py-1 text-sm rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >＋ 新增輸出</button
+          >
+        </fieldset>
+
+        <div class="mt-6 grid gap-4 sm:grid-cols-3">
+          <label class="block text-sm text-[var(--text-secondary)]">
+            費率（sat/vB）
+            <input
+              id="fee-rate"
+              type="number"
+              min="0"
+              step="0.1"
+              value="5"
+              inputmode="decimal"
+              class={`mt-1 w-full ${field}`}
+            />
+          </label>
+          <label class="block text-sm text-[var(--text-secondary)]">
+            ECDSA 簽章長度
+            <select id="fee-ecdsa" class={`mt-1 w-full ${field}`}>
+              <option value="72">72 B（保守）</option>
+              <option value="71">71 B（low-R）</option>
+            </select>
+          </label>
+          <label class="block text-sm text-[var(--text-secondary)]">
+            Schnorr 簽章長度
+            <select id="fee-schnorr" class={`mt-1 w-full ${field}`}>
+              <option value="64">64 B（預設 sighash）</option>
+              <option value="65">65 B（指定 sighash）</option>
+            </select>
+          </label>
+        </div>
+
+        <div aria-live="polite">
+          <p
+            id="fee-error"
+            class="mt-6 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-sm text-red-700 dark:text-red-400"
+            hidden
+          >
+          </p>
+          <div id="fee-result" class="mt-6 space-y-4">
+            <div class="grid gap-3 sm:grid-cols-3">
+              <div
+                class="p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]"
+              >
+                <div class="text-xs text-[var(--text-secondary)]">虛擬大小</div>
+                <div class="mt-1 font-mono text-2xl text-[var(--text-primary)]" id="fee-vsize">
+                  —
+                </div>
+              </div>
+              <div
+                class="p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]"
+              >
+                <div class="text-xs text-[var(--text-secondary)]">weight</div>
+                <div class="mt-1 font-mono text-2xl text-[var(--text-primary)]" id="fee-weight">
+                  —
+                </div>
+              </div>
+              <div class="p-4 rounded-xl bg-bitcoin-500/10 border border-bitcoin-500/30">
+                <div class="text-xs text-[var(--text-secondary)]">手續費</div>
+                <div class="mt-1 font-mono text-2xl text-[var(--accent-ink)]" id="fee-sats">—</div>
+                <div class="mt-1 font-mono text-xs text-[var(--text-secondary)]" id="fee-btc"></div>
+              </div>
+            </div>
+            <p
+              id="fee-formula"
+              class="!m-0 font-mono text-xs text-[var(--text-secondary)] break-all"
+            >
+            </p>
+            <div class="overflow-x-auto rounded-xl border border-[var(--border-default)]">
+              <table class="w-full text-sm">
+                <thead class="bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+                  <tr>
+                    <th scope="col" class="hidden sm:table-cell px-3 py-2 text-left font-medium"
+                      >項目</th
+                    >
+                    <th scope="col" class="px-3 py-2 text-right font-medium whitespace-nowrap"
+                      >數量</th
+                    >
+                    <th scope="col" class="px-3 py-2 text-right font-medium whitespace-nowrap"
+                      >非見證</th
+                    >
+                    <th scope="col" class="px-3 py-2 text-right font-medium whitespace-nowrap"
+                      >見證</th
+                    >
+                    <th scope="col" class="px-3 py-2 text-right font-medium whitespace-nowrap"
+                      >weight</th
+                    >
+                  </tr>
+                </thead>
+                <tbody id="fee-rows" class="text-[var(--text-primary)]"></tbody>
+              </table>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                id="fee-share"
+                type="button"
+                class="px-3 py-1 text-sm rounded-lg bg-bitcoin-500/10 text-[var(--accent-ink)] hover:bg-bitcoin-500/20 transition-colors"
+                >複製這個設定的連結</button
+              >
+              <span id="fee-share-msg" class="text-xs text-[var(--text-tertiary)]"></span>
+            </div>
+          </div>
+        </div>
+
+        <div
+          class="mt-8 p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]"
+        >
+          <h2 class="text-base font-semibold text-[var(--text-primary)] mb-3">怎麼算的</h2>
+          <ul class="space-y-2 text-sm text-[var(--text-secondary)]">
+            <li>
+              BIP 141：<code>weight = 非見證位元組 × 4 + 見證位元組</code>（等於「不含見證的大小 × 3
+              + 完整大小」），<code>vsize = weight ÷ 4</code> 無條件進位。手續費 = vsize × 費率，再無條件進位到整數聰。
+            </li>
+            <li>
+              ECDSA 簽章以「DER 編碼加 1 個 sighash 位元組」計：low-S 規則下 r 有 33 位元組時是
+              72，Bitcoin Core 會重簽到 r 只有 32 位元組（low-R），所以是
+              71。不確定對方錢包怎麼簽，就用 72。
+            </li>
+            <li>
+              Schnorr 簽章固定 64 位元組；只有指定了 SIGHASH_DEFAULT 以外的類型才多 1
+              個位元組。這裡只算 key path，script path 的大小取決於腳本與控制區塊。
+            </li>
+            <li>
+              公鑰都是 33 位元組的壓縮公鑰。只要有一個 SegWit 輸入，就多 2 個見證位元組（marker 與
+              flag），每個非 SegWit 輸入再各多 1 個（空的見證）。
+            </li>
+            <li>
+              這些數字和 <a href="/tools/tx-decoder/" class="text-[var(--accent-ink)] underline"
+                >交易解碼器</a
+              > 對逐一序列化出的交易量到的 weight 完全相同；兩筆真實主網交易（Taproot 啟用區塊與第一筆
+              key-path 花費）也算得一模一樣。
+            </li>
+          </ul>
+        </div>
+
+        <div
+          class="mt-6 p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)]"
+        >
+          <h2 class="text-base font-semibold text-[var(--text-primary)] mb-3">延伸閱讀</h2>
+          <ul class="space-y-1 text-sm">
+            <li>
+              <a href="/tech/bitcoin-core/tx-weight/" class="text-[var(--accent-ink)] underline"
+                >交易 weight</a
+              >與 <a href="/tech/bitcoin-core/vbytes/" class="text-[var(--accent-ink)] underline"
+                >vbytes</a
+              >：為什麼見證資料打四分之一折
+            </li>
+            <li>
+              <a href="/bips/bip-0141/" class="text-[var(--accent-ink)] underline">BIP 141</a
+              >：隔離見證與 weight 的定義
+            </li>
+            <li>
+              <a href="/tech/bitcoin-core/fees/" class="text-[var(--accent-ink)] underline"
+                >手續費</a
+              >與 <a
+                href="/tech/bitcoin-core/fee-estimation/"
+                class="text-[var(--accent-ink)] underline">手續費估算</a
+              >：費率該填多少
+            </li>
+            <li>
+              <a href="/tech/bitcoin-core/rbf/" class="text-[var(--accent-ink)] underline">RBF</a
+              >：費率給低了怎麼補
+            </li>
+            <li>
+              <a href="/tools/psbt-inspector/" class="text-[var(--accent-ink)] underline"
+                >PSBT 檢視器</a
+              >：簽完後核對實際手續費與大小
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <template id="fee-in-row">
+      <div class="fee-row flex flex-wrap items-end gap-2">
+        <label class="text-xs text-[var(--text-secondary)] grow basis-56"
+          >類型
+          <select data-k="type" class={`mt-1 block w-full ${field}`}>
+            {inputTypes.map(([v, l]) => <option value={v}>{l}</option>)}
+          </select>
+        </label>
+        <label class="text-xs text-[var(--text-secondary)] w-20"
+          >數量
+          <input
+            data-k="count"
+            type="number"
+            min="0"
+            max="10000"
+            value="1"
+            class={`mt-1 block w-full ${field}`}
+          />
+        </label>
+        <label class="ms text-xs text-[var(--text-secondary)] w-16" hidden
+          >m
+          <input
+            data-k="m"
+            type="number"
+            min="1"
+            max="20"
+            value="2"
+            class={`mt-1 block w-full ${field}`}
+          />
+        </label>
+        <label class="ms text-xs text-[var(--text-secondary)] w-16" hidden
+          >n
+          <input
+            data-k="n"
+            type="number"
+            min="1"
+            max="20"
+            value="3"
+            class={`mt-1 block w-full ${field}`}
+          />
+        </label>
+        <button
+          type="button"
+          data-k="remove"
+          class="mb-0.5 px-2 py-1.5 text-sm rounded-lg text-[var(--text-tertiary)] hover:text-red-600"
+          aria-label="移除這一列">✕</button
+        >
+      </div>
+    </template>
+    <template id="fee-out-row">
+      <div class="fee-row flex flex-wrap items-end gap-2">
+        <label class="text-xs text-[var(--text-secondary)] grow basis-56"
+          >類型
+          <select data-k="type" class={`mt-1 block w-full ${field}`}>
+            {outputTypes.map(([v, l]) => <option value={v}>{l}</option>)}
+          </select>
+        </label>
+        <label class="text-xs text-[var(--text-secondary)] w-20"
+          >數量
+          <input
+            data-k="count"
+            type="number"
+            min="0"
+            max="10000"
+            value="1"
+            class={`mt-1 block w-full ${field}`}
+          />
+        </label>
+        <label class="data text-xs text-[var(--text-secondary)] w-28" hidden
+          >資料位元組
+          <input
+            data-k="data"
+            type="number"
+            min="0"
+            max="100000"
+            value="40"
+            class={`mt-1 block w-full ${field}`}
+          />
+        </label>
+        <button
+          type="button"
+          data-k="remove"
+          class="mb-0.5 px-2 py-1.5 text-sm rounded-lg text-[var(--text-tertiary)] hover:text-red-600"
+          aria-label="移除這一列">✕</button
+        >
+      </div>
+    </template>
+  </section>
+</PageLayout>
+
+<script>
+  import {
+    estimate,
+    feeFor,
+    parseSpec,
+    formatSpec,
+    INPUT_LABEL,
+    OUTPUT_LABEL,
+    type InputSpec,
+    type OutputSpec,
+    type InputType,
+    type OutputType,
+  } from '@/lib/tools/fee';
+  import { formatBtc } from '@/lib/tools/tx';
+  import { readParam, shareUrl } from '@/lib/tools/query';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement;
+  const insBox = $('fee-ins');
+  const outsBox = $('fee-outs');
+  const rate = $('fee-rate') as HTMLInputElement;
+  const ecdsa = $('fee-ecdsa') as HTMLSelectElement;
+  const schnorr = $('fee-schnorr') as HTMLSelectElement;
+  const err = $('fee-error');
+
+  const q = (row: Element, k: string) => row.querySelector(`[data-k="${k}"]`) as HTMLInputElement;
+
+  function addRow(
+    box: HTMLElement,
+    tpl: string,
+    set?: Record<string, string | number | undefined>
+  ) {
+    const t = document.getElementById(tpl) as HTMLTemplateElement;
+    const row = (t.content.firstElementChild as HTMLElement).cloneNode(true) as HTMLElement;
+    for (const [k, v] of Object.entries(set ?? {}))
+      if (v !== undefined) q(row, k).value = String(v);
+    const sync = () => {
+      const type = q(row, 'type').value;
+      row.querySelectorAll<HTMLElement>('.ms').forEach((e) => (e.hidden = type !== 'p2wsh-multi'));
+      row.querySelectorAll<HTMLElement>('.data').forEach((e) => (e.hidden = type !== 'op_return'));
+    };
+    row.addEventListener('input', () => {
+      sync();
+      render();
+    });
+    q(row, 'remove').addEventListener('click', () => {
+      row.remove();
+      render();
+    });
+    sync();
+    box.append(row);
+  }
+
+  const int = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v) : NaN);
+
+  function read(): { ins: InputSpec[]; outs: OutputSpec[]; rate: number } | string {
+    const ins: InputSpec[] = [];
+    for (const row of insBox.children) {
+      const type = q(row, 'type').value as InputType;
+      const count = int(q(row, 'count').value);
+      if (!(count >= 0 && count <= 10000)) return '輸入的數量要是 0 到 10000 的整數。';
+      if (type === 'p2wsh-multi') {
+        const m = int(q(row, 'm').value);
+        const n = int(q(row, 'n').value);
+        if (!(n >= 1 && n <= 20)) return 'P2WSH 多簽的 n 要是 1 到 20（OP_CHECKMULTISIG 的上限）。';
+        if (!(m >= 1 && m <= n)) return 'P2WSH 多簽的 m 要是 1 到 n 之間的整數。';
+        ins.push({ type, count, m, n });
+      } else ins.push({ type, count });
+    }
+    const outs: OutputSpec[] = [];
+    for (const row of outsBox.children) {
+      const type = q(row, 'type').value as OutputType;
+      const count = int(q(row, 'count').value);
+      if (!(count >= 0 && count <= 10000)) return '輸出的數量要是 0 到 10000 的整數。';
+      if (type === 'op_return') {
+        const data = int(q(row, 'data').value);
+        if (!(data >= 0 && data <= 100000)) return 'OP_RETURN 的資料長度要是 0 以上的整數。';
+        outs.push({ type, count, data });
+      } else outs.push({ type, count });
+    }
+    const r = Number(rate.value);
+    if (rate.value.trim() === '' || !(r >= 0)) return '費率要是 0 以上的數字（sat/vB）。';
+    return { ins, outs, rate: r };
+  }
+
+  const LINE = 'border-[var(--border-default)]';
+
+  function cell(text: string) {
+    const td = document.createElement('td');
+    td.className = `px-3 pb-2 pt-0 sm:pt-2 sm:border-t ${LINE} text-right font-mono text-xs whitespace-nowrap`;
+    td.textContent = text;
+    return td;
+  }
+
+  // 手機上「項目」那一欄放不下：說明改成數字上方的一整列，寬螢幕才放回第一欄。
+  function labelCells(label: string, how = '') {
+    const fill = (td: HTMLTableCellElement) => {
+      td.append(
+        Object.assign(document.createElement('div'), { textContent: label, className: 'text-sm' })
+      );
+      if (how)
+        td.append(
+          Object.assign(document.createElement('div'), {
+            textContent: how,
+            className: 'mt-0.5 text-[var(--text-tertiary)]',
+          })
+        );
+      return td;
+    };
+    const top = document.createElement('tr');
+    top.className = 'sm:hidden';
+    const wide = fill(document.createElement('td'));
+    wide.colSpan = 4;
+    wide.className = `px-3 pt-2 pb-1 border-t ${LINE} text-xs`;
+    top.append(wide);
+    const side = fill(document.createElement('td'));
+    side.className = `hidden sm:table-cell px-3 py-2 border-t ${LINE} text-xs`;
+    return { top, side };
+  }
+
+  function render() {
+    const r = read();
+    const out = ['fee-vsize', 'fee-weight', 'fee-sats'].map($);
+    if (typeof r === 'string') {
+      err.textContent = r;
+      err.hidden = false;
+      out.forEach((e) => (e.textContent = '—'));
+      $('fee-btc').textContent = '';
+      $('fee-formula').textContent = '';
+      $('fee-rows').replaceChildren();
+      return;
+    }
+    err.hidden = true;
+    const e = estimate(r.ins, r.outs, {
+      ecdsa: Number(ecdsa.value) as 71 | 72,
+      schnorr: Number(schnorr.value) as 64 | 65,
+    });
+    const fee = feeFor(e.vsize, r.rate);
+    $('fee-vsize').textContent = `${e.vsize} vB`;
+    $('fee-weight').textContent = `${e.weight} WU`;
+    $('fee-sats').textContent = `${fee.toLocaleString('en-US')} 聰`;
+    $('fee-btc').textContent = `${formatBtc(BigInt(fee))} BTC`;
+    $('fee-formula').textContent =
+      `weight = ${e.base} × 4 + ${e.witness} = ${e.weight} WU；vsize = ⌈${e.weight} ÷ 4⌉ = ⌈${e.vsizeExact}⌉ = ${e.vsize} vB；手續費 = ⌈${e.vsize} × ${r.rate}⌉ = ${fee} 聰；完整大小 ${e.size} 位元組`;
+    const rows: HTMLTableRowElement[] = [];
+    const tr = (label: string, how: string, count: number, base: number, wit: number) => {
+      const { top, side } = labelCells(label, how);
+      const row = document.createElement('tr');
+      row.append(
+        side,
+        cell(String(count)),
+        cell(String(base * count)),
+        cell(String(wit * count)),
+        cell(String((base * 4 + wit) * count))
+      );
+      rows.push(top, row);
+    };
+    tr('交易框架', e.overhead.how, 1, e.overhead.base, e.overhead.witness);
+    for (const p of e.inputs) {
+      const s = p.spec;
+      const label = `輸入：${INPUT_LABEL[s.type]}${s.type === 'p2wsh-multi' ? ` ${s.m}-of-${s.n}` : ''}（每個 ${(p.base * 4 + p.witness) / 4} vB）`;
+      tr(label, p.how, s.count, p.base, p.witness);
+    }
+    for (const p of e.outputs) {
+      const s = p.spec;
+      tr(`輸出：${OUTPUT_LABEL[s.type]}（每個 ${p.base} vB）`, p.how, s.count, p.base, 0);
+    }
+    const sum = labelCells('合計');
+    sum.top.classList.add('font-semibold');
+    const total = document.createElement('tr');
+    total.className = 'font-semibold';
+    total.append(
+      sum.side,
+      cell(''),
+      cell(String(e.base)),
+      cell(String(e.witness)),
+      cell(String(e.weight))
+    );
+    rows.push(sum.top, total);
+    $('fee-rows').replaceChildren(...rows);
+  }
+
+  function load(spec: string) {
+    const p = parseSpec(spec);
+    if (!p) return false;
+    insBox.replaceChildren();
+    outsBox.replaceChildren();
+    p.ins.forEach((s) =>
+      addRow(insBox, 'fee-in-row', { type: s.type, count: s.count, m: s.m, n: s.n })
+    );
+    p.outs.forEach((s) =>
+      addRow(outsBox, 'fee-out-row', { type: s.type, count: s.count, data: s.data })
+    );
+    if (p.rate !== undefined) rate.value = String(p.rate);
+    render();
+    return true;
+  }
+
+  $('fee-add-in').addEventListener('click', () => {
+    addRow(insBox, 'fee-in-row', { type: 'p2wpkh' });
+    render();
+  });
+  $('fee-add-out').addEventListener('click', () => {
+    addRow(outsBox, 'fee-out-row', { type: 'p2wpkh' });
+    render();
+  });
+  [rate, ecdsa, schnorr].forEach((x) => x.addEventListener('input', render));
+  document
+    .querySelectorAll<HTMLButtonElement>('.fee-preset')
+    .forEach((b) => b.addEventListener('click', () => load(b.dataset.q || '')));
+  $('fee-share').addEventListener('click', async () => {
+    const r = read();
+    if (typeof r === 'string') return;
+    const url = shareUrl(formatSpec(r.ins, r.outs, r.rate));
+    try {
+      await navigator.clipboard.writeText(url);
+      $('fee-share-msg').textContent = '已複製';
+    } catch {
+      $('fee-share-msg').textContent = url;
+    }
+  });
+
+  const fromUrl = readParam('q');
+  if (!(fromUrl && load(fromUrl))) load('p2wpkh > 2 p2wpkh @ 5');
+</script>
