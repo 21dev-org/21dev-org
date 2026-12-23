@@ -33,10 +33,10 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
   {
     id: 'chaum-blind-signatures',
     date: '1983-01-01',
-    title: 'David Chaum 發明盲簽名',
+    title: 'David Chaum 發明盲簽章',
     titleEn: 'David Chaum Invents Blind Signatures',
     description:
-      "David Chaum 的論文〈Blind Signatures for Untraceable Payments〉收錄於 Crypto '82 會議論文集（1983 年出版，此處日期以年計），提出讓付款無法被追蹤的盲簽名，成為後來電子現金研究的基礎。",
+      "David Chaum 的論文〈Blind Signatures for Untraceable Payments〉收錄於 Crypto '82 會議論文集（1983 年出版，此處日期以年計），提出讓付款無法被追蹤的盲簽章，成為後來電子現金研究的基礎。",
     category: 'genesis',
     significance: 'notable',
     links: [
@@ -52,7 +52,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'DigiCash 成立',
     titleEn: 'DigiCash Founded',
     description:
-      'David Chaum 於 1989 年在阿姆斯特丹創立 DigiCash（此處日期以年計），開發以盲簽名為基礎的電子現金系統 eCash；公司於 1998 年申請破產。',
+      'David Chaum 於 1989 年在阿姆斯特丹創立 DigiCash（此處日期以年計），開發以盲簽章為基礎的電子現金系統 eCash；公司於 1998 年申請破產。',
     category: 'genesis',
     significance: 'notable',
     links: [{ label: '了解 David Chaum', url: '/notable-figures/david-chaum' }],
