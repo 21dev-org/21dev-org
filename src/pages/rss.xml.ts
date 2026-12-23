@@ -5,12 +5,12 @@ import { join, relative } from 'node:path';
 import { siteConfig } from '@/data/site';
 import { bips } from '@/data/bips';
 import type { APIContext } from 'astro';
-import { gitDates } from '../../integrations/git-dates.mjs';
+import { gitFirstDates } from '../../integrations/git-dates.mjs';
 
-/** Newest-updated docs, BIPs and posts: what a subscriber wants to hear about. */
+/** Newest docs, BIPs and posts by first-publish date, so edits never resurface old items. */
 const LIMIT = 60;
 
-const dates: Map<string, string> = gitDates(['src/pages', 'src/content/articles']);
+const dates: Map<string, string> = gitFirstDates(['src/pages', 'src/content/articles']);
 
 const walk = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
