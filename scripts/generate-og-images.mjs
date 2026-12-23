@@ -17,13 +17,15 @@ const CATEGORIES = {
   'tech/bitcoin-core': { color: '#F7931A', label: 'Bitcoin Core', labelZh: 'Bitcoin Core' },
   'tech/lightning': { color: '#FACC15', label: 'Lightning', labelZh: '閃電網路' },
   'tech/nostr': { color: '#8B5CF6', label: 'Nostr', labelZh: 'Nostr' },
-  'learn/basics': { color: '#22C55E', label: 'Basics', labelZh: '入門基礎' },
-  'learn/intermediate': { color: '#3B82F6', label: 'Intermediate', labelZh: '進階知識' },
-  'learn/advanced': { color: '#EF4444', label: 'Advanced', labelZh: '高級技術' },
+  'learn/basics': { color: '#22C55E', label: 'Basics', labelZh: '入門' },
+  'learn/intermediate': { color: '#3B82F6', label: 'Protocol', labelZh: '協定' },
+  'learn/advanced': { color: '#EF4444', label: 'Advanced', labelZh: '進階' },
   'learn/lightning': { color: '#FACC15', label: 'Lightning', labelZh: '閃電網路' },
   'quantum': { color: '#8B74FF', label: 'Quantum', labelZh: '量子安全' },
   'books': { color: '#EC4899', label: 'Books', labelZh: '推薦書籍' },
   'events': { color: '#14B8A6', label: 'Events', labelZh: '活動' },
+  'glossary': { color: '#06B6D4', label: 'Glossary', labelZh: '術語詞典' },
+  'blog': { color: '#F59E0B', label: 'Blog', labelZh: '文章' },
   'default': { color: '#F7931A', label: '21dev.org', labelZh: '21dev.org' }
 };
 
@@ -396,6 +398,37 @@ async function main() {
       generated++;
     } catch (e) {
       console.error(`Failed to generate ${relativePath}:`, e.message);
+    }
+  }
+
+  // Content-collection pages (glossary entries, blog posts): title from frontmatter.
+  for (const [dir, route] of [
+    ['src/content/glossary', 'glossary'],
+    ['src/content/articles', 'blog'],
+  ]) {
+    for (const file of readdirSync(join(ROOT_DIR, dir)).filter((f) => f.endsWith('.md'))) {
+      const src = readFileSync(join(ROOT_DIR, dir, file), 'utf-8');
+      const field = (k) => src.match(new RegExp(`^${k}:\\s*['"]?(.+?)['"]?\\s*$`, 'm'))?.[1];
+      const term = field('term');
+      const title = route === 'glossary' && term
+        ? `${term}${field('termEn') ? `（${field('termEn')}）` : ''}`
+        : field('title');
+      if (!title) continue;
+      const category = CATEGORIES[route];
+      const outputPath = join(OUTPUT_DIR, route, file.replace(/\.md$/, '') + '.png');
+      const contentHash = computeContentHash(title, category);
+      if (!needsRegeneration(outputPath, contentHash)) {
+        skipped++;
+        continue;
+      }
+      try {
+        mkdirSync(dirname(outputPath), { recursive: true });
+        await generateImage(createOgTemplate(title, category), outputPath, fontData);
+        saveContentHash(outputPath, contentHash);
+        generated++;
+      } catch (e) {
+        console.error(`Failed: ${route}/${file}`, e.message);
+      }
     }
   }
 
