@@ -25,6 +25,8 @@ export interface BitcoinHoliday {
   origin?: string;
   icon?: string;
   celebrationIdeas?: string[];
+  /** used when no dated milestone shares this day's origin */
+  source?: { label: string; url: string };
 }
 
 // 比特幣歷史大事件
@@ -447,6 +449,12 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
       '比特幣首席開發者 Gavin Andresen 於 2011 年 6 月受 In-Q-Tel 邀請，在中央情報局（CIA）總部的新興技術研討會介紹比特幣（確切日期未公開，此處以月計）；4 月 27 日已在論壇公開這項行程。',
     category: 'regulatory',
     significance: 'notable',
+    links: [
+      {
+        label: 'Bitcointalk〈Gavin will visit the CIA〉',
+        url: 'https://bitcointalk.org/index.php?topic=6652.0',
+      },
+    ],
   },
   {
     id: 'first-1000',
@@ -491,6 +499,13 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     category: 'technical',
     significance: 'major',
     relatedBips: ['bip-0001'],
+    links: [
+      {
+        label: 'BIP-1 原始版本（Created: 19-08-2011）',
+        url: 'https://github.com/bitcoin/bips/blob/master/bip-0001.mediawiki',
+      },
+      { label: '本站 BIP-1 解說', url: '/bips/bip-0001/' },
+    ],
   },
 
   // ===== 2012 =====
@@ -504,6 +519,13 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     category: 'technical',
     significance: 'major',
     relatedBips: ['bip-0032'],
+    links: [
+      {
+        label: 'BIP-32 原文',
+        url: 'https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki',
+      },
+      { label: '本站 BIP-32 解說', url: '/bips/bip-0032/' },
+    ],
   },
   {
     id: 'btc-magazine',
@@ -633,6 +655,13 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     category: 'technical',
     significance: 'major',
     relatedBips: ['bip-0039'],
+    links: [
+      {
+        label: 'BIP-39 原文',
+        url: 'https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki',
+      },
+      { label: '本站 BIP-39 解說', url: '/bips/bip-0039/' },
+    ],
   },
   {
     id: 'silk-road-shutdown',
@@ -740,6 +769,13 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     category: 'technical',
     significance: 'major',
     relatedBips: ['bip-0044'],
+    links: [
+      {
+        label: 'BIP-44 原文',
+        url: 'https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki',
+      },
+      { label: '本站 BIP-44 解說', url: '/bips/bip-0044/' },
+    ],
   },
   {
     id: 'hal-finney-passes',
@@ -1007,6 +1043,12 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     category: 'community',
     significance: 'major',
     relatedBips: ['bip-0148'],
+    links: [
+      {
+        label: 'BIP-148 原文',
+        url: 'https://github.com/bitcoin/bips/blob/master/bip-0148.mediawiki',
+      },
+    ],
   },
   {
     id: 'japan-btc-legal',
@@ -2245,6 +2287,10 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     origin: '2013 年 12 月 18 日',
     icon: '💎',
     celebrationIdeas: ['堅定持有', '閱讀原文', '分享 HODL 迷因圖'],
+    source: {
+      label: 'Bitcointalk 原帖〈I AM HODLING〉',
+      url: 'https://bitcointalk.org/index.php?topic=375643.0',
+    },
   },
   {
     id: 'bitcoin-legal-tender-day',
