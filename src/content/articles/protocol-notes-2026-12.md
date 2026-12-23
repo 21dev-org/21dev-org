@@ -28,7 +28,7 @@ BIP-361 在 2026-04-17 的修改改寫了 Phase B：原本是在預定高度之�
 
 ### 31.x 維護版：`-privatebroadcast` 的修正
 
-31.0 新增的 `-privatebroadcast` 讓 `sendrawtransaction` 只經由 Tor 或 I2P 廣播交易。31.1（2026-07-08）修正了它在某些情況下改走明網連線、洩漏 IP 位址的問題；31.2（2026-10-28）把這個功能標為實驗性（#36309），並把尚未從網路回傳的私密廣播佇列上限定為 10,000 筆。31.2 也依 BIP-323 不再把 nVersion 的第 5 到 28 位元當成軟分叉訊號。31.3（2026-11-20）只有一項網路處理的修改（#35878）。還在 31.0 上使用 `-privatebroadcast` 的節點，應升到 31.1 以上。
+31.0 新增的 `-privatebroadcast` 讓 `sendrawtransaction` 只經由 Tor 或 I2P 廣播交易。31.1（2026-07-08）修正了它在某些情況下改走明網連線、洩漏 IP 地址的問題；31.2（2026-10-28）把這個功能標為實驗性（#36309），並把尚未從網路回傳的私密廣播佇列上限定為 10,000 筆。31.2 也依 BIP-323 不再把 nVersion 的第 5 到 28 位元當成軟分叉訊號。31.3（2026-11-20）只有一項網路處理的修改（#35878）。還在 31.0 上使用 `-privatebroadcast` 的節點，應升到 31.1 以上。
 
 ### 32.1（2026-10-27）
 
@@ -36,7 +36,7 @@ BIP-361 在 2026-04-17 的修改改寫了 Phase B：原本是在預定高度之�
 
 - **連線數**：`-maxconnections` 預設從 125 提高到 200，多出的入站空間給只轉發區塊的對等節點。新選項 `-inboundrelaypercent`（預設 50）限制會轉發交易的對等節點最多占入站連線的一半。自己設定過 `-maxconnections` 的值不會被改，但這個入站上限照樣適用；要回到舊行為，設定 `-maxconnections=125 -inboundrelaypercent=100`。超過 2,000 的值會被限制並發出警告。
 - **錢包 RBF**：`-walletrbf` 已標為棄用，下一版移除；圖形介面「傳送」分頁裡啟用 RBF 的勾選框也拿掉了。
-- **RPC 伺服器**：libevent 換成自己實作的 HTTP 伺服器，對標頭大小（8,192 位元組）、重複的 `Content-Length` 等邊界情況更嚴格。新選項 `-rpcmaxconnections`（預設 16）限制同時連線的 HTTP 用戶端數；不在 `-rpcallowip` 允許範圍內的位址會直接斷線，不再回傳 `403 Forbidden`。
+- **RPC 伺服器**：libevent 換成自己實作的 HTTP 伺服器，對標頭大小（8,192 位元組）、重複的 `Content-Length` 等邊界情況更嚴格。新選項 `-rpcmaxconnections`（預設 16）限制同時連線的 HTTP 客戶端數；不在 `-rpcallowip` 允許範圍內的地址會直接斷線，不再回傳 `403 Forbidden`。
 - **`-walletnotify`**：在非 Windows 系統上，設定了 `-walletnotify` 時，有權建立錢包的 RPC 呼叫者可以用特製的錢包名稱，以節點程序的帳號執行任意指令；32.1 改成照字面處理錢包名稱（#36048）。
 - **`-txindex`**：重建後的交易索引不到原本的一半大小，但舊版讀不了新格式。不重建就不會省下空間。
 
@@ -75,7 +75,7 @@ BIP-353（DNS 付款指示）下半年只有一處錯字修正，規格內容沒
 
 ### NIP-47（Nostr Wallet Connect）：核心規格精簡（2026-08-01，#2419）
 
-NIP-47 只保留三種事件（info 13194、request 23194、response 23195）與五個指令：`pay_invoice`、`make_invoice`、`lookup_invoice`、`get_balance`、`get_info`。`pay_keysend`、`list_transactions`、hold invoice 的三個指令，以及通知事件（kind 23196／23197），都從 NIP 本文移除；NIP 改為指向 [nostr-wallet-connect/nwc](https://github.com/nostr-wallet-connect/nwc) 倉庫裡的選用擴充規格。錢包服務支援哪些擴充，用 info 事件的 `extensions` 標籤列出。依賴通知或 `list_transactions` 的用戶端，不能再只照 NIP-47 本文實作。見 [NIP-47](/tech/nostr/nip-47/)。
+NIP-47 只保留三種事件（info 13194、request 23194、response 23195）與五個指令：`pay_invoice`、`make_invoice`、`lookup_invoice`、`get_balance`、`get_info`。`pay_keysend`、`list_transactions`、hold invoice 的三個指令，以及通知事件（kind 23196／23197），都從 NIP 本文移除；NIP 改為指向 [nostr-wallet-connect/nwc](https://github.com/nostr-wallet-connect/nwc) 倉庫裡的選用擴充規格。錢包服務支援哪些擴充，用 info 事件的 `extensions` 標籤列出。依賴通知或 `list_transactions` 的客戶端，不能再只照 NIP-47 本文實作。見 [NIP-47](/tech/nostr/nip-47/)。
 
 ## 資料來源
 
