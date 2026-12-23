@@ -4,6 +4,14 @@
  * single entry. A commit without a note shows its type and page count only.
  */
 export const updateNotes: Record<string, string> = {
+  e512b796c0355010e6e53bf5738f3da91e8db570:
+    'Bitcoin Core 頁逐句對照 32.1 版原始碼與發布說明，修正不符之處。',
+  d638c5dcfce770b663697c65dcc9ac49ba787fa5: 'Nostr 頁逐句對照目前的 NIP 原文，修正不符之處。',
+  '30166ecbfadd5e516504fb90f97b5ec590a43f87':
+    '學習頁與閃電網路頁裡標了日期的說法重新查證，更新錢包、LSP 與節點軟體的現況。',
+  ca685ff6788fd5985d953c126295ce25ccb29001: '詞典其餘詞條補上實例、常見誤解與規格出處。',
+  '432ee836bb9d0c7cc8a45479db6b5cf5fd34e52f':
+    '節點的網路位址統一寫作「位址」，與收款用的「地址」分開。',
   '24fc49dfc02280845210430faffa1498b21d8d0e':
     '區塊時間戳改寫為以節點自己的時鐘檢查；版本位元訊號、v2 傳輸、RBF 與區塊補貼等說法標明版本或日期。',
   '00b1d65a1035b15880ccb44d1deee2e2a2f38d75':

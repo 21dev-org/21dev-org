@@ -14,6 +14,99 @@ export interface Correction {
 
 export const corrections: Correction[] = [
   {
+    date: '2026-12-24',
+    page: '/tech/bitcoin-core/tor/',
+    pageTitle: 'Tor 網路整合',
+    before: '「只經 Tor」的設定範例沒有 bind，節點的 8333 埠其實仍對所有網路介面開放。',
+    after: '範例加上 bind=127.0.0.1:8334=onion。照舊範例設定過的人，請檢查自己的 bitcoin.conf。',
+    source: {
+      label: 'Bitcoin Core 32.1 doc/tor.md',
+      url: 'https://github.com/bitcoin/bitcoin/blob/v32.1/doc/tor.md',
+    },
+  },
+  {
+    date: '2026-12-24',
+    page: '/tech/bitcoin-core/coin-control/',
+    pageTitle: '手動選幣（Coin Control）',
+    before: '開啟 avoid_reuse 後，自動選幣不會使用已用過地址上的幣。',
+    after: '只有 sendtoaddress 預設會避開；send 與 walletcreatefundedpsbt 不會，要自己指定輸入。',
+    source: {
+      label: 'Bitcoin Core 32.1 src/wallet/rpc/spend.cpp',
+      url: 'https://github.com/bitcoin/bitcoin/blob/v32.1/src/wallet/rpc/spend.cpp',
+    },
+  },
+  {
+    date: '2026-12-24',
+    page: '/tech/bitcoin-core/coinjoin/',
+    pageTitle: '混幣（CoinJoin）',
+    before: 'JoinMarket 截至 2026 年 12 月仍在運作。',
+    after: '主要程式庫 joinmarket-clientserver 已封存，README 要求不要再使用。',
+    source: {
+      label: 'joinmarket-clientserver README',
+      url: 'https://github.com/JoinMarket-Org/joinmarket-clientserver',
+    },
+  },
+  {
+    date: '2026-12-24',
+    page: '/tech/bitcoin-core/wallet-backup/',
+    pageTitle: '錢包備份（Wallet Backup）',
+    before: '含私鑰的描述符範例寫成 wpkh([d34db33f/84h/0h/0h]xprv…/0/*)。',
+    after: '改為 Bitcoin Core 實際輸出的 wpkh(xprv…/84h/0h/0h/0/*)；匯入範例一併修正。',
+    source: {
+      label: 'Bitcoin Core 32.1 wallet_listdescriptors.py',
+      url: 'https://github.com/bitcoin/bitcoin/blob/v32.1/test/functional/wallet_listdescriptors.py',
+    },
+  },
+  {
+    date: '2026-12-24',
+    page: '/tech/bitcoin-core/schnorr/',
+    pageTitle: 'Schnorr 簽章',
+    before: 'Schnorr 簽章的專利到 2008 年到期。',
+    after: '美國專利 4,995,082 到 2010 年 2 月才到期，比特幣 2009 年上線時仍有效。',
+    source: {
+      label: 'US 4,995,082（Google Patents）',
+      url: 'https://patents.google.com/patent/US4995082A/en',
+    },
+  },
+  {
+    date: '2026-12-24',
+    page: '/tech/bitcoin-core/pay-to-anchor/',
+    pageTitle: '支付到錨點（P2A）',
+    before: '建立 P2A 輸出從 SegWit 啟用起就是標準的。',
+    after: '從 Bitcoin Core 0.19 起才是標準的；先前版本會拒絕未知版本的見證輸出。',
+    source: {
+      label: 'Bitcoin Core 0.19.0.1 發布說明',
+      url: 'https://github.com/bitcoin/bitcoin/blob/v32.1/doc/release-notes/release-notes-0.19.0.1.md',
+    },
+  },
+  {
+    date: '2026-12-24',
+    page: '/tech/bitcoin-core/compact-block-filters/',
+    pageTitle: '緊湊區塊過濾器（BIP 157/158）',
+    before: '過濾器索引約佔數 GB。',
+    after: '十幾 GB（2026 年 12 月抽樣估算約 13.3 GB）。',
+    source: { label: 'block-dn.org', url: 'https://block-dn.org/' },
+  },
+  {
+    date: '2026-12-24',
+    page: '/tech/nostr/nip-57/',
+    pageTitle: 'NIP-57：Zaps 閃電打賞',
+    before: 'zap 可定址事件時，改用 a 標籤寫事件座標。',
+    after: 'a 標籤是另外加上的；zap 事件時 e 標籤仍是必須。',
+    source: { label: 'NIP-57', url: 'https://github.com/nostr-protocol/nips/blob/master/57.md' },
+  },
+  {
+    date: '2026-12-24',
+    page: '/tech/lightning/async-payments/',
+    pageTitle: '非同步支付（Async Payments）',
+    before: 'Phoenix、Breez 等行動錢包主要靠推播通知喚醒 App 來收款。',
+    after: '只保留查得到出處的 Phoenix。',
+    source: {
+      label: 'Phoenix iOS 推播擴充說明',
+      url: 'https://github.com/ACINQ/phoenix/blob/master/phoenix-ios/phoenix-notifySrvExt/readme.md',
+    },
+  },
+  {
     date: '2026-12-23',
     page: '/learn/intermediate/blockchain/',
     pageTitle: '區塊與區塊鏈',
