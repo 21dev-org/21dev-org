@@ -43,19 +43,23 @@ Object.keys(faqsByCategory).forEach((cat) => {
   faqsByCategory[cat].sort((a, b) => (a.data.order || 99) - (b.data.order || 99));
 });
 
-// 生成 FAQ Schema - 使用完整的問答內容
-const faqSchema = {
-  '@context': 'https://schema.org',
-  '@type': 'FAQPage',
-  mainEntity: faqEntries.map((entry) => ({
-    '@type': 'Question',
-    name: entry.data.question,
-    acceptedAnswer: {
-      '@type': 'Answer',
-      text: entry.data.short || entry.data.question,
-    },
-  })),
-};
+// 把 markdown 答案轉成純文字，供 JSON-LD 與站內搜尋使用
+function toPlainText(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*(\d+)\.\s+/gm, '$1. ')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\|/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+}
 
 // 分類順序
 const categoryOrder = [
@@ -68,6 +72,27 @@ const categoryOrder = [
 ];
 const sortedCategories = categoryOrder.filter((cat) => faqsByCategory[cat]?.length > 0);
 
+// 每題的純文字答案（JSON-LD 用）
+const plainAnswers = new Map(faqEntries.map((entry) => [entry.slug, toPlainText(entry.body)]));
+
+// 生成 FAQ Schema：每一題都附上完整的純文字答案，順序與頁面相同
+const faqSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: sortedCategories
+    .flatMap((cat) => faqsByCategory[cat])
+    .map((entry) => ({
+      '@type': 'Question',
+      name: entry.data.question,
+      url: `https://21dev.org/faq/#${entry.slug}`,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: plainAnswers.get(entry.slug),
+      },
+    })),
+};
+const faqSchemaJson = JSON.stringify(faqSchema).replace(/</g, '\\u003c');
+
 // 統計資訊
 const stats = {
   total: faqEntries.length,
@@ -76,18 +101,21 @@ const stats = {
 ---
 
 <PageLayout
-  title="常見問題 FAQ"
-  description="比特幣新手常見問題解答：什麼是比特幣、如何購買、如何安全保管、閃電網路是什麼等。"
+  title="比特幣常見問題 FAQ：買賣、錢包、手續費、閃電網路"
+  description="比特幣常見問題一次解答：總量與減半、助記詞怎麼備份、交易多久確認、手續費怎麼算、交易卡住怎麼辦、閃電網路安不安全、量子電腦會不會破解比特幣，附本站深入文章與原始資料。"
 >
-  <script type="application/ld+json" set:html={JSON.stringify(faqSchema)} />
+  <script type="application/ld+json" set:html={faqSchemaJson} />
 
   <section class="page-hero py-14 md:py-20">
     <div class="container-wide">
       <Breadcrumb items={[{ label: '常見問題' }]} />
       <div class="max-w-3xl">
         <h1 class="text-4xl md:text-5xl font-bold text-[var(--text-primary)] mb-6">常見問題</h1>
-        <p class="text-xl text-[var(--text-secondary)] mb-8">
-          比特幣新手最常問的問題，從入門到進階一次解答。
+        <p class="text-xl text-[var(--text-secondary)] mb-4">
+          每題先給一兩句直接的答案，再說明原因與具體數字，最後連到本站的深入文章和原始資料。
+        </p>
+        <p class="text-sm text-[var(--text-tertiary)] mb-8">
+          會隨時間變動的數字（區塊高度、算力、硬碟用量、法規）都標了日期，目前內容截至 2026 年 12 月 23 日。本頁不提供投資、法律或稅務建議。
         </p>
 
         <!-- 統計資料 -->
@@ -193,7 +221,8 @@ const stats = {
                   const { Content } = await entry.render();
                   return (
                     <details
-                      class="faq-item group rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] overflow-hidden"
+                      id={entry.slug}
+                      class="faq-item group scroll-mt-24 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-default)] overflow-hidden"
                       data-question={entry.data.question.toLowerCase()}
                       data-short={entry.data.short?.toLowerCase() || ''}
                       data-category={cat}
@@ -221,6 +250,14 @@ const stats = {
                       </summary>
                       <div class="px-4 pb-4 prose prose-sm prose-zh dark:prose-invert max-w-none">
                         <Content />
+                        <p class="not-prose mt-4 text-xs text-[var(--text-tertiary)]">
+                          <a
+                            href={`#${entry.slug}`}
+                            class="hover:text-bitcoin-500 underline decoration-dotted"
+                          >
+                            本題連結
+                          </a>
+                        </p>
                       </div>
                     </details>
                   );
@@ -302,10 +339,14 @@ const stats = {
       faqItems.forEach((item) => {
         const question = item.getAttribute('data-question') || '';
         const short = item.getAttribute('data-short') || '';
+        const text = (item.textContent || '').toLowerCase();
         const category = item.getAttribute('data-category') || '';
 
         const matchesSearch =
-          !currentQuery || question.includes(currentQuery) || short.includes(currentQuery);
+          !currentQuery ||
+          question.includes(currentQuery) ||
+          short.includes(currentQuery) ||
+          text.includes(currentQuery);
 
         const matchesCategory = currentCategory === 'all' || category === currentCategory;
 
@@ -371,7 +412,32 @@ const stats = {
     });
   }
 
+  // 用網址錨點（/faq/#seed-backup）直接打開並捲到該題
+  function openFromHash(hash: string = window.location.hash) {
+    const id = decodeURIComponent(hash.slice(1));
+    if (!id) return;
+    const target = document.getElementById(id);
+    if (target instanceof HTMLDetailsElement) {
+      target.open = true;
+      target.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+  }
+
   // Initialize on page load
   initFaqSearch();
-  document.addEventListener('astro:after-swap', initFaqSearch);
+  openFromHash();
+  window.addEventListener('hashchange', () => openFromHash());
+  // 頁內的 /faq/#slug 連結可能被路由器攔下而不觸發 hashchange，這裡自己處理
+  document.addEventListener('click', (e) => {
+    const link = (e.target as Element | null)?.closest?.('a[href*="#"]') as HTMLAnchorElement | null;
+    if (!link) return;
+    const url = new URL(link.href, window.location.href);
+    if (url.pathname !== window.location.pathname || !url.hash) return;
+    if (!(document.getElementById(decodeURIComponent(url.hash.slice(1))) instanceof HTMLDetailsElement)) return;
+    setTimeout(() => openFromHash(url.hash), 60);
+  });
+  document.addEventListener('astro:after-swap', () => {
+    initFaqSearch();
+    openFromHash();
+  });
 </script>
