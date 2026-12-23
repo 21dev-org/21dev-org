@@ -40,7 +40,10 @@ import ByteLayout from '@/components/doc/ByteLayout.astro';
     <li><strong>硬體錢包</strong>：電腦組交易，裝置只負責顯示與簽章</li>
     <li><strong>多簽</strong>：每位簽署者各自簽同一份 PSBT，最後合併</li>
     <li><strong>離線簽署</strong>：用 SD 卡或 QR 碼在氣隙電腦之間傳遞</li>
-    <li><strong>多方交易</strong>：CoinJoin、PayJoin、閃電網路的雙向注資都靠它交換部分簽章</li>
+    <li>
+      <strong>多方交易</strong>：PayJoin（BIP-78）用它在付款方與收款方之間傳遞提案，CoinJoin
+      也能用它收集各方的簽章
+    </li>
   </ul>
 
   <h2>六個角色</h2>
@@ -234,7 +237,7 @@ bitcoin-cli analyzepsbt "cHNidP8..."
   </Callout>
 
   <h3>在程式裡使用</h3>
-  <pre><code>{`import * as bitcoin from 'bitcoinjs-lib';
+  <pre><code>{`import * as bitcoin from 'bitcoinjs-lib'; // 7.0 起，金額（sat）是 bigint
 
 // 2-of-3 P2WSH 多簽
 const witnessScript = bitcoin.script.compile([
@@ -244,11 +247,11 @@ const psbt = new bitcoin.Psbt({ network: bitcoin.networks.bitcoin });
 psbt.addInput({
   hash: 'txid...',
   index: 0,
-  witnessUtxo: { script: bitcoin.payments.p2wsh({ redeem: { output: witnessScript } }).output!, value: 100000 },
+  witnessUtxo: { script: bitcoin.payments.p2wsh({ redeem: { output: witnessScript } }).output!, value: 100000n },
   witnessScript,
   bip32Derivation: [{ pubkey: pubKey1, masterFingerprint: fp1, path: "m/48'/0'/0'/2'/0/0" }],
 });
-psbt.addOutput({ address: 'bc1q...', value: 99000 });
+psbt.addOutput({ address: 'bc1q...', value: 99000n });
 
 // 兩位簽署者各自簽，再合併
 const a = bitcoin.Psbt.fromBase64(psbt.toBase64()).signInput(0, keyPair1);
@@ -258,18 +261,19 @@ a.finalizeAllInputs();
 const txHex = a.extractTransaction().toHex();
 
 // Taproot key path：提供 x-only 內部金鑰，簽章為 Schnorr
-psbt.addInput({ hash: 'txid...', index: 1, witnessUtxo: { script: p2trOutput, value: 50000 }, tapInternalKey: xOnlyPubkey });`}</code></pre>
+psbt.addInput({ hash: 'txid...', index: 1, witnessUtxo: { script: p2trOutput, value: 50000n }, tapInternalKey: xOnlyPubkey });`}</code></pre>
   <pre><code>{`// 簽署前的基本檢查
 function checkPsbt(psbt: bitcoin.Psbt) {
-  let inValue = 0;
+  let inValue = 0n;
   psbt.data.inputs.forEach((input, i) => {
     if (!input.witnessUtxo && !input.nonWitnessUtxo) throw new Error(\`Input \${i}: missing UTXO data\`);
     if (input.witnessUtxo) inValue += input.witnessUtxo.value;
+    else inValue += bitcoin.Transaction.fromBuffer(input.nonWitnessUtxo!).outs[psbt.txInputs[i].index].value;
   });
-  const outValue = psbt.txOutputs.reduce((s, o) => s + o.value, 0);
+  const outValue = psbt.txOutputs.reduce((s, o) => s + o.value, 0n);
   const fee = inValue - outValue;
-  if (fee < 0) throw new Error('Outputs exceed inputs');
-  if (fee > inValue * 0.1) console.warn('Fee > 10% of inputs');
+  if (fee < 0n) throw new Error('Outputs exceed inputs');
+  if (fee * 10n > inValue) console.warn('Fee > 10% of inputs');
   return fee;
 }`}</code></pre>
 
@@ -284,7 +288,8 @@ function checkPsbt(psbt: bitcoin.Psbt) {
       >、<code>INPUT_COUNT</code>、<code>OUTPUT_COUNT</code>
     </li>
     <li>
-      每個輸入自帶 <code>PREVIOUS_TXID</code>、<code>OUTPUT_INDEX</code>、<code>SEQUENCE</code
+      每個輸入自帶 <code>PREVIOUS_TXID</code>、<code>OUTPUT_INDEX</code>，以及可省略的 <code
+        >SEQUENCE</code
       >；每個輸出自帶金額與腳本
     </li>
     <li>

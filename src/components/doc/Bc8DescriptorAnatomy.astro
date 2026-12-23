@@ -9,7 +9,10 @@
  * musig() is a key expression allowed only in a P2TR key context (anywhere inside tr()/
  * rawtr(), never nested in musig() or after a key origin); older()/after() take one
  * integer 1 ≤ n < 2^31; raw() needs non-empty even-length hex; nothing may follow the
- * top-level expression (Parse() requires the whole string to be consumed).
+ * top-level expression (Parse() requires the whole string to be consumed); whitespace is
+ * rejected; sortedmulti()/sortedmulti_a() are not Miniscript fragments; multi() directly
+ * in sh() is capped by the 520-byte redeemScript (15 compressed keys); unused(KEY) is
+ * accepted at the top level since v32.1, with a non-ranged key only.
  * Placeholder keys are not validated as real keys.
  */
 import VizFrame from '@/components/viz/VizFrame.astro';
@@ -44,6 +47,8 @@ const fnD: Record<string, string> = {
   addr: '<code>addr(ADDR)</code>：直接指定一個地址。',
   raw: '<code>raw(HEX)</code>：直接指定 scriptPubKey 的十六進位。',
   rawtr: '<code>rawtr(KEY)</code>：以這把 x-only 金鑰直接當輸出金鑰的 P2TR（不做 tweak）。',
+  unused:
+    '<code>unused(KEY)</code>：不產生任何輸出腳本，只把一把金鑰存進錢包（Bitcoin Core 32.1 起，<code>addhdkey</code> 就是用它）。',
   older: '<code>older(n)</code>：相對時間鎖（nSequence），n 個區塊或時間單位之後才能花費。',
   after: '<code>after(n)</code>：絕對時間鎖（nLockTime）。',
   musig:
@@ -224,7 +229,7 @@ const CUSTOM_NOTE = '這是改過的描述符；檢查碼依畫面上的字串�
   // common Miniscript fragments that may appear inside wsh()/tr().
   const KNOWN = new Set(
     (
-      'sh wsh pkh wpkh pk combo multi sortedmulti multi_a sortedmulti_a tr rawtr addr raw ' +
+      'sh wsh pkh wpkh pk combo multi sortedmulti multi_a sortedmulti_a tr rawtr addr raw unused ' +
       'pk_k pk_h older after sha256 hash256 ripemd160 hash160 andor and_v and_b and_n ' +
       'or_b or_c or_d or_i thresh musig'
     ).split(' ')
@@ -238,8 +243,8 @@ const CUSTOM_NOTE = '這是改過的描述符；檢查碼依畫面上的字串�
     num?: number;
     text?: string;
   };
-  type Frame = { ch: string; fn?: string; args: Arg[] };
-  const ONE_KEY = new Set(['wpkh', 'pkh', 'pk', 'pk_k', 'pk_h', 'combo', 'rawtr']);
+  type Frame = { ch: string; fn?: string; args: Arg[]; ranged?: boolean };
+  const ONE_KEY = new Set(['wpkh', 'pkh', 'pk', 'pk_k', 'pk_h', 'combo', 'rawtr', 'unused']);
   const WRAP = new Set(['sh', 'wsh']);
   const MULTI_MAX: Record<string, number> = {
     multi: 20,
@@ -299,7 +304,7 @@ const CUSTOM_NOTE = '這是改過的描述符；檢查碼依畫面上的字串�
     x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
   // Where each function may appear (BIP-380..386, Bitcoin Core descriptor.cpp ParseScript contexts).
-  const TOP_ONLY = new Set(['sh', 'tr', 'rawtr', 'combo', 'addr', 'raw']);
+  const TOP_ONLY = new Set(['sh', 'tr', 'rawtr', 'combo', 'addr', 'raw', 'unused']);
   const TAP_ONLY = new Set(['multi_a', 'sortedmulti_a']);
   const MS_ONLY = new Set(
     (
@@ -330,6 +335,12 @@ const CUSTOM_NOTE = '這是改過的描述符；檢查碼依畫面上的字串�
       return `${c} 只能用在 <code>tr()</code> 的腳本樹裡（tapscript 的 OP_CHECKSIGADD）`;
     if ((name === 'multi' || name === 'sortedmulti') && inTr)
       return `${c} 不能用在 <code>tr()</code> 的腳本樹裡；tapscript 請改用 <code>${name === 'multi' ? 'multi_a' : 'sortedmulti_a'}()</code>`;
+    // miniscript.h knows multi()/multi_a() but not the sorted variants.
+    if (
+      (name === 'sortedmulti' && parent && !WRAP.has(parent)) ||
+      (name === 'sortedmulti_a' && parent !== 'tr')
+    )
+      return `${c} 只能單獨當成整段腳本，不能放進 Miniscript 片段`;
     if (MS_ONLY.has(name) && !inTr && !inWsh)
       return `${c} 是 Miniscript 片段，只能放在 <code>wsh()</code> 或 <code>tr()</code> 的腳本裡`;
     return undefined;
@@ -384,13 +395,14 @@ const CUSTOM_NOTE = '這是改過的描述符；檢查碼依畫面上的字串�
         i += m[0].length;
         continue;
       }
-      if ((m = rest.match(/^(?:\/(?:[0-9]+['h]?|\*['h]?|<[0-9;]+>))+/))) {
+      if ((m = rest.match(/^(?:\/(?:[0-9]+['h]?|\*['h]?|<[0-9;'h]+>))+/))) {
         toks.push({
           t: m[0],
           k: 'path',
           d: `xpub 之後的推導步驟 <code>${esc(m[0])}</code>：通常第一段是鏈（0 接收、1 找零），<code>*</code> 是萬用字元，代表一整個範圍的索引。`,
         });
         mark(top(), 'key');
+        if (m[0].includes('*') && top()) top().ranged = true;
         i += m[0].length;
         continue;
       }
@@ -419,6 +431,9 @@ const CUSTOM_NOTE = '這是改過的描述符；檢查碼依畫面上的字串�
           err = `括號不成對：第 ${i + 1} 個字元的 <code>${ch}</code>`;
         else if (fr?.fn && !err) {
           err = checkArgs(fr.fn, fr.args);
+          // descriptor.cpp: "unused(): key cannot be ranged".
+          if (!err && fr.fn === 'unused' && fr.ranged)
+            err = '<code>unused()</code> 的金鑰不能帶萬用字元 <code>*</code>';
           // descriptor.cpp: a bare (top-level) multi()/sortedmulti() allows at most 3 keys.
           if (
             !err &&
@@ -427,6 +442,14 @@ const CUSTOM_NOTE = '這是改過的描述符；檢查碼依畫面上的字串�
             fr.args.length - 1 > 3
           )
             err = `最外層的 <code>${fr.fn}()</code>（裸多簽）最多 3 把金鑰，這裡有 ${fr.args.length - 1} 把；更多請包進 <code>wsh()</code>`;
+          // The P2SH redeemScript is limited to 520 bytes: 3 + 34 n ≤ 520 for compressed keys.
+          if (
+            !err &&
+            (fr.fn === 'multi' || fr.fn === 'sortedmulti') &&
+            top()?.fn === 'sh' &&
+            fr.args.length - 1 > 15
+          )
+            err = `直接放在 <code>sh()</code> 裡的 <code>${fr.fn}()</code> 受 520 bytes 腳本上限限制，壓縮公鑰最多 15 把，這裡有 ${fr.args.length - 1} 把`;
         }
         // BIP 386: TREE = SCRIPT | "{" TREE "," TREE "}" — a branch has exactly two children.
         else if (fr?.ch === '{' && !err) {
@@ -451,6 +474,7 @@ const CUSTOM_NOTE = '這是改過的描述符；檢查碼依畫面上的字串�
         continue;
       }
       if (ch === ' ') {
+        if (!err) err = `第 ${i + 1} 個字元是空白：描述符裡不能有空白`;
         toks.push({ t: ch, k: 'punct' });
         i++;
         continue;
