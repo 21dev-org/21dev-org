@@ -2,7 +2,7 @@
 term: Nostr
 termEn: Notes and Other Stuff Transmitted by Relays
 short: Nostr 是一個開放的社群通訊協定，使用者以一對 secp256k1 金鑰作為身分，簽好的事件交給多個中繼器轉送，不依賴任何單一平台。
-aliases: [Nostr 協定]
+aliases: [Nostr 協定, Nostr 協議]
 category: protocol
 difficulty: beginner
 relatedTerms: [npub, public-key, private-key, schnorr, lightning-network]
