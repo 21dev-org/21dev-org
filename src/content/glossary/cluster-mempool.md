@@ -12,6 +12,14 @@ relatedTerms: [mempool, rbf, cpfp, fee-rate, transaction-pinning]
 
 31.0 取消了過去的祖先與後代數量、大小限制，改為每個叢集最多 64 筆交易、虛擬大小最多 101 kvB，CPFP carve-out 也一併移除。RBF 改為只在替換後記憶池的費率曲線嚴格變好時才接受，排除了舊規則下讓記憶池變差的替換。
 
+## 實例
+
+31.0 新增兩個 RPC：`getmempoolcluster` 列出某筆交易所在叢集的成員、排序與分組，`getmempoolfeeratediagram` 回傳整個記憶池的費率曲線；`getmempoolentry` 也多了分組的大小與手續費。
+
+## 規格與原始碼
+
+`DEFAULT_CLUSTER_LIMIT{64}` 與 `DEFAULT_CLUSTER_SIZE_LIMIT_KVB{101}` 在 [`src/policy/policy.h`](https://github.com/bitcoin/bitcoin/blob/v31.0/src/policy/policy.h)；行為變更見 [31.0 發行說明](https://github.com/bitcoin/bitcoin/blob/master/doc/release-notes/release-notes-31.0.md)，名詞定義見 [`doc/policy/mempool-terminology.md`](https://github.com/bitcoin/bitcoin/blob/master/doc/policy/mempool-terminology.md)。
+
 ## 深入閱讀
 
 - [叢集記憶池](/tech/bitcoin-core/cluster-mempool/)

@@ -16,6 +16,10 @@ relatedTerms: [transaction, fee, mempool, cpfp, double-spend, transaction-pinnin
 
 「沒標 RBF 的交易就不會被替換」：在 full-RBF 成為預設之後，任何未確認交易都可能被取代，收款方不應把 0 確認當成已收到。
 
+## 規格與原始碼
+
+[BIP 125](https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki)（原始的選擇性替換規則）；轉發頻寬費率的預設值 `DEFAULT_INCREMENTAL_RELAY_FEE{100}`（單位 sat/kvB，即 0.1 sat/vB）在 [`src/policy/policy.h`](https://github.com/bitcoin/bitcoin/blob/v31.0/src/policy/policy.h)；叢集記憶池下的替換規則見 [31.0 發行說明](https://github.com/bitcoin/bitcoin/blob/master/doc/release-notes/release-notes-31.0.md)。
+
 ## 深入閱讀
 
 - [RBF 與 CPFP](/learn/intermediate/rbf-cpfp/)

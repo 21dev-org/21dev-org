@@ -12,6 +12,22 @@ BOLT 11 發票只能付一次，而且必須由收款方即時產生。Offer 是
 
 Offer 可以只提供盲化路徑，付款方不知道收款節點是誰。BOLT 12 在 2024 年併入規格，各錢包的支援程度不一。
 
+## 實例
+
+BOLT 12 測試向量中最精簡的 offer 只帶一個欄位，型別 22 的 `offer_issuer_id`（33 位元組的節點公鑰）：
+
+```
+lno1zcss9mk8y3wkklfvevcrszlmu23kfrxh49px20665dqwmn4p72pksese
+```
+
+## 常見誤解
+
+「lno 字串是 bech32m，有檢查碼」：它借用 bech32 的字元集，但規格明說沒有檢查碼；較長的字串可以用 `+` 斷行，解析時會移除。
+
+## 規格與原始碼
+
+[BOLT 12](https://github.com/lightning/bolts/blob/master/12-offer-encoding.md) 與其[測試向量](https://github.com/lightning/bolts/blob/master/bolt12/offers-test.json)；洋蔥訊息見 [BOLT 4](https://github.com/lightning/bolts/blob/master/04-onion-routing.md)。
+
 ## 深入閱讀
 
 - [BOLT 12 Offers：可重複使用的收款碼](/tech/lightning/bolt12-offers/)

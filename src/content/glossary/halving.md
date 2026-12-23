@@ -20,9 +20,17 @@ relatedTerms: [mining, block, coinbase, bitcoin, block-subsidy]
 
 補貼以聰為單位做整數右移，小數被捨去，所以總量收斂到 20,999,999.9769 BTC，約在 2140 年發完。
 
+## 實例
+
+補貼的計算是 50 BTC（5,000,000,000 聰）右移減半次數位元。右移 32 次得到 1 聰，第 33 次之後為 0，所以從高度 33 × 210,000 = 6,930,000 起補貼歸零；程式另外規定減半 64 次以上直接回傳 0，避免未定義的位移。
+
 ## 常見誤解
 
 「減半後礦工收入少一半」：減半只影響區塊補貼，交易手續費不受影響。補貼趨近於零之後，礦工收入將主要來自手續費。
+
+## 規格與原始碼
+
+`GetBlockSubsidy()` 在 [`src/validation.cpp`](https://github.com/bitcoin/bitcoin/blob/v31.0/src/validation.cpp)，`nSubsidyHalvingInterval = 210000` 在 [`src/kernel/chainparams.cpp`](https://github.com/bitcoin/bitcoin/blob/v31.0/src/kernel/chainparams.cpp)。
 
 ## 深入閱讀
 

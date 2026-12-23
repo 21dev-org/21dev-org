@@ -12,6 +12,18 @@ relatedTerms: [transaction, multisig, wallet, cold-storage, signature]
 
 典型流程：線上的錢包建立並補齊資訊，送到離線的硬體錢包簽署，再帶回來完成並廣播；多簽時則把同一份 PSBT 交給各個簽署者，最後合併。BIP 370 定義的第 2 版允許之後再新增輸入與輸出。
 
+## 實例
+
+PSBT 的二進位格式一律以 5 個魔術位元組開頭：`0x70 0x73 0x62 0x74 0xFF`，前四個是 ASCII 的 `psbt`，最後是分隔符。這 5 個位元組做 Base64 就是 `cHNidP8`，所以看到這個前綴就知道是 PSBT。
+
+## 為什麼重要
+
+PSBT 讓輸入金額與找零路徑跟著交易一起送進簽署裝置，硬體錢包才能在自己的螢幕上算出真正的手續費、確認找零回到自己的金鑰，而不必相信電腦端顯示的數字。
+
+## 規格與原始碼
+
+[BIP 174](https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki)（第 0 版）、[BIP 370](https://github.com/bitcoin/bips/blob/master/bip-0370.mediawiki)（第 2 版）；Bitcoin Core 的實作在 [`src/psbt.h`](https://github.com/bitcoin/bitcoin/blob/v31.0/src/psbt.h)。
+
 ## 深入閱讀
 
 - [PSBT 入門](/learn/intermediate/psbt/)

@@ -12,6 +12,28 @@ relatedTerms: [npub, nostr, lightning-address]
 
 NIP-05 證明的是「這個網域的管理者認可這把公鑰」，不是真實身分驗證。網域易主或伺服器設定改變，對應就可能消失或改變；身分的根基始終是金鑰本身。
 
+## 實例
+
+NIP-05 的範例：`bob@example.com` 查詢 `https://example.com/.well-known/nostr.json?name=bob`，回應
+
+```json
+{
+  "names": {
+    "bob": "b0635d6a9851d3aed0cd6c495b282167acf761729078d975fc341b22650b07b9"
+  }
+}
+```
+
+名稱只能使用 `a-z0-9-_.` 這些字元。
+
+## 常見誤解
+
+「nostr.json 裡填 npub 就好」：規格要求公鑰以小寫十六進位回傳，npub（NIP-19）只用於介面顯示。另外兩個常見的設定錯誤：端點不能回傳 HTTP 轉址（客戶端必須忽略），以及沒加 `Access-Control-Allow-Origin: *`，瀏覽器裡的網頁客戶端就無法驗證。
+
+## 規格與原始碼
+
+[NIP-05](https://github.com/nostr-protocol/nips/blob/master/05.md)。
+
 ## 深入閱讀
 
 - [NIP-05 DNS 識別碼](/tech/nostr/nip-05/)

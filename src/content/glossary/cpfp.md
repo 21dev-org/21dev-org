@@ -14,6 +14,10 @@ relatedTerms: [transaction, fee, rbf, mempool, package-relay, anchor-output]
 
 限制：Bitcoin Core 31.0 起，相連的未確認交易組成的 cluster 最多 64 筆、101 kvB（之前是祖先、後代各 25 筆）。28.0 起支援一父一子（1p1c）的交易包中繼，父交易費率低於節點門檻時也能靠子交易一起進池。
 
+## 規格與原始碼
+
+叢集上限 `DEFAULT_CLUSTER_LIMIT{64}` 與 `DEFAULT_CLUSTER_SIZE_LIMIT_KVB{101}` 在 [`src/policy/policy.h`](https://github.com/bitcoin/bitcoin/blob/v31.0/src/policy/policy.h)；變更說明見 [31.0 發行說明](https://github.com/bitcoin/bitcoin/blob/master/doc/release-notes/release-notes-31.0.md)（含移除 CPFP carve-out）與 [28.0 發行說明](https://github.com/bitcoin/bitcoin/blob/master/doc/release-notes/release-notes-28.0.md)（1p1c 交易包中繼）。
+
 ## 深入閱讀
 
 - [RBF 與 CPFP](/learn/intermediate/rbf-cpfp/)

@@ -16,6 +16,10 @@ Bitcoin Core 的預設值：記憶池上限 300 MB（以記憶體用量計），
 
 「交易從記憶池消失就是失敗了」：被擠出某個節點不代表交易失效，它可能還在別的節點裡，之後也能重新廣播；只要輸入沒有被別的交易花掉，它仍然可能被確認。
 
+## 規格與原始碼
+
+`DEFAULT_MAX_MEMPOOL_SIZE_MB{300}` 與 `DEFAULT_MEMPOOL_EXPIRY_HOURS{336}` 在 [`src/kernel/mempool_options.h`](https://github.com/bitcoin/bitcoin/blob/v31.0/src/kernel/mempool_options.h)；叢集記憶池的變更見 [31.0 發行說明](https://github.com/bitcoin/bitcoin/blob/master/doc/release-notes/release-notes-31.0.md)。
+
 ## 深入閱讀
 
 - [Mempool 運作](/tech/bitcoin-core/mempool/)
