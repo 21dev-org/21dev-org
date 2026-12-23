@@ -1,0 +1,50 @@
+import { describe, it, expect } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+/**
+ * Taiwan usage across the site's own text. Glossary `aliases:` lines are
+ * exempt (they hold variant spellings on purpose, so search finds them).
+ * Quotes of other people's words are not expected in these files.
+ */
+const BANNED: [RegExp, string][] = [
+  [/運行/, '執行'],
+  [/設置/, '設定'],
+  [/默認/, '預設'],
+  [/信息/, '資訊／訊息'],
+  [/網絡/, '網路'],
+  [/軟件/, '軟體'],
+  [/質量/, '品質'],
+  [/密鑰/, '金鑰'],
+  [/校驗/, '檢查碼'],
+  [/智能合約/, '智慧合約'],
+  [/數位簽名|Schnorr 簽名|ECDSA 簽名|多重簽名|門檻簽名|聚合簽名|適配器簽名/, '…簽章'],
+  [/交易池/, '記憶池'],
+  [/套件中繼/, '交易包中繼'],
+  [/區塊標頭/, '區塊頭'],
+  [/表情包/, '迷因圖'],
+];
+
+const walk = (dir: string): string[] =>
+  readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n);
+    return statSync(p).isDirectory() ? walk(p) : /\.(astro|ts|md|mdx)$/.test(n) ? [p] : [];
+  });
+
+describe('terms: Taiwan usage', () => {
+  it('no banned or drifting terms outside glossary aliases', () => {
+    const hits: string[] = [];
+    for (const file of walk('src')) {
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .forEach((line, i) => {
+          if (/^aliases:/.test(line)) return;
+          for (const [re, use] of BANNED) {
+            const m = line.match(re);
+            if (m) hits.push(`${file}:${i + 1} 「${m[0]}」→ ${use}`);
+          }
+        });
+    }
+    expect(hits).toEqual([]);
+  });
+});
