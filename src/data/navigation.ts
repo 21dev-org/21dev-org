@@ -19,6 +19,8 @@ export interface MegaMenuItem {
     title: string;
     description: string;
     href: string;
+    /** button text; defaults to 開始學習 */
+    cta?: string;
     image?: string;
   };
   sections: NavSection[];
@@ -45,6 +47,7 @@ export const navigation: MegaMenuItem[] = [
       title: '精選翻譯書籍',
       description: '社群翻譯的經典比特幣技術書籍',
       href: '/books/',
+      cta: '瀏覽書籍',
     },
     sections: [
       {
@@ -106,6 +109,7 @@ export const navigation: MegaMenuItem[] = [
       title: '量子威脅總覽',
       description: '橢圓曲線被攻破了嗎？用互動圖表看懂真相與遷移路線',
       href: '/quantum/',
+      cta: '閱讀總覽',
     },
     sections: [
       {
@@ -164,6 +168,7 @@ export const navigation: MegaMenuItem[] = [
       title: '比特幣術語詞典',
       description: '比特幣與閃電網路術語中文解釋',
       href: '/glossary/',
+      cta: '查詞典',
     },
     sections: [
       {
