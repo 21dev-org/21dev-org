@@ -1,200 +1,422 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+// All coins are P2WPKH so the weight math stays exact:
+// input 41 non-witness bytes (×4) + 108 witness bytes = 272 WU; output 31 bytes = 124 WU;
+// version + input count + output count + locktime = 10 bytes = 40 WU; marker + flag = 2 WU.
+const coins = [
+  { id: 'a', label: 'UTXO A', sats: 80_000 },
+  { id: 'b', label: 'UTXO B', sats: 35_000 },
+  { id: 'c', label: 'UTXO C', sats: 12_000 },
+];
+const fieldRows = [
+  ['version', '4 bytes', '交易格式版本。2 讓相對時間鎖（BIP-68）生效，是現代錢包的預設。'],
+  ['marker · flag', '2 bytes', '只有 SegWit 交易有：0x00 0x01，告訴解析器後面帶著見證資料。'],
+  ['輸入（inputs）', '每個約 41 bytes 起', '要花哪幾顆 UTXO，以及證明你有權花它們。'],
+  ['輸出（outputs）', '每個 31–43 bytes', '新產生的 UTXO：金額與鎖定條件。'],
+  ['見證（witness）', '依輸入類型', 'SegWit／Taproot 輸入的簽名與公鑰放在這裡，計重打折。'],
+  ['locktime', '4 bytes', '最早能上鏈的區塊高度或時間；0 表示不限制。'],
+];
 ---
 
 <ArticleLayout
   title="比特幣交易長什麼樣：輸入、輸出與手續費"
-  description="詳細解析比特幣交易的完整結構，包括輸入、輸出、見證資料和交易 ID。"
+  description="拆開一筆比特幣交易：輸入怎麼指向舊的 UTXO、輸出怎麼上鎖、手續費為什麼是兩者的差額，以及交易大小（vB）如何決定你要付多少。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '進階知識', href: '/learn/intermediate/' },
     { label: '交易結構' },
   ]}
   difficulty="intermediate"
-  readingTime="25 分鐘"
-  prevPage={{ title: 'UTXO 模型', href: '/learn/intermediate/utxo-model' }}
-  nextPage={{ title: '腳本基礎', href: '/learn/intermediate/script-basics' }}
+  readingTime="12 分鐘"
+  tags={['交易', '輸入', '輸出', '手續費', 'vbyte', 'SegWit']}
+  prevPage={{ title: 'UTXO 是什麼？比特幣的找零模型', href: '/learn/intermediate/utxo-model/' }}
+  nextPage={{ title: '腳本系統基礎', href: '/learn/intermediate/script-basics/' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">交易概覽</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    比特幣交易是一個資料結構，描述了比特幣價值的轉移。每筆交易消費一個或多個 UTXO 作為輸入，
-    並創建新的 UTXO 作為輸出。交易被包含在區塊中，並通過工作量證明永久記錄在區塊鏈上。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 一筆交易就是<strong>輸入</strong>（花掉哪幾顆舊 UTXO，附上證明）加上<strong>輸出</strong
+      >（產生哪些新 UTXO：金額與鎖定條件）。
+    </p>
+    <p>
+      ② 交易裡沒有「手續費」欄位：<strong>輸入總額 − 輸出總額</strong
+      >就是手續費。忘了寫找零，差額會全部給礦工。
+    </p>
+    <p>
+      ③ 手續費看<strong>大小</strong>不看金額：費率以 sat/vB 計，vB 由交易重量換算，SegWit
+      的見證資料打四折計重。
+    </p>
+  </TLDR>
+
+  <h2>一筆交易的六個部分</h2>
+  <p>
+    序列化後的交易是一串位元組，由下面幾個欄位依序組成。你不需要背位元組，只要記得每一段負責什麼：
   </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">交易結構</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">一筆比特幣交易包含以下主要部分：</p>
-
-  <div
-    class="not-prose mb-8 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`Transaction {
-  version:      4 bytes
-  marker:       1 byte  (0x00, SegWit only)
-  flag:         1 byte  (0x01, SegWit only)
-  input_count:  VarInt
-  inputs:       TxIn[]
-  output_count: VarInt
-  outputs:      TxOut[]
-  witness:      Witness[] (SegWit only)
-  locktime:     4 bytes
-}`}
-    </pre>
+  <div class="not-prose my-6 overflow-x-auto">
+    <table class="w-full border border-[var(--border-default)] text-sm" aria-label="交易欄位一覽">
+      <thead class="bg-[var(--bg-secondary)]">
+        <tr>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">欄位</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">大小</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">作用</th>
+        </tr>
+      </thead>
+      <tbody class="text-[var(--text-secondary)]">
+        {
+          fieldRows.map(([f, s, d]) => (
+            <tr class="border-t border-[var(--border-default)]">
+              <td class="px-3 py-2 font-mono text-[var(--text-primary)]">{f}</td>
+              <td class="px-3 py-2">{s}</td>
+              <td class="px-3 py-2">{d}</td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
   </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">版本號 (Version)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    4 個位元組，表示交易版本。版本 1 是最初的交易格式，版本 2 添加了相對時間鎖定支持（BIP-68）。
+  <p>
+    想逐位元組看一筆真實交易，見技術版的<a href="/tech/bitcoin-core/transaction/">交易結構</a
+    >，那裡用 BIP-143 的範例交易把每個欄位拆開。
   </p>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">輸入 (Inputs)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">每個輸入引用一個之前的 UTXO：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`TxIn {
-  prev_txid:     32 bytes  // 引用的交易 ID
-  prev_vout:     4 bytes   // 輸出索引
-  script_sig:    VarBytes  // 解鎖腳本（傳統）
-  sequence:      4 bytes   // 序列號
-}`}
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">輸出 (Outputs)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">每個輸出定義了新的 UTXO：</p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <pre
-      class="text-[var(--text-secondary)]">
-{`TxOut {
-  value:         8 bytes   // 金額（satoshis）
-  script_pubkey: VarBytes  // 鎖定腳本
-}`}
-    </pre>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">見證資料 (Witness)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    SegWit 交易將簽名和公鑰移到見證區域。這解決了交易延展性問題，
-    並且見證資料在計算區塊權重時有折扣。
-  </p>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-6 mb-3">鎖定時間 (Locktime)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    4 個位元組，定義交易可以被包含在區塊中的最早時間。如果值小於 5 億， 表示區塊高度；否則表示 Unix
-    時間戳。
-  </p>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">交易 ID</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">比特幣有兩種交易 ID：</p>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">TXID</span>
-      <span>傳統交易 ID，對整個交易（不含見證）進行雙重 SHA256 雜湊</span>
+  <h2>輸入：花哪一顆 UTXO</h2>
+  <p>每個輸入只寫三件事：</p>
+  <ul>
+    <li>
+      <strong>outpoint</strong>：被花費的 UTXO 所在的交易 ID，加上它是那筆交易的第幾個輸出（從 0
+      起算）。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500 font-bold">WTXID</span>
-      <span>見證交易 ID，包含見證資料的雜湊（SegWit 交易）</span>
+    <li>
+      <strong>解鎖資料</strong>：舊式輸入放在 scriptSig，SegWit 與 Taproot
+      輸入放在見證裡，通常是簽名與公鑰。
+    </li>
+    <li>
+      <strong>nSequence</strong>：4 bytes，用於相對時間鎖等用途，見<a
+        href="/learn/intermediate/timelock/">時間鎖機制</a
+      >。
     </li>
   </ul>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">常見交易類型</h2>
-
-  <div class="space-y-4 mb-8">
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">P2PKH (Pay to Public Key Hash)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        傳統地址格式（以 1 開頭）。腳本要求提供公鑰和簽名，公鑰的雜湊必須匹配。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">P2SH (Pay to Script Hash)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        腳本雜湊地址（以 3 開頭）。允許複雜的花費條件，如多重簽名。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">
-        P2WPKH (Pay to Witness Public Key Hash)
-      </h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        原生 SegWit 地址（以 bc1q 開頭）。簽名在見證區域，費用更低。
-      </p>
-    </div>
-    <div class="p-4 rounded-lg border border-[var(--border-default)]">
-      <h4 class="font-semibold text-[var(--text-primary)] mb-2">P2TR (Pay to Taproot)</h4>
-      <p class="text-sm text-[var(--text-secondary)]">
-        Taproot 地址（以 bc1p 開頭）。支持 Schnorr 簽名和 MAST，隱私性更好。
-      </p>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">交易費用</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    交易費用 = 輸入總額 - 輸出總額。費用由礦工收取，用於激勵他們將交易包含在區塊中。 費用通常以
-    sat/vB（每虛擬位元組多少聰）表示。
+  <p>
+    注意輸入<strong>不寫金額</strong>。金額要回頭從被花費的那個輸出查出來，所以驗證交易需要 UTXO
+    集合；硬體錢包簽名時，也要另外拿到前一筆輸出的金額，才能確認自己付了多少手續費。
   </p>
-  <div class="p-4 rounded-lg bg-yellow-500/10 border border-yellow-500/30 mb-8">
-    <div class="flex items-start gap-3">
-      <svg
-        class="h-5 w-5 text-yellow-600 mt-0.5 flex-shrink-0"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        stroke-width="2"
-      >
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-        ></path>
-      </svg>
-      <div>
-        <h4 class="font-semibold text-yellow-700 dark:text-yellow-400">重要提醒</h4>
-        <p class="text-sm text-yellow-700/80 dark:text-yellow-400/80">
-          如果你沒有創建找零輸出，差額全部會變成交易費用！這是一個常見的錯誤，
-          可能導致損失大量比特幣。
-        </p>
+
+  <h2>輸出：金額與鎖</h2>
+  <p>
+    每個輸出只有兩個欄位：<strong>金額</strong>（8 bytes 整數，單位是 satoshi，1 BTC = 100,000,000
+    sats）和<strong>鎖定腳本</strong
+    >（scriptPubKey），規定未來誰、在什麼條件下能花它。你平常看到的「地址」就是鎖定腳本的人類可讀寫法，區塊鏈上並沒有地址這個欄位，見<a
+      href="/learn/intermediate/address-types/">地址類型詳解</a
+    >。
+  </p>
+  <p>
+    一筆普通的付款通常有兩個輸出：一個給收款人，一個<strong>找零</strong
+    >回到自己的新地址。兩者在鏈上長得一模一樣，交易本身不會標示哪個是找零。
+  </p>
+
+  <h2>手續費：沒有欄位的那一行</h2>
+  <p>
+    礦工收到的手續費 = 所有輸入的金額 − 所有輸出的金額。下面的收據讓你自己組一筆交易：勾選要花的
+    UTXO、填入付款金額、拖動費率，看錢包怎麼算出找零與手續費。試試把「寫找零輸出」關掉：
+  </p>
+
+  <VizFrame
+    label="Fig. 1"
+    title="自己組一筆交易：輸入、輸出與手續費"
+    hint="勾選、輸入、拖動"
+    tone="bitcoin"
+    caption="假設所有輸入與輸出都是 P2WPKH，簽名取 72 bytes 估算：每個輸入 272 WU、每個輸出 124 WU，固定開銷 42 WU（含 SegWit 的 marker 與 flag）。vsize = ⌈weight ÷ 4⌉。找零低於 294 sats（P2WPKH 粉塵門檻）時，錢包會把它併入手續費。"
+  >
+    <div data-tx-receipt data-coins={JSON.stringify(coins)}>
+      <div class="grid gap-6 lg:grid-cols-[1fr_1.2fr]">
+        <div class="space-y-4">
+          <fieldset>
+            <legend class="v-label">要花的 UTXO（輸入）</legend>
+            <div class="mt-2 space-y-2">
+              {
+                coins.map((c, i) => (
+                  <label class="flex min-h-[40px] items-center gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] px-3 py-2 text-[13px]">
+                    <input type="checkbox" data-coin={c.id} checked={i === 0} />
+                    <span class="text-[var(--text-primary)]">{c.label}</span>
+                    <span class="ml-auto font-mono tabular-nums text-[var(--text-primary)]">
+                      {c.sats.toLocaleString('en-US')} sats
+                    </span>
+                  </label>
+                ))
+              }
+            </div>
+          </fieldset>
+          <label class="block">
+            <span class="v-label">付給收款人（sats）</span>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value="50000"
+              data-pay
+              inputmode="numeric"
+              class="mt-2 min-h-[40px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)]"
+            />
+          </label>
+          <label class="block">
+            <span class="flex items-baseline justify-between">
+              <span class="v-label">費率</span>
+              <span class="v-stat text-sm text-[var(--text-primary)]"
+                ><span data-o="rate">5</span> sat/vB</span
+              >
+            </span>
+            <input
+              type="range"
+              min="1"
+              max="100"
+              value="5"
+              data-rate
+              class="mt-3 w-full"
+              aria-label="費率（sat/vB）"
+            />
+          </label>
+          <label class="flex items-center gap-3 text-[13px] text-[var(--text-primary)]">
+            <input type="checkbox" data-change checked />
+            寫找零輸出
+          </label>
+        </div>
+
+        <div
+          class="rounded-xl border border-[var(--border-default)] bg-[var(--bg-secondary)] p-4 text-[13px]"
+          aria-live="polite"
+        >
+          <p class="v-label">交易收據</p>
+          <table class="mt-2 w-full font-mono text-[12.5px] tabular-nums">
+            <tbody data-rows></tbody>
+          </table>
+          <p class="mt-3 text-[12px] leading-relaxed text-[var(--text-secondary)]" data-o="size">
+          </p>
+          <p class="mt-2 text-[12.5px] leading-relaxed" data-o="msg"></p>
+        </div>
       </div>
     </div>
-  </div>
+  </VizFrame>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">延伸閱讀</h2>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/books/mastering-bitcoin"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >精通比特幣</a
-        > 第 6 章：交易</span
+  <p>
+    預設的「1 個輸入、2 個輸出」是最常見的付款形狀：562 WU，也就是 141 vB；在 5 sat/vB 時手續費是
+    705 sats。多勾一顆 UTXO，交易就多 68 vB，手續費跟著漲，即使付款金額完全沒變。
+  </p>
+
+  <h2>為什麼是 vbyte：SegWit 的見證折扣</h2>
+  <p>
+    2017 年啟用的隔離見證（SegWit，BIP-141）把區塊上限從「1,000,000 bytes」改成「4,000,000
+    重量單位（WU）」。一般資料每 byte 算 4 WU，見證資料每 byte 只算 1 WU。交易的虛擬大小 vsize =
+    weight ÷ 4（無條件進位），費率就以 sat/vB 計。
+  </p>
+  <p>
+    簽名與公鑰佔了輸入的大半，搬進見證後打了四折，所以同樣花一個單簽輸入：舊式 P2PKH 約 148
+    vB，P2WPKH 約 68 vB，Taproot（P2TR）約 57.5
+    vB。用新的地址類型收款，未來花費時就比較便宜。計算細節見<a href="/tech/bitcoin-core/tx-weight/"
+      >交易重量</a
+    >與<a href="/tech/bitcoin-core/vbytes/">虛擬位元組</a>。
+  </p>
+
+  <h2>TXID 與 WTXID</h2>
+  <p>
+    交易 ID（TXID）是交易序列化後做兩次 SHA-256 的結果，但<strong>不包含見證</strong>。這是 SegWit
+    的關鍵設計：簽名可以被第三方改寫成另一種等價格式，舊格式下這會改變
+    TXID（交易延展性），讓「引用一筆還沒確認的交易」變得不可靠；把簽名移出 TXID
+    的計算範圍後，閃電網路這類預先簽好一串交易的協定才能安全運作。
+  </p>
+  <p>
+    包含見證的雜湊稱為 WTXID，用在區塊的見證承諾與節點之間的交易轉發。沒有見證的交易兩者相同。見<a
+      href="/tech/bitcoin-core/wtxid/">WTXID</a
+    >與<a href="/tech/bitcoin-core/txid-malleability/">交易延展性</a>。
+  </p>
+
+  <h2>version 與 locktime</h2>
+  <p>
+    version 目前有三個常見值：1 是最初的格式；2 讓輸入的 nSequence
+    可以當作相對時間鎖，是現代錢包的預設；3 是 Bitcoin Core 28.0 起轉發的 TRUC
+    交易，限制未確認的祖先與子孫數量，讓加速手續費更可靠（見<a
+      href="/tech/bitcoin-core/v3-transactions/">TRUC 交易</a
+    >）。
+  </p>
+  <p>
+    locktime 設定交易最早能放進哪個區塊：小於 500,000,000 表示區塊高度，否則表示 Unix 時間。Bitcoin
+    Core
+    等錢包會把它設成目前的區塊高度，讓礦工沒辦法把交易放進「重挖過去區塊」的版本裡搶手續費（防手續費狙擊，見<a
+      href="/tech/bitcoin-core/fee-sniping/">fee sniping</a
+    >）。見<a href="/learn/intermediate/timelock/">時間鎖機制</a>。
+  </p>
+
+  <h2>送出之後：mempool 與費率競爭</h2>
+  <p>
+    簽好的交易廣播給節點後，先進入各節點的
+    mempool（待確認交易池）。礦工依費率挑交易填滿區塊，所以費率決定等多久，而不是金額。Bitcoin Core
+    29.1 起，預設的最低轉發費率是 0.1 sat/vB；低於它的交易大多數節點不會轉發。
+  </p>
+  <p>
+    交易卡住時有兩種補救：用更高費率的新版本替換它（RBF），或從它的找零輸出再花一筆高費率的子交易，讓礦工一起打包（CPFP）。見<a
+      href="/learn/intermediate/rbf-cpfp/">交易加速：RBF 與 CPFP</a
+    >與<a href="/learn/intermediate/fee-estimation/">手續費估算</a>。
+  </p>
+
+  <h2>自己解碼一筆交易</h2>
+  <p>有自己的節點時，可以用 RPC 看任何一筆原始交易的欄位：</p>
+  <pre><code>{`bitcoin-cli decoderawtransaction <原始交易 hex>
+# 回傳 txid、hash（即 wtxid）、version、size、vsize、weight、locktime、
+# vin（每個輸入的 txid、vout、witness、sequence）與 vout（每個輸出的 value、scriptPubKey）`}</code></pre>
+  <p>
+    下一步：輸出上的「鎖」到底是什麼？見<a href="/learn/intermediate/script-basics/">腳本系統基礎</a
+    >。
+  </p>
+
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      Antonopoulos、Harding，《精通比特幣》第三版<a
+        href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch06_transactions.adoc"
+        target="_blank"
+        rel="noopener">第 6 章：交易</a
+      >、<a
+        href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch09_fees.adoc"
+        target="_blank"
+        rel="noopener">第 9 章：手續費</a
       >
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0141"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-141</a
-        >：隔離見證</span
-      >
+    <li>
+      <a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-141</a
+      >（隔離見證：重量與 vsize）、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0144.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-144</a
+      >（SegWit 序列化格式）
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span
-        ><a
-          href="/bips/bip-0341"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-341</a
-        >：Taproot</span
-      >
+    <li>
+      <a href="https://bitcoincore.org/en/releases/28.0/" target="_blank" rel="noopener"
+        >Bitcoin Core 28.0 release notes</a
+      >（TRUC 交易）
+    </li>
+    <li>
+      本站：<a href="/tech/bitcoin-core/transaction/">交易結構（技術版）</a>、<a
+        href="/tech/bitcoin-core/tx-weight/">交易重量</a
+      >、<a href="/tech/bitcoin-core/fees/">交易手續費</a>、<a href="/bips/bip-0141/">BIP-141</a
+      >、<a href="/bips/bip-0144/">BIP-144</a>
     </li>
   </ul>
 </ArticleLayout>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type Coin = { id: string; label: string; sats: number };
+  const IN_WU = 272;
+  const OUT_WU = 124;
+  const BASE_WU = 42; // 10 bytes × 4 + marker/flag 2
+  const DUST = 294;
+  const fmt = (n: number) => n.toLocaleString('en-US');
+
+  function mountReceipt(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const coins = JSON.parse(root.dataset.coins!) as Coin[];
+    const boxes = Array.from(root.querySelectorAll<HTMLInputElement>('[data-coin]'));
+    const pay = root.querySelector<HTMLInputElement>('[data-pay]')!;
+    const rate = root.querySelector<HTMLInputElement>('[data-rate]')!;
+    const change = root.querySelector<HTMLInputElement>('[data-change]')!;
+    const rows = root.querySelector<HTMLElement>('[data-rows]')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+
+    const row = (label: string, amt: string, strong = false, danger = false) => {
+      const tr = document.createElement('tr');
+      tr.className = 'border-t border-[var(--border-default)]';
+      const a = document.createElement('td');
+      const b = document.createElement('td');
+      a.className = 'py-1.5 pr-2 text-[var(--text-secondary)]';
+      b.className = `py-1.5 text-right ${danger ? 'text-[var(--danger-ink)]' : 'text-[var(--text-primary)]'} ${strong ? 'font-semibold' : ''}`;
+      a.textContent = label;
+      b.textContent = amt;
+      tr.append(a, b);
+      return tr;
+    };
+
+    function render() {
+      const r = Number(rate.value);
+      o('rate').textContent = String(r);
+      const ins = coins.filter((c) => boxes.find((b) => b.dataset.coin === c.id)?.checked);
+      const inSum = ins.reduce((a, c) => a + c.sats, 0);
+      const p = Math.max(0, Math.floor(Number(pay.value) || 0));
+      const out: [string, number][] = [];
+      const msg = o('msg');
+      msg.className = 'mt-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)]';
+      const tr: HTMLTableRowElement[] = [];
+      ins.forEach((c) => tr.push(row(`輸入 ${c.label}`, `${fmt(c.sats)}`)));
+      if (!ins.length) {
+        rows.replaceChildren(row('（沒有輸入）', '—'));
+        o('size').textContent = '';
+        msg.textContent = '至少要勾選一顆 UTXO：交易必須有輸入。';
+        return;
+      }
+
+      const weightFor = (nOut: number) => BASE_WU + ins.length * IN_WU + nOut * OUT_WU;
+      const vsizeFor = (nOut: number) => Math.ceil(weightFor(nOut) / 4);
+      let nOut = 1;
+      let fee: number;
+      let note = '';
+      let bad = false;
+      if (change.checked) {
+        const need = Math.ceil(vsizeFor(2) * r);
+        const ch = inSum - p - need;
+        if (ch >= DUST) {
+          nOut = 2;
+          fee = need;
+          out.push(['輸出 收款人', p], ['輸出 找零（回到自己）', ch]);
+          note = `錢包先估出 ${vsizeFor(2)} vB × ${r} sat/vB = ${fmt(need)} sats 的手續費，剩下的才寫成找零。`;
+        } else {
+          fee = inSum - p;
+          out.push(['輸出 收款人', p]);
+          note =
+            fee < Math.ceil(vsizeFor(1) * r)
+              ? ''
+              : `找零只剩 ${fmt(Math.max(ch, 0))} sats，低於粉塵門檻 ${DUST} sats，錢包把它併入手續費。`;
+        }
+      } else {
+        fee = inSum - p;
+        out.push(['輸出 收款人', p]);
+        note = '沒有找零輸出：輸入扣掉付款後剩下的全部，都成了手續費。';
+      }
+      const vs = vsizeFor(nOut);
+      const minFee = Math.ceil(vs * r);
+      if (fee < minFee) {
+        bad = true;
+        note = `輸入不夠：付款 ${fmt(p)} sats 加上至少 ${fmt(minFee)} sats 手續費，超過輸入總額 ${fmt(inSum)} sats。多勾一顆 UTXO 或降低金額。`;
+      }
+
+      tr.push(row('輸入總額', fmt(inSum), true));
+      out.forEach(([l, v]) => tr.push(row(l, fmt(v))));
+      const outSum = out.reduce((a, [, v]) => a + v, 0);
+      tr.push(row('輸出總額', fmt(outSum), true));
+      tr.push(row('手續費 = 輸入 − 輸出', bad ? '不足' : fmt(fee), true, bad || fee > minFee * 3));
+      rows.replaceChildren(...tr);
+
+      const w = weightFor(nOut);
+      o('size').textContent =
+        `${ins.length} 個輸入、${nOut} 個輸出：weight ${fmt(w)} WU → vsize ${vs} vB` +
+        (bad ? '' : `；實際費率 ${(fee / vs).toFixed(1)} sat/vB`);
+      if (!bad && fee > minFee * 3)
+        msg.className = 'mt-2 text-[12.5px] leading-relaxed text-[var(--danger-ink)]';
+      if (bad) msg.className = 'mt-2 text-[12.5px] leading-relaxed text-[var(--danger-ink)]';
+      msg.textContent = note;
+    }
+
+    const els: HTMLInputElement[] = [...boxes, pay, rate, change];
+    els.forEach((el) => el.addEventListener('input', render));
+    onTeardown(() => els.forEach((el) => el.removeEventListener('input', render)));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-tx-receipt]').forEach(mountReceipt);
+  });
+</script>

@@ -1,181 +1,365 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
+import Bc9UtxoFlow from '@/components/doc/Bc9UtxoFlow.astro';
+
+const flowInitial = [
+  { id: '3e1a…:0', owner: '小明', sats: 120_000 },
+  { id: 'b742…:1', owner: '小明', sats: 45_000 },
+  { id: '06cd…:3', owner: '小明', sats: 8_000 },
+];
+const flowSteps = [
+  {
+    title: '小明付給咖啡店 150,000 sats',
+    note: '沒有任何一顆 UTXO 夠大，錢包挑了 120,000 與 45,000 兩顆（共 165,000）。150,000 給咖啡店，13,600 找零回到小明的新地址，剩下的 1,400 沒有人寫進輸出，就成了手續費。',
+    spend: ['3e1a…:0', 'b742…:1'],
+    create: [
+      { id: '9f2c…:0', owner: '咖啡店', sats: 150_000 },
+      { id: '9f2c…:1', owner: '小明', sats: 13_600 },
+    ],
+  },
+  {
+    title: '咖啡店付給供應商 100,000 sats',
+    note: '咖啡店剛收到的那顆 UTXO 被整顆花掉：100,000 給供應商，49,300 找零，700 是手續費。注意找零輸出和付款輸出在鏈上長得一樣，外人只能猜哪一個是找零。',
+    spend: ['9f2c…:0'],
+    create: [
+      { id: 'c51b…:0', owner: '供應商', sats: 100_000 },
+      { id: 'c51b…:1', owner: '咖啡店', sats: 49_300 },
+    ],
+  },
+  {
+    title: '小明合併兩顆小額 UTXO',
+    note: '8,000 與 13,600 合併成一顆 21,000：兩個輸入、一個輸出，手續費 600。以後付款時要簽的輸入變少，但兩顆 UTXO 也從此被看出屬於同一人。',
+    spend: ['06cd…:3', '9f2c…:1'],
+    create: [{ id: 'e803…:0', owner: '小明', sats: 21_000 }],
+  },
+];
+
+// Virtual size of spending one single-sig input (same estimates as /tech/bitcoin-core/transaction/):
+// P2PKH 148 vB, P2WPKH 68 vB (272 WU), P2TR key path 57.5 vB (230 WU).
+const inputTypes = [
+  { k: 'p2wpkh', name: 'P2WPKH（bc1q…）', vb: 68 },
+  { k: 'p2tr', name: 'P2TR（bc1p…）', vb: 57.5 },
+  { k: 'p2pkh', name: 'P2PKH（1…）', vb: 148 },
+];
+const coins = [600, 2_000, 8_000, 50_000, 1_000_000];
 ---
 
 <ArticleLayout
   title="UTXO 是什麼？比特幣的找零模型"
-  description="深入理解比特幣的未花費交易輸出模型，這是比特幣與傳統帳戶模型的核心差異。"
+  description="比特幣沒有帳戶餘額，只有一顆顆未花費輸出（UTXO）：看付款怎麼產生找零、手續費從哪裡來，以及小額 UTXO 為什麼會變得不值得花。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '進階知識', href: '/learn/intermediate/' },
     { label: 'UTXO 模型' },
   ]}
   difficulty="intermediate"
-  readingTime="20 分鐘"
-  prevPage={{ title: 'HD 錢包與助記詞', href: '/learn/intermediate/hd-wallets' }}
-  nextPage={{ title: '交易結構', href: '/learn/intermediate/transaction-structure' }}
+  readingTime="10 分鐘"
+  tags={['UTXO', '找零', '手續費', '粉塵']}
+  prevPage={{ title: 'HD 錢包與助記詞', href: '/learn/intermediate/hd-wallets/' }}
+  nextPage={{
+    title: '比特幣交易長什麼樣：輸入、輸出與手續費',
+    href: '/learn/intermediate/transaction-structure/',
+  }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">什麼是 UTXO？</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    UTXO 是 "Unspent Transaction Output"（未花費交易輸出）的縮寫。
-    這是比特幣追蹤所有權的核心機制，與傳統銀行系統使用的帳戶餘額模型有根本性的不同。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 鏈上沒有「帳戶餘額」，只有一顆顆<strong>未花費交易輸出（UTXO）</strong
+      >。錢包顯示的餘額，是它能花的所有 UTXO 加總。
+    </p>
+    <p>
+      ② UTXO 只能<strong>整顆花掉</strong>：付款金額不剛好時，多的錢要寫成一個<strong
+        >找零輸出</strong
+      >回到自己手上。
+    </p>
+    <p>
+      ③ 交易裡沒有手續費欄位：<strong>輸入總額 − 輸出總額 = 手續費</strong
+      >。手續費按交易大小計，所以每顆 UTXO 都有「花掉它的成本」。
+    </p>
+  </TLDR>
+
+  <h2>餘額不是一個數字</h2>
+  <p>
+    銀行替你記一個數字：帳戶裡有多少錢。比特幣不這樣記。區塊鏈上記的是一筆筆交易，每筆交易產生若干個<strong
+      >輸出</strong
+    >，每個輸出寫著「多少 satoshi」和「誰能花」（鎖定腳本）。還沒被花掉的輸出就是 UTXO（Unspent
+    Transaction Output）。
   </p>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    你可以把 UTXO 想像成一張張的紙幣。每張紙幣有固定的面額，
-    當你想要支付時，必須使用整張紙幣，如果金額超過需要支付的數目， 你會收到找零（一個新的 UTXO）。
+  <p>
+    每顆 UTXO 用「交易 ID : 輸出編號」唯一標識，這個組合稱為 <strong>outpoint</strong
+    >。錢包掃描區塊鏈、找出所有鎖給自己金鑰的
+    UTXO，加總起來就是你看到的餘額。這也是為什麼同一組助記詞匯入另一個錢包，餘額會一樣：餘額從來不存在錢包裡，而是每次從鏈上算出來的。
   </p>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">UTXO vs 帳戶模型</h2>
-  <div class="not-prose mb-8 overflow-x-auto">
+  <h2>像付現金一樣：整張付、再找零</h2>
+  <p>
+    UTXO 很像紙鈔。要付 150 元，手上只有 120 元和 45
+    元兩張，就兩張都拿出去，再找回零錢。不同的是，比特幣的「找零」由你自己寫：交易要明確列出一個付回自己地址的輸出。下圖一步步看三筆交易怎麼改變
+    UTXO 集合：
+  </p>
+
+  <Bc9UtxoFlow
+    label="Fig. 1"
+    title="三筆交易，UTXO 集合怎麼變"
+    initial={flowInitial}
+    steps={flowSteps}
+    caption="金額單位為 sats，交易 ID 為示意。每一步：被花費的 UTXO 從集合消失，新輸出加入；輸入總額減輸出總額就是該筆交易的手續費。"
+  />
+
+  <p>
+    看最後一欄的合計：每走一步，集合總額就少一點，少掉的正是手續費，由打包該區塊的礦工透過 coinbase
+    交易領走。
+  </p>
+
+  <h2>忘了寫找零會怎樣</h2>
+  <p>
+    如果小明在第一步只寫了給咖啡店的 150,000 sats，沒有寫找零輸出，那 15,000 sats
+    的差額就全部變成手續費，交易一旦確認就拿不回來。共識規則不會阻止這件事，因為「輸入大於輸出」本來就是付手續費的方式。正常的錢包都會自動產生找零；只有在手動組交易、或使用來路不明的工具時才需要特別小心。
+  </p>
+
+  <h2>UTXO 和帳戶模型差在哪</h2>
+  <p>以太坊等系統採用帳戶模型：狀態是每個帳戶的餘額與 nonce。兩種設計各有取捨：</p>
+  <div class="not-prose my-6 overflow-x-auto">
     <table
-      class="w-full text-sm border border-[var(--border-default)] rounded-lg overflow-hidden"
-      aria-label="UTXO 模型與帳戶模型的特性比較：餘額追蹤、隱私性、並行處理、驗證效率"
+      class="w-full border border-[var(--border-default)] text-sm"
+      aria-label="UTXO 模型與帳戶模型比較"
     >
       <thead class="bg-[var(--bg-secondary)]">
         <tr>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]"
-            >UTXO 模型（比特幣）</th
-          >
-          <th scope="col" class="px-4 py-3 text-left text-[var(--text-primary)]"
-            >帳戶模型（銀行/以太坊）</th
-          >
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]"></th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">UTXO（比特幣）</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">帳戶模型</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody class="text-[var(--text-secondary)]">
         <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">餘額追蹤</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">計算所有 UTXO 的總和</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">直接存儲餘額數字</td>
+          <td class="px-3 py-2 text-[var(--text-primary)]">狀態</td>
+          <td class="px-3 py-2">一組未花費輸出</td>
+          <td class="px-3 py-2">每個帳戶的餘額與 nonce</td>
         </tr>
         <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">隱私性</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">較好（可使用多個地址）</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">較差（所有交易關聯同一帳戶）</td>
+          <td class="px-3 py-2 text-[var(--text-primary)]">防雙花</td>
+          <td class="px-3 py-2">輸入引用的 outpoint 必須還在 UTXO 集合裡</td>
+          <td class="px-3 py-2">nonce 必須依序遞增、餘額足夠</td>
         </tr>
         <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">並行處理</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">天然支持（不同 UTXO 獨立）</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">需要處理 nonce 順序</td>
+          <td class="px-3 py-2 text-[var(--text-primary)]">驗證</td>
+          <td class="px-3 py-2">不同 UTXO 的交易互不影響，可平行檢查</td>
+          <td class="px-3 py-2">同一帳戶的交易必須排序</td>
         </tr>
         <tr class="border-t border-[var(--border-default)]">
-          <td class="px-4 py-3 text-[var(--text-secondary)]">驗證效率</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">只需驗證輸入的 UTXO</td>
-          <td class="px-4 py-3 text-[var(--text-secondary)]">需要知道當前狀態</td>
+          <td class="px-3 py-2 text-[var(--text-primary)]">地址</td>
+          <td class="px-3 py-2">每次收款、找零都可以用新地址</td>
+          <td class="px-3 py-2">通常一直使用同一個地址</td>
+        </tr>
+        <tr class="border-t border-[var(--border-default)]">
+          <td class="px-3 py-2 text-[var(--text-primary)]">查餘額</td>
+          <td class="px-3 py-2">加總屬於你的 UTXO</td>
+          <td class="px-3 py-2">直接讀帳戶</td>
         </tr>
       </tbody>
     </table>
   </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">UTXO 的生命週期</h2>
-  <div class="space-y-4 mb-8">
-    <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--bg-secondary)]">
-      <div
-        class="w-8 h-8 rounded-full bg-green-500 text-white flex items-center justify-center font-bold text-sm"
-      >
-        1
-      </div>
-      <div>
-        <h3 class="font-semibold text-[var(--text-primary)]">創建</h3>
-        <p class="text-sm text-[var(--text-secondary)]">
-          當一筆交易被確認，它的輸出就成為新的 UTXO。這些 UTXO 被「鎖定」在特定的腳本條件下。
-        </p>
-      </div>
-    </div>
-    <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--bg-secondary)]">
-      <div
-        class="w-8 h-8 rounded-full bg-bitcoin-500 text-white flex items-center justify-center font-bold text-sm"
-      >
-        2
-      </div>
-      <div>
-        <h3 class="font-semibold text-[var(--text-primary)]">存在</h3>
-        <p class="text-sm text-[var(--text-secondary)]">
-          UTXO 存在於 UTXO 集合中，等待被花費。全節點維護這個集合來驗證新交易。
-        </p>
-      </div>
-    </div>
-    <div class="flex items-start gap-4 p-4 rounded-lg bg-[var(--bg-secondary)]">
-      <div
-        class="w-8 h-8 rounded-full bg-red-500 text-white flex items-center justify-center font-bold text-sm"
-      >
-        3
-      </div>
-      <div>
-        <h3 class="font-semibold text-[var(--text-primary)]">花費</h3>
-        <p class="text-sm text-[var(--text-secondary)]">
-          當 UTXO 被用作交易輸入時，它就被「銷毀」了。你必須提供滿足鎖定條件的「解鎖腳本」。
-        </p>
-      </div>
-    </div>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">實際範例</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-    假設 Alice 想要發送 0.3 BTC 給 Bob，而她有以下 UTXO：
+  <p>
+    中本聰在白皮書第 9 節〈Combining and Splitting
+    Value〉就描述了這個設計：交易可以有多個輸入與輸出，通常是一個付款輸出加一個找零輸出。
   </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>UTXO 1: 0.2 BTC</span>
+
+  <h2>每顆 UTXO 都有「花掉它的成本」</h2>
+  <p>
+    手續費按交易佔用的區塊空間（vbyte）計算，與金額無關。每多花一顆 UTXO，交易就多一個輸入：一個
+    P2WPKH 輸入約 68 vB，P2TR 約 57.5 vB，舊式 P2PKH 約 148 vB。費率乘上這個大小，就是花掉這顆 UTXO
+    要付的錢。費率高的時候，小額 UTXO 可能比它本身還貴：
+  </p>
+
+  <VizFrame
+    label="Fig. 2"
+    title="這顆 UTXO 還值得花嗎？"
+    hint="拖動費率"
+    tone="bitcoin"
+    caption="輸入大小為單簽常見估算值（ECDSA 簽名取 72 bytes、Schnorr 64 bytes），只計輸入本身，不含交易的固定開銷與輸出。費率高低隨區塊空間需求變動，這裡的數字只是示範。"
+  >
+    <div data-spend-cost data-types={JSON.stringify(inputTypes)} data-coins={JSON.stringify(coins)}>
+      <div class="grid gap-5 sm:grid-cols-2">
+        <label class="block">
+          <span class="flex items-baseline justify-between">
+            <span class="v-label">費率</span>
+            <span class="v-stat text-sm text-[var(--text-primary)]"
+              ><span data-o="rate">20</span> sat/vB</span
+            >
+          </span>
+          <input
+            type="range"
+            min="1"
+            max="200"
+            value="20"
+            data-rate
+            class="mt-3 w-full"
+            aria-label="費率（sat/vB）"
+          />
+        </label>
+        <div role="group" aria-label="輸入類型" class="flex flex-wrap items-end gap-2">
+          {
+            inputTypes.map((t, i) => (
+              <button
+                type="button"
+                class="v-btn"
+                data-type={t.k}
+                aria-pressed={i === 0 ? 'true' : 'false'}
+              >
+                {t.name}
+              </button>
+            ))
+          }
+        </div>
+      </div>
+      <p class="mt-4 text-[13px] text-[var(--text-secondary)]">
+        花掉一個輸入約 <span class="v-stat text-[var(--text-primary)]" data-o="vb">68</span> vB × 費率
+        =
+        <span class="v-stat text-[var(--text-primary)]" data-o="cost">1,360</span> sats
+      </p>
+      <ul class="mt-3 grid list-none gap-2 !pl-0 sm:grid-cols-2 lg:grid-cols-3" data-list></ul>
+    </div>
+  </VizFrame>
+
+  <p>
+    這就是為什麼錢包會建議在費率低的時候<strong>合併</strong>小額 UTXO（Fig. 1
+    的第三步），也是為什麼節點有<strong>粉塵（dust）</strong
+    >門檻：金額小到花掉它不划算的輸出，Bitcoin Core 預設不轉發。門檻以 <code>-dustrelayfee</code
+    >（預設 3 sat/vB）計算，P2PKH 是 546 sats、P2WPKH 是 294 sats、P2TR 是 330 sats，算法見<a
+      href="/tech/bitcoin-core/dust/">粉塵限制</a
+    >。
+  </p>
+
+  <h2>錢包怎麼挑 UTXO</h2>
+  <p>
+    付款時從一堆 UTXO 中挑出一組當輸入，稱為<strong>選幣</strong>（coin
+    selection）。目標互相拉扯：手續費要低（輸入越少越好）、最好剛好湊滿而不需要找零、又不要把不同來源的
+    UTXO 混在一起暴露關聯。Bitcoin Core 會同時跑幾種演算法，再挑「浪費」最少的結果。概念見<a
+      href="/learn/intermediate/coin-selection/">選幣策略</a
+    >，演算法細節見<a href="/tech/bitcoin-core/coin-selection/">選幣演算法</a>。
+  </p>
+
+  <h2>隱私：UTXO 會說話</h2>
+  <p>
+    同一筆交易的所有輸入，外人通常會假設屬於同一人；付款輸出與找零輸出也常能從金額、地址類型猜出來。三個習慣能減少洩漏：
+  </p>
+  <ul>
+    <li>
+      每次收款用新地址，不要重複使用地址（見<a href="/tech/bitcoin-core/address-reuse/">地址重用</a
+      >）。
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>UTXO 2: 0.15 BTC</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-bitcoin-500">•</span>
-      <span>UTXO 3: 0.1 BTC</span>
+    <li>不同來源的 UTXO（例如交易所提款與私人收款）盡量不要放進同一筆交易。</li>
+    <li>
+      需要手動控制時，用錢包的 Coin Control 功能指定輸入（見<a
+        href="/tech/bitcoin-core/coin-control/">Coin Control</a
+      >）。
     </li>
   </ul>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    Alice 需要選擇足夠的 UTXO 來支付 0.3 BTC 加上交易費用。她可以使用 UTXO 1 和 UTXO 2（總計 0.35
-    BTC）， 然後創建兩個輸出：
-  </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">→</span>
-      <span>給 Bob: 0.3 BTC</span>
-    </li>
-    <li class="flex items-start gap-2">
-      <span class="text-blue-500">→</span>
-      <span>找零給自己: 0.0499 BTC（扣除 0.0001 BTC 交易費）</span>
-    </li>
-  </ul>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">UTXO 集合</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    所有未花費的 UTXO 組成了「UTXO 集合」。這個集合是驗證新交易的關鍵資料結構。
-    當一筆交易聲稱要花費某個 UTXO 時，節點會檢查這個 UTXO 是否存在於集合中。
+  <h2>節點怎麼保存 UTXO 集合</h2>
+  <p>
+    驗證新交易時，全節點只需要知道「這個 outpoint
+    還沒被花」以及它的金額與鎖定腳本，所以每個全節點都維護一份完整的 UTXO
+    集合，存在本機的資料庫裡，並把常用部分快取在記憶體中。每顆 UTXO
+    在被花掉之前都要被所有節點保存，這也是社群在意「UTXO 膨脹」的原因。儲存方式見<a
+      href="/tech/bitcoin-core/utxo-set/">UTXO 集合</a
+    >。
   </p>
-  <div class="p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30 mb-8">
-    <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-      <strong>有趣的事實：</strong> 比特幣的 UTXO 集合規模在上億個輸出的量級，資料庫佔用數 GB 到十多 GB（隨時間與實作而變）。全節點需要將此集合保存在快速存儲中以高效驗證交易。
-    </p>
-  </div>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-8 mb-4">UTXO 管理最佳實踐</h2>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">合併小額 UTXO</strong
-        >：當交易費用較低時，合併多個小額 UTXO 以降低未來的費用</span
-      >
+  <p>
+    下一步：UTXO 怎麼被寫進一筆交易、手續費怎麼算，見<a
+      href="/learn/intermediate/transaction-structure/">比特幣交易長什麼樣：輸入、輸出與手續費</a
+    >。
+  </p>
+
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      中本聰，<a href="https://bitcoin.org/bitcoin.pdf" target="_blank" rel="noopener"
+        >Bitcoin: A Peer-to-Peer Electronic Cash System</a
+      >，第 9 節 Combining and Splitting Value
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">避免 dust</strong>：不要創建太小的
-        UTXO（通常小於 546 satoshis），它們的花費成本可能超過價值</span
-      >
+    <li>
+      Antonopoulos、Harding，《精通比特幣》第三版<a
+        href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch06_transactions.adoc"
+        target="_blank"
+        rel="noopener">第 6 章：交易</a
+      >（<a href="/books/mastering-bitcoin-3rd/">本站介紹</a>）
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-green-500">✓</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">隱私考量</strong
-        >：使用新地址接收找零，避免地址重用</span
+    <li>
+      Bitcoin Core 原始碼：<a
+        href="https://github.com/bitcoin/bitcoin/blob/master/src/policy/policy.cpp"
+        target="_blank"
+        rel="noopener">src/policy/policy.cpp</a
+      >（<code>GetDustThreshold</code>，粉塵門檻）
+    </li>
+    <li>
+      本站：<a href="/tech/bitcoin-core/utxo/">UTXO 模型（技術版）</a>、<a
+        href="/tech/bitcoin-core/utxo-set/">UTXO 集合</a
+      >、<a href="/tech/bitcoin-core/dust/">粉塵限制</a>、<a
+        href="/tech/bitcoin-core/coin-selection/">選幣演算法</a
       >
     </li>
   </ul>
 </ArticleLayout>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  type InType = { k: string; name: string; vb: number };
+  const fmt = (n: number) => n.toLocaleString('en-US');
+
+  function mountSpendCost(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const types = JSON.parse(root.dataset.types!) as InType[];
+    const coins = JSON.parse(root.dataset.coins!) as number[];
+    const rate = root.querySelector<HTMLInputElement>('[data-rate]')!;
+    const btns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-type]'));
+    const list = root.querySelector<HTMLElement>('[data-list]')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    let type = types[0];
+
+    function render() {
+      const r = Number(rate.value);
+      const cost = Math.ceil(type.vb * r);
+      o('rate').textContent = String(r);
+      o('vb').textContent = String(type.vb);
+      o('cost').textContent = fmt(cost);
+      list.replaceChildren(
+        ...coins.map((v) => {
+          const net = v - cost;
+          const share = Math.min(100, (cost / v) * 100);
+          const li = document.createElement('li');
+          li.className = 'rounded-xl border p-3 text-[13px]';
+          li.style.borderColor = net <= 0 ? 'var(--danger)' : 'var(--border-default)';
+          li.style.background = 'var(--bg-secondary)';
+          const verdict =
+            net <= 0 ? '花掉它要倒貼' : share >= 10 ? `手續費吃掉 ${share.toFixed(0)}%` : '划算';
+          li.innerHTML = `<span class="block font-mono text-base tabular-nums text-[var(--text-primary)]">${fmt(v)} sats</span>
+            <span class="block font-mono text-xs text-[var(--text-secondary)]">實得 ${fmt(net)} sats</span>
+            <span class="mt-1 block text-xs ${net <= 0 ? 'text-[var(--danger-ink)]' : 'text-[var(--text-secondary)]'}">${verdict}</span>`;
+          return li;
+        })
+      );
+    }
+
+    const onRate = () => render();
+    rate.addEventListener('input', onRate);
+    btns.forEach((b) =>
+      b.addEventListener('click', () => {
+        type = types.find((t) => t.k === b.dataset.type) ?? types[0];
+        btns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        render();
+      })
+    );
+    onTeardown(() => rate.removeEventListener('input', onRate));
+    render();
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-spend-cost]').forEach(mountSpendCost);
+  });
+</script>

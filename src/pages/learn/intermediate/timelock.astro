@@ -1,237 +1,508 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
+
+const modes = [
+  { k: 'height', name: '絕對・區塊高度' },
+  { k: 'date', name: '絕對・日期' },
+  { k: 'blocks', name: '相對・區塊數' },
+  { k: 'secs', name: '相對・天數' },
+];
 ---
 
 <ArticleLayout
   title="時間鎖機制"
-  description="時間鎖讓你可以鎖定比特幣直到未來某個時間點，是閃電網路和智能合約的核心技術。"
+  description="時間鎖讓一筆比特幣在某個高度、日期之前，或確認後一段時間內無法花費：認識 nLockTime、nSequence、CLTV 與 CSV，並自己把期限換算成交易裡的數值。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '進階知識', href: '/learn/intermediate/' },
     { label: '時間鎖機制' },
   ]}
   difficulty="intermediate"
-  readingTime="15 分鐘"
-  prevPage={{ title: '上一篇：多簽錢包', href: '/learn/intermediate/multisig' }}
-  nextPage={{ title: '進入深入技術', href: '/learn/advanced/' }}
+  readingTime="12 分鐘"
+  tags={['時間鎖', 'nLockTime', 'nSequence', 'CLTV', 'CSV', 'BIP-65', 'BIP-68']}
+  prevPage={{ title: '多簽錢包入門', href: '/learn/intermediate/multisig/' }}
+  nextPage={{ title: '手續費估算', href: '/learn/intermediate/fee-estimation/' }}
 >
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">時間鎖概述</h2>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    比特幣有多種時間鎖機制，讓交易或輸出在特定條件下才能被花費。 這些機制是構建複雜智能合約的基礎。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 時間鎖讓一筆錢在<strong>某個條件到期之前不能花</strong
+      >。期限用區塊高度或時間表示，由全網節點依共識規則強制執行，不靠任何第三方。
+    </p>
+    <p>
+      ② 有兩種期限：<strong>絕對</strong>（某個高度或日期之後）與<strong>相對</strong>（這顆 UTXO
+      被確認之後，再等多少區塊或多少時間）。
+    </p>
+    <p>
+      ③
+      有兩層：交易欄位（nLockTime、nSequence）由花費者自己設定；腳本操作碼（CLTV、CSV）寫在輸出上，強迫<strong
+        >任何人</strong
+      >想花它都得設定足夠的鎖。閃電網路就建立在後者之上。
+    </p>
+  </TLDR>
+
+  <h2>時間鎖解決什麼問題</h2>
+  <p>
+    一般的比特幣只要有簽名就能立刻花。但很多約定需要「時間」這個條件：通道的對手方作弊時，你需要一段時間反應；繼承人只有在本人長期沒動作時才能取得資金；兩條鏈互換時，對方不配合就要能在期限後把錢拿回來。
+  </p>
+  <p>
+    時間鎖把「時間到了沒」變成每個節點都能檢查的規則。節點看的是區塊鏈本身的高度與區塊時間，而不是哪台伺服器的時鐘，所以沒有人能提早解鎖。
   </p>
 
-  <div class="not-prose mb-8 overflow-x-auto">
-    <table
-      class="w-full text-sm"
-      aria-label="時間鎖機制概述：nLockTime、CLTV、nSequence、CSV 的類型和層級"
-    >
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">機制</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">類型</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">層級</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">BIP</th>
+  <h2>絕對與相對</h2>
+  <ul>
+    <li>
+      <strong>絕對時間鎖</strong>：「區塊高度 1,050,000 之後」或「2027 年 1 月 1
+      日之後」。不管這筆錢何時收到，期限都是同一個點。
+    </li>
+    <li>
+      <strong>相對時間鎖</strong>：「這顆 UTXO 確認後再等 144 個區塊（約一天）」。期限從 UTXO
+      上鏈那一刻起算，適合「某件事發生之後，再給一段反應時間」。
+    </li>
+  </ul>
+  <p>
+    相對時間鎖在 2016
+    年才加入（BIP-68、112），它讓閃電網路這類「先簽好、晚點才廣播」的協定成為可能：你不知道通道何時會被關閉，但可以規定「關閉後要等多久才能領」。
+  </p>
+
+  <h2>兩層：交易欄位與腳本操作碼</h2>
+  <div class="not-prose my-6 overflow-x-auto">
+    <table class="w-full border border-[var(--border-default)] text-sm" aria-label="四種時間鎖">
+      <thead class="bg-[var(--bg-secondary)]">
+        <tr>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]"></th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">絕對</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">相對</th>
         </tr>
       </thead>
       <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">nLockTime</td>
-          <td class="py-2">絕對</td>
-          <td class="py-2">交易</td>
-          <td class="py-2">原始</td>
+        <tr class="border-t border-[var(--border-default)]">
+          <td class="px-3 py-2 text-[var(--text-primary)]">交易層（花費者設定）</td>
+          <td class="px-3 py-2"><code>nLockTime</code>：交易最後 4 bytes</td>
+          <td class="px-3 py-2"
+            ><code>nSequence</code>：每個輸入各一個（BIP-68，交易 version ≥ 2）</td
+          >
         </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">CLTV</td>
-          <td class="py-2">絕對</td>
-          <td class="py-2">腳本</td>
-          <td class="py-2"><a href="/bips/bip-0065" class="text-bitcoin-500">BIP-65</a></td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">nSequence</td>
-          <td class="py-2">相對</td>
-          <td class="py-2">交易</td>
-          <td class="py-2"><a href="/bips/bip-0068" class="text-bitcoin-500">BIP-68</a></td>
-        </tr>
-        <tr>
-          <td class="py-2">CSV</td>
-          <td class="py-2">相對</td>
-          <td class="py-2">腳本</td>
-          <td class="py-2"><a href="/bips/bip-0112" class="text-bitcoin-500">BIP-112</a></td>
+        <tr class="border-t border-[var(--border-default)]">
+          <td class="px-3 py-2 text-[var(--text-primary)]">腳本層（寫在輸出上）</td>
+          <td class="px-3 py-2"
+            ><code>OP_CHECKLOCKTIMEVERIFY</code>（CLTV，BIP-65，2015 年 12 月啟用）</td
+          >
+          <td class="px-3 py-2"
+            ><code>OP_CHECKSEQUENCEVERIFY</code>（CSV，BIP-112，2016 年 7 月啟用）</td
+          >
         </tr>
       </tbody>
     </table>
   </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">絕對時間鎖</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">nLockTime</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    nLockTime 是交易欄位，指定交易在特定區塊高度或時間之前不能被包含在區塊中。
+  <p>
+    差別在於<strong>誰受約束</strong>。nLockTime
+    是你替自己的交易設的：在期限前這筆交易不能上鏈，但你隨時可以另簽一筆沒有鎖的交易花同一筆錢。CLTV
+    與 CSV 則寫在輸出的鎖定腳本裡：它們檢查「花費交易的 nLockTime／nSequence
+    是否設得夠大」，交易欄位再由共識規則檢查是否已經到期。兩層一起運作，鎖才真正鎖得住。
   </p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>值 &lt; 500,000,000：解釋為區塊高度</li>
-    <li>值 ≥ 500,000,000：解釋為 UNIX 時間戳</li>
-    <li>可被繞過：收款人可以簽署新交易忽略鎖定</li>
-  </ul>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">
-    OP_CHECKLOCKTIMEVERIFY (CLTV)
-  </h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    CLTV 是腳本操作碼，在腳本層面強制執行時間鎖。與 nLockTime 不同，它無法被繞過。
+  <h2>把期限換算成交易裡的數值</h2>
+  <p>
+    四種鎖最後都是一個 32
+    位元的整數，但編碼方式不同。選一種鎖、輸入期限，看它在交易與腳本裡要寫成什麼：
   </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
+
+  <VizFrame
+    label="Fig. 1"
+    title="時間鎖編碼器"
+    hint="選類型、輸入期限"
+    tone="bitcoin"
+    caption="nLockTime 小於 500,000,000 表示區塊高度，否則表示 Unix 時間（與前 11 個區塊時間戳的中位數 MTP 比較）。nSequence 的相對鎖：bit 22 為 0 時低 16 位元是區塊數，為 1 時是 512 秒的單位數，上限都是 65,535。日期以 UTC 00:00 計；區塊數換算時間以平均 10 分鐘一個區塊估計，實際可能較快或較慢。"
   >
-    <p class="text-[var(--text-tertiary)] mb-2"># 資金在區塊 800000 之後才能被花費</p>
-    <p class="text-[var(--text-secondary)]">&lt;800000&gt; OP_CHECKLOCKTIMEVERIFY OP_DROP</p>
-    <p class="text-[var(--text-secondary)]">&lt;pubkey&gt; OP_CHECKSIG</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">相對時間鎖</h2>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">nSequence (BIP-68)</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    nSequence 欄位被重新定義，可以指定輸入必須等待其父輸出被確認後的一段時間。
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)]"
-  >
-    <div class="grid md:grid-cols-2 gap-4 text-sm">
-      <div>
-        <p class="font-semibold text-[var(--text-primary)] mb-2">區塊計數模式</p>
-        <p class="text-[var(--text-secondary)]">位元 22 = 0</p>
-        <p class="text-[var(--text-tertiary)]">值 = 區塊數（最大 65535）</p>
+    <div data-lock-enc>
+      <div class="flex flex-wrap gap-2" role="group" aria-label="時間鎖類型">
+        {
+          modes.map((m, i) => (
+            <button
+              type="button"
+              class="v-btn"
+              data-mode={m.k}
+              aria-pressed={i === 2 ? 'true' : 'false'}
+            >
+              {m.name}
+            </button>
+          ))
+        }
       </div>
-      <div>
-        <p class="font-semibold text-[var(--text-primary)] mb-2">時間計數模式</p>
-        <p class="text-[var(--text-secondary)]">位元 22 = 1</p>
-        <p class="text-[var(--text-tertiary)]">值 × 512 秒</p>
+      <label class="mt-4 block" data-wrap="num">
+        <span class="v-label" data-o="label">等待的區塊數</span>
+        <input
+          type="number"
+          min="0"
+          step="1"
+          value="144"
+          data-num
+          inputmode="decimal"
+          class="mt-2 min-h-[40px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)]"
+        />
+      </label>
+      <label class="mt-4 block hidden" data-wrap="date">
+        <span class="v-label">解鎖日期（UTC）</span>
+        <input
+          type="date"
+          value="2027-01-01"
+          data-date
+          class="mt-2 min-h-[40px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-sm text-[var(--text-primary)]"
+        />
+      </label>
+
+      <div class="mt-5 grid gap-3 text-[13px] sm:grid-cols-2" aria-live="polite">
+        <div class="rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-4">
+          <p class="v-label" data-o="field">nSequence（這個輸入）</p>
+          <p class="v-stat mt-1 text-lg text-[var(--accent-ink)]" data-o="dec">144</p>
+          <p class="mt-1 font-mono text-[12px] text-[var(--text-secondary)]" data-o="hex">
+            0x00000090
+          </p>
+        </div>
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-4">
+          <p class="v-label">寫進鎖定腳本</p>
+          <p class="v-stat mt-1 break-all text-[12.5px] text-[var(--text-primary)]" data-o="script">
+          </p>
+        </div>
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-4 sm:col-span-2">
+          <p class="v-label">意思是</p>
+          <p class="mt-1 text-[13px] leading-relaxed text-[var(--text-primary)]" data-o="means"></p>
+          <p class="mt-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)]" data-o="req">
+          </p>
+        </div>
       </div>
     </div>
-  </div>
+  </VizFrame>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">
-    OP_CHECKSEQUENCEVERIFY (CSV)
-  </h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    CSV 在腳本中驗證 nSequence，使相對時間鎖成為強制性的花費條件。
+  <p>
+    試試「相對・天數」輸入 400：超過 65,535 × 512 秒（約 388
+    天）的上限，相對時間鎖就表達不了。更長的期限只能用絕對時間鎖。逐條檢查 CLTV、CSV
+    是否通過的互動圖，見技術版的<a href="/tech/bitcoin-core/timelock/">時間鎖</a>。
   </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <p class="text-[var(--text-tertiary)] mb-2"># 輸出確認後等待 144 區塊才能花費</p>
-    <p class="text-[var(--text-secondary)]">&lt;144&gt; OP_CHECKSEQUENCEVERIFY OP_DROP</p>
-    <p class="text-[var(--text-secondary)]">&lt;pubkey&gt; OP_CHECKSIG</p>
-  </div>
 
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">實際應用</h2>
+  <h2>區塊高度還是時間？</h2>
+  <p>
+    兩者都行，但多數協定偏好<strong>區塊高度</strong
+    >：它是整數、單調遞增，不會有時區或時鐘誤差的問題。代價是無法精確對應到日曆：區塊平均約 10
+    分鐘一個，但個別區塊的間隔差異很大，一天可能比 144 個多或少不少。
+  </p>
+  <p>
+    用時間時，節點比較的不是區塊自己寫的時間戳，而是前 11 個區塊時間戳的<strong>中位數</strong
+    >（median time
+    past，MTP，BIP-113）。礦工能在一定範圍內調整時間戳，取中位數讓它難以操縱；副作用是 MTP
+    通常比真實時間晚約一小時，所以時間型的鎖會比你預期的晚一點解開。見<a
+      href="/tech/bitcoin-core/median-time-past/">Median Time Past</a
+    >。
+  </p>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">閃電網路</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">閃電網路大量使用時間鎖：</p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li><strong>CSV</strong>：撤銷機制中的懲罰窗口</li>
-    <li><strong>CLTV</strong>：HTLC 的超時退款</li>
+  <h2>實際用在哪裡</h2>
+  <ul>
+    <li>
+      <strong>閃電網路</strong>：單方面關閉通道時，你自己的那份錢要等一段 CSV 延遲（<code
+        >to_self_delay</code
+      >）才能領，讓對手方有時間拿出你作弊的證據；轉送付款的 HTLC 則用絕對時間鎖設定逾時。見<a
+        href="/tech/lightning/htlc/">HTLC</a
+      >。
+    </li>
+    <li>
+      <strong>繼承與備援</strong
+      >：「本人隨時能花；輸出確認約一年後，備援金鑰也能花」。本人只要定期把錢轉到新輸出，計時就會重新開始。
+    </li>
+    <li>
+      <strong>保管庫（vault）</strong
+      >：熱錢包的提款必須等一段時間才生效，期間發現異常可以用冷錢包金鑰攔截。
+    </li>
+    <li>
+      <strong>防手續費狙擊</strong>：Bitcoin Core 等錢包會把一般交易的 nLockTime
+      設成目前高度，讓它無法被放進「重挖過去區塊」的版本裡，降低礦工改寫歷史搶手續費的動機。見<a
+        href="/tech/bitcoin-core/fee-sniping/">fee sniping</a
+      >。
+    </li>
+  </ul>
+  <p>這些條件寫成腳本大致長這樣（繼承範例）：</p>
+  <pre><code>{`OP_IF
+    <本人公鑰> OP_CHECKSIG
+OP_ELSE
+    <52560> OP_CHECKSEQUENCEVERIFY OP_DROP   # 52,560 個區塊 ≈ 365 天
+    <備援公鑰> OP_CHECKSIG
+OP_ENDIF`}</code></pre>
+  <p>
+    腳本怎麼執行見<a href="/learn/intermediate/script-basics/">腳本系統基礎</a>；實務上多用
+    Miniscript 的
+    <code>after(n)</code>（絕對）與 <code>older(n)</code>（相對）描述條件，見<a
+      href="/learn/advanced/miniscript/">Miniscript</a
+    >。
+  </p>
+
+  <h2>使用前要知道的事</h2>
+  <ul>
+    <li>
+      <strong>未到期的交易無法廣播</strong>：nLockTime 還沒到的交易，節點不會接受進
+      mempool。你得自己保存這筆已簽好的交易，到期後再廣播。
+    </li>
+    <li>
+      <strong>私鑰仍要保管好</strong
+      >：時間鎖只限制「何時能花」，不限制「誰能花」。到期之後，持有金鑰的人就能花。
+    </li>
+    <li>
+      <strong>相對鎖需要 version 2</strong>：交易 version 小於 2 時，nSequence
+      不會被當成相對時間鎖。
+    </li>
+    <li>
+      <strong>先在 regtest 或 signet 測試</strong>：regtest
+      可以隨意產生區塊，幾秒內就能驗證時間鎖邏輯；鎖錯了的主網資金，只能等到期。
+    </li>
   </ul>
 
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">
-    HTLC（雜湊時間鎖定合約）
-  </h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    HTLC 結合雜湊鎖和時間鎖，是原子交換和閃電網路支付的核心。
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-  >
-    <p class="text-[var(--text-secondary)]">OP_IF</p>
-    <p class="text-[var(--text-secondary)]"># 接收者用原像領取</p>
-    <p class="text-[var(--text-secondary)]">OP_HASH160 &lt;hash&gt; OP_EQUALVERIFY</p>
-    <p class="text-[var(--text-secondary)]">&lt;receiver_pubkey&gt; OP_CHECKSIG</p>
-    <p class="text-[var(--text-secondary)]">OP_ELSE</p>
-    <p class="text-[var(--text-secondary)]"># 超時後發送者可退款</p>
-    <p class="text-[var(--text-secondary)]">&lt;timeout&gt; OP_CHECKLOCKTIMEVERIFY OP_DROP</p>
-    <p class="text-[var(--text-secondary)]">&lt;sender_pubkey&gt; OP_CHECKSIG</p>
-    <p class="text-[var(--text-secondary)]">OP_ENDIF</p>
-  </div>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">繼承規劃</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">使用時間鎖可以創建「死人開關」：</p>
-  <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-    <li>正常情況：你可以隨時花費</li>
-    <li>1 年不活動後：繼承人可以花費</li>
-    <li>定期「心跳」交易重置計時器</li>
-  </ul>
-
-  <h3 class="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-3">儲蓄鎖定</h3>
-  <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-    鎖定比特幣直到未來日期，防止衝動消費：
-  </p>
-  <div
-    class="not-prose mb-6 p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm"
-  >
-    <p class="text-[var(--text-tertiary)]"># 鎖定到 2030 年</p>
-    <p class="text-[var(--text-secondary)]">&lt;1893456000&gt; OP_CHECKLOCKTIMEVERIFY OP_DROP</p>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">CLTV vs CSV</h2>
-  <div class="not-prose mb-6 overflow-x-auto">
-    <table
-      class="w-full text-sm"
-      aria-label="CLTV 與 CSV 比較：時間類型、參考點、用途和閃電網路應用"
-    >
-      <thead>
-        <tr class="border-b border-[var(--border-default)]">
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">特性</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">CLTV</th>
-          <th scope="col" class="text-left py-2 text-[var(--text-primary)]">CSV</th>
-        </tr>
-      </thead>
-      <tbody class="text-[var(--text-secondary)]">
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">時間類型</td>
-          <td class="py-2">絕對（固定點）</td>
-          <td class="py-2">相對（等待期）</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">參考點</td>
-          <td class="py-2">區塊高度/時間戳</td>
-          <td class="py-2">輸入確認時間</td>
-        </tr>
-        <tr class="border-b border-[var(--border-default)]">
-          <td class="py-2">用途</td>
-          <td class="py-2">到期日、HTLC 超時</td>
-          <td class="py-2">懲罰窗口、冷卻期</td>
-        </tr>
-        <tr>
-          <td class="py-2">閃電網路</td>
-          <td class="py-2">退款路徑</td>
-          <td class="py-2">撤銷機制</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">注意事項</h2>
-  <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-    <li class="flex items-start gap-2">
-      <span class="text-yellow-500">△</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">區塊時間不精確</strong>：比特幣區塊平均 10
-        分鐘，但可能有較大波動</span
-      >
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      <a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0065.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-65</a
+      >（CLTV）、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0068.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-68</a
+      >（nSequence 相對鎖）、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0112.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-112</a
+      >（CSV）、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0113.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-113</a
+      >（MTP）
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-yellow-500">△</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">時間戳使用 MTP</strong>：Median Time Past，過去
-        11 個區塊的中位數時間</span
-      >
+    <li>
+      Antonopoulos、Harding，《精通比特幣》第三版<a
+        href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch07_authorization-authentication.adoc"
+        target="_blank"
+        rel="noopener">第 7 章：授權與驗證</a
+      >（時間鎖一節）
     </li>
-    <li class="flex items-start gap-2">
-      <span class="text-yellow-500">△</span>
-      <span
-        ><strong class="text-[var(--text-primary)]">鎖定後無法提前</strong>：時間鎖是不可逆的</span
+    <li>
+      <a
+        href="https://github.com/lightning/bolts/blob/master/03-transactions.md"
+        target="_blank"
+        rel="noopener">BOLT 3</a
+      >（閃電網路交易格式：<code>to_self_delay</code> 與 HTLC 輸出）
+    </li>
+    <li>
+      本站：<a href="/tech/bitcoin-core/timelock/">時間鎖（技術版）</a>、<a
+        href="/tech/bitcoin-core/op-cltv/">OP_CHECKLOCKTIMEVERIFY</a
+      >、<a href="/tech/bitcoin-core/op-csv/">OP_CHECKSEQUENCEVERIFY</a>、<a
+        href="/tech/bitcoin-core/nsequence/">nSequence</a
+      >、<a href="/bips/bip-0065/">BIP-65</a>、<a href="/bips/bip-0068/">BIP-68</a>、<a
+        href="/bips/bip-0112/">BIP-112</a
       >
     </li>
   </ul>
 </ArticleLayout>
+
+<script>
+  import { onTeardown } from '@/lib/ec';
+
+  const THRESHOLD = 500_000_000;
+  const MAX16 = 0xffff;
+  const TYPE_FLAG = 1 << 22;
+  const fmt = (n: number) => n.toLocaleString('en-US');
+  const hex32 = (n: number) => '0x' + (n >>> 0).toString(16).padStart(8, '0');
+  const days = (blocks: number) => {
+    const d = (blocks * 10) / 1440;
+    return d < 1 ? `約 ${Math.round(blocks * 10)} 分鐘` : `約 ${d.toFixed(d < 10 ? 1 : 0)} 天`;
+  };
+
+  type Out = {
+    field: string;
+    value: number | null;
+    script: string;
+    means: string;
+    req: string;
+    err?: string;
+  };
+
+  function encode(mode: string, num: number, dateStr: string): Out {
+    if (mode === 'height') {
+      const h = Math.floor(num);
+      if (!Number.isFinite(h) || h < 1)
+        return {
+          field: 'nLockTime',
+          value: null,
+          script: '',
+          means: '',
+          req: '',
+          err: '請輸入正整數高度。',
+        };
+      if (h >= THRESHOLD)
+        return {
+          field: 'nLockTime',
+          value: null,
+          script: '',
+          means: '',
+          req: '',
+          err: `${fmt(h)} 已達 500,000,000，會被解讀成 Unix 時間而不是高度。`,
+        };
+      return {
+        field: 'nLockTime（交易）',
+        value: h,
+        script: `<${h}> OP_CHECKLOCKTIMEVERIFY OP_DROP`,
+        means: `這筆交易最早只能放進高度 ${fmt(h + 1)} 的區塊。${h === 1_050_000 ? '（1,050,000 也是下一次減半的高度。）' : ''}`,
+        req: '另外要求：至少一個輸入的 nSequence 不是 0xffffffff，否則 nLockTime 會被忽略。',
+      };
+    }
+    if (mode === 'date') {
+      const t = Date.parse(`${dateStr}T00:00:00Z`);
+      if (!Number.isFinite(t))
+        return {
+          field: 'nLockTime',
+          value: null,
+          script: '',
+          means: '',
+          req: '',
+          err: '請選擇日期。',
+        };
+      const s = Math.floor(t / 1000);
+      if (s < THRESHOLD || s > 0xffffffff)
+        return {
+          field: 'nLockTime',
+          value: null,
+          script: '',
+          means: '',
+          req: '',
+          err: '日期必須在 1985-11-05 之後、2106-02-07 之前，才落在 nLockTime 的時間範圍內。',
+        };
+      return {
+        field: 'nLockTime（交易）',
+        value: s,
+        script: `<${s}> OP_CHECKLOCKTIMEVERIFY OP_DROP`,
+        means: `Unix 時間 ${fmt(s)}（${dateStr} 00:00 UTC）。交易要等到前一個區塊的 MTP 超過這個時間才能上鏈，通常比實際時間晚約一小時。`,
+        req: '另外要求：至少一個輸入的 nSequence 不是 0xffffffff。',
+      };
+    }
+    if (mode === 'blocks') {
+      const b = Math.floor(num);
+      if (!Number.isFinite(b) || b < 0)
+        return {
+          field: 'nSequence',
+          value: null,
+          script: '',
+          means: '',
+          req: '',
+          err: '請輸入 0 以上的整數。',
+        };
+      if (b > MAX16)
+        return {
+          field: 'nSequence',
+          value: null,
+          script: '',
+          means: '',
+          req: '',
+          err: `${fmt(b)} 個區塊超過上限 65,535（${days(MAX16)}）。更長的期限請改用絕對時間鎖。`,
+        };
+      return {
+        field: 'nSequence（這個輸入）',
+        value: b,
+        script: `<${b}> OP_CHECKSEQUENCEVERIFY OP_DROP`,
+        means: `被花費的 UTXO 確認後，要再過 ${fmt(b)} 個區塊（${days(b)}）這個輸入才有效。`,
+        req: '另外要求：交易 version ≥ 2；bit 31（停用旗標）與 bit 22（類型旗標）都是 0。',
+      };
+    }
+    // relative, time-based: units of 512 seconds
+    const d = num;
+    if (!Number.isFinite(d) || d < 0)
+      return {
+        field: 'nSequence',
+        value: null,
+        script: '',
+        means: '',
+        req: '',
+        err: '請輸入 0 以上的天數。',
+      };
+    const units = Math.ceil((d * 86400) / 512);
+    if (units > MAX16)
+      return {
+        field: 'nSequence',
+        value: null,
+        script: '',
+        means: '',
+        req: '',
+        err: `需要 ${fmt(units)} 個 512 秒單位，超過上限 65,535（約 ${((MAX16 * 512) / 86400).toFixed(1)} 天）。更長的期限請改用絕對時間鎖。`,
+      };
+    const v = (TYPE_FLAG | units) >>> 0;
+    const real = (units * 512) / 86400;
+    return {
+      field: 'nSequence（這個輸入）',
+      value: v,
+      script: `<${v}> OP_CHECKSEQUENCEVERIFY OP_DROP`,
+      means: `bit 22 = 1 表示時間單位；低 16 位元 = ${fmt(units)} 個 512 秒 = ${fmt(units * 512)} 秒（約 ${real.toFixed(2)} 天，無條件進位到 512 秒的倍數）。從 UTXO 確認起，以 MTP 計時。`,
+      req: '另外要求：交易 version ≥ 2；bit 31（停用旗標）是 0。',
+    };
+  }
+
+  function mountEnc(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const btns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mode]'));
+    const num = root.querySelector<HTMLInputElement>('[data-num]')!;
+    const date = root.querySelector<HTMLInputElement>('[data-date]')!;
+    const wrapNum = root.querySelector<HTMLElement>('[data-wrap="num"]')!;
+    const wrapDate = root.querySelector<HTMLElement>('[data-wrap="date"]')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    const defaults: Record<string, [string, string]> = {
+      height: ['目標區塊高度', '1050000'],
+      blocks: ['等待的區塊數', '144'],
+      secs: ['等待的天數（可含小數）', '30'],
+    };
+    let mode = 'blocks';
+
+    function render() {
+      const r = encode(mode, Number(num.value), date.value);
+      o('field').textContent = r.field;
+      if (r.err || r.value === null) {
+        o('dec').textContent = '—';
+        o('hex').textContent = '';
+        o('script').textContent = '—';
+        o('means').textContent = r.err ?? '';
+        o('means').style.color = 'var(--danger-ink)';
+        o('req').textContent = '';
+        return;
+      }
+      o('means').style.color = '';
+      o('dec').textContent = fmt(r.value);
+      o('hex').textContent = hex32(r.value);
+      o('script').textContent = r.script;
+      o('means').textContent = r.means;
+      o('req').textContent = r.req;
+    }
+
+    function setMode(m: string) {
+      mode = m;
+      btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+      wrapDate.classList.toggle('hidden', m !== 'date');
+      wrapNum.classList.toggle('hidden', m === 'date');
+      if (defaults[m]) {
+        o('label').textContent = defaults[m][0];
+        num.value = defaults[m][1];
+        num.step = m === 'secs' ? 'any' : '1';
+      }
+      render();
+    }
+
+    btns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode!)));
+    num.addEventListener('input', render);
+    date.addEventListener('input', render);
+    onTeardown(() => {
+      num.removeEventListener('input', render);
+      date.removeEventListener('input', render);
+    });
+    setMode('blocks');
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-lock-enc]').forEach(mountEnc);
+  });
+</script>

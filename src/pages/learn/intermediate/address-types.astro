@@ -1,288 +1,477 @@
 ---
 import ArticleLayout from '@/layouts/ArticleLayout.astro';
+import TLDR from '@/components/ui/TLDR.astro';
+import VizFrame from '@/components/viz/VizFrame.astro';
+import Bc8AddressTypes from '@/components/doc/Bc8AddressTypes.astro';
+
+// Example addresses: well-known published examples / BIP test vectors.
+const presets = [
+  { name: '1…', addr: '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2' },
+  { name: '3…', addr: '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy' },
+  { name: 'bc1q…（短）', addr: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq' },
+  {
+    name: 'bc1q…（長）',
+    addr: 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3',
+  },
+  { name: 'bc1p…', addr: 'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr' },
+  { name: '打錯一個字', addr: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdp' },
+  { name: '測試網', addr: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx' },
+];
+
+const rows = [
+  ['1…', 'P2PKH', 'Base58Check', '2009，原始設計', '單一公鑰的雜湊'],
+  ['3…', 'P2SH', 'Base58Check', '2012，BIP-16', '一段腳本的雜湊（多簽、相容型 SegWit）'],
+  ['bc1q…（42 字元）', 'P2WPKH', 'Bech32', '2017，BIP-141／173', '單一公鑰的雜湊，簽名放見證'],
+  ['bc1q…（62 字元）', 'P2WSH', 'Bech32', '2017，BIP-141／173', '一段腳本的 SHA-256'],
+  ['bc1p…（62 字元）', 'P2TR', 'Bech32m', '2021，BIP-341／350', '一把調整過的公鑰（可藏腳本樹）'],
+];
 ---
 
 <ArticleLayout
   title="地址類型詳解"
-  description="了解比特幣不同地址類型：P2PKH、P2SH、P2WPKH、P2WSH、P2TR 的區別與演進。"
+  description="1、3、bc1q、bc1p 開頭的地址各代表哪一種鎖定腳本：貼上任何地址看它的類型與校驗結果，比較花費成本，並知道新錢包該用哪一種。"
   breadcrumbs={[
     { label: '學習', href: '/learn/' },
     { label: '進階知識', href: '/learn/intermediate/' },
     { label: '地址類型詳解' },
   ]}
   difficulty="intermediate"
-  readingTime="15 分鐘"
-  prevPage={{ title: '返回進階知識', href: '/learn/intermediate/' }}
-  nextPage={{ title: '下一篇：UTXO 模型', href: '/learn/intermediate/utxo-model' }}
+  readingTime="12 分鐘"
+  tags={['地址', 'P2PKH', 'P2SH', 'SegWit', 'Taproot', 'Bech32', 'Bech32m']}
+  prevPage={{ title: '腳本系統基礎', href: '/learn/intermediate/script-basics/' }}
+  nextPage={{ title: '多簽錢包入門', href: '/learn/intermediate/multisig/' }}
 >
-  <p class="text-xl text-[var(--text-secondary)] mb-8">
-    從 1 開頭到 bc1p 開頭，比特幣地址經歷了多次演進。了解每種地址類型的特點和用途。
+  <TLDR tone="bitcoin">
+    <p>
+      ① 區塊鏈上沒有「地址」，只有<strong>鎖定腳本</strong
+      >。地址是把腳本的關鍵內容（公鑰雜湊、腳本雜湊或公鑰）加上版本與校驗碼後的編碼。
+    </p>
+    <p>
+      ② 看開頭就知道類型：<code>1</code> 是 P2PKH，<code>3</code> 是 P2SH，<code>bc1q</code> 是 SegWit
+      v0，<code>bc1p</code> 是 Taproot。打錯字幾乎一定會被校驗碼抓到。
+    </p>
+    <p>
+      ③ 類型決定日後花費的成本：同樣一個單簽輸入，Taproot 約 57.5 vB，舊式 P2PKH 約 148
+      vB。新錢包優先用
+      <code>bc1p</code> 或 <code>bc1q</code>。
+    </p>
+  </TLDR>
+
+  <h2>地址只是腳本的寫法</h2>
+  <p>
+    上一章看到，每個輸出都鎖著一段腳本（scriptPubKey）。直接把這串位元組交給別人付款既長又容易出錯，所以錢包把它編碼成<strong
+      >地址</strong
+    >：只保留會變的部分（例如 20 bytes
+    的公鑰雜湊），加上一個表示類型的版本，再附上校驗碼。付款方的錢包收到地址後，反過來解碼、重建出完整的鎖定腳本，寫進交易輸出。
+  </p>
+  <p>
+    所以地址的「類型」其實就是鎖定腳本的類型。比特幣十多年來新增過幾種腳本，每次新增也帶來新的地址格式：
+  </p>
+  <div class="not-prose my-6 overflow-x-auto">
+    <table class="w-full border border-[var(--border-default)] text-sm" aria-label="五種標準地址">
+      <thead class="bg-[var(--bg-secondary)]">
+        <tr>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">開頭</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">類型</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">編碼</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">啟用</th>
+          <th scope="col" class="px-3 py-2 text-left text-[var(--text-primary)]">承諾的內容</th>
+        </tr>
+      </thead>
+      <tbody class="text-[var(--text-secondary)]">
+        {
+          rows.map(([p, t, e, y, c]) => (
+            <tr class="border-t border-[var(--border-default)]">
+              <td class="px-3 py-2 font-mono text-[var(--text-primary)]">{p}</td>
+              <td class="px-3 py-2">{t}</td>
+              <td class="px-3 py-2">{e}</td>
+              <td class="px-3 py-2">{y}</td>
+              <td class="px-3 py-2">{c}</td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+  <p>
+    另外還有一種過渡格式 <strong>P2SH-P2WPKH</strong>：把 SegWit 包在 P2SH 裡，地址以 <code>3</code>
+    開頭，讓還不認得 <code>bc1</code> 的舊錢包也能付款。它從外表看不出和一般 P2SH 的差別。
   </p>
 
-  <div class="prose prose-lg prose-zh dark:prose-invert max-w-none">
-    <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">地址類型一覽</h2>
+  <h2>貼上一個地址，看它是什麼</h2>
+  <p>
+    下面的工具在你的瀏覽器裡解碼地址：驗證校驗碼、判斷網路與類型，並還原出它代表的鎖定腳本。可以貼上自己的收款地址試試（不會傳送到任何地方），或按範例；「打錯一個字」只改了最後一個字元：
+  </p>
 
-    <div class="not-prose mb-8 overflow-x-auto">
-      <table class="w-full text-sm" aria-label="比特幣地址類型一覽">
-        <thead>
-          <tr class="border-b border-[var(--border-default)]">
-            <th scope="col" class="text-left py-3 px-2 text-[var(--text-primary)]">類型</th>
-            <th scope="col" class="text-left py-3 px-2 text-[var(--text-primary)]">前綴</th>
-            <th scope="col" class="text-left py-3 px-2 text-[var(--text-primary)]">年份</th>
-            <th scope="col" class="text-left py-3 px-2 text-[var(--text-primary)]">BIP</th>
-          </tr>
-        </thead>
-        <tbody class="text-[var(--text-secondary)]">
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-3 px-2">P2PKH (Legacy)</td>
-            <td class="py-3 px-2 font-mono">1...</td>
-            <td class="py-3 px-2">2009</td>
-            <td class="py-3 px-2">-</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-3 px-2">P2SH</td>
-            <td class="py-3 px-2 font-mono">3...</td>
-            <td class="py-3 px-2">2012</td>
-            <td class="py-3 px-2">BIP-16</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-3 px-2">P2WPKH (Native SegWit)</td>
-            <td class="py-3 px-2 font-mono">bc1q...</td>
-            <td class="py-3 px-2">2017</td>
-            <td class="py-3 px-2">BIP-141/173</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-3 px-2">P2WSH</td>
-            <td class="py-3 px-2 font-mono">bc1q...（較長）</td>
-            <td class="py-3 px-2">2017</td>
-            <td class="py-3 px-2">BIP-141</td>
-          </tr>
-          <tr>
-            <td class="py-3 px-2">P2TR (Taproot)</td>
-            <td class="py-3 px-2 font-mono">bc1p...</td>
-            <td class="py-3 px-2">2021</td>
-            <td class="py-3 px-2">BIP-341/350</td>
-          </tr>
-        </tbody>
-      </table>
+  <VizFrame
+    label="Fig. 1"
+    title="地址解碼器"
+    hint="貼上或選範例"
+    tone="bitcoin"
+    caption="Base58Check 地址驗證 4 bytes 的雙重 SHA-256 校驗碼；bc1／tb1／bcrt1 地址依 BIP-173 與 BIP-350 驗證，見證版本 0 必須用 Bech32、版本 1 以上必須用 Bech32m。範例取自 BIP-173 與 BIP-86 的測試向量與常見公開範例。"
+  >
+    <div data-addr-id data-presets={JSON.stringify(presets)}>
+      <label class="block">
+        <span class="v-label">比特幣地址</span>
+        <input
+          type="text"
+          data-addr
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="off"
+          aria-label="比特幣地址"
+          class="mt-2 min-h-[40px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)]"
+        />
+      </label>
+      <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="範例地址">
+        {
+          presets.map((p) => (
+            <button type="button" class="v-btn" data-preset={p.addr}>
+              {p.name}
+            </button>
+          ))
+        }
+      </div>
+      <dl class="mt-5 grid gap-3 text-[13px] sm:grid-cols-2" aria-live="polite">
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+          <dt class="v-label">校驗</dt>
+          <dd class="v-stat mt-1 text-[var(--text-primary)]" data-o="check">—</dd>
+        </div>
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+          <dt class="v-label">網路</dt>
+          <dd class="v-stat mt-1 text-[var(--text-primary)]" data-o="net">—</dd>
+        </div>
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+          <dt class="v-label">類型</dt>
+          <dd class="v-stat mt-1 text-[var(--text-primary)]" data-o="type">—</dd>
+        </div>
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-3">
+          <dt class="v-label">編碼</dt>
+          <dd class="v-stat mt-1 text-[var(--text-primary)]" data-o="enc">—</dd>
+        </div>
+        <div class="rounded-xl bg-[var(--bg-secondary)] p-3 sm:col-span-2">
+          <dt class="v-label">還原的鎖定腳本（scriptPubKey）</dt>
+          <dd
+            class="v-stat mt-1 break-all text-[12.5px] leading-relaxed text-[var(--text-primary)]"
+            data-o="spk"
+          >
+            —
+          </dd>
+          <dd
+            class="mt-1 break-all font-mono text-[11.5px] text-[var(--text-tertiary)]"
+            data-o="hex"
+          >
+          </dd>
+        </div>
+      </dl>
+      <p class="mt-3 text-[12.5px] leading-relaxed text-[var(--text-secondary)]" data-o="note"></p>
     </div>
+  </VizFrame>
 
-    <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">P2PKH — Legacy 地址</h2>
-    <div
-      class="not-prose mb-4 p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-    >
-      <p class="text-[var(--text-secondary)]">1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2</p>
-    </div>
-    <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-      Pay to Public Key Hash 是比特幣最早的標準地址格式。地址是公鑰雜湊的 Base58Check 編碼。
-    </p>
-    <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-      <li>
-        前綴：<code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">1</code>（主網）
-      </li>
-      <li>編碼：Base58Check</li>
-      <li>特點：最廣泛支援，但交易費用較高</li>
-      <li>
-        腳本：<code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded text-xs"
-          >OP_DUP OP_HASH160 &lt;pubKeyHash&gt; OP_EQUALVERIFY OP_CHECKSIG</code
-        >
-      </li>
-    </ul>
+  <h2>校驗碼：打錯字為什麼不會寄丟</h2>
+  <p>
+    <strong>Base58Check</strong>（<code>1…</code>、<code>3…</code>）拿掉了容易看錯的 <code>0</code
+    >、<code>O</code>、<code>I</code>、<code>l</code>，並在尾端附上 4 bytes 的雙重 SHA-256
+    校驗碼。隨機打錯時，校驗碼剛好還對的機率約四十億分之一。
+  </p>
+  <p>
+    <strong>Bech32</strong>（<code>bc1q…</code>，BIP-173）全部小寫、只用 32 個字元，校驗碼是 BCH
+    碼：保證抓出任何不超過 4 個字元的錯誤，也更適合 QR code 與口頭唸出。但它有一個弱點：地址結尾是
+    <code>p</code> 時，在前面插入或刪除 <code>q</code> 可能不會被發現。SegWit v0 的長度固定，長度不對就會被拒絕，所以沒事；Taproot
+    以後的版本允許其他長度，於是 BIP-350 換了一個校驗常數，成為 <strong>Bech32m</strong>（<code
+      >bc1p…</code
+    >）。
+  </p>
+  <p>
+    校驗碼保護的是「打錯字」，不保護「貼錯地址」。剪貼簿被惡意程式換掉時，新地址的校驗碼完全正確，所以付款前務必在硬體錢包或另一個畫面上核對開頭與結尾幾個字元。
+  </p>
 
-    <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">P2SH — 腳本雜湊</h2>
-    <div
-      class="not-prose mb-4 p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-    >
-      <p class="text-[var(--text-secondary)]">3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy</p>
-    </div>
-    <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-      Pay to Script Hash 允許將複雜腳本壓縮為 20
-      位元組雜湊。發送者只需知道雜湊，不需要了解完整腳本。
-    </p>
-    <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-      <li>
-        前綴：<code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">3</code>（主網）
-      </li>
-      <li>用途：多簽、嵌套 SegWit (P2SH-P2WPKH)</li>
-      <li>優點：隱藏複雜腳本，發送者體驗一致</li>
-      <li>
-        參考：<a
-          href="/bips/bip-0016"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-16</a
-        >
-      </li>
-    </ul>
+  <h2>類型決定以後要付多少手續費</h2>
+  <p>
+    收款時用哪種地址，決定了<strong>將來花掉這筆錢</strong
+    >時輸入有多大。差別主要來自兩件事：解鎖資料放在 scriptSig（每 byte 算 4 個重量單位）還是見證（每
+    byte 只算 1 個），以及簽名是 ECDSA 還是較短的 Schnorr：
+  </p>
 
-    <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">P2WPKH — Native SegWit</h2>
-    <div
-      class="not-prose mb-4 p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-    >
-      <p class="text-[var(--text-secondary)]">bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq</p>
-    </div>
-    <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-      SegWit 版本 0 的原生單簽地址。使用 Bech32 編碼，以 bc1q 開頭。
-    </p>
-    <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-      <li>
-        前綴：<code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">bc1q</code>（主網）
-      </li>
-      <li>編碼：Bech32</li>
-      <li>
-        優點：
-        <ul class="ml-4 mt-2 space-y-1">
-          <li>- 交易費用比 P2PKH 低約 38%</li>
-          <li>- 地址全小寫，不易出錯</li>
-          <li>- 更好的錯誤檢測能力</li>
-        </ul>
-      </li>
-      <li>
-        參考：<a
-          href="/bips/bip-0141"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-141</a
-        >、<a
-          href="/bips/bip-0173"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-173</a
-        >
-      </li>
-    </ul>
+  <Bc8AddressTypes label="Fig. 2" />
 
-    <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">
-      P2WSH — SegWit 腳本雜湊
-    </h2>
-    <div
-      class="not-prose mb-4 p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-    >
-      <p class="text-[var(--text-secondary)]">
-        bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3
-      </p>
-    </div>
-    <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-      SegWit 版本 0 的腳本雜湊地址，用於多簽和複雜腳本。使用 32 位元組雜湊（比 P2SH 的 20
-      位元組更安全）。
-    </p>
-    <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-      <li>
-        前綴：<code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">bc1q</code>（較長，62
-        字符）
-      </li>
-      <li>用途：Native SegWit 多簽、HTLC</li>
-      <li>安全性：使用 SHA256（32 位元組）而非 HASH160（20 位元組）</li>
-    </ul>
+  <p>
+    手續費按 vB 計算，所以在 20 sat/vB 時，花一個 P2PKH 輸入約 2,960 sats，P2TR 只要約 1,150
+    sats。UTXO 越多、費率越高，差距越明顯。交易大小的算法見<a
+      href="/learn/intermediate/transaction-structure/">比特幣交易長什麼樣</a
+    >。
+  </p>
 
-    <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">P2TR — Taproot</h2>
-    <div
-      class="not-prose mb-4 p-3 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-default)] font-mono text-sm overflow-x-auto"
-    >
-      <p class="text-[var(--text-secondary)]">
-        bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297
-      </p>
-    </div>
-    <p class="text-[var(--text-secondary)] leading-relaxed mb-6">
-      SegWit 版本 1，使用 Schnorr 簽章和 MAST（Merkelized Alternative Script Trees）。
-      這是目前最先進的地址類型。
-    </p>
-    <ul class="space-y-2 text-[var(--text-secondary)] mb-6">
-      <li>
-        前綴：<code class="px-1 bg-neutral-100 dark:bg-neutral-800 rounded">bc1p</code>（主網）
-      </li>
-      <li>編碼：Bech32m</li>
-      <li>
-        優點：
-        <ul class="ml-4 mt-2 space-y-1">
-          <li>- 更好的隱私性（多簽看起來像單簽）</li>
-          <li>- 更低的複雜腳本費用</li>
-          <li>- 支援更先進的智能合約</li>
-          <li>- 批量驗證更高效</li>
-        </ul>
-      </li>
-      <li>
-        參考：<a
-          href="/bips/bip-0340"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-340</a
-        >、<a
-          href="/bips/bip-0341"
-          class="text-bitcoin-700 underline decoration-bitcoin-700/50 hover:decoration-bitcoin-700"
-          >BIP-341</a
-        >
-      </li>
-    </ul>
+  <h2>新錢包該用哪一種</h2>
+  <ul>
+    <li>
+      <strong>bc1p（P2TR）</strong
+      >：單簽花費最便宜；多簽或複雜條件在大家同意時也只顯示一個簽名，外觀和單簽一樣，隱私較好。BIP-86
+      定義了單簽 Taproot 錢包的衍生路徑。
+    </li>
+    <li>
+      <strong>bc1q（P2WPKH）</strong>：支援最廣的 SegWit 格式，花費成本只比 P2TR 多一點。BIP-84
+      定義了它的衍生路徑。
+    </li>
+    <li>
+      <strong>3…（P2SH-P2WPKH）</strong>：只在付款方的軟體不認得 <code>bc1</code> 時才需要。
+    </li>
+    <li><strong>1…（P2PKH）</strong>：仍然有效，可以正常收付，但花費最貴，新錢包沒有理由再用。</li>
+  </ul>
+  <p>
+    換地址類型不需要換助記詞：同一組助記詞依不同的衍生路徑產生各類型的地址，見<a
+      href="/learn/intermediate/hd-wallets/">HD 錢包與助記詞</a
+    >。舊錢包裡的幣也不必急著搬，只是以後花它們時手續費較高。
+  </p>
 
-    <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">該使用哪種地址？</h2>
+  <h2>常見問題</h2>
+  <p>
+    <strong>測試網地址長什麼樣？</strong>測試網與 signet 用 <code>tb1</code>（SegWit）、<code
+      >m</code
+    >／<code>n</code>（P2PKH）、<code>2</code>（P2SH）；regtest 用 <code>bcrt1</code
+    >。主網錢包會拒絕這些地址，反之亦然，所以不會意外把真幣付到測試網。
+  </p>
+  <p>
+    <strong>地址可以重複使用嗎？</strong
+    >技術上可以，但不建議：同一個地址收到的所有付款都會被連結在一起，任何知道這個地址的人都能看到你的收款紀錄與餘額。HD
+    錢包每次收款都會給一個新地址，見<a href="/tech/bitcoin-core/address-reuse/">地址重用</a>。
+  </p>
+  <p>
+    <strong>付錯地址能撤回嗎？</strong
+    >不能。交易確認後沒有任何人能撤銷；格式正確但沒有人持有私鑰的地址，裡面的幣就永遠無法花費。
+  </p>
 
-    <div class="not-prose mb-8 p-4 rounded-lg bg-bitcoin-500/10 border border-bitcoin-500/30">
-      <p class="text-sm text-bitcoin-700 dark:text-bitcoin-400">
-        <strong>推薦：</strong> 新用戶應優先使用 <strong>bc1q</strong>（P2WPKH）或 <strong
-          >bc1p</strong
-        >（P2TR）地址。 這些地址費用最低，且被大多數現代錢包和交易所支援。
-      </p>
-    </div>
+  <p>
+    下一步：一把鑰匙不夠安全時，可以要求多把金鑰共同簽名，見<a href="/learn/intermediate/multisig/"
+      >多簽錢包入門</a
+    >。
+  </p>
 
-    <ul class="space-y-3 text-[var(--text-secondary)] mb-6">
-      <li class="flex items-start gap-2">
-        <span class="text-green-500">✓</span>
-        <span
-          ><strong class="text-[var(--text-primary)]">日常使用</strong>：P2WPKH (bc1q) 或 P2TR
-          (bc1p)</span
-        >
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-green-500">✓</span>
-        <span><strong class="text-[var(--text-primary)]">多簽錢包</strong>：P2WSH 或 P2TR</span>
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-yellow-500">△</span>
-        <span
-          ><strong class="text-[var(--text-primary)]">最大相容性</strong>：P2SH-P2WPKH (3 開頭)</span
-        >
-      </li>
-      <li class="flex items-start gap-2">
-        <span class="text-red-500">✗</span>
-        <span
-          ><strong class="text-[var(--text-primary)]">避免使用</strong>：P2PKH (1 開頭) 除非必要</span
-        >
-      </li>
-    </ul>
-
-    <h2 class="text-2xl font-bold text-[var(--text-primary)] mt-12 mb-4">費用比較</h2>
-    <p class="text-[var(--text-secondary)] leading-relaxed mb-4">
-      以典型的 1-input-2-output 交易為例：
-    </p>
-    <div class="not-prose mb-6 overflow-x-auto">
-      <table class="w-full text-sm" aria-label="不同地址類型的交易費用比較">
-        <thead>
-          <tr class="border-b border-[var(--border-default)]">
-            <th scope="col" class="text-left py-3 px-2 text-[var(--text-primary)]">地址類型</th>
-            <th scope="col" class="text-left py-3 px-2 text-[var(--text-primary)]">交易大小</th>
-            <th scope="col" class="text-left py-3 px-2 text-[var(--text-primary)]">相對費用</th>
-          </tr>
-        </thead>
-        <tbody class="text-[var(--text-secondary)]">
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-3 px-2">P2PKH</td>
-            <td class="py-3 px-2">~226 vbytes</td>
-            <td class="py-3 px-2">100%</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-3 px-2">P2SH-P2WPKH</td>
-            <td class="py-3 px-2">~167 vbytes</td>
-            <td class="py-3 px-2">~74%</td>
-          </tr>
-          <tr class="border-b border-[var(--border-default)]">
-            <td class="py-3 px-2">P2WPKH</td>
-            <td class="py-3 px-2">~141 vbytes</td>
-            <td class="py-3 px-2">~62%</td>
-          </tr>
-          <tr>
-            <td class="py-3 px-2">P2TR</td>
-            <td class="py-3 px-2">~154 vbytes</td>
-            <td class="py-3 px-2">~68%</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
+  <h2>延伸閱讀與來源</h2>
+  <ul>
+    <li>
+      Antonopoulos、Harding，《精通比特幣》第三版<a
+        href="https://github.com/bitcoinbook/bitcoinbook/blob/develop/ch04_keys.adoc"
+        target="_blank"
+        rel="noopener">第 4 章：金鑰與地址</a
+      >
+    </li>
+    <li>
+      <a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-173</a
+      >（Bech32）、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-350</a
+      >（Bech32m）
+    </li>
+    <li>
+      <a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0016.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-16</a
+      >（P2SH）、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-341</a
+      >（Taproot）
+    </li>
+    <li>
+      <a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-84</a
+      >、<a
+        href="https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki"
+        target="_blank"
+        rel="noopener">BIP-86</a
+      >（P2WPKH 與 P2TR 單簽錢包的衍生路徑）
+    </li>
+    <li>
+      本站：<a href="/tech/bitcoin-core/addresses/">地址類型（技術版）</a>、<a
+        href="/tech/bitcoin-core/bech32/">Bech32 與 Bech32m</a
+      >、<a href="/tech/bitcoin-core/base58/">Base58Check</a>、<a href="/bips/bip-0173/">BIP-173</a
+      >、<a href="/bips/bip-0350/">BIP-350</a>
+    </li>
+  </ul>
 </ArticleLayout>
+
+<script>
+  import { decodeSegwit } from '@/components/doc/Bp3Bech32';
+  import { sha256, hex } from '@/lib/btc-keys';
+
+  const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+  function b58decode(s: string): Uint8Array | null {
+    let n = 0n;
+    for (const c of s) {
+      const i = B58.indexOf(c);
+      if (i < 0) return null;
+      n = n * 58n + BigInt(i);
+    }
+    const bytes: number[] = [];
+    while (n > 0n) {
+      bytes.unshift(Number(n & 0xffn));
+      n >>= 8n;
+    }
+    for (const c of s) {
+      if (c !== '1') break;
+      bytes.unshift(0);
+    }
+    return Uint8Array.from(bytes);
+  }
+
+  type Result = {
+    ok: boolean;
+    check: string;
+    net?: string;
+    type?: string;
+    enc?: string;
+    spk?: string;
+    spkHex?: string;
+    note?: string;
+  };
+
+  const NETS: Record<string, string> = { bc: '主網', tb: '測試網／signet', bcrt: 'regtest' };
+  const B58V: Record<number, [string, string, 'pkh' | 'sh']> = {
+    0x00: ['主網', 'P2PKH', 'pkh'],
+    0x05: ['主網', 'P2SH', 'sh'],
+    0x6f: ['測試網', 'P2PKH', 'pkh'],
+    0xc4: ['測試網', 'P2SH', 'sh'],
+  };
+
+  async function identify(raw: string): Promise<Result> {
+    const s = raw.trim();
+    if (!s) return { ok: false, check: '—' };
+    if (/^(bc|tb|bcrt)1/i.test(s)) {
+      const r = decodeSegwit(s, '350', ['bc', 'tb', 'bcrt']);
+      if (!r.ok) return { ok: false, check: '無效', note: r.error };
+      const { hrp, version, program, enc, spk } = r.s;
+      const len = program.length;
+      const ph = program.map((b) => b.toString(16).padStart(2, '0')).join('');
+      let type = `見證版本 ${version}（尚未定義）`;
+      let asm = `OP_${version} <${len} bytes>`;
+      let note = '這個見證版本目前沒有花費規則，付到這裡的錢任何人都可能花掉。不要付款到這種地址。';
+      if (version === 0 && len === 20) {
+        type = 'P2WPKH（SegWit v0）';
+        asm = `OP_0 <20 bytes 公鑰雜湊 ${ph}>`;
+        note = '單簽 SegWit：花費時見證放簽名與公鑰。';
+      } else if (version === 0 && len === 32) {
+        type = 'P2WSH（SegWit v0）';
+        asm = `OP_0 <32 bytes 腳本雜湊 ${ph}>`;
+        note = '鎖給一段腳本（常見於多簽或閃電通道），花費時才揭露完整腳本。';
+      } else if (version === 1 && len === 32) {
+        type = 'P2TR（Taproot）';
+        asm = `OP_1 <32 bytes 輸出公鑰 ${ph}>`;
+        note =
+          '鎖給一把調整過的公鑰：可以只用一個 Schnorr 簽名花費，也可能藏著腳本樹，從地址看不出來。';
+      } else if (version === 1 && ph === '4e73') {
+        type = 'P2A（Pay-to-Anchor）';
+        asm = 'OP_1 <4e73>';
+        note = '錨點輸出：任何人都能花，用來讓別人以 CPFP 加速交易，不是收款地址。';
+      }
+      return {
+        ok: true,
+        check: `通過（${enc === 'bech32' ? 'Bech32' : 'Bech32m'}）`,
+        net: NETS[hrp] ?? hrp,
+        type,
+        enc: enc === 'bech32' ? 'Bech32（BIP-173）' : 'Bech32m（BIP-350）',
+        spk: asm,
+        spkHex: spk,
+        note,
+      };
+    }
+    const bytes = b58decode(s);
+    if (!bytes) {
+      const bad = [...s].find((c) => !B58.includes(c));
+      return {
+        ok: false,
+        check: '無效',
+        note: `「${bad}」不在 Base58 字元集內（Base58 不使用 0、O、I、l），也不是 bc1／tb1 開頭的 SegWit 地址。`,
+      };
+    }
+    if (bytes.length !== 25)
+      return {
+        ok: false,
+        check: '無效',
+        note: `解碼後是 ${bytes.length} bytes；Base58Check 地址應為 25 bytes（1 版本 + 20 雜湊 + 4 校驗碼）。`,
+      };
+    const body = bytes.slice(0, 21);
+    const want = (await sha256(await sha256(body))).slice(0, 4);
+    const got = bytes.slice(21);
+    if (hex(want) !== hex(got))
+      return {
+        ok: false,
+        check: '校驗碼錯誤',
+        note: `尾端 4 bytes 是 ${hex(got)}，但前 21 bytes 的雙重 SHA-256 開頭是 ${hex(want)}：地址有字打錯了。`,
+      };
+    const v = B58V[body[0]];
+    if (!v)
+      return {
+        ok: false,
+        check: '通過',
+        note: `版本位元組 0x${body[0].toString(16).padStart(2, '0')} 不是比特幣地址的版本（可能是其他幣種）。`,
+      };
+    const h = hex(body.slice(1));
+    const [net, type, kind] = v;
+    return {
+      ok: true,
+      check: '通過（4 bytes 雙重 SHA-256）',
+      net,
+      type: kind === 'pkh' ? `${type}（傳統）` : type,
+      enc: `Base58Check（版本 0x${body[0].toString(16).padStart(2, '0')}）`,
+      spk:
+        kind === 'pkh'
+          ? `OP_DUP OP_HASH160 <${h}> OP_EQUALVERIFY OP_CHECKSIG`
+          : `OP_HASH160 <${h}> OP_EQUAL`,
+      spkHex: kind === 'pkh' ? `76a914${h}88ac` : `a914${h}87`,
+      note:
+        kind === 'pkh'
+          ? '單一公鑰的雜湊。可以正常收付，但花費時最貴。'
+          : '一段腳本的雜湊：可能是多簽，也可能是包起來的 SegWit（P2SH-P2WPKH），從地址看不出來。',
+    };
+  }
+
+  function mountAddr(root: HTMLElement) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    const input = root.querySelector<HTMLInputElement>('[data-addr]')!;
+    const o = (k: string) => root.querySelector<HTMLElement>(`[data-o="${k}"]`)!;
+    let token = 0;
+
+    async function run() {
+      const my = ++token;
+      if (!globalThis.crypto?.subtle) {
+        o('note').textContent =
+          '這個瀏覽器環境沒有 WebCrypto（需要 HTTPS），無法驗證 Base58 校驗碼。';
+        return;
+      }
+      const r = await identify(input.value);
+      if (my !== token) return;
+      o('check').textContent = r.check;
+      o('check').style.color = r.ok ? 'var(--ok)' : r.check === '—' ? '' : 'var(--danger-ink)';
+      o('net').textContent = r.net ?? '—';
+      o('type').textContent = r.type ?? '—';
+      o('enc').textContent = r.enc ?? '—';
+      o('spk').textContent = r.spk ?? '—';
+      o('hex').textContent = r.spkHex ? `hex：${r.spkHex}` : '';
+      o('note').textContent = r.note ?? '';
+    }
+
+    input.addEventListener('input', run);
+    root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) =>
+      b.addEventListener('click', () => {
+        input.value = b.dataset.preset!;
+        run();
+      })
+    );
+    input.value = root.querySelector<HTMLButtonElement>('[data-preset]')!.dataset.preset!;
+    run();
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    document.querySelectorAll<HTMLElement>('[data-addr-id]').forEach(mountAddr);
+  });
+</script>
