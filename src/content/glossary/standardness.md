@@ -12,6 +12,18 @@ relatedTerms: [consensus, mempool, dust, op-return, node]
 
 政策有兩個主要目的。一是防止阻斷服務：限制驗證成本高或占空間的交易在網路上流通。二是保留升級空間：花費未知見證版本或使用保留操作碼的交易被設為非標準，日後以軟分叉賦予它們新意義時，就不會讓已經在流通的交易突然失效。
 
+## 實例
+
+交易 [`0301e048…c0ae`](https://mempool.space/tx/0301e0480b374b32851a9462db29dc19fe830a7f7d7a88b81612b9d42099c0ae)（區塊 774,628，2023-02-01）只有 1 個輸入與 1 個輸出，權重卻有 3,938,665，是單筆政策上限 400,000 的 9.8 倍，手續費是 0。採用預設政策的節點不會轉發它，但它符合共識規則，礦工把它放進區塊後，所有節點都接受了那個區塊。
+
+## 常見誤解
+
+「非標準交易就是無效交易」：政策只套用在未確認的交易，不套用在區塊裡的交易。非標準交易通常要直接交給願意收的礦工，一旦進了區塊，效力與其他交易相同。
+
+## 規格與原始碼
+
+[`src/policy/policy.h`](https://github.com/bitcoin/bitcoin/blob/v32.1/src/policy/policy.h)（`MAX_STANDARD_TX_WEIGHT`、`MAX_OP_RETURN_RELAY`、`DEFAULT_MIN_RELAY_TX_FEE`）、[`src/policy/policy.cpp`](https://github.com/bitcoin/bitcoin/blob/v32.1/src/policy/policy.cpp)（`IsStandardTx`）、[`doc/policy`](https://github.com/bitcoin/bitcoin/blob/v32.1/doc/policy/README.md)。
+
 ## 深入閱讀
 
 - [交易標準性](/tech/bitcoin-core/standardness/)

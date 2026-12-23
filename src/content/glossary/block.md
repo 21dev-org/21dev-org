@@ -12,9 +12,17 @@ relatedTerms: [blockchain, mining, transaction, merkle-tree, coinbase, block-hea
 
 區塊大小以重量（weight）計算，上限 4,000,000 weight units；見證資料只算四分之一，所以一個裝滿的區塊，位元組數會隨交易組成落在約 1 MB 到接近 4 MB 之間。區塊的高度是它前面有幾個區塊，創世區塊高度為 0。
 
+## 實例
+
+兩個都接近重量上限的區塊，位元組數可以差很多。[高度 840,000](https://mempool.space/block/0000000000000000000320283a032748cef8227873ff4872689bf23f1cda83a5) 有 3,050 筆交易，共 2,325,617 位元組、重量 3,993,281；[高度 774,628](https://mempool.space/block-height/774628) 只有 63 筆交易，卻有 3,955,272 位元組，重量 3,992,769。重量 = 非見證資料 × 4 + 見證資料，反推可知前者有 555,888 位元組是非見證資料，後者只有 12,499，其餘幾乎全是見證。
+
 ## 常見誤解
 
-「每 10 分鐘準時出一個區塊」：10 分鐘是平均值。出塊是機率事件，相隔一兩分鐘或超過一小時都很常見，難度每 2016 個區塊調整一次，讓長期平均回到 10 分鐘。
+「每 10 分鐘準時出一個區塊」：10 分鐘是平均值。出塊是機率事件：若全網算力穩定，約 18% 的間隔不到 2 分鐘，超過一小時的約 0.25%，平均兩三天會遇到一次；難度每 2016 個區塊調整一次，讓長期平均回到 10 分鐘。
+
+## 規格與原始碼
+
+重量的定義見 [BIP 141](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki)，上限 `MAX_BLOCK_WEIGHT` 在 [`src/consensus/consensus.h`](https://github.com/bitcoin/bitcoin/blob/v32.1/src/consensus/consensus.h)；區塊的資料結構是 [`src/primitives/block.h`](https://github.com/bitcoin/bitcoin/blob/v32.1/src/primitives/block.h) 的 `CBlock`。
 
 ## 深入閱讀
 

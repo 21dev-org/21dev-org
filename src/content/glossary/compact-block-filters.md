@@ -12,6 +12,14 @@ BIP 158 的基本過濾器收錄區塊中每個輸出的腳本（OP_RETURN 輸�
 
 較早的 BIP 37 布隆過濾器做法相反，是錢包把自己的過濾器交給節點，等於把地址透露給對方。改由節點產生同一份過濾器給所有人下載，節點就無從得知錢包在找什麼。Bitcoin Core 以 `-blockfilterindex=1` 建立索引，加上 `-peerblockfilters=1` 才會提供給其他節點。
 
+## 實例
+
+BIP 158 的測試向量裡，testnet 創世區塊有 285 位元組，過濾器只有 4 位元組：`019dfca8`，開頭的 `01` 表示集合裡有 1 個腳本。誤判率約是 1/784,931，隨錢包監看的腳本數增加：監看 1,000 個腳本時，平均每 785 個不相關的區塊會誤判一次，多下載一個區塊。
+
+## 規格與原始碼
+
+過濾器的內容與編碼見 [BIP 158](https://github.com/bitcoin/bips/blob/master/bip-0158.mediawiki)，P2P 訊息見 [BIP 157](https://github.com/bitcoin/bips/blob/master/bip-0157.mediawiki)；參數 `BASIC_FILTER_P` 與 `BASIC_FILTER_M` 在 [`src/blockfilter.h`](https://github.com/bitcoin/bitcoin/blob/v32.1/src/blockfilter.h)。
+
 ## 深入閱讀
 
 - [緊湊區塊過濾器（BIP 157/158）](/tech/bitcoin-core/compact-block-filters/)

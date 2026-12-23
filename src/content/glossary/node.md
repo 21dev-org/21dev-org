@@ -14,9 +14,27 @@ relatedTerms: [blockchain, mining, consensus, spv, mempool, pruned-node, bitcoin
 
 把自己的錢包接到自己的節點，查餘額與廣播交易都不必透露給第三方伺服器。
 
+## 實例
+
+Bitcoin Core 32.1 的原始碼對主網所需空間的預估：
+
+|              | 完整節點         | 修剪節點（`prune=550`） |
+| ------------ | ---------------- | ----------------------- |
+| 區塊資料     | 約 897 GB        | 約 550 MiB              |
+| UTXO 集合    | 約 14 GB         | 約 14 GB                |
+| 要下載的區塊 | 從創世區塊起全部 | 從創世區塊起全部        |
+
+修剪省下的是磁碟空間，不是下載流量，驗證的內容也完全相同。
+
 ## 常見誤解
 
 「跑節點可以賺比特幣」：節點不挖礦，沒有獎勵。它的價值在於自己驗證規則、保護隱私，以及讓網路多一個獨立的驗證者。
+
+「一定要開放 8333 埠才能跑節點」：Bitcoin Core 預設會主動連出 10 條連線（8 條交換區塊與交易、2 條只交換區塊），不開埠也能完整同步與驗證。開放連入是讓別的節點有地方可連，屬於回饋網路。
+
+## 規格與原始碼
+
+空間預估是 [`src/kernel/chainparams.cpp`](https://github.com/bitcoin/bitcoin/blob/v32.1/src/kernel/chainparams.cpp) 的 `m_assumed_blockchain_size` 與 `m_assumed_chain_state_size`，連線數的預設值在 [`src/net.h`](https://github.com/bitcoin/bitcoin/blob/v32.1/src/net.h)；各版本的變更見[發布說明](https://bitcoincore.org/en/releases/)。
 
 ## 深入閱讀
 
