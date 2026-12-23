@@ -4,6 +4,8 @@ import TLDR from '@/components/ui/TLDR.astro';
 import Callout from '@/components/ui/Callout.astro';
 import Compare from '@/components/doc/Compare.astro';
 import KeyFacts from '@/components/doc/KeyFacts.astro';
+import Steps from '@/components/doc/Steps.astro';
+import RouteMath from '@/components/doc/RouteMath.astro';
 import LnB5PathView from '@/components/doc/LnB5PathView.astro';
 ---
 
@@ -16,16 +18,23 @@ import LnB5PathView from '@/components/doc/LnB5PathView.astro';
     { label: 'Route Hints' },
   ]}
   difficulty="intermediate"
-  readingTime="7 分鐘"
+  readingTime="9 分鐘"
   tags={['BOLT 11']}
 >
   <TLDR tone="bitcoin">
     <p>① 私人通道不在 gossip 圖上，付款方找不到只靠私人通道收款的節點。</p>
-    <p>② BOLT 11 發票的 <code>r</code> 欄位補上「最後一段路」：鄰居節點、通道 ID 與這段的費率。</p>
+    <p>
+      ② BOLT 11 發票的 <code>r</code> 欄位補上「最後一段路」：鄰居節點、通道 ID 與這段的費率和 CLTV。
+    </p>
     <p>③ 代價是把私人通道公開給拿到發票的人；BOLT 12 改用盲化路徑解決。</p>
   </TLDR>
 
   <h2>為什麼需要路由提示</h2>
+  <p>
+    付款方找路時只看得到自己的通道圖，而圖是由 gossip 的 <code>channel_announcement</code> 與 <code
+      >channel_update</code
+    > 組成。私人（未公告）通道不會出現在任何人的圖上，所以只靠私人通道連上網路的節點——典型例子是手機錢包——在付款方眼裡根本不存在。
+  </p>
   <p>Bob 只有一條私人通道連到 Hub B。切換看看付款方 Alice 在有、無路由提示時的視野：</p>
 
   <LnB5PathView
@@ -51,28 +60,77 @@ import LnB5PathView from '@/components/doc/LnB5PathView.astro';
 
   <h2>BOLT 11 的 r 欄位</h2>
   <p>
-    一個 <code>r</code> 欄位描述一條路徑（一或多跳），每一跳固定 51 bytes；發票可以帶多個 <code
+    <code>r</code>（tagged field 類型 3）描述一條私人路徑，可以有一或多跳；發票也可以帶多個 <code
       >r</code
-    > 欄位，提供多個入口。
+    > 欄位，提供多個入口。每一跳固定 51 位元組（264 + 64 + 32 + 32 + 16 bits）：
   </p>
   <KeyFacts
     facts={[
-      { label: 'pubkey', value: '33 B', note: '這一跳起點節點（如 Hub B）' },
-      { label: 'short_channel_id', value: '8 B', note: '通往下一個節點的通道' },
-      { label: 'fee_base_msat + fee_proportional_millionths', value: '4 B + 4 B' },
-      { label: 'cltv_expiry_delta', value: '2 B' },
+      { label: 'pubkey', value: '33 B', note: '這一跳的起點節點（如 Hub B）' },
+      { label: 'short_channel_id', value: '8 B', note: '從起點通往下一個節點的通道' },
+      { label: 'fee_base_msat + fee_proportional_millionths', value: '4 B + 4 B', note: '大端序' },
+      { label: 'cltv_expiry_delta', value: '2 B', note: '大端序' },
     ]}
   />
   <p>
-    這些參數就是 Hub B 在這條私人通道上本來會用 <code>channel_update</code> 公告的值。付款方把它當成一般的邊，從收款方往回算手續費與
+    這些參數就是 Hub B 在這條私人通道上「本來會用 <code>channel_update</code> 公告」的值。付款方把每一跳當成圖上的一條邊，接在自己找到的公開路徑後面，然後照常從收款方往回累加手續費與
     CLTV。
+  </p>
+
+  <h2>算算看：提示的那一跳也要付費</h2>
+  <p>
+    Alice 付 10,000 sats 給 Bob，路徑是 Alice → Hub A → Hub B → Bob。Hub A 的費率來自 gossip，Hub B
+    的費率來自發票的 <code>r</code> 欄位；對付款方的演算法來說兩者沒有差別：
+  </p>
+
+  <RouteMath
+    label="Fig. 2"
+    hops={[
+      { name: 'Hub A（gossip）', base: 1000, ppm: 100, delta: 40 },
+      { name: 'Hub B（r 欄位）', base: 0, ppm: 1000, delta: 144 },
+    ]}
+    amountSat={10000}
+    finalCltv={18}
+  />
+  <p>
+    圖中的費率是示意值。若發票的 <code>r</code> 欄位寫的費率比 Hub B 實際收的低，轉發會以 <code
+      >fee_insufficient</code
+    > 失敗。BOLT 4 已把錯誤裡的 <code>channel_update</code> 改成非必填：Hub B 可能附上目前的費率，付款方只把它用在這筆付款的重試上；沒有附上時，付款方就只能換一個提示或請收款方重開發票。
+  </p>
+
+  <h2>收款方怎麼產生提示</h2>
+  <Steps
+    steps={[
+      {
+        title: '挑選通道',
+        body: '收款節點從自己的私人通道中挑出對方有足夠<strong>入站</strong>容量、且對方在線的幾條。',
+      },
+      {
+        title: '填入對方的費率',
+        body: '費率與 CLTV delta 用的是<strong>對方</strong>（Hub B）在這條通道上對 Bob 方向的轉發參數，因為收費的是 Hub B。',
+      },
+      {
+        title: '選擇通道 ID',
+        body: '可以用真實的 <code>short_channel_id</code>，或用雙方協商好的別名（見 <a href="/tech/lightning/scid-alias/">SCID Alias</a>）。',
+      },
+      {
+        title: '寫進發票並簽名',
+        body: '每條提示一個 <code>r</code> 欄位，連同其他欄位一起由收款節點簽名，付款方無法竄改。',
+      },
+    ]}
+  />
+  <p>
+    各實作的預設行為不同。例如 LND 的 <code>AddInvoice</code> 有 <code>private</code> 選項（<code
+      >lncli addinvoice --private</code
+    >），開啟後才會為私人通道加上提示；Core Lightning 的 <code>invoice</code> 預設只在沒有公開通道時使用未公告的通道，可用
+    <code>exposeprivatechannels</code> 覆寫。
   </p>
 
   <h2>隱私問題與替代方案</h2>
   <Callout type="warning" title="路由提示會洩漏">
     拿到發票的人可以看到收款方的節點 ID、它的鄰居（Hub B），以及私人通道的 ID——若用的是真實 <code
       >short_channel_id</code
-    >，還能對應到鏈上的 funding 交易。
+    >，還能從區塊高度、交易位置與輸出編號對應到鏈上的 funding 交易，連帶推估通道容量。
   </Callout>
   <Compare
     options={[
@@ -98,11 +156,30 @@ import LnB5PathView from '@/components/doc/LnB5PathView.astro';
     ]}
   />
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/private-channels">私人通道</a>：為什麼不公告通道</li>
-    <li><a href="/tech/lightning/scid-alias">SCID Alias</a>：用別名取代真實通道 ID</li>
-    <li><a href="/tech/lightning/blinded-paths">盲化路徑</a>：BOLT 12 的接班方案</li>
-    <li><a href="/tech/lightning/invoice-encoding">發票編碼</a>：r 欄位在 bech32 中怎麼編</li>
+    <li><a href="/tech/lightning/private-channels/">私人通道</a>：為什麼不公告通道</li>
+    <li><a href="/tech/lightning/scid-alias/">SCID Alias</a>：用別名取代真實通道 ID</li>
+    <li><a href="/tech/lightning/blinded-paths/">盲化路徑</a>：BOLT 12 的接班方案</li>
+    <li><a href="/tech/lightning/invoice-encoding/">發票編碼</a>：r 欄位在 bech32 中怎麼編</li>
+    <li><a href="/tech/lightning/fees/">費用與經濟</a>：手續費公式</li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/11-payment-encoding.md">BOLT 11</a
+      >：<code>r</code> 欄位的位元配置
+    </li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/07-routing-gossip.md">BOLT 7</a
+      >：<code>channel_update</code> 與手續費計算
+    </li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/lnrpc/lightning.proto"
+        >LND lightning.proto</a
+      >：<code>Invoice.private</code> 欄位
+    </li>
+    <li>
+      <a href="https://github.com/ElementsProject/lightning/blob/master/doc/schemas/invoice.json"
+        >Core Lightning invoice</a
+      >：<code>exposeprivatechannels</code> 參數
+    </li>
   </ul>
 </ArticleLayout>

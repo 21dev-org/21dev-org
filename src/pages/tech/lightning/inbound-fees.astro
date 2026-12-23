@@ -3,6 +3,8 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
 import TLDR from '@/components/ui/TLDR.astro';
 import Callout from '@/components/ui/Callout.astro';
 import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 import LnB5InboundFee from '@/components/doc/LnB5InboundFee.astro';
 ---
 
@@ -15,7 +17,8 @@ import LnB5InboundFee from '@/components/doc/LnB5InboundFee.astro';
     { label: 'Inbound Fees' },
   ]}
   difficulty="advanced"
-  readingTime="8 分鐘"
+  readingTime="10 分鐘"
+  tags={['bLIP 草案', 'LND']}
 >
   <TLDR tone="bitcoin">
     <p>
@@ -23,25 +26,69 @@ import LnB5InboundFee from '@/components/doc/LnB5InboundFee.astro';
       >的方向定價；入站費讓它也能依「從哪條通道進來」調整價格。
     </p>
     <p>② 入站費通常設為<strong>負值</strong>，等於折扣，用來吸引流量往需要的方向走。</p>
-    <p>③ 單跳總費用不會低於 0；不認得入站費的發送方照舊付出站費，付款仍會成功。</p>
+    <p>
+      ③ 它不在 BOLT 中，而是 bLIP 18 草案（<code>channel_update</code> 的 TLV 55555）；不認得的發送方照舊付出站費，付款仍會成功。
+    </p>
   </TLDR>
 
   <h2>為什麼需要入站費</h2>
   <p>
     Bob 與 Alice 的通道裡，錢幾乎都在 Bob 那側。Bob 希望有更多付款<strong>從 Alice 那邊進來</strong
-    >、經他轉出，把餘額推回平衡。但 BOLT 7 的 <code>channel_update</code> 只能讓 Bob 為「Bob → 某人」這個方向定價；Alice
+    >、經 Bob 轉出，把餘額推回平衡。但 BOLT 7 的 <code>channel_update</code> 只能讓 Bob 為「Bob → 某人」這個方向定價；Alice
     → Bob 方向的費率是 Alice 設的。
   </p>
-  <p>入站費補上這一塊：Bob 可以對「從 Alice 通道進來」的轉發給折扣，不論之後從哪條通道轉出。</p>
+  <p>
+    入站費補上這一塊：Bob 在自己對這條通道發出的 <code>channel_update</code> 裡多放一筆 <code
+      >inbound_fee</code
+    >，對「從 Alice 通道進來」的轉發加價或給折扣，不論之後從哪條通道轉出。
+  </p>
+
+  <KeyFacts
+    facts={[
+      { label: 'TLV type', value: '55555', note: 'channel_update 的額外 TLV（奇數，可忽略）' },
+      { label: 'base_msat', value: 'i32', note: '有號整數，可為負' },
+      { label: 'proportional_millionths', value: 'i32', note: '有號整數，可為負' },
+    ]}
+  />
+
+  <h2>計算順序：先出站、再入站</h2>
+  <p>
+    bLIP 18 草案規定入站費<strong>不是</strong>算在轉出金額上，而是算在「轉出金額 +
+    出站費」上，這個和稱為 <code>net_received_amt</code>：
+  </p>
+  <pre><code>{`net_received_amt = amt_to_fwd + outbound_fee(amt_to_fwd)
+inbound_fee      = inbound.base_msat
+                 + inbound.proportional_millionths × net_received_amt / 10⁶
+
+# 草案的例子：入站 1 + 10%，出站 7 + 3%，轉出 100
+--- 122 ---> (入站費 12) (net_received_amt 110) (出站費 10) --- 100 --->`}</code></pre>
+  <Steps
+    steps={[
+      {
+        title: '出站費',
+        body: '<code>7 + 100 × 3% = 10</code>，所以 <code>net_received_amt = 110</code>。',
+      },
+      { title: '入站費', body: '<code>1 + 110 × 10% = 12</code>，以 110 為基準，不是 100。' },
+      {
+        title: '分開計算再相加',
+        body: '發送方要給這一跳至少 <code>10 + 12 = 22</code>。草案要求兩段分開算，不要合成一條公式，避免捨入讓結果偏高。',
+      },
+    ]}
+  />
 
   <h2>算算看</h2>
   <p>Bob 轉出 1,000 sat，出站費 1000 msat + 500 ppm，入站費 −200 ppm：</p>
 
   <LnB5InboundFee label="Fig. 1" />
 
-  <pre><code>{`出站費 = 1000 + 1,000,000 × 500 / 10⁶ = 1500 msat
-入站費 =        1,000,000 × (−200) / 10⁶ = −200 msat
-總費用 = 1500 − 200 = 1300 msat        # 比沒有折扣的 1500 便宜`}</code></pre>
+  <pre><code>{`出站費           = 1000 + 1,000,000 × 500 / 10⁶      = 1500 msat
+net_received_amt = 1,000,000 + 1500                  = 1,001,500 msat
+入站費           = 1,001,500 × (−200) / 10⁶         = −200.3 → −200 msat
+總費用           = 1500 − 200                        = 1300 msat`}</code></pre>
+  <p>
+    Fig. 1 為了好操作，把兩種費率都套在轉出金額上，和上面的算法差在入站那一項的基準（這裡差 0.3
+    msat）。LND 的整數計算中，正的比例費向下捨去、負的向零捨入，所以 −200.3 變成 −200。
+  </p>
 
   <h2>相容性與限制</h2>
   <Compare
@@ -55,24 +102,59 @@ import LnB5InboundFee from '@/components/doc/LnB5InboundFee.astro';
         title: '限制',
         tone: 'bad',
         points: [
-          '單跳總費用下限為 0，不能倒貼',
+          '單跳總費用下限為 0（LND 找路時把負的總費用視為 0），不能倒貼',
           '發送方要認得入站費才能享受折扣、選中這條路',
-          '正的入站費會讓舊版發送方付不夠而失敗',
+          '正的入站費會讓不認得它的發送方付不夠而失敗',
+          '草案規定不可用在私人通道：BOLT 11 的路由提示無法攜帶入站費',
+          '不適用於最後一跳（付款給自己的那條通道）',
         ],
       },
     ]}
   />
-  <Callout type="info" title="採用現況">
-    入站費由 LND 在 0.18 版引入，以 <code>channel_update</code> 中的額外 TLV 公告，目前不是 BOLT 規格的一部分。為了不破壞舊版發送方，預設只允許負值（折扣）。其他實作是否支援、如何計算，請以各自文件為準。
+  <p>
+    為什麼負值能向後相容：不認得入站費的發送方只付出站費，等於比 Bob
+    要求的多付了折扣那一部分；草案規定轉發節點接受多付的費用，所以付款照樣成功，只是這個發送方沒享受到折扣。反過來，若入站費為正，舊發送方付的錢就不夠，Bob
+    會以 <code>fee_insufficient</code> 拒絕。
+  </p>
+
+  <h2>在 LND 設定</h2>
+  <pre><code>{`# 對某條通道設定入站折扣（費率參數名稱以 lncli updatechanpolicy --help 為準）
+lncli updatechanpolicy --base_fee_msat 1000 --fee_rate_ppm 500 \\
+  --inbound_base_fee_msat 0 --inbound_fee_rate_ppm -200 \\
+  --time_lock_delta 80 --chan_point <txid:index>
+
+# lnd.conf：預設只允許負值；正值需明確開啟（實驗性）
+accept-positive-inbound-fees=false`}</code></pre>
+
+  <Callout type="info" title="採用現況（截至 2026 年 12 月）">
+    入站費由 LND 在 0.18 版以實驗功能引入，發送端也一併支援；正的入站費需要開啟 <code
+      >accept-positive-inbound-fees</code
+    >。規格面只有 bLIP 18 的草案 PR，尚未合併，也不在 BOLT
+    中。其他實作是否支援、如何計算，請以各自文件為準。
   </Callout>
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/fees">費用與經濟</a>：出站費的基本公式</li>
-    <li><a href="/tech/lightning/rebalancing">通道再平衡</a>：另一種調整流動性的方法</li>
+    <li><a href="/tech/lightning/fees/">費用與經濟</a>：出站費的基本公式</li>
+    <li><a href="/tech/lightning/rebalancing/">通道再平衡</a>：另一種調整流動性的方法</li>
     <li>
-      <a href="/tech/lightning/channel-update-gossip">Channel Update Gossip</a
+      <a href="/tech/lightning/channel-update-gossip/">Channel Update Gossip</a
       >：費率如何在網路上傳播
+    </li>
+    <li>
+      <a href="https://github.com/lightning/blips/pull/18">bLIP 18 草案 PR：Inbound routing fees</a
+      >：TLV 55555、計算公式與相容性規則
+    </li>
+    <li>
+      <a
+        href="https://github.com/lightningnetwork/lnd/blob/master/docs/release-notes/release-notes-0.18.0.md"
+        >LND 0.18.0 release notes</a
+      >：實驗性入站費與 <code>accept-positive-inbound-fees</code>
+    </li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/sample-lnd.conf"
+        >LND sample-lnd.conf</a
+      >：預設只允許負的入站費
     </li>
   </ul>
 </ArticleLayout>

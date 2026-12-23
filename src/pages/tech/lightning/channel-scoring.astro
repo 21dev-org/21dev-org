@@ -16,15 +16,23 @@ import LnB5SuccessProb from '@/components/doc/LnB5SuccessProb.astro';
     { label: 'Channel Scoring' },
   ]}
   difficulty="advanced"
-  readingTime="10 分鐘"
+  readingTime="12 分鐘"
 >
   <TLDR tone="bitcoin">
     <p>① 通道評分把「這條邊值不值得走」變成一個數字，供尋路演算法比較。</p>
     <p>② 靜態資訊（手續費、CLTV、容量）來自 gossip；動態資訊（成敗歷史）來自自己的付款嘗試。</p>
-    <p>③ 核心是<strong>成功機率</strong>：越可能失敗的邊，評分越差。</p>
+    <p>
+      ③ 核心是<strong>成功機率</strong>：LND 用「手續費 + 嘗試成本 ÷
+      成功機率」比較路徑，越可能失敗的邊，評分越差。
+    </p>
   </TLDR>
 
   <h2>評分看哪些因素</h2>
+  <p>
+    通道的餘額分佈是私密的：gossip 只公告容量（funding
+    金額）與費率，不公告錢在哪一側。所以付款方永遠在「猜」一條通道能不能轉出這筆金額，評分器就是把這個猜測量化的元件。BOLT
+    沒有規定評分方法，各實作自行設計。
+  </p>
   <Compare
     options={[
       {
@@ -49,12 +57,29 @@ import LnB5SuccessProb from '@/components/doc/LnB5SuccessProb.astro';
   <h2>把機率算進成本</h2>
   <p>
     一條路徑的成功機率是各跳機率相乘。四跳、每跳 90%，整體只剩 0.9⁴ ≈
-    65.6%。評分器會把機率換算成成本，讓演算法願意多付一點手續費換取更高的成功率。概念上：
+    65.6%。評分器要回答的是：多付一點手續費換更高的成功率，值不值得？
   </p>
-  <pre><code>{`expected_cost ≈ fees + time_lock_penalty + attempt_cost / success_probability
+  <p>
+    LND 的原始碼給了一個簡潔的推導。設兩條路徑的手續費為 F<sub>a</sub>、F<sub>b</sub>，成功機率為 P<sub
+      >a</sub
+    >、P<sub>b</sub>，每次失敗的嘗試另有一個虛擬成本 c。比較「先試 A 再試 B」與「先試 B 再試
+    A」的期望成本，化簡後得到：
+  </p>
+  <pre><code>{`F_a + c / P_a  <  F_b + c / P_b    ⇒  先試 A 比較划算
 
-P(path) = P(hop₁) × P(hop₂) × … × P(hopₙ)`}</code></pre>
-  <p>確切公式與權重因實作而異。下圖用最常見的「均勻餘額」模型，看看成功與失敗如何改變估計：</p>
+所以 LND 用  F + c / P  當作路徑的距離：
+  F = 手續費 + 時間鎖懲罰
+  c = attemptcost（預設 100 sats）+ 金額 × attemptcostppm（預設 1000 ppm）
+  P = 路徑成功機率 = P(hop₁) × P(hop₂) × … × P(hopₙ)
+
+時間鎖懲罰 = 金額(msat) × cltv_delta × 15 / 10⁹`}</code></pre>
+  <p>
+    c 越大，演算法越願意為了機率多付手續費；c 為 0
+    時就退化成只看手續費。其他實作的公式與權重不同，但「把失敗的代價折算成成本」這個想法是共通的。
+  </p>
+
+  <h2>從成敗中學習</h2>
+  <p>下圖用最常見的「均勻餘額」模型，看看成功與失敗如何改變估計：</p>
 
   <LnB5SuccessProb label="Fig. 1" title="評分器如何從成敗中學習" />
 
@@ -63,7 +88,6 @@ P(path) = P(hop₁) × P(hop₂) × … × P(hopₙ)`}</code></pre>
     按「在此失敗」，再把金額往下拖：上限被壓低後，大額的機率直接歸零，小額仍保有一定機率。這就是評分器避開「剛失敗過的大額路徑」、但不完全放棄那條通道的原因。
   </Callout>
 
-  <h2>學習與遺忘</h2>
   <Steps
     steps={[
       {
@@ -72,7 +96,7 @@ P(path) = P(hop₁) × P(hop₂) × … × P(hopₙ)`}</code></pre>
       },
       {
         title: '從結果更新',
-        body: '失敗壓低上限、成功抬高下限，估計逐步收斂。',
+        body: '在某條通道失敗，代表可用餘額低於這個金額，上限被壓低；付款經過某條通道後才在下游失敗，代表這條通道至少轉得出這個金額，下限被抬高。',
       },
       {
         title: '隨時間衰減',
@@ -80,28 +104,40 @@ P(path) = P(hop₁) × P(hop₂) × … × P(hopₙ)`}</code></pre>
       },
     ]}
   />
+
+  <h2>三個實作的做法</h2>
   <Compare
     options={[
       {
         title: 'LND',
         tag: 'Mission Control',
-        points: ['依節點對記錄成敗', '可選 apriori 或 bimodal 機率估計器'],
+        points: [
+          '依節點對記錄成敗，預設 <code>apriori</code> 估計器；<code>bimodal</code> 仍標為實驗性',
+          'apriori：沒有資訊時每跳假設 60%（<code>hopprob</code>），失敗的懲罰 1 小時後回到 50%（<code>penaltyhalflife</code>）',
+          'bimodal：假設餘額多半集中在通道一側（<code>scale</code> 預設 300,000,000 msat），過去成敗資訊的衰減時間參數 <code>decaytime</code> 預設 168 小時',
+        ],
       },
       {
         title: 'Core Lightning',
         tag: 'xpay（askrene）',
         points: [
-          'xpay 以 askrene 計算路徑，可加 layers 提供或修正通道資訊',
+          'xpay 以 askrene 的 <code>getroutes</code> 找路，可疊加 layers 提供或修正通道資訊',
+          '內建 <code>auto.localchans</code> 等自動 layer，提供本地通道的確切可用餘額',
           'renepay 已標為棄用，預定 v27.03 移除',
         ],
       },
       {
         title: 'LDK',
         tag: 'ProbabilisticScorer',
-        points: ['追蹤每條通道的流動性上下界', '可客製'],
+        points: [
+          '追蹤每條通道的流動性上下界：在此失敗壓低上界，轉發成功後在下游失敗則抬高下界',
+          '上下界每隔 <code>liquidity_offset_half_life</code> 減半，另外保留歷史上下界做第二道懲罰',
+          '參數可客製',
+        ],
       },
     ]}
   />
+  <p>上面的數字是截至 2026 年 12 月各專案文件與設定檔中的預設值，可能隨版本調整。</p>
 
   <h2>取捨</h2>
   <Compare
@@ -116,13 +152,42 @@ P(path) = P(hop₁) × P(hop₂) × … × P(hopₙ)`}</code></pre>
         tone: 'bad',
         points: ['評分資料記錄了你的付款模式', '主動探測也會在網路上留下痕跡'],
       },
+      {
+        title: '過度學習',
+        tone: 'neutral',
+        points: ['衰減太慢：一次失敗就長期避開好通道', '衰減太快：反覆撞上同一條沒錢的通道'],
+      },
     ]}
   />
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/pathfinding">路徑搜索</a>：評分怎麼被演算法使用</li>
-    <li><a href="/tech/lightning/payment-probes">支付探測</a>：主動收集評分資料</li>
-    <li><a href="/tech/lightning/payment-retries">支付重試</a>：失敗後如何換路</li>
+    <li><a href="/tech/lightning/pathfinding/">路徑搜索</a>：評分怎麼被演算法使用</li>
+    <li><a href="/tech/lightning/payment-probes/">支付探測</a>：主動收集評分資料</li>
+    <li><a href="/tech/lightning/payment-retries/">支付重試</a>：失敗後如何換路</li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/routing/pathfind.go"
+        >LND routing/pathfind.go</a
+      >：<code>F + c/P</code> 的推導與時間鎖懲罰
+    </li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/sample-lnd.conf"
+        >LND sample-lnd.conf</a
+      >：<code>routerrpc.apriori.*</code>、<code>routerrpc.bimodal.*</code> 與 attempt cost 預設值
+    </li>
+    <li>
+      <a href="https://github.com/ElementsProject/lightning/blob/master/doc/schemas/getroutes.json"
+        >Core Lightning getroutes</a
+      >與 <a
+        href="https://github.com/ElementsProject/lightning/blob/master/doc/schemas/renepay.json"
+        >renepay</a
+      >（棄用說明）
+    </li>
+    <li>
+      <a
+        href="https://docs.rs/lightning/latest/lightning/routing/scoring/struct.ProbabilisticScorer.html"
+        >LDK ProbabilisticScorer</a
+      >：流動性上下界與衰減
+    </li>
   </ul>
 </ArticleLayout>

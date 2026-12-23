@@ -16,7 +16,7 @@ import LnB6InvoiceDecoder from '@/components/doc/LnB6InvoiceDecoder.astro';
     { label: 'Invoice Encoding' },
   ]}
   difficulty="advanced"
-  readingTime="12 分鐘"
+  readingTime="14 分鐘"
   tags={['BOLT 11', 'BIP 173']}
 >
   <TLDR tone="bitcoin">
@@ -35,7 +35,7 @@ import LnB6InvoiceDecoder from '@/components/doc/LnB6InvoiceDecoder.astro';
 
   <h2>逐字元看發票</h2>
   <p>
-    BOLT 11 發票使用 Bech32（BIP 173）編碼，以 <code>ln</code> 開頭，後接網路代碼（<code>bc</code> 主網、<code
+    BOLT 11 發票使用 Bech32（BIP 173）編碼，以 <code>ln</code> 開頭，後接網路代號（<code>bc</code> 主網、<code
       >tb</code
     > testnet、<code>tbs</code> signet、<code>bcrt</code> regtest），一眼就能認出是閃電發票。下面這張是規格中帶
     <code>h</code>（description_hash）欄位的測試向量：
@@ -51,6 +51,58 @@ import LnB6InvoiceDecoder from '@/components/doc/LnB6InvoiceDecoder.astro';
       { label: 'signature', value: '520 bits', note: '64 B 簽章 + 1 B recovery id' },
     ]}
   />
+
+  <h2>tagged field 一覽</h2>
+  <p>
+    每個欄位以一個 bech32 字元表示類型（5 bits），接兩個字元的長度（10 bits，單位是 5-bit
+    字元），再接資料。讀取方遇到不認得的類型就跳過，這讓未來能新增欄位：
+  </p>
+  <table>
+    <thead>
+      <tr><th>字元</th><th>類型</th><th>內容</th><th>data_length</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>p</code></td><td>1</td><td>payment_hash（SHA-256）</td><td>固定 52</td></tr>
+      <tr><td><code>s</code></td><td>16</td><td>payment_secret</td><td>固定 52</td></tr>
+      <tr><td><code>d</code></td><td>13</td><td>描述（UTF-8）</td><td>可變</td></tr>
+      <tr
+        ><td><code>h</code></td><td>23</td><td>描述的 SHA-256（描述超過 639 B 時用）</td><td
+          >固定 52</td
+        ></tr
+      >
+      <tr><td><code>n</code></td><td>19</td><td>收款節點公鑰</td><td>固定 53</td></tr>
+      <tr><td><code>x</code></td><td>6</td><td>到期秒數，未寫時預設 3600</td><td>可變</td></tr>
+      <tr
+        ><td><code>c</code></td><td>24</td><td
+          ><code>min_final_cltv_expiry_delta</code>，未寫時預設 18</td
+        ><td>可變</td></tr
+      >
+      <tr
+        ><td><code>f</code></td><td>9</td><td>鏈上備用地址（5-bit 版本 + 內容）</td><td>可變</td
+        ></tr
+      >
+      <tr><td><code>r</code></td><td>3</td><td>私人通道的路由提示，可有多個</td><td>可變</td></tr>
+      <tr><td><code>9</code></td><td>5</td><td>收款所需的 feature bits</td><td>可變</td></tr>
+      <tr><td><code>m</code></td><td>27</td><td>payment metadata</td><td>可變</td></tr>
+    </tbody>
+  </table>
+  <p>
+    BOLT 11 的測試向量「一杯咖啡」<code>lnbc2500u1pvjluez…</code> 裡有三個很好拆的欄位：
+  </p>
+  <pre><code>{`d q5 xysxxatsyp3k7enxv4js
+│ │  └ 20 個字元 = 100 bits → "1 cup coffee"（12 B = 96 bits，末尾補 0）
+│ └ data_length：q=0、5=20 → 0 × 32 + 20 = 20
+└ 類型 13（d）
+
+x qz pu
+│ │  └ p=1、u=28 → 1 × 32 + 28 = 60 秒
+│ └ data_length：q=0、z=2 → 2
+└ 類型 6（x）
+
+9 qr sgq
+│ │  └ b100000100000000：第 8 與第 14 位元（var_onion_optin、payment_secret 的必須位元）
+│ └ data_length：3
+└ 類型 5（9）`}</code></pre>
 
   <h2>金額單位</h2>
   <p>金額寫在 hrp 裡，單位是 bitcoin，再用乘數縮小。沒有金額代表由付款方決定。</p>
@@ -135,9 +187,16 @@ recovery   1 byte   (0–3)`}</code></pre>
       { title: '驗證 checksum', body: 'checksum 錯誤時必須拒絕付款。' },
       {
         title: '解析欄位',
-        body: '檢查 <code>p</code>、<code>s</code> 恰好各一個；<code>d</code> 與 <code>h</code> 二擇一；固定長度欄位長度正確。',
+        body: '檢查 <code>p</code>、<code>s</code> 恰好各一個；<code>d</code> 與 <code>h</code> 恰好一個；<code>p</code>、<code>h</code>、<code>s</code>、<code>n</code> 的長度必須是 52、52、52、53，否則拒絕付款；<code>f</code> 遇到不認得的版本就跳過。',
       },
-      { title: '驗證簽章或還原公鑰', body: '有 <code>n</code> 就用它驗證；沒有就從簽章還原。' },
+      {
+        title: '驗證簽章或還原公鑰',
+        body: '有 <code>n</code> 就用它驗證，而且簽章必須符合 low-S 規則；沒有就從簽章還原公鑰，此時 high-S 與 low-S 都要接受。',
+      },
+      {
+        title: '檢查功能位',
+        body: '<code>9</code> 欄位有不認得的奇數位元就忽略；有不認得的偶數位元必須拒絕付款，並應告訴使用者是哪個位元。',
+      },
       { title: '檢查到期時間', body: '現在時間超過 <code>timestamp + expiry</code> 就不應付款。' },
       { title: '確認金額', body: '有金額就照付；沒有金額則由使用者輸入。' },
     ]}
@@ -164,16 +223,24 @@ console.log({
 });`}</code></pre>
   <Callout type="tip" title="BOLT 12 的不同">
     BOLT 12 的 offer 仍用 bech32 字元集，但內容改成 TLV，並且<strong>沒有 checksum</strong
-    >；長字串可用 <code>+</code> 分段。詳見 <a href="/tech/lightning/bolt12-offers"
+    >；長字串可用 <code>+</code> 分段。詳見 <a href="/tech/lightning/bolt12-offers/"
       >BOLT 12 Offers</a
     >。
   </Callout>
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/bolt-invoice">發票格式</a>：各欄位的用途與 BOLT 11 的限制</li>
-    <li><a href="/tech/lightning/invoice-expiry">發票過期</a>：timestamp 與 expiry 如何計算</li>
-    <li><a href="/tech/lightning/tlv-streams">TLV 串流</a>：BOLT 12 改用的編碼</li>
-    <li><a href="/tech/lightning/payment-secret">Payment Secret</a>：<code>s</code> 欄位防什麼</li>
+    <li><a href="/tech/lightning/bolt-invoice/">發票格式</a>：各欄位的用途與 BOLT 11 的限制</li>
+    <li><a href="/tech/lightning/invoice-expiry/">發票過期</a>：timestamp 與 expiry 如何計算</li>
+    <li><a href="/tech/lightning/tlv-streams/">TLV 串流</a>：BOLT 12 改用的編碼</li>
+    <li><a href="/tech/lightning/payment-secret/">Payment Secret</a>：<code>s</code> 欄位防什麼</li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/11-payment-encoding.md">BOLT 11</a
+      >：欄位定義、讀寫方要求與測試向量
+    </li>
+    <li>
+      <a href="https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki">BIP 173</a>：Bech32
+      字元集與 checksum
+    </li>
   </ul>
 </ArticleLayout>

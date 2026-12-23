@@ -4,6 +4,7 @@ import TLDR from '@/components/ui/TLDR.astro';
 import Callout from '@/components/ui/Callout.astro';
 import Steps from '@/components/doc/Steps.astro';
 import Compare from '@/components/doc/Compare.astro';
+import SeqFlow from '@/components/doc/SeqFlow.astro';
 import LnB8Macaroon from '@/components/doc/LnB8Macaroon.astro';
 ---
 
@@ -16,7 +17,7 @@ import LnB8Macaroon from '@/components/doc/LnB8Macaroon.astro';
     { label: 'Macaroons' },
   ]}
   difficulty="intermediate"
-  readingTime="9 分鐘"
+  readingTime="11 分鐘"
   tags={['LND', '安全']}
 >
   <TLDR tone="bitcoin">
@@ -29,7 +30,10 @@ import LnB8Macaroon from '@/components/doc/LnB8Macaroon.astro';
       ② 它的簽名是一條 <strong>HMAC 鏈</strong>：任何人都能往後加 caveat（限制），但沒有 root key
       就無法拿掉任何一條。
     </p>
-    <p>③ 為每個服務烘焙最小權限的 macaroon；<code>admin.macaroon</code> 等於節點的完整控制權。</p>
+    <p>
+      ③ 為每個服務烘焙最小權限的 macaroon；<code>admin.macaroon</code> 等於節點的完整控制權，撤銷靠刪除
+      root key ID。
+    </p>
   </TLDR>
 
   <h2>Macaroon 的結構</h2>
@@ -37,12 +41,12 @@ import LnB8Macaroon from '@/components/doc/LnB8Macaroon.astro';
     steps={[
       {
         title: 'Identifier',
-        body: '唯一識別碼。LND 在這裡記錄 root key ID 與這個 macaroon 允許的權限（<code>entity:action</code> 清單）。',
+        body: '唯一識別碼。LND 在這裡記錄 root key ID 與這個 macaroon 允許的權限（<code>entity:action</code> 清單或 <code>uri:</code> 方法清單）。',
       },
       { title: 'Location（可選）', body: '簽發者的位置，例如 <code>lnd</code>。' },
       {
         title: 'Caveats',
-        body: '附加條件，每一條都必須成立請求才會被接受。LND 常見的 first-party caveat：<code>time-before …</code>（到期時間）、<code>ipaddr …</code>（來源 IP）。第三方 caveat 可要求其他服務驗證，LND 主要使用 first-party。',
+        body: '附加條件，每一條都必須成立請求才會被接受。LND 內建的 first-party caveat 有到期時間、來源 IP（單一位址或 <code>iprange</code> 網段），另有 <code>lnd-custom</code> 自訂 caveat 供外部程式解讀。',
       },
       {
         title: 'Signature',
@@ -64,8 +68,55 @@ import LnB8Macaroon from '@/components/doc/LnB8Macaroon.astro';
     能從頭重算整條鏈。
   </p>
 
+  <h2>一個請求怎麼被驗證</h2>
+  <SeqFlow
+    label="Fig. 2"
+    title="客戶端呼叫 AddInvoice：lnd 的檢查順序"
+    actors={['客戶端', 'lnd', 'macaroons.db']}
+    legend={{ secret: '用 root key 重算 HMAC 鏈', fail: '任一檢查不成立就拒絕' }}
+    messages={[
+      {
+        from: '客戶端',
+        to: 'lnd',
+        label: 'gRPC／REST + macaroon',
+        note: 'macaroon 以 hex 放在 metadata 標頭（REST 為 <code>Grpc-Metadata-macaroon</code>），走 TLS 連線。',
+      },
+      {
+        from: 'lnd',
+        to: 'macaroons.db',
+        label: '用 root key ID 取 root key',
+        note: '從 identifier 讀出 root key ID。若這個 ID 已被 <code>deletemacaroonid</code> 刪除，到這裡就失敗。',
+      },
+      {
+        from: 'lnd',
+        to: 'lnd',
+        label: '重算簽名鏈',
+        kind: 'secret',
+        note: '從 <code>HMAC(root_key, identifier)</code> 開始，依序把每條 caveat 餵進去，結果必須等於附上的簽名。',
+      },
+      {
+        from: 'lnd',
+        to: 'lnd',
+        label: '檢查權限',
+        note: 'AddInvoice 需要 <code>invoices:write</code>；identifier 裡沒有這項權限（或沒有對應的 <code>uri:</code>）就拒絕。',
+      },
+      {
+        from: 'lnd',
+        to: 'lnd',
+        label: '檢查 caveats',
+        kind: 'fail',
+        note: '逐條檢查：是否已過期、來源 IP 是否符合。任何一條不成立都拒絕。',
+      },
+      { from: 'lnd', to: '客戶端', label: '執行並回傳結果' },
+    ]}
+    caption="權限寫在 identifier 裡，所以無法被竄改；caveat 則只能往上加。兩者都由同一條 HMAC 鏈保護。"
+  />
+
   <h2>內建的 Macaroons</h2>
-  <p>預設位於 <code>~/.lnd/data/chain/bitcoin/mainnet/</code>：</p>
+  <p>
+    lnd 啟動時會建立 <code>admin</code>、<code>readonly</code>、<code>invoice</code> 三個 macaroon，各子伺服器（router、signer、walletkit…）另有自己的檔案。主網預設位於
+    <code>~/.lnd/data/chain/bitcoin/mainnet/</code>：
+  </p>
   <table>
     <thead>
       <tr><th>檔案</th><th>權限</th></tr>
@@ -108,6 +159,11 @@ import LnB8Macaroon from '@/components/doc/LnB8Macaroon.astro';
       >
     </tbody>
   </table>
+  <p>
+    這些檔案沒有加密。若不想讓 macaroon 落在磁碟上，可在建立與解鎖錢包時都加 <code
+      >--stateless_init</code
+    >，lnd 只會把 admin macaroon 交給你一次，由你自行保管。
+  </p>
 
   <h2>烘焙與縮限</h2>
   <p>
@@ -115,20 +171,21 @@ import LnB8Macaroon from '@/components/doc/LnB8Macaroon.astro';
     >、<code>onchain</code>、<code>address</code>、<code>message</code>、<code>peers</code>、<code
       >invoices</code
     >、<code>macaroon</code>、<code>signer</code> 等；action 為 <code>read</code>、<code>write</code
-    >、<code>generate</code>。
+    >、<code>generate</code>。完整清單用 <code>lncli listpermissions</code> 查詢。要更細，可以直接指定
+    RPC 方法：<code>uri:/lnrpc.Lightning/GetInfo</code>。
   </p>
   <pre><code>{`# 唯讀監控
-lncli bakemacaroon info:read offchain:read onchain:read peers:read --save_to=./monitor.macaroon
+lncli bakemacaroon --save_to=./monitor.macaroon info:read offchain:read onchain:read peers:read
 
-# 只能開發票（例如給 BTCPay Server）
-lncli bakemacaroon invoices:read invoices:write --save_to=./invoice-only.macaroon
+# 只能開發票（例如交給收款服務）
+lncli bakemacaroon --save_to=./invoice-only.macaroon invoices:read invoices:write
 
-# 能付款，但不能動鏈上資金
-lncli bakemacaroon offchain:read offchain:write --save_to=./payment.macaroon
+# 只能呼叫兩個指定的方法
+lncli bakemacaroon uri:/lnrpc.Lightning/GetInfo uri:/verrpc.Versioner/GetVersion
 
-# 附上到期時間（秒）與 IP 限制
-lncli bakemacaroon invoices:read invoices:write \\
-  --timeout 86400 --ip_address <service_ip> --save_to=./service.macaroon
+# 附上到期時間（秒）與 IP 限制，並使用獨立的 root key ID（之後可單獨撤銷）
+lncli bakemacaroon --root_key_id 42 --timeout 86400 --ip_address <service_ip> \
+  --save_to=./service.macaroon invoices:read invoices:write
 
 # 對既有的 macaroon 再加限制（不需要 lnd 參與）
 lncli constrainmacaroon --timeout 3600 --ip_address 192.168.1.100 \\
@@ -136,7 +193,8 @@ lncli constrainmacaroon --timeout 3600 --ip_address 192.168.1.100 \\
   <p>
     縮限後的 macaroon 保留原有權限，但只能在期限內、從指定 IP 使用。旗標名稱以 <code
       >lncli bakemacaroon --help</code
-    >／<code>constrainmacaroon --help</code> 為準。
+    >／<code>constrainmacaroon --help</code> 為準。注意：帶有 <code>macaroon:generate</code> 權限的 macaroon
+    可以再烘焙出權限更大的 macaroon，不要交給第三方。
   </p>
 
   <h2>安全實務</h2>
@@ -147,9 +205,9 @@ lncli constrainmacaroon --timeout 3600 --ip_address 192.168.1.100 \\
         tone: 'good',
         points: [
           '<code>admin.macaroon</code> 限制檔案權限（<code>chmod 600</code>），不傳輸、不分享',
-          '每個用途烘焙專屬 macaroon：BTCPay 只要 invoices；監控只要 read',
+          '每個用途烘焙專屬 macaroon：收款服務只要 invoices；監控只要 read',
+          '每個服務用自己的 <code>root_key_id</code>，需要時可單獨撤銷',
           '開發測試用短期限 + IP 限制',
-          '把 root key 資料庫（<code>macaroons.db</code>）和錢包一起備份',
         ],
       },
       {
@@ -158,7 +216,7 @@ lncli constrainmacaroon --timeout 3600 --ip_address 192.168.1.100 \\
         points: [
           '放在可公開存取的位置',
           '透過不安全的通道傳送',
-          '把 admin.macaroon 交給第三方服務',
+          '把 admin.macaroon 或含 <code>macaroon:generate</code> 的 macaroon 交給第三方服務',
           'commit 進版本控制',
         ],
       },
@@ -167,22 +225,35 @@ lncli constrainmacaroon --timeout 3600 --ip_address 192.168.1.100 \\
   <Callout type="warning" title="如何撤銷">
     Macaroon 本身沒有「撤銷清單」。LND 的做法是讓 macaroon 綁定 root key ID：用 <code
       >lncli bakemacaroon --root_key_id &lt;id&gt;</code
-    > 為不同服務使用不同的 root key，需要撤銷時以 <code>lncli deletemacaroonid &lt;id&gt;</code> 刪除那把
-    root key，所有由它簽發的 macaroon 立即失效。不分 root key 的話，就只能整體更換、讓所有既有 macaroon
-    失效。
+    > 為不同服務使用不同的 root key，用 <code>lncli listmacaroonids</code> 查看使用中的 ID，需要撤銷時以
+    <code>lncli deletemacaroonid &lt;id&gt;</code> 刪除那把 root key，所有由它簽發的 macaroon 立即失效。三個預設
+    macaroon 共用預設的 root key ID 0，而 LND 不允許刪除這個預設 ID；LND 文件提到，刪除 <code
+      >macaroons.db</code
+    > 會讓這三個檔案（以及所有既有 macaroon）失效。
   </Callout>
   <p>
     與傳統 API key 相比，macaroon 可以由持有者自行衍生出權限更小的版本；Core Lightning
-    則使用概念相似、但以 SHA-256 長度擴展實作的 <a href="/tech/lightning/commando-runes">Runes</a>。
+    則使用概念相似、但以 SHA-256 長度擴展實作的 <a href="/tech/lightning/commando-runes/">Runes</a
+    >。
   </p>
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
     <li>
-      <a href="/tech/lightning/commando-runes">Commando &amp; Runes</a>：Core Lightning 的對應機制
+      <a href="/tech/lightning/commando-runes/">Commando &amp; Runes</a>：Core Lightning 的對應機制
     </li>
-    <li><a href="/tech/lightning/node-operation">節點運營</a>：整體安全清單</li>
-    <li><a href="/tech/lightning/channel-backup">通道備份</a>：和 macaroons.db 一起要備份的東西</li>
+    <li><a href="/tech/lightning/node-operation/">節點營運</a>：整體安全清單</li>
+    <li><a href="/tech/lightning/channel-backup/">通道備份</a>：哪些資料需要備份</li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/docs/macaroons.md"
+        >LND docs/macaroons.md</a
+      >：預設檔案、stateless init 與 REST 用法
+    </li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/macaroons/README.md"
+        >LND macaroons/README.md</a
+      >：權限、caveat、<code>uri:</code> 與 root key 輪替
+    </li>
     <li><a href="https://research.google/pubs/pub41892/">Macaroons 論文</a>（Google Research）</li>
   </ul>
 </ArticleLayout>

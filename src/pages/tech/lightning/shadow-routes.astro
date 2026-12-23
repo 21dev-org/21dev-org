@@ -4,6 +4,8 @@ import TLDR from '@/components/ui/TLDR.astro';
 import Callout from '@/components/ui/Callout.astro';
 import SeqFlow from '@/components/doc/SeqFlow.astro';
 import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
+import RouteMath from '@/components/doc/RouteMath.astro';
 ---
 
 <ArticleLayout
@@ -15,7 +17,7 @@ import Compare from '@/components/doc/Compare.astro';
     { label: 'Shadow Routes' },
   ]}
   difficulty="intermediate"
-  readingTime="6 分鐘"
+  readingTime="8 分鐘"
   tags={['BOLT 7']}
 >
   <TLDR tone="bitcoin">
@@ -23,16 +25,20 @@ import Compare from '@/components/doc/Compare.astro';
       ① 倒數第二跳看到剩餘 CLTV 剛好等於收款方的 <code>min_final_cltv_expiry_delta</code
       >，就能猜出下一跳是終點。
     </p>
-    <p>② 影子路由在最後一跳的 CLTV 上加一段<strong>假裝還有更多跳</strong>的餘量，實際跳數不變。</p>
+    <p>
+      ② 影子路由在最後一跳的 CLTV 上加一段<strong>假裝還有更多跳</strong>的餘量；BOLT 7
+      建議用通道圖上的隨機漫步來決定這段餘量。
+    </p>
     <p>③ 只要發送方單方面就能做；代價是 HTLC 鎖得更久。</p>
   </TLDR>
 
   <h2>CLTV 洩漏了什麼</h2>
   <p>
     每一跳的 HTLC 到期高度都比下一跳多一個 <code>cltv_expiry_delta</code
-    >。收款方要求的最終餘量（<code>min_final_cltv_expiry_delta</code
-    >）常用固定預設值，於是倒數第二跳的 Carol 看到「轉出 HTLC 的剩餘區塊數 ≈
-    常見預設值」，就幾乎能確定 Dave 是收款方。
+    >。收款方要求的最終餘量（<code>min_final_cltv_expiry_delta</code>；BOLT 11 發票沒寫 <code
+      >c</code
+    > 欄位時預設 18）常是固定值。於是倒數第二跳的 Carol 看到「轉出 HTLC 的剩餘區塊數 ≈ 常見的最終值」，就幾乎能確定
+    Dave 是收款方。BOLT 7 指出，知道 HTLC 的 CLTV、周邊拓撲與各通道的 delta，攻擊者就能推測收款方。
   </p>
 
   <SeqFlow
@@ -58,7 +64,7 @@ import Compare from '@/components/doc/Compare.astro';
         from: 'Alice',
         to: 'Alice',
         label: '加入影子餘量',
-        note: 'Alice 在 Dave 之後隨機「延伸」幾跳虛擬路徑，把它們的 CLTV delta 加進最終值（給 Dave 的 <code>outgoing_cltv_value</code> 也同步加大）。',
+        note: 'Alice 從 Dave 出發在通道圖上隨機走幾步，把沿途的 CLTV delta 加總，當成最終值的額外餘量（給 Dave 的 <code>outgoing_cltv_value</code> 也同步加大）。',
       },
       { from: 'Alice', to: 'Bob', label: 'HTLC（有影子）' },
       { from: 'Bob', to: 'Carol', label: 'HTLC' },
@@ -78,6 +84,47 @@ import Compare from '@/components/doc/Compare.astro';
     caption="虛擬跳不存在於洋蔥裡，沒有人真的轉發；它只改變發送方寫進每跳 payload 的 CLTV 數字。"
   />
 
+  <h2>BOLT 7 的建議：隨機漫步，而不是隨機數</h2>
+  <p>
+    直接加一個隨機數也能掩飾，但數字的分布可能和真實路徑不像。BOLT 7 的「Recommendations for
+    Routing」建議發送方從收款方出發，在通道圖上做一段有限的隨機漫步，把沿途公告的
+    <code>cltv_expiry_delta</code> 加總當作偏移。這樣偏移看起來就像「真的再多走幾跳」，規格稱之為 <em
+      >shadow route extension</em
+    >。
+  </p>
+  <Steps
+    steps={[
+      { title: '從收款方出發', body: '以 Dave 為起點，隨機挑一條相鄰的公開通道。' },
+      { title: '走幾步', body: '每走一步，就加上那條通道公告的 <code>cltv_expiry_delta</code>。' },
+      { title: '得到偏移', body: '加總就是影子餘量，加在最終 CLTV 上；全程不送出任何訊息。' },
+      {
+        title: '套用到整條路',
+        body: '因為每一跳都是從終點往回累加，最終值變大，路徑上每個 HTLC 的到期高度都跟著往後推。',
+      },
+    ]}
+  />
+
+  <h2>規格裡的例子</h2>
+  <p>
+    BOLT 7 的範例中，A 經 B 付給 C：B 公告的 delta 為 20，C 要求的最終值是 18，A 再加上影子路由的 42
+    個區塊。下圖預設把最終值填成 <code>18 + 42 = 60</code>；把它改回 18，就能看到沒有影子路由時的總
+    CLTV：
+  </p>
+
+  <RouteMath
+    label="Fig. 2"
+    hops={[{ name: 'B', base: 200, ppm: 2000, delta: 20 }]}
+    amountSat={5000}
+    finalCltv={60}
+  />
+  <p>
+    依規格例子，A→B 的 <code>update_add_htlc</code> 是 <code
+      >cltv_expiry = 目前高度 + 20 + 18 + 42</code
+    >，給 C 那層洋蔥的 <code>outgoing_cltv_value</code> 則是 <code>目前高度 + 18 + 42</code>。B
+    看到自己轉出的 HTLC 還剩 60 個區塊，無法確定 C 就是終點。（規格例子的金額是 4,999,999
+    msat；圖中用 5,000 sats，手續費數字因此略有差異。）
+  </p>
+
   <h2>優缺點</h2>
   <Compare
     options={[
@@ -87,7 +134,7 @@ import Compare from '@/components/doc/Compare.astro';
         points: [
           '提高從 CLTV 推測位置的難度',
           '不需要收款方或中繼節點配合',
-          '不增加實際跳數與手續費',
+          '不增加實際跳數；BOLT 7 的偏移只動 CLTV（有些實作另外也會虛擬加上費用）',
         ],
       },
       {
@@ -101,23 +148,41 @@ import Compare from '@/components/doc/Compare.astro';
       },
     ]}
   />
-  <Callout type="info" title="實作與規格">
-    BOLT 7 的路由建議提到，發送方可對 CLTV
-    加上隨機偏移來掩飾位置。是否預設啟用、加多少，各實作不同（例如 Core Lightning 的
-    <code>pay</code> 提供 shadow route 相關選項），部分作法也會對金額加入少量雜訊。
+  <Callout type="info" title="實作（截至 2026 年 12 月）">
+    Core Lightning 舊的 <code>pay</code> 說明文件寫明會做 shadow route：虛擬延長路徑、加上延遲與費用，並受
+    <code>maxdelay</code> 與 <code>maxfeepercent</code> 約束。較新的 <code>xpay</code> 目前只有一個隱藏的開發用選項
+    <code>dev_use_shadow</code>（v26.06 加入）。其他實作是否預設啟用、加多少，請以各自文件為準。
   </Callout>
 
   <h2>和其他隱私技術的關係</h2>
   <p>
     影子路由是「被動」的掩護：只讓推測變難。若要真正隱藏收款方，需要 <a
-      href="/tech/lightning/route-blinding">route blinding</a
-    >——連 Dave 的身分都不會出現在發送方的洋蔥裡。
+      href="/tech/lightning/route-blinding/">route blinding</a
+    >——收款方的真實節點 ID 不會出現在發送方的洋蔥裡，最後幾跳也由收款方自己決定。
   </p>
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/cltv-expiry">CLTV Expiry</a>：CLTV delta 如何累加</li>
-    <li><a href="/tech/lightning/route-blinding">Route Blinding</a>：主動隱藏收款方</li>
-    <li><a href="/tech/lightning/probing-privacy">探測與隱私</a>：還有哪些洩漏管道</li>
+    <li><a href="/tech/lightning/cltv-expiry/">CLTV Expiry</a>：CLTV delta 如何累加</li>
+    <li><a href="/tech/lightning/route-blinding/">Route Blinding</a>：主動隱藏收款方</li>
+    <li><a href="/tech/lightning/probing-privacy/">探測與隱私</a>：還有哪些洩漏管道</li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/07-routing-gossip.md">BOLT 7</a
+      >：Recommendations for Routing 與 Routing Example（18 + 42 的例子）
+    </li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/11-payment-encoding.md">BOLT 11</a
+      >：<code>c</code> 欄位與預設值 18
+    </li>
+    <li>
+      <a href="https://github.com/ElementsProject/lightning/blob/master/doc/schemas/pay.json"
+        >Core Lightning pay</a
+      >：Route Randomization 與 Shadow Route 說明
+    </li>
+    <li>
+      <a href="https://github.com/ElementsProject/lightning/blob/master/doc/schemas/xpay.json"
+        >Core Lightning xpay</a
+      >：<code>dev_use_shadow</code> 選項
+    </li>
   </ul>
 </ArticleLayout>

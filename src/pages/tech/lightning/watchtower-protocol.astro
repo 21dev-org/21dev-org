@@ -4,12 +4,11 @@ import TLDR from '@/components/ui/TLDR.astro';
 import Callout from '@/components/ui/Callout.astro';
 import SeqFlow from '@/components/doc/SeqFlow.astro';
 import Compare from '@/components/doc/Compare.astro';
-import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
-  title="Watchtower Protocol 瞭望塔協議"
-  description="客戶端每撤銷一個狀態就上傳 txid 前 16 bytes 加加密 blob，瞭望塔逐區塊比對，命中才解密廣播。"
+  title="Watchtower Protocol 瞭望塔協定"
+  description="客戶端每撤銷一個狀態就上傳一個由 txid 衍生的 16 bytes 定位碼加加密 blob，瞭望塔逐區塊比對，命中才解密廣播。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Lightning Network', href: '/tech/lightning/' },
@@ -17,7 +16,7 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   ]}
   difficulty="advanced"
   readingTime="10 分鐘"
-  tags={['BOLT 13 草案', 'LND']}
+  tags={['瞭望塔草案', 'LND']}
 >
   <TLDR tone="bitcoin">
     <p>
@@ -26,17 +25,16 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
     </p>
     <p>
       ② 每撤銷一個狀態，就上傳一組 <strong
-        >locator（txid 前 16 bytes）+ 以 txid 衍生金鑰加密的 blob</strong
-      >。
+        >由 txid 衍生的 16 bytes 定位碼 + 以 txid 衍生金鑰加密的 blob</strong
+      >；LND 與 TEOS 的衍生方式不同。
     </p>
     <p>③ 瞭望塔逐區塊比對 locator；命中時以完整 txid 解密，組出 justice 交易廣播。</p>
   </TLDR>
 
-  <Callout type="info" title="尚未標準化">
-    瞭望塔協議（BOLT
-    13）仍是草案，不同實作的協議細節不同、彼此不互通，但核心概念一致。以下的訊息名稱以 LND 的 <code
-      >wtwire</code
-    > 為例。
+  <Callout type="info" title="尚未標準化（截至 2026 年 12 月）">
+    lightning/bolts 裡沒有瞭望塔的規格。常被稱為「BOLT 13」的是 GitHub 上 sr-gi/bolt13
+    的外部草案（TEOS 依循它），LND 則有自己的 <code>wtwire</code> 協定；兩者細節不同、彼此不互通，但核心概念一致。以下的訊息名稱以
+    LND 為例。
   </Callout>
 
   <h2>Session 與狀態更新</h2>
@@ -87,7 +85,7 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
         from: '比特幣鏈',
         to: '瞭望塔',
         label: '新區塊',
-        note: '某筆交易 txid 的前 16 bytes 命中資料庫中的 locator。',
+        note: '某筆交易算出的 16 bytes 定位碼命中資料庫中的 hint。',
         kind: 'onchain',
       },
       {
@@ -112,31 +110,50 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
   />
 
   <h2>Locator 與加密</h2>
-  <KeyFacts
-    facts={[
-      { label: 'locator / hint', value: '16 B', note: '違約交易 txid 的前 16 bytes' },
-      { label: '加密金鑰', value: 'SHA256(txid)', note: '只有見到完整 txid 才算得出來' },
-      {
-        label: '加密演算法',
-        value: 'ChaCha20',
-        note: 'ChaCha20-Poly1305 AEAD；LND 用 XChaCha20 變體',
-      },
-    ]}
-  />
   <p>
-    Locator 夠長，碰撞機率極低；又夠短，可以節省儲存，而且不洩漏完整
-    txid。即使碰撞發生，解密也會失敗，瞭望塔只需忽略。
+    兩種主要做法都只用違約交易的 txid 推導出兩樣東西：一個 16 bytes
+    的「定位碼」讓瞭望塔在區塊裡找交易，一把只有見到完整 txid 才算得出來的解密金鑰。差別在推導方式：
+  </p>
+  <table>
+    <thead>
+      <tr><th></th><th>LND（wtwire / blob）</th><th>TEOS 與 sr-gi/bolt13 草案</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>定位碼</td><td><code>SHA256(txid)</code> 的前 16 bytes（BreachHint）</td><td
+          >txid 本身的前 16 bytes（locator）</td
+        ></tr
+      >
+      <tr
+        ><td>解密金鑰</td><td><code>SHA256(txid ‖ txid)</code>（BreachKey）</td><td
+          ><code>SHA256(txid)</code></td
+        ></tr
+      >
+      <tr
+        ><td>演算法</td><td>XChaCha20-Poly1305，24 bytes 隨機 nonce</td><td
+          >ChaCha20-Poly1305，12 bytes 全零 nonce</td
+        ></tr
+      >
+      <tr
+        ><td>blob 內容</td><td>justice kit：金鑰、腳本參數與預先簽名</td><td>整筆簽好的懲罰交易</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    定位碼夠長，碰撞機率極低；又夠短，可以節省儲存，而且不洩漏完整
+    txid。即使碰撞發生，解密也會失敗，瞭望塔只需忽略。以 LND 的做法為例：
   </p>
   <pre><code>{`for tx in new_block.transactions:
-    locator = tx.txid[:16]
-    if locator not in db:
+    hint = sha256(tx.txid)[:16]          # TEOS：hint = tx.txid[:16]
+    if hint not in db:
         continue
-    blob = db[locator]
-    key  = sha256(tx.txid)
+    blob = db[hint]
+    key  = sha256(tx.txid + tx.txid)     # TEOS：key = sha256(tx.txid)
     try:
         justice_data = aead_decrypt(key, blob)
     except DecryptionError:
-        continue                     # locator 碰撞：不是我們要找的交易
+        continue                         # 碰撞：不是我們要找的交易
     justice_tx = build_justice_tx(tx, justice_data)
     broadcast(justice_tx)`}</code></pre>
 
@@ -154,7 +171,7 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
         ],
       },
       {
-        title: '完整懲罰交易（TEOS／BOLT 13 草案）',
+        title: '完整懲罰交易（TEOS／sr-gi/bolt13 草案）',
         tag: 'penalty tx',
         points: [
           '客戶端直接把簽好的 justice 交易加密上傳',
@@ -201,7 +218,7 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
     <tbody>
       <tr
         ><td>Altruist</td><td>全部資金（扣礦工費）送到客戶的 sweep 地址</td><td
-          >自架或朋友間互助；LND 目前提供此模式</td
+          >自架或朋友間互助；LND 內建的瞭望塔伺服器預設只接受此模式</td
         ></tr
       >
       <tr
@@ -212,10 +229,33 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
     </tbody>
   </table>
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/watchtowers">瞭望塔概述</a>：為什麼需要瞭望塔</li>
-    <li><a href="/tech/lightning/penalty-tx">懲罰交易</a>：撤銷路徑如何花費</li>
-    <li><a href="/tech/lightning/peer-connection">Peer Connection</a>：BOLT 8 加密連線</li>
+    <li><a href="/tech/lightning/watchtowers/">瞭望塔概述</a>：為什麼需要瞭望塔</li>
+    <li><a href="/tech/lightning/penalty-tx/">懲罰交易</a>：撤銷路徑如何花費</li>
+    <li><a href="/tech/lightning/peer-connection/">Peer Connection</a>：BOLT 8 加密連線</li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/watchtower/blob/derivation.go"
+        >LND watchtower/blob/derivation.go</a
+      >：BreachHint 與 BreachKey 的推導
+    </li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/watchtower/wtwire/message.go"
+        >LND wtwire/message.go</a
+      >：訊息型別 600–607
+    </li>
+    <li>
+      <a href="https://github.com/lightningnetwork/lnd/blob/master/docs/watchtower.md"
+        >LND docs/watchtower.md</a
+      >：altruist 瞭望塔的設定
+    </li>
+    <li>
+      <a href="https://github.com/sr-gi/bolt13/blob/master/13-watchtowers.md">sr-gi/bolt13</a
+      >：外部草案，locator 與加密參數
+    </li>
+    <li>
+      <a href="https://github.com/talaia-labs/rust-teos">talaia-labs/rust-teos</a>：The Eye of
+      Satoshi 瞭望塔
+    </li>
   </ul>
 </ArticleLayout>

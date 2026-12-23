@@ -4,6 +4,7 @@ import TLDR from '@/components/ui/TLDR.astro';
 import Callout from '@/components/ui/Callout.astro';
 import SeqFlow from '@/components/doc/SeqFlow.astro';
 import Compare from '@/components/doc/Compare.astro';
+import Steps from '@/components/doc/Steps.astro';
 ---
 
 <ArticleLayout
@@ -15,7 +16,7 @@ import Compare from '@/components/doc/Compare.astro';
     { label: 'Commando & Runes' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="10 分鐘"
   tags={['Core Lightning', '安全']}
 >
   <TLDR tone="bitcoin">
@@ -24,7 +25,7 @@ import Compare from '@/components/doc/Compare.astro';
       peer 訊息送 RPC 指令。
     </p>
     <p>② 每個指令都要附上 <strong>rune</strong>——一種可以自行加限制、但無法移除限制的認證令牌。</p>
-    <p>③ 不需要額外開 API 埠或 VPN，沿用閃電的 BOLT 8 加密連線。</p>
+    <p>③ 不需要額外開 API 埠或 VPN，沿用閃電的 BOLT 8 加密連線；同一套 rune 也用在 CLNRest。</p>
   </TLDR>
 
   <h2>一個遠端指令怎麼執行</h2>
@@ -44,7 +45,7 @@ import Compare from '@/components/doc/Compare.astro';
         from: '遠端客戶端',
         to: 'CLN（commando）',
         label: 'commando 請求',
-        note: '以自訂（奇數型別）peer 訊息送出 JSON：<code>method</code>、<code>params</code>、<code>rune</code>。',
+        note: '以自訂的奇數型別 peer 訊息送出 JSON：<code>method</code>、<code>params</code>、<code>rune</code>。請求太大時可分段，中間段用 0x4c4d、最後一段用 0x4c4f。',
       },
       {
         from: 'CLN（commando）',
@@ -63,10 +64,10 @@ import Compare from '@/components/doc/Compare.astro';
         from: 'CLN（commando）',
         to: '遠端客戶端',
         label: 'commando 回覆',
-        note: '結果較大時會拆成多個訊息分段傳回。',
+        note: '結果較大時拆成多個訊息：中間段用 0x594b、最後一段用 0x594d。',
       },
     ]}
-    caption="Clams 等遠端管理工具就是透過 JavaScript 函式庫 lnmessage 以這種方式連線。"
+    caption="四種訊息型別都是奇數，不認得的節點會直接忽略，符合 BOLT 1 的「it's OK to be odd」。lnmessage、lnsocket 等函式庫就是用這種方式從瀏覽器或 App 連線。"
   />
 
   <h2>Rune 的原理</h2>
@@ -75,16 +76,67 @@ import Compare from '@/components/doc/Compare.astro';
     攜帶的是雜湊函數的<em>內部狀態</em
     >與限制字串。任何人都能從這個狀態繼續餵入新的限制（加限制），但無法回到前一個狀態（拿掉限制）。
   </p>
-  <pre><code>{`rune = base64url( SHA256 內部狀態(32 bytes) ‖ 限制字串 )
+  <Steps
+    steps={[
+      {
+        title: '節點產生 master rune',
+        body: '以只有節點知道的秘密起算 SHA-256；每個新 rune 都帶一個唯一 ID（一個空欄位名稱的限制，例如 <code>=0</code>），之後用來撤銷。',
+      },
+      {
+        title: '附加限制',
+        body: '把限制字串（例如 <code>method^list</code>，與前一條以 <code>&</code> 分隔）接著餵進 SHA-256，得到新的 32 位元組狀態。這一步不需要秘密，任何持有 rune 的人都能做。',
+      },
+      {
+        title: '編碼',
+        body: 'rune = 32 位元組狀態 + 限制字串，以 URL-safe base64（<code>-</code>、<code>_</code> 取代 <code>+</code>、<code>/</code>）編碼。',
+      },
+      {
+        title: '驗證',
+        body: '節點用自己的秘密從頭重算：把 rune 裡的限制字串依序餵進去，結果必須等於 rune 帶的狀態。拿掉任何一條限制，狀態就對不上。',
+      },
+    ]}
+  />
+  <p>
+    例如 CLN 文件中的 rune <code>7cKJyALVY0_LLVV-AB9oetXjipOdyt0EhOuYrSS42fM9MA==</code> 解碼後是 34 位元組：32
+    位元組的雜湊狀態，加上字串 <code>=0</code>（唯一 ID 為 0、沒有其他限制）。
+  </p>
 
-限制字串由 & 分隔；同一條限制內以 | 表示「或」：
-  method=listpeers                 只允許 listpeers
-  method^list|method^get           允許 list* 或 get* 開頭的指令
-  method/pay                       method 不等於 pay
-  time<1735689600                  UNIX 時間早於此值
-  rate=10                          每分鐘最多 10 次
-  id=<pubkey>                      只允許這個節點 id 呼叫
-  pnameamount_msat<1000000         參數 amount_msat 小於 1,000,000`}</code></pre>
+  <h2>限制語法</h2>
+  <p>
+    限制之間以 <code>&amp;</code> 分隔，代表「且」；同一條限制內以 <code>|</code> 分隔的選項代表「或」。每個選項是「欄位
+    + 運算子 + 值」：
+  </p>
+  <table>
+    <thead>
+      <tr><th>運算子</th><th>成立條件</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>=</code> / <code>/</code></td><td>欄位存在且等於 / 不等於</td></tr>
+      <tr
+        ><td><code>^</code> / <code>$</code> / <code>~</code></td><td>開頭是 / 結尾是 / 包含</td
+        ></tr
+      >
+      <tr><td><code>&lt;</code> / <code>&gt;</code></td><td>是整數且小於 / 大於</td></tr>
+      <tr><td><code>{'{'}</code> / <code>{'}'}</code></td><td>字典序小於 / 大於</td></tr>
+      <tr><td><code>!</code></td><td>欄位不存在</td></tr>
+      <tr><td><code>#</code></td><td>註解，永遠成立</td></tr>
+    </tbody>
+  </table>
+  <pre><code>{`CLN 可檢查的欄位：
+  method=listpeers               只允許 listpeers
+  method^list|method^get         允許 list* 或 get* 開頭的指令
+  method/pay                     method 不等於 pay
+  time<1735689600                UNIX 時間早於此值
+  rate=10                        每分鐘最多 10 次（per=6sec 同義）
+  id=<pubkey>                    只允許這個節點 id 呼叫
+  pnum<2                         參數個數少於 2
+  pnameamount_msat<1000000       具名參數 amount_msat 小於 1,000,000
+  parr0=<value>                  第 0 個位置參數等於某值
+  pinvbolt11_amount<1000000      把參數 bolt11 當發票解析，取其金額比較`}</code></pre>
+  <p>
+    <code>pnameX</code> 在 v24.05 之前要把參數名稱裡的底線拿掉（寫成 <code>pnameamountmsat</code
+    >）；新版已改正，舊寫法在部分文件範例中仍看得到。
+  </p>
 
   <Compare
     options={[
@@ -111,18 +163,21 @@ import Compare from '@/components/doc/Compare.astro';
   <p>兩者的共同點：都是可委託的令牌、持有者能自行加限制、無法移除既有限制、以密碼學驗證完整性。</p>
 
   <h2>建立 rune 與遠端呼叫</h2>
-  <pre><code>{`# 建立 rune（CLN 23.08 起為核心指令；舊版為 commando-rune）
+  <p>
+    <code>restrictions</code> 可以是字串 <code>readonly</code
+    >，或一個陣列：每個元素是一條限制，本身又是「選項」的陣列。
+  </p>
+  <pre><code>{`# 建立 rune（CLN v23.08 起為核心指令 createrune；更早是 commando-rune）
 lightning-cli createrune                                   # 無限制：等同完整控制，危險！
-lightning-cli createrune restrictions=readonly             # 內建的唯讀限制組合
-lightning-cli createrune restrictions='["method^list"]'
-lightning-cli createrune restrictions='["method=getinfo|method=listfunds"]'
-lightning-cli createrune restrictions='["method=pay", "pnameamount_msat<1000000"]'
+lightning-cli createrune restrictions=readonly             # 內建唯讀組合
+lightning-cli createrune restrictions='[["method^list","method^get","method=summary"],["method/listdatastore"]]'
+lightning-cli createrune restrictions='[["method=pay"],["pnameamount_msat<1000000"]]'
 
-# 24 小時後過期
-lightning-cli createrune restrictions='["time<'$(( $(date +%s) + 86400 ))'"]'
+# 24 小時後過期，且每分鐘最多 2 次
+lightning-cli createrune restrictions='[["time<'$(( $(date +%s) + 86400 ))'"],["rate=2"]]'
 
 # 在既有 rune 上再加限制
-lightning-cli createrune rune=<既有 rune> restrictions='["rate=10"]'
+lightning-cli createrune rune=<既有 rune> restrictions='[["rate=10"]]'
 
 # 管理
 lightning-cli showrunes
@@ -130,7 +185,13 @@ lightning-cli blacklistrune <unique_id>
 
 # 從另一個 CLN 節點遠端呼叫
 lightning-cli commando <peer_id> listpeers '[]' <rune>`}</code></pre>
-  <p>指令與參數名稱隨版本演進，請以 <code>lightning-cli help createrune</code> 與官方文件為準。</p>
+  <p>
+    <code>readonly</code> 正是第一個陣列範例的簡寫：允許 list*、get* 與 summary，但排除含敏感資料的
+    <code>listdatastore</code>。另外要注意：透過 commando 或 CLNRest 以 rune 授權呼叫 <code
+      >createrune</code
+    > 時，只有<strong>沒有限制</strong>的 rune 能建立全新的 rune；任何 rune 都只能替自己提供的 rune
+    加限制。指令與參數名稱隨版本演進，請以 <code>lightning-cli help createrune</code> 與官方文件為準。
+  </p>
 
   <h2>安全實務</h2>
   <Compare
@@ -154,13 +215,39 @@ lightning-cli commando <peer_id> listpeers '[]' <rune>`}</code></pre>
   <Callout type="warning" title="把 rune 當密碼保管">
     沒有限制的 rune 等於完整控制節點。只發最小權限的 rune，加上 <code>id=</code> 綁定呼叫者、<code
       >time&lt;</code
-    > 設定期限；一旦洩漏，立刻用 <code>blacklistrune</code> 撤銷。
+    > 設定期限；一旦洩漏，立刻用 <code>blacklistrune</code> 撤銷。<code>createrune</code> 在建立權限足以掏空節點的
+    rune 時會回傳警告，值得留意。
   </Callout>
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/macaroons">LND Macaroons</a>：HMAC 鏈的對應機制</li>
-    <li><a href="/tech/lightning/peer-connection">Peer Connection</a>：BOLT 8 加密連線</li>
-    <li><a href="/tech/lightning/node-operation">節點運營</a>：整體安全清單</li>
+    <li><a href="/tech/lightning/macaroons/">LND Macaroons</a>：HMAC 鏈的對應機制</li>
+    <li><a href="/tech/lightning/peer-connection/">Peer Connection</a>：BOLT 8 加密連線</li>
+    <li><a href="/tech/lightning/node-operation/">節點營運</a>：整體安全清單</li>
+    <li>
+      <a href="https://github.com/ElementsProject/lightning/blob/master/doc/schemas/createrune.json"
+        >Core Lightning createrune</a
+      >：限制欄位、<code>readonly</code> 與範例
+    </li>
+    <li>
+      <a href="https://github.com/ElementsProject/lightning/blob/master/doc/schemas/commando.json"
+        >Core Lightning commando</a
+      >與 <a href="https://github.com/ElementsProject/lightning/blob/master/plugins/commando.c"
+        >plugins/commando.c</a
+      >：訊息型別
+    </li>
+    <li>
+      <a
+        href="https://github.com/ElementsProject/lightning/blob/master/doc/developers-guide/app-development/rest.md"
+        >CLNRest</a
+      >：同樣以 rune 授權的 REST 插件
+    </li>
+    <li>
+      <a href="https://github.com/rustyrussell/runes">rustyrussell/runes</a>：運算子定義與編碼格式
+    </li>
+    <li>
+      <a href="https://github.com/analogloops/lnmessage">lnmessage</a>：從瀏覽器透過 commando
+      連線的函式庫
+    </li>
   </ul>
 </ArticleLayout>

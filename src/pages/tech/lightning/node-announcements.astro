@@ -3,6 +3,8 @@ import ArticleLayout from '@/layouts/ArticleLayout.astro';
 import TLDR from '@/components/ui/TLDR.astro';
 import Callout from '@/components/ui/Callout.astro';
 import SeqFlow from '@/components/doc/SeqFlow.astro';
+import Steps from '@/components/doc/Steps.astro';
+import KeyFacts from '@/components/doc/KeyFacts.astro';
 ---
 
 <ArticleLayout
@@ -14,7 +16,7 @@ import SeqFlow from '@/components/doc/SeqFlow.astro';
     { label: 'Node Announcements' },
   ]}
   difficulty="intermediate"
-  readingTime="8 分鐘"
+  readingTime="10 分鐘"
   tags={['BOLT 7', 'BOLT 9']}
 >
   <TLDR tone="bitcoin">
@@ -29,18 +31,33 @@ import SeqFlow from '@/components/doc/SeqFlow.astro';
   <pre><code>{`node_announcement (type 257)
   signature    64 bytes      node_id 對其後整段訊息 double-SHA256 的簽名
   flen          2 bytes
-  features   flen bytes      節點的 feature bits（BOLT 9）
-  timestamp     4 bytes      必須大於自己上一則公告
+  features   flen bytes      節點的 feature bits（BOLT 9），必須最小編碼
+  timestamp     4 bytes      必須大於自己上一則公告（可用 UNIX 時間）
   node_id      33 bytes      節點公鑰（壓縮格式）
-  rgb_color     3 bytes      顯示用顏色
-  alias        32 bytes      顯示用名稱（UTF-8）
+  rgb_color     3 bytes      顯示用顏色：依序為紅、綠、藍
+  alias        32 bytes      顯示用名稱（UTF-8，不足補 0）
   addrlen       2 bytes
-  addresses addrlen bytes    一串 address descriptor`}</code></pre>
+  addresses addrlen bytes    一串 address descriptor，依類型遞增排列`}</code></pre>
+  <KeyFacts
+    facts={[
+      {
+        label: '固定部分',
+        value: '140 B',
+        note: '64 + 2 + 4 + 33 + 3 + 32 + 2；不含 2 B 訊息類型、features 與 addresses 的內容',
+      },
+      { label: 'alias', value: '32 B', note: '自填，可能與別的節點相同' },
+      { label: '簽名範圍', value: 'signature 之後全部', note: '包括未來附加在結尾的新欄位' },
+    ]}
+  />
+  <p>
+    簽名涵蓋 <code>signature</code> 之後的<strong>所有</strong
+    >位元組，包括目前還沒定義、未來可能附加在結尾的欄位。這讓舊節點即使看不懂新欄位，也能驗證並原樣轉傳。
+  </p>
 
   <h2>什麼時候會被接受</h2>
   <p>
-    為了避免任何人憑空產生大量假節點，BOLT 7 要求名片必須「掛」在一條已知通道上。逐步看 Dave
-    如何處理 Carol 的公告：
+    為了避免任何人憑空產生大量假節點，BOLT 7 要求名片必須「掛」在一條已知通道上：通道公告需要鏈上
+    funding 輸出與雙方簽名，製造成本遠高於一則名片。逐步看 Dave 如何處理 Carol 的公告：
   </p>
 
   <SeqFlow
@@ -97,6 +114,29 @@ import SeqFlow from '@/components/doc/SeqFlow.astro';
     caption="若 <code>features</code> 含有 Dave 不認得的偶數位元，Dave 仍可存下名片，但不應主動連線、也不會經過 Carol 轉發付款。"
   />
 
+  <h2>接收方的檢查順序</h2>
+  <Steps
+    steps={[
+      {
+        title: '公鑰與簽名',
+        body: '<code>node_id</code> 不是有效的壓縮公鑰，或簽名不對：應送出 <code>warning</code>、可以斷線，並停止處理。',
+      },
+      {
+        title: '功能位元',
+        body: '<code>features</code> 不是最小編碼就忽略整則訊息。含不認得的偶數位元時，不應連線、不得經它轉發付款，也不得付款給它（除非付的 BOLT 11 發票沒有設那些位元）。',
+      },
+      { title: '別名', body: '<code>alias</code> 不是有效的 UTF-8 就忽略整則訊息。' },
+      {
+        title: '地址',
+        body: 'port 為 0 的地址忽略；不認得的地址類型忽略；<code>addrlen</code> 裝不下已知類型的描述時應送出 <code>warning</code>。',
+      },
+      {
+        title: '是否已知、是否較新',
+        body: 'node_id 不在任何 <code>channel_announcement</code> 中，或 timestamp 不比上一則新：忽略。否則排入轉播。',
+      },
+    ]}
+  />
+
   <h2>地址類型</h2>
   <table>
     <thead>
@@ -106,7 +146,11 @@ import SeqFlow from '@/components/doc/SeqFlow.astro';
       <tr><td>1</td><td>IPv4：4 bytes 位址 + 2 bytes port</td><td>6</td></tr>
       <tr><td>2</td><td>IPv6：16 bytes 位址 + 2 bytes port</td><td>18</td></tr>
       <tr><td>3</td><td>Tor v2（已棄用，不應公告、收到應忽略）</td><td>12</td></tr>
-      <tr><td>4</td><td>Tor v3 onion：35 bytes + 2 bytes port</td><td>37</td></tr>
+      <tr
+        ><td>4</td><td
+          >Tor v3 onion：35 bytes（32 B 公鑰 + 2 B checksum + 1 B 版本）+ 2 bytes port</td
+        ><td>37</td></tr
+      >
       <tr
         ><td>5</td><td>DNS 主機名：1 byte 長度 + ASCII 主機名 + 2 bytes port</td><td>最多 258</td
         ></tr
@@ -116,23 +160,25 @@ import SeqFlow from '@/components/doc/SeqFlow.astro';
   <ul>
     <li>
       一個節點可以公告多個地址（例如 IPv4 加上 onion），但 DNS 主機名最多一個；非 ASCII 網域要轉成
-      Punycode。
+      Punycode。若收到多個類型 5，接收方應忽略多出來的部分，而且<strong>不得轉傳</strong>這則公告。
     </li>
     <li>port 不得為 0；IPv4／IPv6 應是可路由的公網位址。</li>
     <li>
-      收到不認得的地址類型時，忽略該描述即可（因為不知道它的長度，後面的描述也無法再解析），這讓未來能新增類型。
+      地址描述必須依類型<strong>遞增</strong
+      >排列，所以不認得的新類型一定排在已知類型後面：接收方忽略它即可，前面的地址照樣能用。這讓未來能新增類型。
     </li>
   </ul>
   <Callout type="tip" title="隱私">
-    只公告 Tor v3 地址可以不暴露節點的真實 IP，代價是連線延遲較高、只能透過 Tor 連入。
+    只公告 Tor v3 地址可以不暴露節點的真實 IP，代價是連線延遲較高、只能透過 Tor
+    連入。完全不公告地址也可以：節點仍出現在通道圖上，只是別人無法主動連進來。
   </Callout>
 
   <h2>功能位元</h2>
   <p>
     功能位元採「<strong>it's OK to be odd</strong>」規則：偶數位元表示<strong>必須</strong
-    >支援，對方不認得就不該跟你連線或經你轉發；奇數位元表示<strong>可選</strong>支援。常見的幾個（依
-    <a href="https://github.com/lightning/bolts/blob/master/09-features.md">BOLT 9</a>；0/1、14/15
-    已成為預設，6/7 也已改作他用，BOLT 9 不再讓它們出現在名片中）：
+    >支援，對方不認得就不該跟你連線或經你轉發；奇數位元表示<strong>可選</strong>支援。BOLT 9
+    為每個位元標出它可以出現在哪裡，<code>N</code> 代表 <code>node_announcement</code
+    >。0/1、8/9、12/13、14/15、44/45 已標為 ASSUMED（所有節點都視為支援，可以忽略）。常見的幾個：
   </p>
   <table>
     <thead>
@@ -169,22 +215,44 @@ import SeqFlow from '@/components/doc/SeqFlow.astro';
         ></tr
       >
       <tr
+        ><td>40/41</td><td><code class="whitespace-nowrap">zero_fee_commitments</code></td><td
+          >零費承諾交易與 HTLC 交易</td
+        ></tr
+      >
+      <tr
         ><td>62/63</td><td><code class="whitespace-nowrap">option_splice</code></td><td
           >支援 splicing</td
         ></tr
+      >
+      <tr
+        ><td>66/67</td><td
+          ><code class="whitespace-nowrap">option_onion_messages_only_channels</code></td
+        ><td>只接受有通道的 peer 送來的 onion messages</td></tr
       >
     </tbody>
   </table>
   <p>
     節點通常在設定（地址、別名、功能）改變時才發新名片；因為 timestamp
-    必須遞增，重複發送只會多佔頻寬。別名與顏色是自己填的，可能被冒用，介面顯示前也應過濾控制字元。
+    必須遞增，重複發送只會多佔頻寬。
   </p>
+  <Callout type="warning" title="別名不代表身分">
+    BOLT 7 特別提醒：<code>alias</code> 與 <code>rgb_color</code> 是節點自己填的，介面使用時應讓人看出它們「自稱」的性質；別名也可能被拿來做注入攻擊，顯示或存入資料庫前都要過濾。要確認對象，請比對
+    <code>node_id</code>。
+  </Callout>
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/channel-announcements">通道公告</a>：節點名片要先依附的通道</li>
-    <li><a href="/tech/lightning/feature-bits">功能位元</a>：完整的 feature bits 列表</li>
-    <li><a href="/tech/lightning/peer-connection">節點連接</a>：拿到地址後如何建立加密連線</li>
-    <li><a href="/tech/lightning/gossip">Gossip 協議</a>：名片如何在網路上傳播</li>
+    <li><a href="/tech/lightning/channel-announcements/">通道公告</a>：節點名片要先依附的通道</li>
+    <li><a href="/tech/lightning/feature-bits/">功能位元</a>：完整的 feature bits 列表</li>
+    <li><a href="/tech/lightning/peer-connection/">節點連接</a>：拿到地址後如何建立加密連線</li>
+    <li><a href="/tech/lightning/gossip/">Gossip 協定</a>：名片如何在網路上傳播</li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/07-routing-gossip.md">BOLT 7</a
+      >：<code>node_announcement</code> 的格式、要求與別名的安全考量
+    </li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/09-features.md">BOLT 9</a>：feature
+      bits 與各自的出現位置
+    </li>
   </ul>
 </ArticleLayout>

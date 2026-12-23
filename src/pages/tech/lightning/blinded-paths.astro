@@ -9,14 +9,14 @@ import KeyFacts from '@/components/doc/KeyFacts.astro';
 
 <ArticleLayout
   title="Blinded Paths 盲化路徑"
-  description="一條盲化路徑由公開入口節點加一串加密的盲化節點組成，付款方到得了收款方卻看不見他。"
+  description="一條盲化路徑由公開入口節點加一串加密的盲化節點組成，付款方到得了收款方，卻看不出收款方是誰。"
   breadcrumbs={[
     { label: '技術', href: '/tech/' },
     { label: 'Lightning Network', href: '/tech/lightning/' },
     { label: 'Blinded Paths' },
   ]}
   difficulty="advanced"
-  readingTime="11 分鐘"
+  readingTime="13 分鐘"
   tags={['BOLT 4', 'BOLT 12']}
 >
   <TLDR tone="bitcoin">
@@ -45,6 +45,65 @@ blinded_path_hop
   enclen               u16
   encrypted_recipient_data  enclen bytes   # ChaCha20-Poly1305 加密`}</code></pre>
   <p>最後一個 <code>blinded_node_id</code> 就是收款方自己（盲化後的版本）。</p>
+
+  <h2>加密資料裡有什麼</h2>
+  <p>
+    每一跳的 <code>encrypted_recipient_data</code> 解密後是一個 <code>encrypted_data_tlv</code>
+    串流，由收款方在建立路徑時替每一跳寫好：
+  </p>
+  <table>
+    <thead>
+      <tr><th>type</th><th>欄位</th><th>給誰、做什麼</th></tr>
+    </thead>
+    <tbody>
+      <tr
+        ><td>1</td><td><code class="whitespace-nowrap">padding</code></td><td
+          >補長度，讓每一跳的資料一樣長</td
+        ></tr
+      >
+      <tr
+        ><td>2</td><td><code class="whitespace-nowrap">short_channel_id</code></td><td
+          >中繼節點：從哪條通道轉出</td
+        ></tr
+      >
+      <tr
+        ><td>4</td><td><code class="whitespace-nowrap">next_node_id</code></td><td
+          >中繼節點：下一跳的節點 ID（onion message 常用）</td
+        ></tr
+      >
+      <tr
+        ><td>6</td><td><code class="whitespace-nowrap">path_id</code></td><td
+          >收款方：確認路徑是自己發的，可放自己的資料</td
+        ></tr
+      >
+      <tr
+        ><td>8</td><td><code class="whitespace-nowrap">next_path_key_override</code></td><td
+          >中繼節點：改用指定的下一個盲化點</td
+        ></tr
+      >
+      <tr
+        ><td>10</td><td><code class="whitespace-nowrap">payment_relay</code></td><td
+          >中繼節點：這一跳的手續費與 CLTV delta</td
+        ></tr
+      >
+      <tr
+        ><td>12</td><td><code class="whitespace-nowrap">payment_constraints</code></td><td
+          >中繼節點：最大 CLTV 到期高度、最小金額</td
+        ></tr
+      >
+      <tr
+        ><td>14</td><td><code class="whitespace-nowrap">allowed_features</code></td><td
+          >限制這條路徑可使用的功能</td
+        ></tr
+      >
+    </tbody>
+  </table>
+  <p>
+    收款方建立路徑時，<strong>應該</strong>用 <code>padding</code> 讓所有跳的加密資料等長，也<strong
+      >可以</strong
+    >在路徑尾端加上自己收到後直接忽略的「假跳」（dummy
+    hops），藏住真正的路徑長度。所以付款方看到的跳數，未必等於實際的跳數。
+  </p>
 
   <h2>付款方看得到、看不到的</h2>
   <Compare
@@ -109,7 +168,7 @@ blinded_path_hop
         to: 'Fred',
         label: '同樣步驟',
         kind: 'secret',
-        note: 'Fred 用 E₁ 算 ss，解出下一跳。他不知道 Bob 是不是終點。',
+        note: 'Fred 用 E₁ 算 ss，解出下一跳，但無從得知 Bob 是不是終點。',
       },
       { from: 'Fred', to: 'Bob（收款方）', label: 'update_add_htlc + E₂' },
       {
@@ -128,7 +187,20 @@ blinded_path_hop
     BOLT 12 的 <code>offer_paths</code> 可放一或多條盲化路徑，付款方透過其中一條送出 <code
       >invoice_request</code
     >（onion message）；收款方回覆的 <code>invoice</code> 再附上用於<strong>付款</strong
-    >的盲化路徑（<code>invoice_paths</code>，搭配每條路徑的手續費與 CLTV 資訊）。
+    >的盲化路徑（<code>invoice_paths</code>，type
+    160）。付款方看不到盲化段每一跳的費率，所以發票另外為每條路徑附上一份彙總的
+    <code>blinded_payinfo</code>：
+  </p>
+  <pre><code>{`blinded_payinfo（invoice_blindedpay，type 162，每條 invoice_paths 對應一份）
+  fee_base_msat               u32
+  fee_proportional_millionths u32
+  cltv_expiry_delta           u16    # 整段盲化路徑合計
+  htlc_minimum_msat           u64
+  htlc_maximum_msat           u64
+  flen + features`}</code></pre>
+  <p>
+    付款方把整段盲化路徑當成「一條邊」：照這份彙總資訊算手續費與
+    CLTV，接在自己找到通往入口節點的公開路徑後面。
   </p>
   <Compare
     options={[
@@ -149,18 +221,39 @@ blinded_path_hop
     <li><strong>中繼節點</strong>：盲化段內的節點不知道彼此在路徑中的位置。</li>
     <li><strong>抗關聯</strong>：每次產生路徑都用新的盲化私鑰，同一段真實路徑看起來完全不同。</li>
   </ul>
-  <p>
+  <Callout type="info" title="實作狀態（截至 2026 年 12 月）">
     Core Lightning、LDK、Eclair 已支援盲化路徑與 BOLT 12；Core Lightning 可用 <code
       >lightning-cli offer</code
-    > 建立帶盲化路徑的 offer。其他實作的支援範圍請以各自文件為準。
-  </p>
+    > 建立 offer。LND 在 0.18 加入盲化路徑的轉發與付款，0.22 加入 BOLT 12 收款（預設關閉），但還不能付款給
+    offer。其他實作的支援範圍請以各自文件為準。
+  </Callout>
 
-  <h2>延伸閱讀</h2>
+  <h2>延伸閱讀與來源</h2>
   <ul>
-    <li><a href="/tech/lightning/route-blinding">Route Blinding</a>：完整的盲化密碼學推導</li>
+    <li><a href="/tech/lightning/route-blinding/">Route Blinding</a>：完整的盲化密碼學推導</li>
     <li>
-      <a href="/tech/lightning/bolt12-offers">BOLT 12 Offers</a>：offer、invoice_request 與 invoice
+      <a href="/tech/lightning/bolt12-offers/">BOLT 12 Offers</a>：offer、invoice_request 與 invoice
     </li>
-    <li><a href="/tech/lightning/onion-messages">Onion Messages</a>：盲化路徑上的訊息傳遞</li>
+    <li><a href="/tech/lightning/onion-messages/">Onion Messages</a>：盲化路徑上的訊息傳遞</li>
+    <li>
+      <a href="/tech/lightning/route-hints/">Route Hints</a>：BOLT 11 的舊做法與它的隱私問題
+    </li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/04-onion-routing.md">BOLT 4</a>：Route
+      Blinding 一節（<code>blinded_path</code>、<code>encrypted_data_tlv</code>、盲化公式）
+    </li>
+    <li>
+      <a href="https://github.com/lightning/bolts/blob/master/12-offer-encoding.md">BOLT 12</a
+      >：<code>offer_paths</code>、<code>invoice_paths</code> 與 <code>blinded_payinfo</code>
+    </li>
+    <li>
+      <a
+        href="https://github.com/lightningnetwork/lnd/blob/master/docs/release-notes/release-notes-0.18.0.md"
+        >LND 0.18.0</a
+      >與 <a
+        href="https://github.com/lightningnetwork/lnd/blob/master/docs/release-notes/release-notes-0.22.0.md"
+        >0.22.0</a
+      > release notes
+    </li>
   </ul>
 </ArticleLayout>
