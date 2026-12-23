@@ -35,13 +35,14 @@ const { maxDepth = 3 } = Astro.props;
 >
 </div>
 
-<!-- Bottom Sheet Panel -->
+<!-- Bottom Sheet Panel: inert while closed, so Tab and screen readers skip it -->
 <div
   id="mobile-toc-panel"
   class="lg:hidden fixed inset-x-0 bottom-0 z-50 transform translate-y-full transition-transform duration-300 ease-out"
   role="dialog"
   aria-modal="true"
   aria-labelledby="mobile-toc-title"
+  inert
 >
   <div class="bg-[var(--bg-primary)] rounded-t-2xl shadow-2xl max-h-[70vh] flex flex-col">
     <!-- Handle bar -->
@@ -116,9 +117,7 @@ const { maxDepth = 3 } = Astro.props;
             ? onScreen.add(e.target)
             : onScreen.delete(e.target)
         );
-        const anyVisible = onScreen.size > 0;
-        button!.style.opacity = anyVisible ? '0' : '';
-        button!.style.pointerEvents = anyVisible ? 'none' : '';
+        btn.toggleAttribute('data-over-figure', onScreen.size > 0);
       },
       { threshold: [0, 0.25, 0.5] }
     );
@@ -159,6 +158,8 @@ const { maxDepth = 3 } = Astro.props;
     });
 
     let isOpen = false;
+    /** What the open sheet made inert, so closing it undoes exactly that. */
+    let inerted: HTMLElement[] = [];
 
     function openPanel() {
       isOpen = true;
@@ -168,9 +169,23 @@ const { maxDepth = 3 } = Astro.props;
       pn.classList.remove('translate-y-full');
       pn.classList.add('translate-y-0');
       document.body.style.overflow = 'hidden';
+
+      // The sheet is modal: everything beside it, and beside each element around
+      // it, is inert until it closes, so focus cannot leave it.
+      pn.inert = false;
+      for (let n: Element = pn; n.parentElement && n !== document.body; n = n.parentElement) {
+        for (const el of n.parentElement.children) {
+          if (el === n || el === bd || !(el instanceof HTMLElement) || el.inert) continue;
+          el.inert = true;
+          inerted.push(el);
+        }
+      }
+      pn.querySelector<HTMLElement>('#mobile-toc-list a')?.focus({ preventScroll: true });
     }
 
-    function closePanel() {
+    /** Close the sheet and hand focus on: to the button, or to the section picked. */
+    function closePanel(focusNext: HTMLElement = btn) {
+      if (!isOpen) return;
       isOpen = false;
       btn.setAttribute('aria-expanded', 'false');
       bd.classList.add('opacity-0', 'pointer-events-none');
@@ -178,6 +193,10 @@ const { maxDepth = 3 } = Astro.props;
       pn.classList.add('translate-y-full');
       pn.classList.remove('translate-y-0');
       document.body.style.overflow = '';
+      for (const el of inerted) el.inert = false;
+      inerted = [];
+      focusNext.focus({ preventScroll: true });
+      pn.inert = true;
     }
 
     // Event listeners
@@ -189,39 +208,57 @@ const { maxDepth = 3 } = Astro.props;
       }
     });
 
-    closeBtn.addEventListener('click', closePanel);
-    backdrop.addEventListener('click', closePanel);
+    closeBtn.addEventListener('click', () => closePanel());
+    backdrop.addEventListener('click', () => closePanel());
 
     // Close on link click and scroll to section
     tocList.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       if (target.tagName === 'A') {
         e.preventDefault();
-        const href = target.getAttribute('href');
-        if (href) {
-          closePanel();
+        const href = target.getAttribute('href') ?? '';
+        // getElementById, because ids such as "1-下載" are not valid selectors
+        const element = document.getElementById(href.slice(1));
+        if (element) {
+          element.tabIndex = -1;
+          closePanel(element);
           // Small delay to allow panel to close before scrolling
           setTimeout(() => {
-            const element = document.querySelector(href);
-            if (element) {
-              const offsetTop = element.getBoundingClientRect().top + window.scrollY - 80;
-              window.scrollTo({
-                top: offsetTop,
-                behavior: 'smooth',
-              });
-              history.pushState(null, '', href);
-            }
+            const offsetTop = element.getBoundingClientRect().top + window.scrollY - 80;
+            window.scrollTo({
+              top: offsetTop,
+              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+                ? 'instant'
+                : 'smooth',
+            });
+            history.pushState(null, '', href);
           }, 150);
         }
       }
     });
 
-    // Close on escape key
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && isOpen) {
-        closePanel();
-      }
-    });
+    // These two listen outside the page body, so they are dropped with the page
+    const page = new AbortController();
+    document.addEventListener('astro:before-swap', () => page.abort(), { once: true });
+
+    // Close on Escape, and on ⌘K before the search dialog opens: that dialog sits
+    // in the header, which is inert while the sheet is open.
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) closePanel();
+      },
+      { capture: true, signal: page.signal }
+    );
+
+    // The sheet exists only below lg: a window that grows must not stay inert
+    matchMedia('(min-width: 1024px)').addEventListener(
+      'change',
+      (e) => {
+        if (e.matches) closePanel();
+      },
+      { signal: page.signal }
+    );
 
     // Handle swipe down to close
     let startY = 0;

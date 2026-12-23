@@ -209,10 +209,15 @@ const isActive = (href: string) => href !== '/' && path.startsWith(href.replace(
     target.append(list);
   }
 
+  const isOpen = () => $('mobile-nav')?.classList.contains('hidden') === false;
+
+  /* What the open menu made inert, so closing it undoes exactly that. */
+  let inerted: HTMLElement[] = [];
+
   const setOpen = (open: boolean) => {
     const button = $('mobile-menu-button');
     const mobileNav = $('mobile-nav');
-    if (!button || !mobileNav) return;
+    if (!button || !mobileNav || open === isOpen()) return;
     const nav = mobileNav.querySelector('nav');
     if (open && nav && !nav.childElementCount) buildMobileNav(nav);
     mobileNav.classList.toggle('hidden', !open);
@@ -221,21 +226,65 @@ const isActive = (href: string) => href !== '/' && path.startsWith(href.replace(
     button.setAttribute('aria-expanded', String(open));
     button.setAttribute('aria-label', open ? '關閉選單' : '開啟選單');
     document.documentElement.style.overflow = open ? 'hidden' : '';
+
+    /* The menu covers the page, so everything beside the header (main, footer,
+       skip link, back-to-top) is inert until it closes: Tab stays in the menu. */
+    if (open) {
+      inerted = [...document.body.children].filter(
+        (n): n is HTMLElement => n instanceof HTMLElement && !n.contains(button) && !n.inert
+      );
+    }
+    for (const n of inerted) n.inert = open;
+    if (!open) {
+      inerted = [];
+      button.focus({ preventScroll: true });
+    }
   };
-  const isOpen = () => $('mobile-nav')?.classList.contains('hidden') === false;
+
+  /* Desktop panels open in CSS, on :hover and on :focus-within. Escape turns off
+     whichever of the two applies, per item, until the pointer or focus leaves. */
+  const items = () => [...document.querySelectorAll<HTMLElement>('#main-nav > [data-mn]')];
+  const hovered = (n: HTMLElement) => n.matches(':hover') && !n.hasAttribute('data-no-hover');
+  const focused = (n: HTMLElement) =>
+    n.matches(':focus-within') && !n.hasAttribute('data-no-focus');
+
+  const closePanels = () => {
+    const open = items().filter((n) => hovered(n) || focused(n));
+    /* A panel open by hover alone closes without moving focus: it may be in a text field. */
+    const home = open.find(focused);
+    open.filter(hovered).forEach((n) => n.setAttribute('data-no-hover', ''));
+    if (!home) return;
+    home.querySelector<HTMLElement>(':scope > a')?.focus();
+    home.setAttribute('data-no-focus', '');
+  };
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isOpen()) {
-      setOpen(false);
-      $('mobile-menu-button')?.focus();
-    }
+    /* The search dialog opens on top of both menus and handles its own Escape. */
+    if (e.key !== 'Escape' || e.defaultPrevented || $('search-modal')?.inert === false) return;
+    if (isOpen()) setOpen(false);
+    else closePanels();
+  });
+
+  /* The menu and its button exist only below lg: never leave the page inert there. */
+  matchMedia('(min-width: 1024px)').addEventListener('change', (e) => {
+    if (e.matches) setOpen(false);
   });
 
   document.addEventListener('astro:page-load', () => {
     onScroll();
     $('mobile-menu-button')?.addEventListener('click', () => setOpen(!isOpen()));
+    items().forEach((n) => {
+      n.addEventListener('pointerleave', () => n.removeAttribute('data-no-hover'));
+      n.addEventListener('focusout', (e) => {
+        /* Switching windows fires focusout too, but leaves activeElement in place. */
+        if (n.contains(e.relatedTarget as Node | null) || n.contains(document.activeElement))
+          return;
+        n.removeAttribute('data-no-focus');
+      });
+    });
   });
   document.addEventListener('astro:before-swap', () => {
     document.documentElement.style.overflow = '';
+    inerted = [];
   });
 </script>
