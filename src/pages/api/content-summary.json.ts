@@ -47,7 +47,7 @@ export const GET: APIRoute = async () => {
             topics: ['什麼是比特幣', '比特幣如何運作', '錢包使用指南', '安全基礎'],
           },
           {
-            name: '協議',
+            name: '協定',
             url: '/learn/intermediate/',
             topics: ['UTXO 模型', '交易結構', '地址類型', '腳本系統'],
           },
@@ -71,7 +71,7 @@ export const GET: APIRoute = async () => {
           {
             name: 'Bitcoin Core',
             url: '/tech/bitcoin-core/',
-            topics: ['共識機制', '區塊結構', 'RPC API', 'P2P 協議'],
+            topics: ['共識機制', '區塊結構', 'RPC API', 'P2P 協定'],
           },
           {
             name: 'Lightning Network',
@@ -81,7 +81,7 @@ export const GET: APIRoute = async () => {
           {
             name: 'Nostr',
             url: '/tech/nostr/',
-            topics: ['協議基礎', '事件系統', 'NIP 標準', '中繼器'],
+            topics: ['協定基礎', '事件系統', 'NIP 標準', '中繼器'],
           },
         ],
       },
@@ -95,7 +95,7 @@ export const GET: APIRoute = async () => {
         url: '/learn/advanced/taproot/',
       },
       { topic: '閃電網路', url: '/learn/lightning/' },
-      { topic: 'Nostr 協議', url: '/tech/nostr/' },
+      { topic: 'Nostr 協定', url: '/tech/nostr/' },
     ],
     contact: {
       github: siteConfig.social.github,

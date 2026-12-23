@@ -39,7 +39,7 @@ export const priorityTech = [
   {
     id: 'bitcoin-core',
     name: 'Bitcoin Core',
-    description: '比特幣核心協議與開發',
+    description: '比特幣核心協定與開發',
     icon: 'bitcoin',
     color: 'bitcoin',
   },
@@ -53,7 +53,7 @@ export const priorityTech = [
   {
     id: 'nostr',
     name: 'Nostr',
-    description: '去中心化社交協議',
+    description: '去中心化社交協定',
     icon: 'nostr',
     color: 'purple',
   },

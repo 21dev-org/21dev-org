@@ -10,7 +10,7 @@ relatedTerms: [transaction, utxo, input, output]
 
 區塊鏈分析常假設「同一筆交易的所有輸入屬於同一人」。CoinJoin 打破這個假設：例如五個人各拿一個輸入，交易產生五個金額相同的輸出，外人無法從鏈上判斷哪個輸出屬於誰。每個人只簽自己的輸入，過程中不需要把幣交給別人保管。
 
-常見實作：Wasabi 使用 WabiSabi 協議，官方協調者已於 2024 年 6 月停止，使用者需自選協調者；Whirlpool 的官方協調者隨 Samourai 案於 2024 年 4 月關閉；JoinMarket 採做市商模式，沒有中央協調者。
+常見實作：Wasabi 使用 WabiSabi 協定，官方協調者已於 2024 年 6 月停止，使用者需自選協調者；Whirlpool 的官方協調者隨 Samourai 案於 2024 年 4 月關閉；JoinMarket 採做市商模式，沒有中央協調者。
 
 ## 常見誤解
 

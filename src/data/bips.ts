@@ -381,7 +381,7 @@ export const bips: BIP[] = [
     number: 324,
     title: 'Version 2 P2P Encrypted Transport Protocol',
     file: 'bip-0324.mediawiki',
-    titleZh: 'v2 P2P 傳輸協議',
+    titleZh: 'v2 P2P 傳輸協定',
     status: 'Deployed',
     type: 'Specification',
     layer: 'Peer Services',

@@ -90,7 +90,7 @@ describe('getNIP', () => {
     const nip1 = getNIP(1);
     expect(nip1).toBeDefined();
     expect(nip1?.number).toBe(1);
-    expect(nip1?.titleZh).toBe('基本協議');
+    expect(nip1?.titleZh).toBe('基本協定');
   });
 
   it('should return undefined for non-existent NIP', () => {

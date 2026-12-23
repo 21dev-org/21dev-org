@@ -35,7 +35,7 @@ export const coreGroups: Record<string, { label: string; slugs: string[] }> = {
       ),
   },
   p2p: {
-    label: 'P2P 協議',
+    label: 'P2P 協定',
     slugs:
       'p2p-protocol message-types version-handshake ping-pong inv-message getdata-message notfound getheaders headers-message headers-first sendheaders sendcmpct compact-blocks block-relay-only blocksonly feefilter mempool-message wtxidrelay erlay bip324 network-magic transaction-broadcast'.split(
         ' '

@@ -10,7 +10,7 @@ export const nostrGroups: Groups = {
     slugs: 'protocol keys events relays clients nips-overview'.split(' '),
   },
   core: {
-    label: '核心協議',
+    label: '核心協定',
     slugs: 'nip-01 nip-33 nip-11 nip-42 nip-45 nip-50 nip-65 nip-09 nip-40 nip-70 nip-13'.split(
       ' '
     ),

@@ -1,7 +1,7 @@
 ---
 term: 軟分叉
 termEn: Soft Fork
-short: 軟分叉是只收緊共識規則的協議升級，符合新規則的區塊在舊節點眼中依然有效，因此不升級的節點也不會被分出主鏈。
+short: 軟分叉是只收緊共識規則的協定升級，符合新規則的區塊在舊節點眼中依然有效，因此不升級的節點也不會被分出主鏈。
 aliases: [向後相容升級]
 category: protocol
 difficulty: intermediate

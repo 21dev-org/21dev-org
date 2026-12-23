@@ -8,7 +8,7 @@ difficulty: beginner
 relatedTerms: [bitcoin, fee, lightning-network, satoshi-nakamoto]
 ---
 
-比特幣的協議內部只用整數聰記帳，「BTC」只是把聰除以一億後方便閱讀的顯示方式。常見換算：
+比特幣的協定內部只用整數聰記帳，「BTC」只是把聰除以一億後方便閱讀的顯示方式。常見換算：
 
 | 單位   | 等於           |
 | ------ | -------------- |

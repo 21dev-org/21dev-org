@@ -39,7 +39,7 @@ export const figure: Figure = {
     {
       date: '2022-12-15',
       kind: 'event',
-      event: '上 Bitcoin Optech podcast 時表示自己任職於 NYDIG，主要參與 LND 與部分協議工作。',
+      event: '上 Bitcoin Optech podcast 時表示自己任職於 NYDIG，主要參與 LND 與部分協定工作。',
       source: {
         url: 'https://bitcoinops.org/en/podcast/2022/12/15/',
         quote:

@@ -25,7 +25,7 @@ export const learnPath: PathStage[] = [
   },
   {
     step: '02',
-    title: '協議',
+    title: '協定',
     desc: '金鑰、UTXO、交易、區塊與挖礦。',
     href: '/learn/intermediate/',
     articles: [

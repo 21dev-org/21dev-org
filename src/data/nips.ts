@@ -26,7 +26,7 @@ export const nips: NIP[] = [
   {
     number: 1,
     title: 'Basic protocol flow description',
-    titleZh: '基本協議',
+    titleZh: '基本協定',
     status: 'Final',
     category: 'core',
     summary: '事件格式、簽名驗證和客戶端-中繼器通訊的基礎規範。',
@@ -134,7 +134,7 @@ export const nips: NIP[] = [
     titleZh: '私人訊息',
     status: 'Draft',
     category: 'messaging',
-    summary: '改進的端對端加密私人訊息協議。',
+    summary: '改進的端對端加密私人訊息協定。',
     importance: 'important',
   },
   {
@@ -157,10 +157,10 @@ export const nips: NIP[] = [
   {
     number: 21,
     title: 'nostr: URI scheme',
-    titleZh: 'URI 協議',
+    titleZh: 'URI 協定',
     status: 'Final',
     category: 'identity',
-    summary: 'nostr: URI 協議的規範。',
+    summary: 'nostr: URI 協定的規範。',
   },
   {
     number: 22,
@@ -325,7 +325,7 @@ export const nips: NIP[] = [
     titleZh: 'Nostr Connect',
     status: 'Final',
     category: 'client',
-    summary: '遠端簽名協議，類似 WalletConnect。',
+    summary: '遠端簽名協定，類似 WalletConnect。',
     importance: 'important',
   },
   {
@@ -343,7 +343,7 @@ export const nips: NIP[] = [
     titleZh: '代理標籤',
     status: 'Draft',
     category: 'other',
-    summary: '標記從其他協議橋接的內容。',
+    summary: '標記從其他協定橋接的內容。',
   },
   {
     number: 49,
@@ -608,7 +608,7 @@ export function getImportantNIPs(): NIP[] {
  * NIP category labels in Chinese
  */
 export const nipCategoryLabels: Record<NIP['category'], string> = {
-  core: '核心協議',
+  core: '核心協定',
   identity: '身份',
   messaging: '訊息',
   content: '內容',

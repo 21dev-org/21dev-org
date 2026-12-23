@@ -487,7 +487,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'BIP 流程建立',
     titleEn: 'BIP Process Established',
     description:
-      'Amir Taaki 提出 BIP-0001，建立比特幣改進提案（Bitcoin Improvement Proposal）流程，作為協議變更的標準化提案格式。',
+      'Amir Taaki 提出 BIP-0001，建立比特幣改進提案（Bitcoin Improvement Proposal）流程，作為協定變更的標準化提案格式。',
     category: 'technical',
     significance: 'major',
     relatedBips: ['bip-0001'],
@@ -874,7 +874,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'CHECKLOCKTIMEVERIFY 啟用',
     titleEn: 'CLTV Activation',
     description:
-      'BIP-65 自區塊 388,381 起強制執行，新增 OP_CHECKLOCKTIMEVERIFY 絕對時間鎖，為支付通道等協議提供基礎。',
+      'BIP-65 自區塊 388,381 起強制執行，新增 OP_CHECKLOCKTIMEVERIFY 絕對時間鎖，為支付通道等協定提供基礎。',
     category: 'technical',
     significance: 'major',
     relatedBips: ['bip-0065'],
@@ -1062,7 +1062,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'SegWit 啟用',
     titleEn: 'SegWit Activation',
     description:
-      '隔離見證（Segregated Witness）自區塊 481,824 起啟用，修正交易延展性問題，也讓閃電網路等第二層協議更容易實作。',
+      '隔離見證（Segregated Witness）自區塊 481,824 起啟用，修正交易延展性問題，也讓閃電網路等第二層協定更容易實作。',
     category: 'technical',
     significance: 'critical',
     relatedBips: ['bip-0141', 'bip-0143', 'bip-0144'],
@@ -1687,7 +1687,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'Tornado Cash 被美國制裁',
     titleEn: 'Tornado Cash Sanctioned',
     description:
-      '美國財政部將以太坊混幣協議 Tornado Cash 列入制裁名單，引發隱私權與程式碼是否屬言論的爭論；財政部於 2025 年 3 月 21 日解除制裁。',
+      '美國財政部將以太坊混幣協定 Tornado Cash 列入制裁名單，引發隱私權與程式碼是否屬言論的爭論；財政部於 2025 年 3 月 21 日解除制裁。',
     category: 'regulatory',
     significance: 'major',
     links: [
@@ -1732,10 +1732,10 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
   {
     id: 'ordinals-launch',
     date: '2023-01-21',
-    title: 'Ordinals 協議發布',
+    title: 'Ordinals 協定發布',
     titleEn: 'Ordinals Protocol Launch',
     description:
-      'Casey Rodarmor 發布 Ordinals 協議，可將任意資料「銘刻」在個別聰上，引發關於區塊空間用途的討論。',
+      'Casey Rodarmor 發布 Ordinals 協定，可將任意資料「銘刻」在個別聰上，引發關於區塊空間用途的討論。',
     category: 'technical',
     significance: 'major',
     links: [{ label: 'Ordinals 文件', url: 'https://docs.ordinals.com/' }],
@@ -1879,10 +1879,10 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
   {
     id: 'runes-launch',
     date: '2024-04-20',
-    title: 'Runes 協議發布',
+    title: 'Runes 協定發布',
     titleEn: 'Runes Protocol Launch',
     description:
-      'Casey Rodarmor 設計的 Runes 同質化代幣協議在第四次減半的區塊 840,000 啟用，以 OP_RETURN 輸出記錄代幣資料。',
+      'Casey Rodarmor 設計的 Runes 同質化代幣協定在第四次減半的區塊 840,000 啟用，以 OP_RETURN 輸出記錄代幣資料。',
     category: 'technical',
     significance: 'notable',
     links: [{ label: 'Runes 文件', url: 'https://docs.ordinals.com/runes.html' }],
@@ -2209,7 +2209,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: 'SegWit 日',
     nameEn: 'SegWit Day',
     description:
-      '紀念 2017 年隔離見證（SegWit）在比特幣主網啟用，這是比特幣最重要的協議升級之一，解決了交易延展性問題。',
+      '紀念 2017 年隔離見證（SegWit）在比特幣主網啟用，這是比特幣最重要的協定升級之一，解決了交易延展性問題。',
     origin: '2017 年 8 月 24 日',
     icon: '🔧',
     celebrationIdeas: ['學習 SegWit 原理', '升級到 Native SegWit 地址', '研究交易延展性問題'],
@@ -2285,7 +2285,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: '區塊大小戰爭勝利日',
     nameEn: 'Blocksize War Victory Day',
     description:
-      '紀念 2017 年 SegWit2X 硬分叉計畫被取消，比特幣社群成功抵禦企業集團試圖控制協議的行為，證明使用者才是比特幣的主人。',
+      '紀念 2017 年 SegWit2X 硬分叉計畫被取消，比特幣社群成功抵禦企業集團試圖控制協定的行為，證明使用者才是比特幣的主人。',
     origin: '2017 年 11 月 8 日',
     icon: '⚔️',
     celebrationIdeas: ['閱讀《區塊大小戰爭》', '執行全節點', '了解去中心化治理'],

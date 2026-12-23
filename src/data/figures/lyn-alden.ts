@@ -118,7 +118,7 @@ export const figure: Figure = {
       date: '2023-04',
       kind: 'publication',
       event:
-        '發表〈Implications of Open Monetary and Information Networks〉，談 Bitcoin 與 Nostr 等開放協議。',
+        '發表〈Implications of Open Monetary and Information Networks〉，談 Bitcoin 與 Nostr 等開放協定。',
       source: {
         url: 'https://www.lynalden.com/open-networks/',
         quote:

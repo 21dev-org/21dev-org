@@ -20,4 +20,4 @@ relatedTerms: [proof-of-work, hash, block, difficulty, nonce, hashrate, mining-p
 
 - [挖礦](/learn/intermediate/mining/)
 - [挖礦技術細節](/tech/bitcoin-core/mining/)
-- [Stratum V2 礦池協議](/tech/bitcoin-core/stratum-v2/)
+- [Stratum V2 礦池協定](/tech/bitcoin-core/stratum-v2/)

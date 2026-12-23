@@ -8,7 +8,7 @@ difficulty: intermediate
 relatedTerms: [channel, htlc, invoice, bitcoin, lsp]
 ---
 
-閃電網路把大量小額付款移到鏈下。兩個節點用一筆鏈上交易開通道，之後在通道裡更新餘額不必上鏈；沒有直接通道的雙方，可以經由中間節點轉發，HTLC 確保轉發途中沒有人能拿走錢。協議規格是一組名為 BOLT 的文件，LND、Core Lightning、Eclair、LDK 等實作彼此相容。
+閃電網路把大量小額付款移到鏈下。兩個節點用一筆鏈上交易開通道，之後在通道裡更新餘額不必上鏈；沒有直接通道的雙方，可以經由中間節點轉發，HTLC 確保轉發途中沒有人能拿走錢。協定規格是一組名為 BOLT 的文件，LND、Core Lightning、Eclair、LDK 等實作彼此相容。
 
 轉發節點收取的費用通常由固定費加上按金額比例的費用組成。網路規模（節點數、通道數、總容量）會變動，請看 [mempool.space 的閃電網路統計](https://mempool.space/lightning)。
 

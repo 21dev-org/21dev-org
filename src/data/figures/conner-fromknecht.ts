@@ -8,9 +8,9 @@ export const figure: Figure = {
   name: 'Conner Fromknecht',
   group: 'lightning',
   tagline:
-    '在 lightning-dev 參與閃電網路協議設計，與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。',
+    '在 lightning-dev 參與閃電網路協定設計，與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。',
   summary:
-    'Conner Fromknecht 在 lightning-dev 郵件列表上參與閃電網路協議設計：2018 年提出 Sphinx 洋蔥封包的線性建構演算法，並與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。2019 年討論 eltoo 下 watchtower 的設計，2020 年在 lightning-dev 發表〈CVE-2020-26896: LND Invoice Preimage Extraction〉。',
+    'Conner Fromknecht 在 lightning-dev 郵件列表上參與閃電網路協定設計：2018 年提出 Sphinx 洋蔥封包的線性建構演算法，並與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。2019 年討論 eltoo 下 watchtower 的設計，2020 年在 lightning-dev 發表〈CVE-2020-26896: LND Invoice Preimage Extraction〉。',
   roles: [
     {
       label: 'AMP（Atomic Multi-Path Payments）共同提出者',

@@ -25,7 +25,7 @@ const glossaryCollection = defineCollection({
     aliases: z.array(z.string()).optional(), // 別名/縮寫
     category: z.enum([
       'basic', // 基礎概念
-      'protocol', // 協議相關
+      'protocol', // 協定相關
       'cryptography', // 密碼學
       'transaction', // 交易相關
       'mining', // 挖礦相關

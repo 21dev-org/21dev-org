@@ -158,7 +158,7 @@ export const topicClusters: TopicCluster[] = [
   {
     id: 'lightning',
     name: '閃電網路',
-    description: 'Lightning Network 二層協議',
+    description: 'Lightning Network 二層協定',
     pillarPage: '/learn/lightning/',
     relatedPages: [
       { href: '/learn/lightning/', title: '閃電網路概覽', type: 'article' },
@@ -190,12 +190,12 @@ export const topicClusters: TopicCluster[] = [
   {
     id: 'nostr',
     name: 'Nostr',
-    description: 'Nostr 去中心化協議',
+    description: 'Nostr 去中心化協定',
     pillarPage: '/tech/nostr/',
     relatedPages: [
       { href: '/tech/nostr/', title: 'Nostr 概覽', type: 'tech' },
-      { href: '/tech/nostr/protocol/', title: 'Nostr 協議概覽', type: 'tech' },
-      { href: '/tech/nostr/nip-01/', title: 'NIP-01 基本協議', type: 'tech' },
+      { href: '/tech/nostr/protocol/', title: 'Nostr 協定概覽', type: 'tech' },
+      { href: '/tech/nostr/nip-01/', title: 'NIP-01 基本協定', type: 'tech' },
       { href: '/tech/nostr/nip-02/', title: 'NIP-02 追蹤清單', type: 'tech' },
       { href: '/tech/nostr/events/', title: '事件', type: 'tech' },
       { href: '/tech/nostr/keys/', title: '金鑰與身分', type: 'tech' },

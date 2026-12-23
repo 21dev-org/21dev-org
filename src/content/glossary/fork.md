@@ -1,7 +1,7 @@
 ---
 term: 分叉
 termEn: Fork
-short: 分叉有兩種意思，一是區塊鏈暫時分成兩條分支，由累積工作量決定去留；二是協議規則的變更，分為軟分叉與硬分叉。
+short: 分叉有兩種意思，一是區塊鏈暫時分成兩條分支，由累積工作量決定去留；二是協定規則的變更，分為軟分叉與硬分叉。
 aliases: [分岔]
 category: protocol
 difficulty: intermediate

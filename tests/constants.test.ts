@@ -10,8 +10,8 @@ describe('difficultyLabels', () => {
 
   it('should have Chinese labels', () => {
     expect(difficultyLabels.beginner).toBe('入門');
-    expect(difficultyLabels.intermediate).toBe('進階');
-    expect(difficultyLabels.advanced).toBe('高級');
+    expect(difficultyLabels.intermediate).toBe('中階');
+    expect(difficultyLabels.advanced).toBe('進階');
   });
 });
 

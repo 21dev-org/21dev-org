@@ -14,7 +14,7 @@ relatedTerms: [mining, block, halving, fee, block-subsidy]
 
 ## 常見誤解
 
-這裡的 coinbase 是協議用語，和同名的交易所無關；交易所的名字正是取自這個術語。
+這裡的 coinbase 是協定用語，和同名的交易所無關；交易所的名字正是取自這個術語。
 
 ## 深入閱讀
 

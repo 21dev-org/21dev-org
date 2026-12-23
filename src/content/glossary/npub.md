@@ -8,7 +8,7 @@ difficulty: beginner
 relatedTerms: [nostr, public-key, private-key, address]
 ---
 
-Nostr 協議內部一律用 64 個十六進位字元表示公鑰，但公鑰、私鑰、事件 ID 都是 32 位元組，混在一起很容易貼錯。NIP-19 因此加上不同的 bech32 前綴：公鑰是 npub、私鑰是 nsec、事件是 note，並附帶檢查碼，打錯一個字就會被發現。
+Nostr 協定內部一律用 64 個十六進位字元表示公鑰，但公鑰、私鑰、事件 ID 都是 32 位元組，混在一起很容易貼錯。NIP-19 因此加上不同的 bech32 前綴：公鑰是 npub、私鑰是 nsec、事件是 note，並附帶檢查碼，打錯一個字就會被發現。
 
 npub 就像你的帳號，可以印在名片、貼在個人頁。nsec 則等同密碼加身分證，任何人拿到它就能以你的名義發文，而且無法更換或撤銷，只能換一組新金鑰重新開始。
 

@@ -74,7 +74,7 @@ export const navigation: MegaMenuItem[] = [
     sections: [
       {
         title: 'Bitcoin Core',
-        description: '比特幣核心協議與開發',
+        description: '比特幣核心協定與開發',
         links: [
           { label: '架構概述', href: '/tech/bitcoin-core/' },
           { label: '參與開發', href: '/tech/bitcoin-core/contribute' },
@@ -90,10 +90,10 @@ export const navigation: MegaMenuItem[] = [
       },
       {
         title: 'Nostr',
-        description: '去中心化社交協議',
+        description: '去中心化社交協定',
         links: [
-          { label: '協議介紹', href: '/tech/nostr/' },
-          { label: '協議詳解', href: '/tech/nostr/protocol' },
+          { label: '協定介紹', href: '/tech/nostr/' },
+          { label: '協定詳解', href: '/tech/nostr/protocol' },
           { label: '客戶端', href: '/tech/nostr/clients' },
         ],
       },

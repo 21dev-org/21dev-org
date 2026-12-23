@@ -90,7 +90,7 @@ export const figure: Figure = {
     {
       date: '2022-02-17',
       kind: 'publication',
-      event: '在 lightning-dev 建議新版 gossip 協議預先支援由通道工廠承載的公開通道。',
+      event: '在 lightning-dev 建議新版 gossip 協定預先支援由通道工廠承載的公開通道。',
       source: {
         url: 'https://www.mail-archive.com/lightning-dev@lists.linuxfoundation.org/msg02730.html',
         quote:

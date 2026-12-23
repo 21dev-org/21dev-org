@@ -1,7 +1,7 @@
 ---
 term: BIP
 termEn: Bitcoin Improvement Proposal
-short: BIP 是比特幣改進提案，以固定格式描述協議、節點軟體或流程的變更，公開收錄在 GitHub 的 bitcoin/bips 儲存庫供社群討論。
+short: BIP 是比特幣改進提案，以固定格式描述協定、節點軟體或流程的變更，公開收錄在 GitHub 的 bitcoin/bips 儲存庫供社群討論。
 aliases: [比特幣改進提案]
 category: development
 difficulty: beginner
