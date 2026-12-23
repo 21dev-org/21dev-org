@@ -42,19 +42,19 @@ export const GET: APIRoute = async () => {
         description: '從入門到進階的結構化學習路徑',
         sections: [
           {
-            name: '入門基礎',
+            name: '入門',
             url: '/learn/basics/',
             topics: ['什麼是比特幣', '比特幣如何運作', '錢包使用指南', '安全基礎'],
           },
           {
-            name: '進階知識',
+            name: '協議',
             url: '/learn/intermediate/',
             topics: ['UTXO 模型', '交易結構', '地址類型', '腳本系統'],
           },
           {
-            name: '高級主題',
+            name: '進階',
             url: '/learn/advanced/',
-            topics: ['Taproot', 'Schnorr 簽名', 'MuSig2', 'Miniscript'],
+            topics: ['Taproot', 'Schnorr 簽章', 'MuSig2', 'Miniscript'],
           },
           {
             name: '閃電網路',

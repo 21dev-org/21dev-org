@@ -49,7 +49,7 @@ export const learnPath: PathStage[] = [
   },
   {
     step: '04',
-    title: '第二層',
+    title: '閃電網路',
     desc: '支付通道、HTLC、路由與 LSP。',
     href: '/learn/lightning/',
     articles: [

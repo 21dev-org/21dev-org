@@ -4,8 +4,8 @@
 
 export const difficultyLabels = {
   beginner: '入門',
-  intermediate: '進階',
-  advanced: '高級',
+  intermediate: '中階',
+  advanced: '進階',
 } as const;
 
 export const difficultyVariants = {
