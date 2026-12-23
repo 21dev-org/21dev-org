@@ -210,7 +210,7 @@ export function bech32Decode(str: string): { hrp: string; bytes: Uint8Array } {
     if (v < 0) throw new Error(`不合法的字元「${c}」`);
     data.push(v);
   }
-  if (polymod([...hrpExpand(hrp), ...data]) !== 1) throw new Error('校驗碼錯誤');
+  if (polymod([...hrpExpand(hrp), ...data]) !== 1) throw new Error('檢查碼錯誤');
   return { hrp, bytes: Uint8Array.from(convertBits(data.slice(0, -6), 5, 8, false)) };
 }
 

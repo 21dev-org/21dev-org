@@ -224,7 +224,7 @@ export function parseXKey(raw: string, extra: { pub?: number[]; priv?: number[] 
     return {
       ok: false,
       stage: 'length',
-      error: `解碼後 ${d.length} bytes，應為 78 bytes 資料 + 4 bytes 校驗碼 = 82 bytes。`,
+      error: `解碼後 ${d.length} bytes，應為 78 bytes 資料 + 4 bytes 檢查碼 = 82 bytes。`,
     };
   const payload = d.slice(0, 78);
   const ck = sha256dSync(payload).slice(0, 4);
@@ -240,7 +240,7 @@ export function parseXKey(raw: string, extra: { pub?: number[]; priv?: number[] 
     isPriv: false,
   };
   if (bytesToHex(ck) !== bytesToHex(d.slice(78)))
-    return { ok: false, stage: 'checksum', error: '校驗碼不符（雙重 SHA-256 的前 4 bytes）。', x };
+    return { ok: false, stage: 'checksum', error: '檢查碼不符（雙重 SHA-256 的前 4 bytes）。', x };
   const pubV: number[] = [VERSIONS.xpub, VERSIONS.tpub, ...(extra.pub ?? [])];
   const privV: number[] = [VERSIONS.xprv, VERSIONS.tprv, ...(extra.priv ?? [])];
   const isPub = pubV.includes(v);

@@ -39,7 +39,7 @@ export const tools: Tool[] = [
     id: 'address-parser',
     name: '地址解析器',
     description:
-      '驗證 Base58Check / Bech32 / Bech32m 校驗碼，顯示網路、類型、見證版本與 scriptPubKey。',
+      '驗證 Base58Check / Bech32 / Bech32m 檢查碼，顯示網路、類型、見證版本與 scriptPubKey。',
     group: 'inspect',
     accepts: '任何比特幣地址',
     doc: { href: '/tech/bitcoin-core/addresses/', label: '地址格式' },

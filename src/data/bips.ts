@@ -150,7 +150,7 @@ export const bips: BIP[] = [
     authors: 'Marek Palatinus, Pavol Rusnak, Aaron Voisine, Sean Bowe',
     assigned: '2013-09-10',
     summary:
-      '把 128–256 位元的熵加上 SHA256 校驗碼編成 12–24 個英文字，再以 PBKDF2-HMAC-SHA512 跑 2048 次轉成種子。',
+      '把 128–256 位元的熵加上 SHA256 檢查碼編成 12–24 個英文字，再以 PBKDF2-HMAC-SHA512 跑 2048 次轉成種子。',
     importance: 'critical',
     relatedBips: [32, 44],
   },
@@ -345,7 +345,7 @@ export const bips: BIP[] = [
     replaces: [142],
     proposedReplacement: [350],
     summary:
-      '定義 Bech32 編碼：HRP、分隔符 1 與帶 6 字元校驗碼的資料部分，用來編碼原生 SegWit 地址。',
+      '定義 Bech32 編碼：HRP、分隔符 1 與帶 6 字元檢查碼的資料部分，用來編碼原生 SegWit 地址。',
     importance: 'important',
     relatedBips: [141, 84, 350],
   },
@@ -471,7 +471,8 @@ export const bips: BIP[] = [
     authors: 'Pieter Wuille',
     assigned: '2020-12-16',
     replaces: [173],
-    summary: '定義 Bech32m，換掉校驗常數以修補 Bech32 的插入弱點；SegWit v1 以上地址改用 Bech32m。',
+    summary:
+      '定義 Bech32m，換掉檢查碼常數以修補 Bech32 的插入弱點；SegWit v1 以上地址改用 Bech32m。',
     importance: 'important',
     relatedBips: [173, 341],
   },
@@ -556,7 +557,7 @@ export const bips: BIP[] = [
     layer: 'Applications',
     authors: 'Pieter Wuille, Ava Chow',
     assigned: '2021-06-27',
-    summary: '描述符用一個字串寫出錢包要產生的輸出腳本與所用的金鑰，結尾可加 8 字元校驗碼。',
+    summary: '描述符用一個字串寫出錢包要產生的輸出腳本與所用的金鑰，結尾可加 8 字元檢查碼。',
     importance: 'important',
   },
   {

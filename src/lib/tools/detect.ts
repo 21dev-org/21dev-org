@@ -181,7 +181,7 @@ export function detect(raw: string): Detection | null {
       return {
         kind: 'address',
         title: `${r.info.typeLabel} 地址`,
-        reason: `前綴 ${lower.slice(0, lower.lastIndexOf('1') + 1)}、${r.info.encoding} 校驗碼正確、見證版本 ${r.info.witnessVersion}、程式 ${r.info.programLength} 位元組。`,
+        reason: `前綴 ${lower.slice(0, lower.lastIndexOf('1') + 1)}、${r.info.encoding} 檢查碼正確、見證版本 ${r.info.witnessVersion}、程式 ${r.info.programLength} 位元組。`,
         tools: [T('address-parser', '用地址解析器拆開', s)],
         docs: [r.info.doc, DOC.addresses],
       };
@@ -217,7 +217,7 @@ export function detect(raw: string): Detection | null {
         return {
           kind: 'xpub',
           title: `擴展公鑰（${name}）`,
-          reason: `Base58Check 校驗碼正確、78 位元組、版本 ${ver}（${name}，${net}），深度 ${depth}。擴展公鑰能推導出這個帳戶的所有地址，分享它等於公開你的交易紀錄。本站沒有推導地址的工具；編碼轉換器可以把它轉成十六進位看各欄位。`,
+          reason: `Base58Check 檢查碼正確、78 位元組、版本 ${ver}（${name}，${net}），深度 ${depth}。擴展公鑰能推導出這個帳戶的所有地址，分享它等於公開你的交易紀錄。本站沒有推導地址的工具；編碼轉換器可以把它轉成十六進位看各欄位。`,
           tools: [T('encoding-converter', '用編碼轉換器看原始位元組', s, { from: 'base58' }, true)],
           docs: [DOC.hd],
         };
@@ -243,7 +243,7 @@ export function detect(raw: string): Detection | null {
         return {
           kind: 'address',
           title: `${r.info.typeLabel} 地址`,
-          reason: `Base58Check 校驗碼正確，版本位元組 0x${r.info.versionByte!.toString(16).padStart(2, '0')}（${r.info.network === 'mainnet' ? '主網' : '測試網路'}）。`,
+          reason: `Base58Check 檢查碼正確，版本位元組 0x${r.info.versionByte!.toString(16).padStart(2, '0')}（${r.info.network === 'mainnet' ? '主網' : '測試網路'}）。`,
           tools: [T('address-parser', '用地址解析器拆開', s)],
           docs: [r.info.doc, DOC.addresses],
         };

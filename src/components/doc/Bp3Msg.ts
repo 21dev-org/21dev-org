@@ -61,7 +61,7 @@ export function addressToSpk(addr: string): Spk {
     return { ok: false, error: '不是可辨識的 Base58Check 或 bech32 地址。' };
   const payload = d.slice(0, 21);
   if (bytesToHex(sha256dSync(payload).slice(0, 4)) !== bytesToHex(d.slice(21)))
-    return { ok: false, error: 'Base58Check 校驗碼不符。' };
+    return { ok: false, error: 'Base58Check 檢查碼不符。' };
   const h = payload.slice(1);
   if (payload[0] === 0x00)
     return {

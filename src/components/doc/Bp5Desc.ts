@@ -144,7 +144,7 @@ function decodeWif(s: string): Parsed<{ priv: bigint; compressed: boolean }> | n
   if (!d || (d.length !== 37 && d.length !== 38)) return null;
   const body = d.slice(0, -4);
   if (bytesToHex(sha256dSync(body).slice(0, 4)) !== bytesToHex(d.slice(-4)))
-    return { ok: false, error: 'WIF 私鑰的校驗碼不符。' };
+    return { ok: false, error: 'WIF 私鑰的檢查碼不符。' };
   if (body[0] !== 0x80 && body[0] !== 0xef)
     return { ok: false, error: `WIF 版本位元組 0x${body[0].toString(16)} 不是 0x80 或 0xef。` };
   if (body.length === 34 && body[33] !== 0x01)
@@ -489,9 +489,9 @@ export function parseDescriptor(raw: string): Parsed<Desc> {
   }
   if (checksum !== undefined) {
     if (checksum.length !== 8)
-      return { ok: false, error: `# 後面的校驗碼要剛好 8 個字元，這裡是 ${checksum.length} 個。` };
+      return { ok: false, error: `# 後面的檢查碼要剛好 8 個字元，這裡是 ${checksum.length} 個。` };
     if (!descsumCheck(s))
-      return { ok: false, error: `校驗碼不符：這個描述符的校驗碼應該是 ${expected}。` };
+      return { ok: false, error: `檢查碼不符：這個描述符的檢查碼應該是 ${expected}。` };
   }
   const n = parseScript(payload);
   if (!n.ok) return n;

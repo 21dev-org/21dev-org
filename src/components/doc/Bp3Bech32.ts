@@ -95,7 +95,7 @@ export function decodeString(s: string, accept: Enc[]): StrResult {
     return {
       ok: false,
       rule: '173:89',
-      error: `資料部分只有 ${dataStr.length} 個字元，至少要 6 個（校驗碼就佔 6 個）。`,
+      error: `資料部分只有 ${dataStr.length} 個字元，至少要 6 個（檢查碼就佔 6 個）。`,
     };
   const data = Array.from(dataStr, (c) => CHARSET.indexOf(c));
   const pm = polymod([...hrpExpand(hrp), ...data]);
@@ -107,10 +107,10 @@ export function decodeString(s: string, accept: Enc[]): StrResult {
       rule: accept.includes('bech32m') ? '350:56–57' : '173:148–149',
       error:
         enc === 'bech32m'
-          ? 'polymod 等於 0x2bc830a3：這是 Bech32m 校驗碼，BIP 173 不認得。'
+          ? 'polymod 等於 0x2bc830a3：這是 Bech32m 檢查碼，BIP 173 不認得。'
           : enc === 'bech32'
-            ? 'polymod 等於 1：這是 Bech32 校驗碼，這裡只接受 Bech32m。'
-            : `polymod = 0x${pm.toString(16)}，既不是 1（Bech32）也不是 0x2bc830a3（Bech32m）：校驗碼錯誤。`,
+            ? 'polymod 等於 1：這是 Bech32 檢查碼，這裡只接受 Bech32m。'
+            : `polymod = 0x${pm.toString(16)}，既不是 1（Bech32）也不是 0x2bc830a3（Bech32m）：檢查碼錯誤。`,
       d,
     };
   return { ok: true, d };
@@ -171,7 +171,7 @@ export function decodeSegwit(s: string, rules: '173' | '350', hrps = ['bc', 'tb'
     };
   const payload = d.data.slice(0, -6);
   if (payload.length < 1)
-    return { ok: false, rule: '173:212', error: '資料部分除了校驗碼之外是空的：沒有見證版本。', d };
+    return { ok: false, rule: '173:212', error: '資料部分除了檢查碼之外是空的：沒有見證版本。', d };
   const version = payload[0];
   if (version > 16)
     return { ok: false, rule: '173:222', error: `見證版本是 ${version}，必須在 0–16 之間。`, d };
@@ -198,7 +198,7 @@ export function decodeSegwit(s: string, rules: '173' | '350', hrps = ['bc', 'tb'
       return {
         ok: false,
         rule: '350:115',
-        error: `見證版本 ${version} 必須用 ${want === 'bech32' ? 'Bech32' : 'Bech32m'}，這個地址的校驗碼卻是 ${d.enc === 'bech32' ? 'Bech32' : 'Bech32m'}。`,
+        error: `見證版本 ${version} 必須用 ${want === 'bech32' ? 'Bech32' : 'Bech32m'}，這個地址的檢查碼卻是 ${d.enc === 'bech32' ? 'Bech32' : 'Bech32m'}。`,
         d,
       };
   }

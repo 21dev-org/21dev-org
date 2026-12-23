@@ -8,7 +8,7 @@ difficulty: advanced
 relatedTerms: [hd-wallet, xpub, multisig, wallet, seed-phrase]
 ---
 
-助記詞只說明「金鑰是什麼」，沒有說明「怎麼用這些金鑰」：同一組種子可以產生 1、3、bc1q、bc1p 開頭的不同地址，多簽還需要知道其他人的公鑰與門檻。描述符把這些寫成固定語法 SCRIPT(KEY)#checksum，最後 8 個字元是校驗碼。例如原生 SegWit 的收款地址：
+助記詞只說明「金鑰是什麼」，沒有說明「怎麼用這些金鑰」：同一組種子可以產生 1、3、bc1q、bc1p 開頭的不同地址，多簽還需要知道其他人的公鑰與門檻。描述符把這些寫成固定語法 SCRIPT(KEY)#checksum，最後 8 個字元是檢查碼。例如原生 SegWit 的收款地址：
 
 ```
 wpkh([d34db33f/84h/0h/0h]xpub6.../0/*)#checksum
