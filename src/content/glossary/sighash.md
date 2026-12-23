@@ -14,5 +14,5 @@ relatedTerms: [signature, transaction, psbt, taproot, schnorr]
 
 ## 深入閱讀
 
-- [簽名雜湊類型](/tech/bitcoin-core/sighash/)
+- [簽章雜湊類型](/tech/bitcoin-core/sighash/)
 - [BIP 143 導讀](/bips/bip-0143/)

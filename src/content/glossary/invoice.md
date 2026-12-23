@@ -1,14 +1,14 @@
 ---
 term: 發票
 termEn: Invoice
-short: 閃電發票是收款方產生的付款請求字串，主網以 lnbc 開頭，內含付款雜湊、金額、到期時間與收款節點的簽名，只能付一次。
+short: 閃電發票是收款方產生的付款請求字串，主網以 lnbc 開頭，內含付款雜湊、金額、到期時間與收款節點的簽章，只能付一次。
 aliases: [閃電發票, Lightning Invoice, BOLT11]
 category: lightning
 difficulty: beginner
 relatedTerms: [lightning-network, channel, htlc, lightning-address, bolt12, preimage]
 ---
 
-最常見的格式是 BOLT 11：一段 bech32 編碼的字串，前綴標示網路（主網 lnbc、testnet lntb、signet lntbs、regtest lnbcrt），後面可帶金額。內容包括付款雜湊、付款秘密值、描述、到期時間（預設 3600 秒），以及可選的路由提示，最後由收款節點簽名。不帶金額的發票由付款方自行決定金額。
+最常見的格式是 BOLT 11：一段 bech32 編碼的字串，前綴標示網路（主網 lnbc、testnet lntb、signet lntbs、regtest lnbcrt），後面可帶金額。內容包括付款雜湊、付款秘密值、描述、到期時間（預設 3600 秒），以及可選的路由提示，最後由收款節點簽章。不帶金額的發票由付款方自行決定金額。
 
 每張發票對應一個付款雜湊，付過一次就不該再付。需要重複收款時，可以改用 BOLT 12 offer，或是 Lightning Address 這類每次自動產生新發票的服務。
 

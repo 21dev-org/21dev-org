@@ -29,7 +29,7 @@ export const nips: NIP[] = [
     titleZh: '基本協定',
     status: 'Final',
     category: 'core',
-    summary: '事件格式、簽名驗證和客戶端-中繼器通訊的基礎規範。',
+    summary: '事件格式、簽章驗證和客戶端-中繼器通訊的基礎規範。',
     importance: 'fundamental',
   },
   {
@@ -70,10 +70,10 @@ export const nips: NIP[] = [
   {
     number: 6,
     title: 'Basic key derivation from mnemonic',
-    titleZh: '助記詞金鑰派生',
+    titleZh: '助記詞金鑰衍生',
     status: 'Final',
     category: 'identity',
-    summary: '從 BIP-39 助記詞派生 Nostr 金鑰。',
+    summary: '從 BIP-39 助記詞衍生 Nostr 金鑰。',
     importance: 'important',
   },
   {
@@ -82,7 +82,7 @@ export const nips: NIP[] = [
     titleZh: '瀏覽器擴展',
     status: 'Final',
     category: 'client',
-    summary: '瀏覽器擴展提供簽名功能的標準介面。',
+    summary: '瀏覽器擴展提供簽章功能的標準介面。',
     importance: 'critical',
   },
   {
@@ -191,7 +191,7 @@ export const nips: NIP[] = [
   {
     number: 26,
     title: 'Delegated Event Signing',
-    titleZh: '委託簽名',
+    titleZh: '委託簽署',
     status: 'Draft',
     category: 'identity',
     summary: '允許其他金鑰代為簽署事件。',
@@ -325,7 +325,7 @@ export const nips: NIP[] = [
     titleZh: 'Nostr Connect',
     status: 'Final',
     category: 'client',
-    summary: '遠端簽名協定，類似 WalletConnect。',
+    summary: '遠端簽章協定，類似 WalletConnect。',
     importance: 'important',
   },
   {
@@ -398,10 +398,10 @@ export const nips: NIP[] = [
   {
     number: 55,
     title: 'Android Signer Application',
-    titleZh: 'Android 簽名器',
+    titleZh: 'Android 簽署器',
     status: 'Final',
     category: 'client',
-    summary: 'Android 上的簽名應用程式規範。',
+    summary: 'Android 上的簽章應用程式規範。',
   },
   {
     number: 56,

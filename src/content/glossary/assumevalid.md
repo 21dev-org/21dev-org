@@ -14,5 +14,5 @@ relatedTerms: [ibd, assumeutxo, node, signature]
 
 ## 深入閱讀
 
-- [AssumeValid：初次同步跳過簽名檢查](/tech/bitcoin-core/assumevalid/)
+- [AssumeValid：初次同步跳過簽章檢查](/tech/bitcoin-core/assumevalid/)
 - [初始區塊下載](/tech/bitcoin-core/ibd/)

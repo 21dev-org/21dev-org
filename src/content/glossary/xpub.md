@@ -1,7 +1,7 @@
 ---
 term: 擴展公鑰
 termEn: Extended Public Key
-short: 擴展公鑰（xpub）是 BIP 32 中由公鑰加上鏈碼組成的資料，能推導出一個帳戶底下所有的收款地址，但不能用來簽名或花費。
+short: 擴展公鑰（xpub）是 BIP 32 中由公鑰加上鏈碼組成的資料，能推導出一個帳戶底下所有的收款地址，但不能用來簽署或花費。
 aliases: [xpub, ypub, zpub]
 category: wallet
 difficulty: intermediate

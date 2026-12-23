@@ -401,13 +401,13 @@ export function parsePsbt(bytes: Uint8Array): PsbtResult {
     if (!t.ok) return fail(`PSBT_GLOBAL_UNSIGNED_TX：${t.error}`, '174:88', u.start, partial);
     if (t.tx.segwit)
       return fail(
-        '未簽名交易用了見證序列化格式；必須是舊格式（不含見證）。',
+        '未簽署交易用了見證序列化格式；必須是舊格式（不含見證）。',
         '174:88',
         u.start,
         partial
       );
     if (t.tx.vin.some((v) => v.scriptSig.length))
-      return fail('未簽名交易裡有輸入的 scriptSig 不是空的。', '174:88', u.start, partial);
+      return fail('未簽署交易裡有輸入的 scriptSig 不是空的。', '174:88', u.start, partial);
     tx = t.tx;
     nIn = tx.vin.length;
     nOut = tx.vout.length;

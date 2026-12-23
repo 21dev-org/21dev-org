@@ -1,7 +1,7 @@
 ---
 term: Taproot
 termEn: Taproot
-short: Taproot 是 2021 年 11 月啟用的軟分叉，結合 Schnorr 簽章與腳本樹，讓一個輸出同時承諾單簽路徑和多個備用腳本，平常只需公開一個簽名。
+short: Taproot 是 2021 年 11 月啟用的軟分叉，結合 Schnorr 簽章與腳本樹，讓一個輸出同時承諾單簽路徑和多個備用腳本，平常只需公開一個簽章。
 aliases: [BIP-341]
 category: protocol
 difficulty: advanced

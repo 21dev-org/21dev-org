@@ -8,7 +8,7 @@ difficulty: intermediate
 relatedTerms: [fork, consensus, segwit, taproot, bip, activation, hard-fork]
 ---
 
-軟分叉讓原本合法的某些交易或區塊變得不合法，例如規定某類過去「任何人都能花」的輸出必須附上有效簽名。只要多數算力執行新規則，舊節點不會看到違規的區塊，網路維持一條鏈。
+軟分叉讓原本合法的某些交易或區塊變得不合法，例如規定某類過去「任何人都能花」的輸出必須附上有效簽章。只要多數算力執行新規則，舊節點不會看到違規的區塊，網路維持一條鏈。
 
 比特幣歷次升級大多是軟分叉：P2SH（BIP 16）、CLTV（BIP 65）、CSV（BIP 112）、SegWit（2017），以及 Taproot（2021）。
 

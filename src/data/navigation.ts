@@ -147,7 +147,7 @@ export const navigation: MegaMenuItem[] = [
           { label: 'BIP-0001: BIP 流程', href: '/bips/bip-0001/' },
           { label: 'BIP-0032: HD 錢包', href: '/bips/bip-0032/' },
           { label: 'BIP-0039: 助記詞', href: '/bips/bip-0039/' },
-          { label: 'BIP-0044: 派生路徑', href: '/bips/bip-0044/' },
+          { label: 'BIP-0044: 衍生路徑', href: '/bips/bip-0044/' },
         ],
       },
       {

@@ -8,7 +8,7 @@ difficulty: intermediate
 relatedTerms: [lightning-network, htlc, multisig, invoice, lsp, commitment-tx, force-close]
 ---
 
-開通道時，雙方把資金存進一個需要兩人共同簽名的輸出（funding transaction）。之後每次付款，雙方簽署一份新的承諾交易（commitment transaction），記錄最新的餘額分配，並交出能懲罰舊狀態的撤銷金鑰。這些交易平常都不廣播。
+開通道時，雙方把資金存進一個需要兩人共同簽章的輸出（funding transaction）。之後每次付款，雙方簽署一份新的承諾交易（commitment transaction），記錄最新的餘額分配，並交出能懲罰舊狀態的撤銷金鑰。這些交易平常都不廣播。
 
 關閉有兩種方式：雙方合作簽一筆關閉交易，或一方單方面廣播最新的承諾交易（強制關閉），這時自己那份資金要等時間鎖到期才能領回。通道總容量由開通時存入的金額決定，雙方的餘額只能在這個總額內移動。
 
