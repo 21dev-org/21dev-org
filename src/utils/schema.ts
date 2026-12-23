@@ -30,6 +30,8 @@ export interface TechArticleData {
   image?: string;
   keywords?: string[];
   proficiencyLevel?: 'Beginner' | 'Intermediate' | 'Advanced' | 'Expert';
+  /** the work this page explains (e.g. a BIP and its authors) */
+  about?: Record<string, unknown>;
 }
 
 export interface WebPageData {
@@ -100,6 +102,7 @@ export function generateTechArticleSchema(article: TechArticleData) {
     ...(article.datePublished && { datePublished: article.datePublished }),
     ...(article.dateModified && { dateModified: article.dateModified }),
     ...(article.image && { image: article.image }),
+    ...(article.about && { about: article.about }),
     author: article.author
       ? { '@type': 'Person', name: article.author }
       : { '@type': 'Organization', name: siteConfig.name, url: baseUrl },
