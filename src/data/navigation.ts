@@ -240,6 +240,7 @@ export const footerNav = {
     title: '關於',
     links: [
       { label: '關於我們', href: '/about/' },
+      { label: '勘誤紀錄', href: '/corrections/' },
       { label: '隱私權說明', href: '/privacy/' },
       { label: 'GitHub', href: 'https://github.com/21dev-org' },
     ],
