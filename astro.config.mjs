@@ -9,7 +9,7 @@ const dates = gitDates();
 export default defineConfig({
   site: 'https://21dev.org',
   integrations: [
-    tailwind(),
+    tailwind({ applyBaseStyles: false }),
     sitemap({
       filter: (page) => !['/search/', '/events/'].includes(new URL(page).pathname),
       i18n: {
