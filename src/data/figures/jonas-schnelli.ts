@@ -9,9 +9,9 @@ export const figure: Figure = {
   slug: 'jonas-schnelli',
   name: 'Jonas Schnelli',
   group: 'core',
-  tagline: '2013–2021 年 Bitcoin Core 開發者與維護者，BIP 150、151、159 作者，BIP 324 共同作者。',
+  tagline: '2013–2021 年的 Bitcoin Core 開發者與維護者，BIP 324 共同作者。',
   summary:
-    'Jonas Schnelli 在 2013–2021 年間是 Bitcoin Core 開發者與維護者。Jonas Schnelli 撰寫了 P2P 節點認證與通訊加密的 BIP 150、BIP 151，以及 NODE_NETWORK_LIMITED 服務位元的 BIP 159；也是 v2 P2P 加密傳輸協定 BIP 324 的共同作者之一，BIP 324 取代了 BIP 151。',
+    'Jonas Schnelli 在 2013 至 2021 年間擔任 Bitcoin Core 開發者與維護者，撰寫的多份提案都與節點之間的 P2P 通訊有關。2016 年撰寫 BIP 150（節點認證）與 BIP 151（P2P 通訊加密），2017 年撰寫定義 NODE_NETWORK_LIMITED 服務位元的 BIP 159。之後與 Dhruv Mehta、Tim Ruffing、Pieter Wuille 合著 v2 P2P 加密傳輸協定 BIP 324，取代了 BIP 151。',
   roles: [
     {
       label: 'Bitcoin Core 開發者與維護者',

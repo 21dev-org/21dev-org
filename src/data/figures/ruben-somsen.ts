@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'core',
   tagline: '比特幣協定設計者，Silent Payments（BIP 352）共同作者，2140 Foundation 共同創辦人。',
   summary:
-    'Ruben Somsen 從事比特幣協定設計，作品包括 SwiftSync、Silent Payments、Spacechains 與 Statechains。與 Josie 共同創辦位於阿姆斯特丹的 2140 Foundation，擔任 bitcoindev 郵件列表的版主並參與 BIP 編輯流程；曾經營 Seoul Bitcoin Meetup（2014–2020）並共同主持 Unhashed Podcast（2018–2022）。',
+    'Ruben Somsen 從事比特幣協定設計，作品包括 SwiftSync、Silent Payments、Spacechains 與 Statechains；2022 年提出的 Silent Payments 後來發展為 BIP 352，2024 年也與人合寫了 BIP 374（Discrete Log Equality Proofs）。與 Josie 共同創辦位於阿姆斯特丹的 2140 Foundation，作為歐洲的比特幣開發據點，並擔任 bitcoindev 郵件列表版主、參與 BIP 編輯流程。過去曾經營 Seoul Bitcoin Meetup（2014–2020），並共同主持 Unhashed Podcast（2018–2022）。',
   roles: [
     {
       label: '比特幣協定設計（SwiftSync、Silent Payments、Spacechains、Statechains）',

@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'nic-carter',
   name: 'Nic Carter',
   group: 'business',
-  tagline: 'Castle Island Ventures 普通合夥人，曾共同創辦 Coin Metrics。',
+  tagline: 'Castle Island Ventures 普通合夥人，Coin Metrics 共同創辦人。',
   summary:
-    'Nic Carter 是創投公司 Castle Island Ventures 的普通合夥人（general partner），曾共同創辦 Coin Metrics（後由 Talos Trading 收購），並共同主持 On The Brink podcast。與人合著〈Bitcoin Net Zero〉及比特幣挖礦作為電網彈性負載的報告，並在 Substack 撰寫量子運算與比特幣的系列文章。',
+    'Nic Carter 是創投公司 Castle Island Ventures 的普通合夥人（general partner），也共同主持 On The Brink podcast；曾共同創辦 Coin Metrics，該公司後由 Talos Trading 收購。2021 年與 Ross Stevens 及 NYDIG 合著〈Bitcoin Net Zero〉報告，2023 年與 Shaun Connell 等人合著探討以比特幣礦工作為電網彈性負載的報告。2025 年在 Substack 發表量子運算與比特幣的系列文章。',
   roles: [
     {
       label: '普通合夥人（general partner）',

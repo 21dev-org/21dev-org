@@ -7,9 +7,9 @@ export const figure: Figure = {
   slug: 'stephan-livera',
   name: 'Stephan Livera',
   group: 'education',
-  tagline: 'Stephan Livera Podcast 主持人，節目第一集於 2018 年 7 月播出。',
+  tagline: 'Stephan Livera Podcast 主持人，訪談比特幣的建造者與開發者。',
   summary:
-    'Stephan Livera 主持 Stephan Livera Podcast，訪談形塑比特幣的建造者、開發者、創辦人與思想者（builders, developers, founders and thinkers），主題涵蓋自我託管、閃電網路、支付與挖礦。節目第一集於 2018 年 7 月播出，來賓是 Saifedean Ammous。',
+    'Stephan Livera 主持 Stephan Livera Podcast，與形塑比特幣的建造者、開發者、創辦人與思想者對談，主題包括自我託管、閃電網路、支付與挖礦。節目 2018 年 7 月開播，第一集來賓是 Saifedean Ammous。',
   roles: [
     {
       label: '主持人',

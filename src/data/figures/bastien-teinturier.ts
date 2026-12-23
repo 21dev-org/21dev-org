@@ -6,10 +6,9 @@ export const figure: Figure = {
   slug: 'bastien-teinturier',
   name: 'Bastien Teinturier',
   group: 'lightning',
-  tagline:
-    '在 lightning-dev 發表 trampoline onion routing 規範提案，BIP 353 共同作者，2023 年以 ACINQ CTO 身分受訪。',
+  tagline: '提出閃電網路的 trampoline 路由，2023 年時為 ACINQ CTO。',
   summary:
-    'Bastien Teinturier（t-bast）2019 年在 lightning-dev 發表 trampoline onion routing 的規範提案；2021 年以 ACINQ 成員身分在 podcast 談閃電網路隱私，2023 年以 ACINQ CTO 的身分受訪談 Phoenix 錢包。Bastien Teinturier 也是 BIP 353（DNS Payment Instructions）的共同作者。',
+    'Bastien Teinturier（t-bast）2019 年在 lightning-dev 郵件列表提出 trampoline onion routing 的規範化設計，並在閃電網路規範儲存庫開了 PR。2021 年以 ACINQ 成員身分上 podcast 談如何改善閃電網路隱私，2023 年時已是 ACINQ 的 CTO，介紹 ACINQ 的 Phoenix 錢包。Bastien Teinturier 也整理了深入介紹閃電網路的文章集 lightning-docs。',
   roles: [
     {
       label: 'CTO',

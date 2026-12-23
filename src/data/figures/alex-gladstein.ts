@@ -7,10 +7,9 @@ export const figure: Figure = {
   slug: 'alex-gladstein',
   name: 'Alex Gladstein',
   group: 'education',
-  tagline:
-    '人權基金會（Human Rights Foundation）Chief Strategy Officer，著有談金錢與人權的《Check Your Financial Privilege》並撰寫比特幣文章。',
+  tagline: '人權基金會策略長，著有《Check Your Financial Privilege》。',
   summary:
-    'Alex Gladstein 是人權基金會（HRF）的 Chief Strategy Officer。2022 年 HRF 宣布 Alex Gladstein 出版新書《Check Your Financial Privilege》，談威權體制下金錢、人權與金融壓迫的交集。Alex Gladstein 也在 Bitcoin Magazine（〈Bitcoin is a Trojan Horse for Freedom〉）與 Journal of Democracy（〈Why Bitcoin Is Freedom Money〉）發表文章。',
+    'Alex Gladstein 是人權基金會（Human Rights Foundation，HRF）的策略長（Chief Strategy Officer）。2022 年出版《Check Your Financial Privilege》，談威權體制下金錢、人權與金融壓迫的交集。Alex Gladstein 也撰寫比特幣文章，例如 2021 年刊於 Bitcoin Magazine 的〈Bitcoin is a Trojan Horse for Freedom〉，以及 2025 年刊於 Journal of Democracy 的〈Why Bitcoin Is Freedom Money〉。',
   roles: [
     {
       label: 'Chief Strategy Officer',

@@ -9,10 +9,9 @@ export const figure: Figure = {
   slug: 'suhas-daftuar',
   name: 'Suhas Daftuar',
   group: 'core',
-  tagline:
-    'Chaincode Labs 共同創辦人，sendheaders、WTXID 交易中繼等 BIP 的作者，與 sipa 共同提出 cluster mempool 設計。',
+  tagline: 'Chaincode Labs 共同創辦人，與 sipa 共同提出 cluster mempool 設計。',
   summary:
-    'Suhas Daftuar（GitHub：sdaftuar）在 2014 年共同創辦 Chaincode Labs。撰寫了 BIP 130（sendheaders）、BIP 90（Buried Deployments）與 BIP 339（WTXID 交易中繼）等規範。2023 年起與 sipa 提出新的 mempool 設計（cluster mempool），實作的 PR #33629 於 2025 年 11 月合併進 Bitcoin Core。',
+    'Suhas Daftuar（GitHub：sdaftuar）2014 年共同創辦 Chaincode Labs，寫過 BIP 130（sendheaders）、BIP 90（Buried Deployments）與 BIP 339（WTXID 交易中繼）等規範。2023 年與 sipa 提出重新設計 mempool 的 cluster mempool 構想，其實作在 2025 年 11 月合併進 Bitcoin Core。',
   roles: [
     {
       label: '共同創辦人',

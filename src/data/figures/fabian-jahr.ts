@@ -12,10 +12,9 @@ export const figure: Figure = {
   slug: 'fabian-jahr',
   name: 'Fabian Jahr',
   group: 'core',
-  tagline:
-    '2019 年起為 Bitcoin Core 貢獻程式碼，coinstatsindex 作者，Testnet4（BIP 94）與多份簽章聚合 BIP 的作者。',
+  tagline: 'Testnet4（BIP 94）與 Bitcoin Core coinstatsindex 的作者。',
   summary:
-    'Fabian Jahr（GitHub：fjahr）2019 年在 Chaincode Summer Residency 期間開始為 Bitcoin Core 貢獻程式碼，coinstatsindex 收錄於 Bitcoin Core 22.0。Fabian Jahr 撰寫了定義 Testnet4 的 BIP 94，以及 BIP 459、460 等簽章聚合相關的 BIP，並合著 BIP 95 與 BIP 458。2023 年加入 Brink 成為受資助開發者（remote grantee）。',
+    'Fabian Jahr（GitHub：fjahr）2019 年在 Chaincode Summer Residency 期間開始為 Bitcoin Core 貢獻程式碼，2021 年的 22.0 版收錄了其撰寫的 coinstatsindex。Fabian Jahr 撰寫的 BIP 94 定義了 Testnet4，2024 年的 Bitcoin Core 28.0 加入支援；2026 年又與 Pol Espinasa 合著定義 Testnet 5 的 BIP 95，並撰寫或合著 BIP 458、459、460 等簽章聚合草案。2023 年 5 月加入 Brink 成為受資助開發者，繼續 Bitcoin Core 的開發工作。',
   roles: [
     {
       label: '貢獻者',

@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'robin-linus',
   name: 'Robin Linus',
   group: 'core',
-  tagline: 'BitVM 的發明者與專案負責人，ZeroSync 共同創辦人，研究比特幣的擴充、隱私與可用性。',
+  tagline: 'BitVM 的發明者與專案負責人，ZeroSync 共同創辦人。',
   summary:
-    'Robin Linus 是 BitVM 的發明者並領導這個專案。2022 年以專案負責人身分加入並共同創立 ZeroSync，之後發表 zkCoins、BitVM 白皮書、BitVM bridges 白皮書，並與 Blockstream Research 的 Jonas Nick、Liam Eagen 共同發表 Shielded CSV；BitVM Bridge 的研究獲得 Bitcoin Research Prize 2025。目前是 Stanford University 的博士候選人。',
+    'Robin Linus 在 2023 年發表 BitVM 白皮書，提出在比特幣上進行任意計算的機制，並領導 BitVM 專案；2024 年的 BitVM bridges 白皮書進一步提出信任最小化的比特幣橋，與 TU Wien 合作的 BitVM Bridge 研究獲得 Bitcoin Research Prize 2025。更早在 2022 年共同創立 ZeroSync，目標是實作比特幣的完整狀態證明，也發表過 zkCoins，以及與 Jonas Nick、Liam Eagen 合寫的 Shielded CSV。目前是 Stanford University 的博士候選人，研究比特幣的擴充、隱私與可用性。',
   roles: [
     {
       label: '發明者、專案負責人',

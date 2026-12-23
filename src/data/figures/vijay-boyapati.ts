@@ -10,7 +10,7 @@ export const figure: Figure = {
   group: 'education',
   tagline: '〈The Bullish Case for Bitcoin〉一文的作者。',
   summary:
-    'Vijay Boyapati 於 2011 年開始接觸比特幣，2018 年 2 月在自己的 Medium 部落格發表〈The Bullish Case for Bitcoin〉，後由 Satoshi Nakamoto Institute 轉載。',
+    'Vijay Boyapati 2011 年開始接觸比特幣，2018 年 2 月在個人 Medium 部落格發表〈The Bullish Case for Bitcoin〉，這篇文章後來也收錄在 Satoshi Nakamoto Institute 網站。',
   roles: [
     {
       label: '〈The Bullish Case for Bitcoin〉作者',

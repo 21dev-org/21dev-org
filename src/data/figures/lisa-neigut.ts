@@ -7,10 +7,9 @@ export const figure: Figure = {
   slug: 'lisa-neigut',
   name: 'Lisa Neigut',
   group: 'lightning',
-  tagline:
-    'Core Lightning 協定開發者（niftynei，目前自 Blockstream 休假中），提出閃電網路雙向注資規範與 liquidity ads 草案，Base58 創辦人。',
+  tagline: 'Core Lightning 協定開發者，Base58 創辦人、bitcoin++ 主辦者。',
   summary:
-    'Lisa Neigut（niftynei）是 Blockstream 的 Core Lightning 協定開發者，目前休假中（sabbatical），也是 Base58 的創辦人，並主辦開發者研討會系列 bitcoin++。在 BOLTs 提出雙向注資（dual-funding）流程，該 PR 於 2024 年併入規範，另提出 liquidity ads（option_will_fund）草案。2023 年 5 月至 2025 年 6 月曾任 OpenSats 董事會成員。',
+    'Lisa Neigut（niftynei）是 Blockstream 的 Core Lightning 協定開發者（目前休假中），創辦了開設比特幣協定課程的 Base58，並主辦國際開發者研討會系列 bitcoin++。在閃電網路規範 BOLTs 方面，2021 年提出雙向注資（dual-funding）流程，2024 年併入規範；2021 年也提出在雙向注資中加入 liquidity ads 的草案。2019 年時已是 C-Lightning 核心團隊成員，2023 年 5 月至 2025 年 6 月曾任 OpenSats 董事。',
   roles: [
     {
       label: '創辦人',

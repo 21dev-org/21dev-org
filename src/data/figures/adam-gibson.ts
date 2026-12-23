@@ -6,10 +6,9 @@ export const figure: Figure = {
   slug: 'adam-gibson',
   name: 'Adam Gibson',
   group: 'privacy',
-  tagline:
-    '曾為 joinmarket-clientserver 的維護者之一（見 JoinMarket 0.6.2 版發布說明），SNICKER BIP 草案的作者。',
+  tagline: '曾任 JoinMarket 維護者，提出非互動式 CoinJoin 方案 SNICKER。',
   summary:
-    'JoinMarket 0.6.2 版的發布說明列出 Adam Gibson（GitHub：AdamISZ）與 chris-belcher、kristapsk 同為 joinmarket-clientserver 的維護者。2019 年 Adam Gibson 在 Understanding Bitcoin 研討會示範 JoinMarket 的安裝與使用，同年在 bitcoin-dev 郵件列表發布 SNICKER（Simple Non-Interactive Coinjoin with Keys for Encryption Reused）的 BIP 草案。',
+    'Adam Gibson（GitHub：AdamISZ）曾與 chris-belcher、kristapsk 一同維護 JoinMarket（joinmarket-clientserver），2019 年也在 Understanding Bitcoin 研討會示範過 JoinMarket 的安裝與使用。同年 Adam Gibson 在 bitcoin-dev 郵件列表發布 SNICKER 的 BIP 草案；SNICKER 全名 Simple Non-Interactive Coinjoin with Keys for Encryption Reused，是一種非互動式的 CoinJoin 做法。',
   roles: [
     {
       label: '維護者',

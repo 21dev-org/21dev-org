@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'adam-back',
   name: 'Adam Back',
   group: 'pioneer',
-  tagline: 'Hashcash 發明者，Blockstream 共同創辦人兼 CEO。',
+  tagline: 'Hashcash 的發明者，Blockstream 共同創辦人兼 CEO。',
   summary:
-    'Adam Back 發明了比特幣採用的工作量證明演算法 Hashcash；2002 年的〈Hashcash - a denial of service counter-measure〉被比特幣白皮書列為參考文獻，白皮書也寫到比特幣的工作量證明「similar to Adam Back’s Hashcash」。2014 年 Adam Back 與 Erik Svenson、Pieter Wuille 等人共同創立 Blockstream，並擔任共同創辦人兼 CEO。',
+    'Adam Back 發明的 Hashcash 是比特幣採用的工作量證明演算法。2008 年的比特幣白皮書寫到，比特幣需要一套類似 Hashcash 的工作量證明系統，並把 Adam Back 2002 年的 Hashcash 論文列為參考文獻。2014 年 Adam Back 與 Pieter Wuille 等人共同創立 Blockstream，並擔任共同創辦人兼 CEO。',
   roles: [
     {
       label: '共同創辦人兼 CEO',

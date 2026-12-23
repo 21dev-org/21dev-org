@@ -7,9 +7,9 @@ export const figure: Figure = {
   slug: 'matt-morehouse',
   name: 'Matt Morehouse',
   group: 'lightning',
-  tagline: '專注閃電網路安全與穩定性的軟體工程師，公開多篇 LND、CLN、LDK、Eclair 漏洞分析。',
+  tagline: '專注閃電網路安全的軟體工程師，分析過 LND、CLN、LDK、Eclair 的漏洞。',
   summary:
-    'Matt Morehouse 是致力改善比特幣閃電網路的軟體工程師，目前專注於網路的安全性與穩定性，2023 年獲得 OpenSats 的長期支援（LTS）資助。在個人網站發表 LND、Core Lightning、LDK、Eclair 等實作的漏洞分析，2026 年 9 月的文章說明自前一年 12 月起把大部分時間投入閃電網路實作的模糊測試工具 smite。',
+    'Matt Morehouse 是致力改善比特幣閃電網路的軟體工程師，目前專注於網路的安全性與穩定性，2023 年獲得 OpenSats 的長期支援（LTS）資助。2023 年起在個人網站陸續發表漏洞分析，涵蓋假通道 DoS、CLN 的 invoice 解析錯誤、LND 被惡意洋蔥封包耗盡記憶體、LDK anchor 通道的流動性攻擊，以及可讓攻擊者竊取 Eclair 節點資金的漏洞。2026 年 9 月時表示，自前一年 12 月起大部分時間投入閃電網路實作的模糊測試工具 smite。',
   roles: [
     {
       label: '閃電網路軟體工程師（安全性與穩定性）',

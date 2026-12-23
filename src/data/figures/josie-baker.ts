@@ -9,9 +9,9 @@ export const figure: Figure = {
   slug: 'josie-baker',
   name: 'Josie Baker',
   group: 'privacy',
-  tagline: 'Silent Payments（BIP 352）作者之一，Bitcoin Core 貢獻者，2140 共同創辦人。',
+  tagline: 'Silent Payments（BIP 352）共同作者，2140 共同創辦人。',
   summary:
-    'Josie Baker（GitHub：josibake）是 Bitcoin Core 貢獻者，與 Ruben Somsen、Sebastian Falbesoner 共同撰寫 Silent Payments 規範（BIP 352），也是 BIP 375（Sending Silent Payments with PSBTs）的作者之一。2023 年獲得 OpenSats 的長期支援（LTS）資助，也是 2140 的共同創辦人。',
+    'Josie Baker（GitHub：josibake）是 Bitcoin Core 貢獻者，也是 2024 年成立的 2140 的共同創辦人。2023 年與 Ruben Somsen、Sebastian Falbesoner 共同撰寫 Silent Payments 規範（BIP 352），2025 年再與 Andrew Toth、Ava Chow 合著以 PSBT 發送 Silent Payments 的 BIP 375。2023 年獲得 OpenSats 的長期支援（LTS）資助，持續投入 Bitcoin Core 的工作。',
   roles: [
     {
       label: '共同創辦人',

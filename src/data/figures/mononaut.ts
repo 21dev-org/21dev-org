@@ -8,9 +8,9 @@ export const figure: Figure = {
   name: 'mononaut',
   pseudonymous: true,
   group: 'wallet',
-  tagline: 'mempool 開源專案的核心貢獻者，向 mempool 提出預估區塊視覺化等 pull request。',
+  tagline: 'mempool 開源專案的核心貢獻者，提交過預估區塊視覺化等功能。',
   summary:
-    'mononaut 以化名活動，名列 mempool 開源專案的核心貢獻者。曾向 mempool 提出預估區塊視覺化（#1774）、Mempool Goggles 圖示與說明（#4506），以及〈standardize v30 op_return policy〉（#6095）等 pull request。',
+    'mononaut 以化名活動，是 mempool 開源專案的核心貢獻者。2022 年為 mempool 提交預估區塊視覺化功能，2023 年提交 Mempool Goggles 的圖示、說明與 FAQ，2025 年也提交〈standardize v30 op_return policy〉這項修改。',
   roles: [
     {
       label: '核心貢獻者',

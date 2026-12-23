@@ -9,10 +9,9 @@ export const figure: Figure = {
   slug: 'pierre-rochard',
   name: 'Pierre Rochard',
   group: 'education',
-  tagline:
-    '在 Satoshi Nakamoto Institute 發表〈Speculative Attack〉等比特幣文章，2022 年獲 Riot Blockchain 聘為研究副總裁。',
+  tagline: '〈Speculative Attack〉作者，2022 年獲 Riot Blockchain 聘為研究副總裁。',
   summary:
-    'Pierre Rochard 在 Satoshi Nakamoto Institute 網站發表多篇比特幣文章，包括 2014 年的〈Speculative Attack〉與 2024 年與 Allen Farrington 合寫的續篇；該機構 2016 年的網頁將其列為董事會 Treasurer。2022 年 Riot Blockchain 宣布聘請曾任 Kraken 比特幣產品經理的 Pierre Rochard 擔任研究副總裁（Vice President of Research）。',
+    'Pierre Rochard 在 Satoshi Nakamoto Institute 發表過多篇比特幣文章，包括 2014 年的〈Speculative Attack〉、2018 年的〈Bitcoin Governance〉，以及 2024 年與 Allen Farrington 合寫的續篇；2016 年時也是該機構董事會的 Treasurer。曾任 Kraken 的比特幣產品經理，2022 年加入 Riot Blockchain 擔任研究副總裁，此前已在其顧問委員會任職三年多。',
   roles: [
     {
       label: '董事會 Treasurer',

@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'elizabeth-stark',
   name: 'Elizabeth Stark',
   group: 'lightning',
-  tagline: 'Lightning Labs 共同創辦人兼 CEO。',
+  tagline: 'Lightning Labs 的共同創辦人兼 CEO。',
   summary:
-    'Elizabeth Stark 是閃電網路公司 Lightning Labs 的共同創辦人兼 CEO。曾在 Stanford 與 Yale 任教。2016 年為 Coin Center 撰寫閃電網路的介紹文章，該文的作者介紹稱 Elizabeth Stark 為 Coin Center Fellow。2025 年 1 月，Elizabeth Stark 在 Lightning Labs 部落格署名宣布 Tether 將把 USDT 帶到比特幣，支援鏈上交易與閃電網路。',
+    'Elizabeth Stark 是 Lightning Labs 的共同創辦人兼 CEO，曾在 Stanford 與 Yale 教授 peer-to-peer 技術、隱私與開源軟體。也曾任 Coin Center Fellow，2016 年為 Coin Center 寫了一篇閃電網路的介紹。2025 年 1 月在 Lightning Labs 宣布 Tether 將把 USDT 帶到比特幣，同時支援鏈上交易與閃電網路。',
   roles: [
     {
       label: '共同創辦人兼 CEO',

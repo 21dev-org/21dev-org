@@ -8,8 +8,9 @@ export const figure: Figure = {
   slug: 'john-carvalho',
   name: 'John Carvalho',
   group: 'wallet',
-  tagline: 'Synonym CEO，BIP 177（Redefine Bitcoin’s Base Unit）作者。',
-  summary: 'John Carvalho 是 Synonym 的 CEO，並撰寫 BIP 177（Redefine Bitcoin’s Base Unit）。',
+  tagline: 'Synonym CEO，提議重新定義比特幣基本單位的 BIP 177 作者。',
+  summary:
+    'John Carvalho 是 Synonym 的 CEO。2025 年撰寫 BIP 177（Redefine Bitcoin’s Base Unit），提議重新定義比特幣的基本單位。',
   roles: [
     {
       label: 'CEO',

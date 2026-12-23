@@ -7,10 +7,9 @@ export const figure: Figure = {
   slug: 'saifedean-ammous',
   name: 'Saifedean Ammous',
   group: 'education',
-  tagline:
-    '《The Bitcoin Standard》與《The Fiat Standard》作者，主持 The Bitcoin Standard Podcast。',
+  tagline: '《The Bitcoin Standard》作者，從貨幣史談比特幣的經濟論證。',
   summary:
-    'Saifedean Ammous 著有 2018 年出版、探討貨幣史與比特幣經濟論證的《The Bitcoin Standard》，以及 2021 年的《The Fiat Standard》。目前主持 The Bitcoin Standard Podcast，並開設關於比特幣、貨幣與經濟學的錄製課程。',
+    'Saifedean Ammous 2018 年出版《The Bitcoin Standard》，從貨幣史出發討論比特幣的經濟論證，2021 年再出版《The Fiat Standard》。主持 The Bitcoin Standard Podcast，並開設比特幣、貨幣與經濟學的錄製課程；2018 年也是 Stephan Livera Podcast 第一集的來賓。',
   roles: [
     {
       label: '主持人',

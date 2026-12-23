@@ -8,10 +8,9 @@ export const figure: Figure = {
   slug: 'thestack',
   name: 'Sebastian Falbesoner',
   group: 'core',
-  tagline:
-    '曾為 Bitcoin Core 貢獻修改（2021 年版本說明收錄），Silent Payments（BIP 352）與 DLEQ 證明（BIP 374）的共同作者。',
+  tagline: 'Silent Payments（BIP 352）共同作者，曾為 Bitcoin Core 貢獻修改。',
   summary:
-    'Sebastian Falbesoner（GitHub：theStack）曾為 Bitcoin Core 貢獻修改，2021 年 1 月發布的 Bitcoin Core 0.21.0 版本說明收錄了其修正 SQLite 檔案檢查越界讀取的修改。與 josibake、Ruben Somsen 共同撰寫 Silent Payments 規範（BIP 352），並與 Andrew Toth、Ruben Somsen 共同撰寫 Discrete Log Equality Proofs（BIP 374）。2026 年 8 月在 bitcoindev 郵件列表發布 libsecp256k1 v0.8.0 的發布公告。',
+    'Sebastian Falbesoner（GitHub：theStack）與 josibake、Ruben Somsen 共同撰寫 Silent Payments 規範（BIP 352），2024 年也與 Andrew Toth、Ruben Somsen 合寫 Discrete Log Equality Proofs（BIP 374）。也曾為 Bitcoin Core 貢獻修改，例如 2021 年 0.21.0 版收錄的 SQLite 檔案檢查越界讀取修正；2026 年 8 月在 bitcoindev 郵件列表發布 libsecp256k1 v0.8.0。',
   roles: [
     {
       label: '貢獻者',

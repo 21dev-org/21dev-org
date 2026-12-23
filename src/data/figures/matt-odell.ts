@@ -8,10 +8,9 @@ export const figure: Figure = {
   slug: 'matt-odell',
   name: 'Matt Odell',
   group: 'education',
-  tagline:
-    '2020 年 12 月在 Citadel Dispatch 第一集與來賓對談；Ten31 的 Managing Partner，Bitcoin Park 共同創辦人。',
+  tagline: 'Ten31 的 Managing Partner，OpenSats 與 Bitcoin Park 共同創辦人。',
   summary:
-    'Citadel Dispatch 第一集〈CD1: Self Custody〉於 2020 年 12 月播出，由 Matt Odell（ODELL）與 Rodolfo Novak、Evan Kaloudis 對談。Ten31 網站的團隊介紹將 Matt Odell 列為 Managing Partner，以及 Bitcoin Park 的共同創辦人。',
+    'Matt Odell 是 Ten31 的 Managing Partner，也共同創辦了 OpenSats 與 Bitcoin Park。2020 年 12 月主持 Citadel Dispatch 第一集〈CD1: Self Custody〉，與 Rodolfo Novak、Evan Kaloudis 談自我託管。',
   roles: [
     {
       label: 'Citadel Dispatch 節目主持',

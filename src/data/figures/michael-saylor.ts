@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'michael-saylor',
   name: 'Michael Saylor',
   group: 'business',
-  tagline: 'Strategy（前身 MicroStrategy）創辦人暨執行董事長，撰文倡議 Bitcoin Standard。',
+  tagline: 'Strategy（前身 MicroStrategy）創辦人暨執行董事長。',
   summary:
-    'Michael Saylor 是 Strategy 的創辦人暨執行董事長，這家公司在 2025 年由 MicroStrategy 更名為 Strategy。Michael Saylor 在個人網站自述倡議 Bitcoin Standard，並發表〈The Four Ideologies of Bitcoin〉、〈Bitcoin Evolves by Not Changing〉等談比特幣的文章。',
+    'Michael Saylor 是 Strategy 的創辦人暨執行董事長，這家公司在 2025 年由 MicroStrategy 更名為 Strategy。2026 年時，Michael Saylor 倡議 Bitcoin Standard；2024 至 2026 年間在個人網站發表多篇談比特幣的文章，例如把比特幣社群分為 Maximalist、Capitalist、Technologist、Fundamentalist 四種意識形態的〈The Four Ideologies of Bitcoin〉，以及〈Bitcoin Evolves by Not Changing〉。',
   roles: [
     {
       label: '創辦人暨執行董事長',

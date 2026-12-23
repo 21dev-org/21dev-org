@@ -7,9 +7,9 @@ export const figure: Figure = {
   slug: 'eric-voskuil',
   name: 'Eric Voskuil',
   group: 'core',
-  tagline: 'Libbitcoin 維護者，《Cryptoeconomics》作者。',
+  tagline: 'Libbitcoin 的維護者，《Cryptoeconomics》一書的作者。',
   summary:
-    'Eric Voskuil 是 Libbitcoin 的維護者，也是《Cryptoeconomics》的作者；CryptoEcon 2020 課程即以這本書為內容。Eric Voskuil 在 bitcoin-dev 郵件列表參與協定討論，例如 2015 年指出 Libbitcoin 已有獨立的 libbitcoin-consensus 函式庫，2016 年質疑 libbitcoin 等節點為何需要支援 BIP 151。',
+    'Eric Voskuil 是 Libbitcoin 專案的維護者，著有《Cryptoeconomics》，CryptoEcon 2020 課程即以這本書為內容。Eric Voskuil 也在 bitcoin-dev 郵件列表參與協定討論：2015 年有人建議把共識關鍵程式碼從 Bitcoin Core 拆成獨立函式庫時，指出 Libbitcoin 早已做出 libbitcoin-consensus；2016 年則質疑節點為何需要支援 BIP 151。',
   roles: [
     {
       label: '維護者、作者',

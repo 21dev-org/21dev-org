@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'murch',
   name: 'Murch',
   group: 'core',
-  tagline: 'BIP 編輯之一、BIP 3（Updated BIP Process）作者，Bitcoin Stack Exchange 版主。',
+  tagline: 'BIP 編輯之一、BIP 3 作者，Bitcoin Stack Exchange 版主。',
   summary:
-    'Murch 是 BIP 3（Updated BIP Process）的作者，並名列 BIP 3 所記載的現任 BIP 編輯。Murch 是 Bitcoin Stack Exchange 的版主，也在個人部落格撰寫 coin selection 等主題的文章；Bitcoin Core 0.17.0 的版本說明收錄了「Coin Selection with Murch’s algorithm」這項修改。',
+    'Murch 是現任 BIP 編輯之一，也是 Bitcoin Stack Exchange 的版主；2025 年撰寫了更新 BIP 流程的 BIP 3（Updated BIP Process）。Murch 也研究 coin selection：2018 年的 Bitcoin Core 0.17.0 收錄了以 Murch 演算法進行 coin selection 的修改，2022 年也在個人部落格解釋 coin selection 的 waste 指標。2020 年另撰文說明以 Pay-to-Taproot 實作 2-of-3 輸入。',
   roles: [
     {
       label: 'BIP 編輯（BIP Editor）',

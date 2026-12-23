@@ -11,10 +11,9 @@ export const figure: Figure = {
   slug: 'gregory-maxwell',
   name: 'Gregory Maxwell',
   group: 'core',
-  tagline:
-    '曾為 Bitcoin Core 貢獻程式碼，Elements 專案頁面（2019 年存檔）列為 Confidential Transactions 研究主持人，BIP 9 與 BIP 173 的共同作者。',
+  tagline: '曾主持 Confidential Transactions 研究，BIP 9、173 共同作者。',
   summary:
-    'Gregory Maxwell（GitHub：gmaxwell）曾為 Bitcoin Core 貢獻程式碼，例如 2016 年 0.12.0 版收錄的多項 P2P 與錢包修改。Elements 專案的 Confidential Transactions 研究頁面（2019 年的存檔）將 Gregory Maxwell 列為主持人（Principal Investigator）；Gregory Maxwell 也是 BIP 9（Version bits with timeout and delay）與 BIP 173（Base32 address format for native v0-16 witness outputs）的共同作者，並名列〈Bulletproofs〉與〈Simple Schnorr Multi-Signatures with Applications to Bitcoin〉兩篇論文的作者。',
+    'Gregory Maxwell（GitHub：gmaxwell）曾為 Bitcoin Core 貢獻程式碼，例如 2016 年 0.12.0 版中防止對等節點灌爆 inv 請求佇列的修改，以及讓剪枝模式免重新掃描即可匯入錢包金鑰。Gregory Maxwell 曾擔任 Elements 專案 Confidential Transactions 研究的主持人，並與 Pieter Wuille 等人合著定義版本位元部署機制的 BIP 9，以及原生見證輸出地址格式 BIP 173。在密碼學研究上，Gregory Maxwell 名列〈Bulletproofs〉（2017）與〈Simple Schnorr Multi-Signatures with Applications to Bitcoin〉（2018）兩篇論文的作者。',
   roles: [
     {
       label: '貢獻者',

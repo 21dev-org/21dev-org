@@ -9,9 +9,9 @@ export const figure: Figure = {
   slug: 'jesse-posner',
   name: 'Jesse Posner',
   group: 'core',
-  tagline: '開發相容 BIP 340 的 FROST 門檻 Schnorr 簽章，BIP 89（Chain Code Delegation）共同作者。',
+  tagline: '曾開發相容 BIP 340 的 FROST 門檻簽章，BIP 89 共同作者。',
   summary:
-    'Jesse Posner 在 2021 年以 Brink 受資助開發者的身分，計畫在 secp256k1-zkp 上以 C 實作相容比特幣的 FROST 門檻簽章，並向 secp256k1-zkp 提出 FROST 的 pull request。Jesse Posner 也撰寫了相容 BIP 340 的 FROST Python 參考實作，並與 Jurvis Tan 共同撰寫 BIP 89（Chain Code Delegation）。',
+    'Jesse Posner 2021 年以 Brink 受資助開發者的身分，著手在 secp256k1-zkp 上以 C 語言實作與比特幣相容的 FROST 門檻簽章，並向 secp256k1-zkp 提出 FROST 的 pull request。Jesse Posner 另寫了相容 BIP 340 的 FROST Python 參考實作；2025 年與 Jurvis Tan 合著 BIP 89（Chain Code Delegation）。',
   roles: [
     {
       label: '受資助開發者（Brink Grantee，2021 年）',

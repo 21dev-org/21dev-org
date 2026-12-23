@@ -11,10 +11,9 @@ export const figure: Figure = {
   slug: 'gavin-andresen',
   name: 'Gavin Andresen',
   group: 'core',
-  tagline:
-    '曾任 Bitcoin Core 首席開發者，2014 年交由 Mara van der Laan 擔任維護者；P2SH（BIP 16）等多份早期 BIP 的作者。',
+  tagline: '曾任 Bitcoin Core 首席開發者，P2SH（BIP 16）的作者。',
   summary:
-    'Gavin Andresen 撰寫了 BIP 11（M-of-N 標準交易）、BIP 16（Pay to Script Hash）、BIP 34、BIP 50（2013 年 3 月分岔的事後檢討）與 BIP 70（Payment Protocol，與 Mike Hearn 合著）等早期 BIP。2014 年 Gavin Andresen 以比特幣基金會 Chief Scientist 的署名參與郵件列表討論，並發布 Bitcoin Core 0.9.0 的發布公告；2015 年在部落格宣布加入 MIT Media Lab 的 Digital Currency Initiative。',
+    'Gavin Andresen 曾擔任 Bitcoin Core（參考實作）的首席開發者，同時是比特幣基金會的 Chief Scientist；2014 年 4 月把 Bitcoin Core 維護者的職務交給 Mara van der Laan。Gavin Andresen 撰寫了許多早期 BIP：BIP 11 的 M-of-N 標準交易、BIP 16 的 Pay to Script Hash（P2SH）、BIP 34 在 coinbase 中放入區塊高度，以及記錄 2013 年 3 月區塊鏈分岔的 BIP 50，並與 Mike Hearn 合著 BIP 70 Payment Protocol。2015 年加入 MIT Media Lab 的 Digital Currency Initiative。',
   roles: [
     {
       label: '首席開發者（lead developer）',

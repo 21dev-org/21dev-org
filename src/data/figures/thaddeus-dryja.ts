@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'thaddeus-dryja',
   name: 'Tadge Dryja',
   group: 'lightning',
-  tagline: '與 Joseph Poon 共同撰寫閃電網路論文，Utreexo 論文的作者。',
+  tagline: '閃電網路論文共同作者，提出 Utreexo 累加器。',
   summary:
-    'Tadge Dryja（論文署名 Thaddeus Dryja）與 Joseph Poon 共同撰寫〈The Bitcoin Lightning Network: Scalable Off-Chain Instant Payments〉。2019 年發表 Utreexo 論文，提出以雜湊為基礎、為比特幣 UTXO 集合最佳化的動態累加器。MIT Digital Currency Initiative 的 Utreexo 頁面在 2020 年 7 月稱其為 DCI 研究科學家，並在 2021 年宣布發布 Utreexo demonstration 0.2。',
+    'Tadge Dryja（論文署名 Thaddeus Dryja）與 Joseph Poon 共同撰寫閃電網路論文〈The Bitcoin Lightning Network: Scalable Off-Chain Instant Payments〉，提出以鏈下即時支付擴充比特幣的方式。2019 年發表 Utreexo 論文，提出以雜湊為基礎、為比特幣 UTXO 集合最佳化的動態累加器。2020 年時是 MIT Digital Currency Initiative 的研究科學家，2021 年 DCI 發布了把 Utreexo 與修改版 btcd 結合的 demonstration 0.2。',
   roles: [
     {
       label: '〈The Bitcoin Lightning Network〉論文共同作者',

@@ -9,9 +9,9 @@ export const figure: Figure = {
   slug: 'jameson-lopp',
   name: 'Jameson Lopp',
   group: 'wallet',
-  tagline: 'Casa 共同創辦人兼資安長，BIP 361 作者之一。',
+  tagline: 'Casa 共同創辦人兼資安長，後量子遷移提案 BIP 361 作者之一。',
   summary:
-    'Jameson Lopp 是 Casa 的共同創辦人兼資安長（Chief Security Officer），也擔任 CCSS 與 AnchorWatch 的顧問。BIP 94（Testnet 4）的動機一節引用了 Jameson Lopp 在郵件列表上的貼文；Jameson Lopp 也是 BIP 361（Post Quantum Migration and Legacy Signature Sunset）的作者之一。',
+    'Jameson Lopp 是 Casa 的共同創辦人兼資安長（Chief Security Officer），也擔任 CCSS 與 AnchorWatch 的顧問。2024 年定義 Testnet4 的 BIP 94，動機正是引用 Jameson Lopp 在郵件列表指出 testnet3 已執行 13 年的貼文；2026 年又與 Christian Papathanasiou 等人合著 BIP 361，規劃比特幣往後量子簽章遷移並讓舊式簽章逐步退場。Jameson Lopp 也維護 Statoshi，一個加上統計記錄功能的 Bitcoin Core。',
   roles: [
     {
       label: '共同創辦人兼資安長（Chief Security Officer）',

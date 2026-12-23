@@ -11,7 +11,7 @@ export const figure: Figure = {
   group: 'pioneer',
   tagline: 'b-money 的提出者，比特幣白皮書第一篇參考文獻的作者。',
   summary:
-    'Wei Dai 在個人網站發表 b-money：一個讓一群不可追蹤的數位化名彼此以貨幣付款、並在沒有外部協助下執行合約的方案。中本聰 2008 年的比特幣白皮書把 b-money（1998）列為第一篇參考文獻。',
+    'Wei Dai 在 1998 年提出 b-money：一群無法追蹤的數位化名彼此以貨幣付款、並在沒有外部協助下執行合約的方案。2008 年的比特幣白皮書把 b-money 列為第一篇參考文獻。Wei Dai 也是 Crypto++ 發行套件的版權人。',
   roles: [
     {
       label: 'b-money 提出者',

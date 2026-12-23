@@ -7,10 +7,9 @@ export const figure: Figure = {
   slug: 'conner-fromknecht',
   name: 'Conner Fromknecht',
   group: 'lightning',
-  tagline:
-    '在 lightning-dev 參與閃電網路協定設計，與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。',
+  tagline: '參與閃電網路協定設計，與 Olaoluwa Osuntokun 共同提出 AMP。',
   summary:
-    'Conner Fromknecht 在 lightning-dev 郵件列表上參與閃電網路協定設計：2018 年提出 Sphinx 洋蔥封包的線性建構演算法，並與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments）。2019 年討論 eltoo 下 watchtower 的設計，2020 年在 lightning-dev 發表〈CVE-2020-26896: LND Invoice Preimage Extraction〉。',
+    'Conner Fromknecht 在 lightning-dev 郵件列表參與閃電網路協定設計。2018 年提出以線性演算法建構 Sphinx 洋蔥封包的共享金鑰，減少所需的純量乘法次數；同年與 Olaoluwa Osuntokun 共同提出 AMP（Atomic Multi-Path Payments），讓一筆付款可以拆成多條路徑送達。2019 年討論 eltoo 對 watchtower 設計的影響，2020 年發表 LND 漏洞 CVE-2020-26896（Invoice Preimage Extraction）的說明。',
   roles: [
     {
       label: 'AMP（Atomic Multi-Path Payments）共同提出者',

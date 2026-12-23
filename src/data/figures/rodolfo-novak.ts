@@ -8,10 +8,9 @@ export const figure: Figure = {
   slug: 'rodolfo-novak',
   name: 'Rodolfo Novak',
   group: 'wallet',
-  tagline:
-    '2019 年以 Coinkite 執行長暨共同創辦人身分上 Stephan Livera Podcast 談 Coldcard 硬體錢包；BIP 129（BSMS）共同作者之一。',
+  tagline: 'Coinkite 共同創辦人（2019 年時任執行長），BIP 129 共同作者之一。',
   summary:
-    'Rodolfo Novak 在 2019 年的 Stephan Livera Podcast（該集標題為〈Coldcard by Coinkite with NVK〉）中被介紹為 Coinkite 的執行長暨共同創辦人，並談 Coldcard 硬體錢包。也是 BIP 129（Bitcoin Secure Multisig Setup，安全設定多簽錢包的流程）的共同作者之一。',
+    'Rodolfo Novak 是 Coinkite 的共同創辦人，2019 年時擔任執行長，同年在 Stephan Livera Podcast 介紹 Coinkite 的 Coldcard 硬體錢包；2016 年也曾在 The Bitcoin Game podcast 談 Coinkite 的早期歷史。也是 BIP 129（Bitcoin Secure Multisig Setup）的共同作者之一，這份規範定義安全設定多簽錢包的流程。',
   roles: [
     {
       label: '執行長暨共同創辦人（CEO and Co-founder）',

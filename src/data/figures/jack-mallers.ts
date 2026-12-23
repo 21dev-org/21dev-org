@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'jack-mallers',
   name: 'Jack Mallers',
   group: 'business',
-  tagline: 'Strike 創辦人兼 CEO，曾列名閃電網路錢包 Zap Desktop（已封存）的維護者之一。',
+  tagline: 'Strike 創辦人兼 CEO，也曾維護閃電網路錢包 Zap Desktop。',
   summary:
-    'Jack Mallers 在 2019 年創辦比特幣金融服務公司 Strike，並擔任創辦人兼 CEO；Strike 於 2020 年 1 月公開上線，2021 年 6 月擴展到薩爾瓦多。Jack Mallers 也曾是閃電網路錢包 Zap Desktop 列名的維護者之一，該專案的儲存庫已於 2023 年封存。',
+    'Jack Mallers 2019 年找不到一家只為比特幣打造的金融服務公司，於是自己創辦了 Strike，並擔任創辦人兼 CEO 至今。Strike 在 2020 年 1 月公開上線，2021 年 6 月擴展到薩爾瓦多，同月薩爾瓦多將比特幣定為法定貨幣。Jack Mallers 也曾是閃電網路錢包 Zap Desktop 的維護者之一，該專案已於 2023 年封存。',
   roles: [
     {
       label: '創辦人兼 CEO',

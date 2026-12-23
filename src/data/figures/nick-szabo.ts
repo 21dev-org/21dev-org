@@ -8,10 +8,9 @@ export const figure: Figure = {
   slug: 'nick-szabo',
   name: 'Nick Szabo',
   group: 'pioneer',
-  tagline:
-    '1990 年代撰寫 smart contracts 系列文章，並在〈Bit Gold〉提出以工作量證明產生位元的 bit gold 構想。',
+  tagline: '1990 年代撰文闡述 smart contracts，2005 年提出 bit gold 構想。',
   summary:
-    'Nick Szabo 在 1990 年代撰寫〈Smart Contracts: Building Blocks for Digital Markets〉與〈The Idea of Smart Contracts〉等文章，討論把合約嵌入以數位方式控制的財產中。2005 年的〈Bit Gold〉一文提出以工作量證明函數產生位元字串的 bit gold 構想；2011 年在個人部落格 Unenumerated 發表〈Bitcoin, what took ye so long?〉。',
+    'Nick Szabo 在 1996、1997 年發表〈Smart Contracts: Building Blocks for Digital Markets〉與〈The Idea of Smart Contracts〉，提出把合約嵌入以數位方式控制的各種財產中。2005 年的〈Bit Gold〉提出 bit gold：用工作量證明函數，從一串挑戰位元計算出新的位元字串。2011 年在個人部落格 Unenumerated 發表〈Bitcoin, what took ye so long?〉。',
   roles: [
     {
       label: 'bit gold 構想提出者',

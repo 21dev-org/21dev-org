@@ -9,9 +9,9 @@ export const figure: Figure = {
   slug: 'oliver-gugger',
   name: 'Oliver Gugger',
   group: 'lightning',
-  tagline: '個人網站寫道任職 Lightning Labs 擔任閃電網路基礎設施工程師；BIP 322 作者之一。',
+  tagline: '2026 年任職 Lightning Labs 的閃電網路基礎設施工程師，BIP 322 作者之一。',
   summary:
-    'Oliver Gugger（GitHub：guggero）在個人網站上表示自己在 Lightning Labs 擔任閃電網路基礎設施工程師。BIP 322（Generic Signed Message Format）的作者欄列有 Karl-Johan Alm 與 Oliver Gugger；個人網站也列出 2018 年以閃電網路與比特幣密碼學為題的演講。',
+    'Oliver Gugger（GitHub：guggero）2026 年時以遠端方式在 Lightning Labs 擔任閃電網路基礎設施工程師。與 Karl-Johan Alm 合著通用簽署訊息格式 BIP 322（Generic Signed Message Format），2026 年仍在 bips 儲存庫更新這份規範。2018 年曾以 smart contracts 與閃電網路、以及用 JavaScript 實作比特幣密碼學為題演講。',
   roles: [
     {
       label: '閃電網路基礎設施工程師（lightning infrastructure engineer）',

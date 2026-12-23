@@ -7,9 +7,9 @@ export const figure: Figure = {
   slug: 'steve-lee',
   name: 'Steve Lee',
   group: 'business',
-  tagline: 'Spiral（前身為 Square Crypto）的負責人（Spiral Lead）。',
+  tagline: 'Spiral（前身為 Square Crypto）負責人，該團隊以 LDK 為主要投入。',
   summary:
-    'Steve Lee 是 Spiral 的負責人（Spiral Lead）。Spiral 前身為 Square Crypto，該團隊曾聘請前 Google 產品總監 Steve Lee；2021 年 12 月 Square Crypto 更名為 Spiral，並表示將持續以 Lightning Development Kit（LDK）為核心團隊的主要投入。',
+    'Steve Lee 是 Spiral 的負責人（Spiral Lead）。曾任 Google 產品總監，之後加入 Square Crypto；這個團隊 2019 年資助過 ZmnSCPxj 的工作，2021 年 12 月更名為 Spiral，並表示核心團隊將持續把主要時間投入 Lightning Development Kit（LDK）。',
   roles: [
     {
       label: '負責人（Spiral Lead）',

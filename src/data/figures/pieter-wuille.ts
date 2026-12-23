@@ -8,10 +8,9 @@ export const figure: Figure = {
   slug: 'pieter-wuille',
   name: 'Pieter Wuille',
   group: 'core',
-  tagline:
-    '2011 年起為 Bitcoin Core 貢獻程式碼，SegWit、Bech32、Taproot 等 BIP 的作者之一，libsecp256k1 作者。',
+  tagline: 'SegWit、Bech32、Taproot 等規範的共同作者，libsecp256k1 的作者。',
   summary:
-    'Pieter Wuille 自 2011 年起為 Bitcoin Core 貢獻程式碼，撰寫或共同撰寫了 BIP 32、SegWit（BIP 141/143/144）、Bech32、Taproot（BIP 340–342）與 Output Script Descriptors 等規範。也是橢圓曲線函式庫 libsecp256k1 的作者，以及 Miniscript 規範（BIP 379）的共同作者之一。目前在 Chaincode Labs 從事比特幣研究與開發，曾是 Blockstream 的共同創辦人。',
+    'Pieter Wuille 2011 年開始為後來的 Bitcoin Core 貢獻程式碼，此後撰寫或共同撰寫多項比特幣規範，包括 BIP 32 階層確定性錢包、SegWit（BIP 141/143/144）、Bech32 與 Bech32m 位址格式、Taproot（BIP 340–342）、Output Script Descriptors 與 Miniscript。也是橢圓曲線密碼學函式庫 libsecp256k1 的作者。2014 年參與創立 Blockstream，現在在 Chaincode Labs 從事比特幣研究與開發。',
   roles: [
     {
       label: '比特幣研究與開發',

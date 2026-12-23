@@ -7,10 +7,9 @@ export const figure: Figure = {
   slug: 'rene-pickhardt',
   name: 'Rene Pickhardt',
   group: 'lightning',
-  tagline:
-    '閃電網路支付路由研究者，Pickhardt Payments 的提出者，《Mastering the Lightning Network》共同作者。',
+  tagline: '閃電網路支付路由研究者，Pickhardt Payments 的提出者。',
   summary:
-    'Rene Pickhardt 自 2018 年起研究閃電網路的路由動態，2021 年與 Stefan Richter 發表〈Optimally Reliable & Cheap Payment Flows on the Lightning Network〉，同年與 Andreas M. Antonopoulos、Olaoluwa Osuntokun 合著的《Mastering the Lightning Network》由 O’Reilly 出版。OpenSats 在 2024 年授予長期支援資助，公告列出 Pickhardt Payments 與 Just in Time Routing 等貢獻；2026 年發表新論文〈A Mathematical Theory of Payment Channel Networks〉，並在 Delving Bitcoin 發文介紹。',
+    'Rene Pickhardt 自 2018 年起研究閃電網路的路由動態，提出 Pickhardt Payments 與 Just in Time Routing，2021 年與 Stefan Richter 發表〈Optimally Reliable & Cheap Payment Flows on the Lightning Network〉。同年與 Andreas M. Antonopoulos、Olaoluwa Osuntokun 合著的《Mastering the Lightning Network》出版。2024 年獲 OpenSats 長期支援資助，當時也在 Chaincode Labs Lightning Residency 與 Summer of Bitcoin 擔任導師；2026 年發表論文〈A Mathematical Theory of Payment Channel Networks〉。',
   roles: [
     {
       label: '閃電網路路由研究',

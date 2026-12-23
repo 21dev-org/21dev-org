@@ -7,10 +7,9 @@ export const figure: Figure = {
   slug: 'cory-fields',
   name: 'Cory Fields',
   group: 'core',
-  tagline:
-    'Bitcoin Core 開發者，自 2015 年起在 MIT Digital Currency Initiative 從事 Bitcoin Core 開發。',
+  tagline: '2015 年起在 MIT DCI 從事 Bitcoin Core 開發。',
   summary:
-    'Cory Fields 自 MIT Digital Currency Initiative（DCI）2015 年成立起就在那裡擔任 Bitcoin Core 開發者，貢獻範圍包括 P2P、驗證引擎、建置系統、發布流程與確定性建置。2018 年在 bitcoin-dev 公布 Bitcoin Core 新的 macOS 簽章金鑰，同年提出以 UTXO 雜湊取代完整 UTXO 集的 UHS 構想。',
+    'Cory Fields 自 MIT Digital Currency Initiative（DCI）2015 年成立起，就在那裡擔任 Bitcoin Core 開發者，參與過專案幾乎每個面向，包括 P2P 實作、驗證引擎、建置系統、發布流程與確定性建置。2018 年 Cory Fields 在 bitcoin-dev 公布 Bitcoin Core 新的 macOS 程式碼簽章金鑰，並以舊金鑰簽署新公鑰作為紀錄；同年提出 UHS 構想，讓節點只保存未花費輸出的雜湊，而非完整的 UTXO 集。',
   roles: [
     {
       label: 'Bitcoin Core 開發者',

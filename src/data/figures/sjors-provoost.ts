@@ -8,10 +8,9 @@ export const figure: Figure = {
   slug: 'sjors-provoost',
   name: 'Sjors Provoost',
   group: 'core',
-  tagline:
-    'Bitcoin Core 貢獻者，《Bitcoin: A Work in Progress》作者，Bitcoin, Explained podcast 共同主持人。',
+  tagline: '2017 年起參與 Bitcoin Core 開發，《Bitcoin: A Work in Progress》作者。',
   summary:
-    'Sjors Provoost 自 2014 年起在比特幣產業工作，2017 年成為 Bitcoin Core 貢獻者，大部分時間用於審查與測試別人的修改，也提交自己的 pull request，例如 Bitcoin Core 0.17.0 收錄的 GUI 修剪（prune）設定。著有《Bitcoin: A Work in Progress》，並共同主持 Bitcoin, Explained podcast；2023 年獲得 OpenSats 資助。',
+    'Sjors Provoost 2014 年開始在比特幣產業工作，2017 年年中起以兼職方式為 Bitcoin Core 貢獻，大部分時間用於審查與測試別人的修改，也提交自己的修改，例如 2018 年 0.17.0 版收錄、在 GUI 選項加入修剪（prune）設定的變更。著有《Bitcoin: A Work in Progress》，並共同主持 Bitcoin, Explained podcast；2023 年獲得 OpenSats 資助。',
   roles: [
     {
       label: '貢獻者',

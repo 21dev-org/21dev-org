@@ -7,10 +7,9 @@ export const figure: Figure = {
   slug: 'tony-giorgio',
   name: 'Tony Giorgio',
   group: 'wallet',
-  tagline:
-    '2024 年自述為 Mutiny Wallet 三位創辦人之一，在 Mutiny 部落格發表 beta 開放、Harbor 與錢包關閉等公告。',
+  tagline: 'Mutiny Wallet 共同創辦人之一，該團隊也推出 ecash 錢包 Harbor。',
   summary:
-    'Tony Giorgio 在 2024 年的文章中自述為 Mutiny Wallet 的三位創辦人之一，在 Mutiny 部落格發表產品公告。2023 年 7 月宣布 Mutiny Wallet beta 對所有人開放，2024 年 5 月宣布 ecash 桌面錢包 Harbor，2024 年 8 月宣布 Mutiny Wallet 將於年底關閉、但仍可自行架設。',
+    'Tony Giorgio 是 Mutiny Wallet 的三位共同創辦人之一。2023 年 7 月 Mutiny Wallet beta 對所有人開放；2024 年 5 月宣布以提升比特幣隱私為目標的 ecash 桌面錢包 Harbor，同年 8 月宣布 Mutiny Wallet 於年底關閉，使用者仍可自行架設。',
   roles: [
     {
       label: '共同創辦人',

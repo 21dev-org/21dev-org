@@ -8,9 +8,9 @@ export const figure: Figure = {
   name: 'Satoshi Nakamoto',
   pseudonymous: true,
   group: 'pioneer',
-  tagline: '比特幣白皮書的作者與最初軟體的撰寫者，以化名公開活動。',
+  tagline: '比特幣白皮書的作者，也寫出並發布了最初的 Bitcoin 軟體。',
   summary:
-    'Satoshi Nakamoto 於 2008 年 10 月 31 日在密碼學郵件列表發表比特幣論文，2009 年 1 月發布 Bitcoin v0.1。此後在郵件列表與論壇發布新版本，本頁列出的最後一則是 2010 年 12 月的 0.3.19 公告。本頁只記錄公開文件中可查證的事。',
+    'Satoshi Nakamoto 在 2008 年 10 月 31 日於密碼學郵件列表發表〈Bitcoin: A Peer-to-Peer Electronic Cash System〉，描述一套點對點的電子現金系統。比特幣創世區塊的時間是 2009 年 1 月 3 日，coinbase 內嵌當天《The Times》的頭版標題；1 月 8 日 Bitcoin v0.1 發布。之後在郵件列表與論壇陸續發布新版本，包括 2010 年 12 月的 0.3.19。',
   roles: [
     {
       label: '比特幣白皮書作者',

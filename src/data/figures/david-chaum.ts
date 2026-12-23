@@ -9,10 +9,9 @@ export const figure: Figure = {
   slug: 'david-chaum',
   name: 'David Chaum',
   group: 'pioneer',
-  tagline:
-    '1982 年發表盲簽章論文〈Blind Signatures for Untraceable Payments〉，DigiCash 與 IACR 的創辦人。',
+  tagline: '1982 年提出盲簽章，創辦 DigiCash 與國際密碼學研究協會。',
   summary:
-    'David Chaum 在 1981 年發表不可追蹤電子郵件的論文，1982 年發表〈Blind Signatures for Untraceable Payments〉。David Chaum 創辦了 DigiCash，1994 年 DigiCash 宣布透過電腦網路完成第一筆電子現金支付；也創辦了國際密碼學研究協會（IACR），目前領導 xx network。',
+    'David Chaum 在 1982 年發表〈Blind Signatures for Untraceable Payments〉，以盲簽章實現無法追蹤的支付；更早的 1981 年也發表過不可追蹤電子郵件與數位化名的論文。David Chaum 創辦的 DigiCash 在 1994 年宣布透過電腦網路完成第一筆電子現金支付；David Chaum 也創辦了國際密碼學研究協會（IACR），目前領導 xx network。',
   roles: [
     {
       label: '創辦人',

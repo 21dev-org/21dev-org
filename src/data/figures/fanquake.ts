@@ -7,9 +7,9 @@ export const figure: Figure = {
   name: 'fanquake',
   pseudonymous: true,
   group: 'core',
-  tagline: 'Bitcoin Core 全職維護者，工作重心是建置系統與專案安全。',
+  tagline: 'Bitcoin Core 全職維護者，專注於建置系統與專案安全。',
   summary:
-    'fanquake 在自己的 GitHub Sponsors 頁面上表示全職擔任 Bitcoin Core 維護者，大部分工作在建置系統與提升專案安全。Bitcoin Core 的版本說明收錄了 fanquake 在 gitian 建置指南與 depends 依賴套件等方面的修改，fanquake 也在 bitcoindev 郵件列表發布 Bitcoin Core 新版本的公告。',
+    'fanquake 全職擔任 Bitcoin Core 的維護者，大部分心力放在建置系統，以及提升專案的安全性。2016 年的 0.13.0 版已收錄 fanquake 對 gitian 建置指南的修改，2021 年的 22.0 版則讓 depends 依賴套件改用 C++17。fanquake 也在郵件列表發布 Bitcoin Core 的新版本公告，例如 2026 年 11 月的 v31.3。',
   roles: [
     {
       label: '全職維護者（建置系統與專案安全）',

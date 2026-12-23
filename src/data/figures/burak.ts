@@ -7,9 +7,9 @@ export const figure: Figure = {
   slug: 'burak',
   name: 'Burak',
   group: 'lightning',
-  tagline: '2023 年在 bitcoin-dev 提出比特幣第二層協定 Ark（當時名為 TBDXXX）。',
+  tagline: '比特幣第二層協定 Ark 的原始提出者。',
   summary:
-    'Burak 在 2023 年 5 月於 bitcoin-dev 郵件列表公開比特幣第二層協定 Ark 的設計。Ark 協定官方網站記載此協定最初由 Burak 以 TBDXXX 之名在 bitcoin-dev 發表，之後才命名為 Ark。',
+    'Burak 在 2023 年 5 月於 bitcoin-dev 郵件列表公開了一個花了數月設計的比特幣第二層協定，主打保護隱私。這個協定最初以 TBDXXX 之名發表，之後才定名為 Ark。',
   roles: [
     {
       label: 'Ark 協定原始提出者',

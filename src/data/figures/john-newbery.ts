@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'john-newbery',
   name: 'John Newbery',
   group: 'core',
-  tagline: '前 Bitcoin Core 貢獻者，曾任職 Chaincode Labs，2020 年成立 Brink。',
+  tagline: '曾多年參與 Bitcoin Core 開發，2020 年創立資助比特幣開源開發的 Brink。',
   summary:
-    'John Newbery 多年從事 Bitcoin Core 與其他比特幣開源專案。曾任職 Chaincode Labs，2020 年成立資助比特幣開源開發的 Brink。',
+    'John Newbery 曾多年投入 Bitcoin Core 與其他比特幣開源專案，並任職於 Chaincode Labs；2017 年起陸續發表參與 Bitcoin Core 的心得、手續費估算入門與 0.15 版新功能介紹等文章。2020 年創立 Brink，為比特幣開源開發募得超過 400 萬美元的資金。',
   roles: [
     {
       label: 'Bitcoin Core 與比特幣開源專案貢獻者',

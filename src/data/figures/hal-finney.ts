@@ -9,9 +9,9 @@ export const figure: Figure = {
   name: 'Hal Finney',
   deceased: true,
   group: 'pioneer',
-  tagline: 'PGP 早期開發者，參與 Cypherpunks，RPOW 作者，比特幣第一筆交易的接收者。',
+  tagline: 'PGP 早期開發者、RPOW 作者，接收了比特幣的第一筆交易。',
   summary:
-    'Hal Finney 從 PGP 早期版本開始投入密碼學，是 PGP Corporation 的首批員工，同時參與 Cypherpunks；2004 年推出以 hashcash 為基礎的 RPOW（Reusable Proofs of Work）。2008 年在密碼學郵件列表回應中本聰的比特幣論文，認為這是很有前景的構想；中本聰發布第一版軟體後隨即執行，收到中本聰作為測試發送的 10 枚比特幣，並在之後幾天回報 bug。',
+    'Hal Finney 從早期版本的 PGP 開始投入密碼學，與 Phil Zimmermann 密切合作，後來成為 PGP Corporation 的首批員工，同時參與 Cypherpunks。2004 年推出以 hashcash 為基礎的 RPOW（Reusable Proofs of Work）伺服器。2008 年中本聰發表比特幣論文時，Hal Finney 在密碼學郵件列表回應這是很有前景的構想；2009 年第一版軟體一發布就下載執行，收到中本聰作為測試發送的 10 枚比特幣，成為第一筆比特幣交易的接收者，之後幾天持續回報 bug。Hal Finney 於 2014 年逝世。',
   roles: [
     {
       label: 'PGP 開發者、首批員工',

@@ -9,9 +9,9 @@ export const figure: Figure = {
   slug: 'hugo-nguyen',
   name: 'Hugo Nguyen',
   group: 'wallet',
-  tagline: '創辦專注於多簽比特幣錢包的新創 Nunchuk，BIP 129（BSMS）共同作者。',
+  tagline: '多簽比特幣錢包 Nunchuk 的創辦人，BIP 129（BSMS）共同作者。',
   summary:
-    'Hugo Nguyen 在 2024 年的文章中自述是 nunchuk.io 的創辦人，這家新創公司專注於多簽比特幣錢包。Hugo Nguyen 與 Peter Gray、Marko Bencun 等人共同撰寫 BIP 129（Bitcoin Secure Multisig Setup，BSMS）。',
+    'Hugo Nguyen 創辦了專注於多簽比特幣錢包的新創公司 Nunchuk。2020 年與 Peter Gray、Marko Bencun、Aaron Chen、Rodolfo Novak 共同撰寫 BIP 129（Bitcoin Secure Multisig Setup，BSMS），為多簽錢包的安全設定訂出標準流程。2024 年也在 Nunchuk 部落格發表對 Block 推出的 Bitkey 的完整評測。',
   roles: [
     {
       label: '創辦人',

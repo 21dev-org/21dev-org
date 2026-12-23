@@ -9,9 +9,9 @@ export const figure: Figure = {
   slug: 'rusty-russell',
   name: 'Rusty Russell',
   group: 'lightning',
-  tagline: '第一個實作閃電網路的人，曾多年主持 Lightning 協定規範工作，BIP 9、440、441 作者之一。',
+  tagline: '第一個實作閃電網路的人，曾多年主持閃電網路協定規範工作。',
   summary:
-    'Rusty Russell 原是 Linux 核心開發者（ipchains、iptables），2015 年轉為全職投入比特幣，是第一個實作閃電網路的人，之後多年主持 Lightning 協定規範的工作。也是 BIP 9（version bits）的作者之一，2024 年起提出恢復比特幣 Script 能力的「varops budget」構想，並與 Julian Moik 撰寫 BIP 440、441；2025 年底開始在部落格發布 Core Lightning 開發教學影片系列。',
+    'Rusty Russell 原是 Linux 核心開發者，寫過 ipchains 與 iptables，2015 年轉為全職投入比特幣，成為第一個實作閃電網路的人，之後多年主持閃電網路協定規範的工作，2017 年宣布第一次主網互通測試與第一個規範候選版本。也是 BIP 9（version bits）的作者之一。2024 年提出以「varops」預算恢復比特幣 Script 能力的構想，2026 年與 Julian Moik 寫成 BIP 440 與 BIP 441。',
   roles: [
     {
       label: '全職比特幣開發者',

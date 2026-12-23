@@ -9,10 +9,9 @@ export const figure: Figure = {
   slug: 'antoine-poinsot',
   name: 'Antoine Poinsot',
   group: 'core',
-  tagline:
-    '在 Chaincode Labs 從事比特幣工作、主要是安全相關主題，BIP 54（Consensus Cleanup）作者，曾發起並維護 Liana 錢包。',
+  tagline: 'Chaincode Labs 的比特幣安全開發者，BIP 54 的作者。',
   summary:
-    'Antoine Poinsot 在 Chaincode Labs 從事比特幣工作，主要是安全相關主題，並參與處理 Bitcoin Core 的漏洞回報。Antoine Poinsot 撰寫了 BIP 54（Consensus Cleanup），也是 Miniscript（BIP 379）的共同作者之一。此前共同創辦 Wizardsardine，實作多方保管的比特幣金庫 Revault，並發起、維護 Liana 錢包。',
+    'Antoine Poinsot 在 Chaincode Labs 從事比特幣開發，主要處理安全相關主題，也參與處理回報給 Bitcoin Core 的漏洞。2025 年獲指派編號的軟分叉提案 BIP 54（Consensus Cleanup）由 Antoine Poinsot 撰寫，Miniscript（BIP 379）也是其共同撰寫的規範之一。更早之前，Antoine Poinsot 共同創辦 Wizardsardine，實作了多方保管的比特幣金庫 Revault，並發起、維護 Liana 錢包。',
   roles: [
     {
       label: '比特幣開發（安全相關主題）',

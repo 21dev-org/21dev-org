@@ -7,9 +7,9 @@ export const figure: Figure = {
   name: 'ZmnSCPxj',
   pseudonymous: true,
   group: 'lightning',
-  tagline: '以化名活動的比特幣與閃電網路研究者，CLBOSS 的原作者。',
+  tagline: '比特幣與閃電網路研究者，Core Lightning 自動節點管理器 CLBOSS 的原作者。',
   summary:
-    'ZmnSCPxj 在 lightning-dev 郵件列表與個人網站上發表通道工廠、閃電網路拓撲與 CoinJoin 等主題的技術文章，也是 Core Lightning 自動節點管理器 CLBOSS 的原作者，維護到 2025 年移交給新的維護者。',
+    'ZmnSCPxj 在 lightning-dev 郵件列表與個人網站上撰寫通道工廠、閃電網路拓撲與 CoinJoin 等主題的技術文章，2019 年曾獲 Square Crypto 資助。也是 Core Lightning 自動節點管理器 CLBOSS 的原作者與維護者，主儲存庫在 2025 年移交給 Ken Sedgwick 維護。',
   roles: [
     {
       label: '比特幣與閃電網路研究、寫作',

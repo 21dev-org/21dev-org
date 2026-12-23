@@ -8,9 +8,9 @@ export const figure: Figure = {
   slug: 'antoine-riard',
   name: 'Antoine Riard',
   group: 'lightning',
-  tagline: '閃電網路開發者，2023 年發表 CVE-2023-40231 至 CVE-2023-40234 的完整揭露。',
+  tagline: '閃電網路開發者，2023 年揭露 CVE-2023-40231 等四個漏洞。',
   summary:
-    'Antoine Riard 在 2019 與 2020 年任職於 Chaincode Labs；2021 年 Bitcoin Magazine 報導 OKCoin 資助這位閃電網路開發者時，寫到其工作重心是 Rust-Lightning。2020 年 Antoine Riard 在 bitcoin-dev 郵件列表討論交易釘選（RBF pinning）問題，2023 年 10 月發表 CVE-2023-40231 至 CVE-2023-40234 的完整揭露。',
+    'Antoine Riard 是閃電網路開發者，2019 到 2020 年任職於 Chaincode Labs，2021 年獲 OKCoin 資助，當時工作重心是 Rust-Lightning。2020 年 Antoine Riard 在 bitcoin-dev 參與交易釘選（RBF pinning）攻擊的討論；2023 年 10 月在 bitcoin-dev 與 lightning-dev 發表 CVE-2023-40231 至 CVE-2023-40234 四個漏洞的完整揭露〈All your mempool are belong to us〉。',
   roles: [
     {
       label: '任職',

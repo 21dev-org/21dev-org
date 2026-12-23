@@ -11,9 +11,9 @@ export const figure: Figure = {
   slug: 'wladimir-van-der-laan',
   name: 'Mara van der Laan',
   group: 'core',
-  tagline: '前 Bitcoin Core 維護者，2014 年由 Gavin Andresen 宣布擔任；BIP 155（addrv2）作者。',
+  tagline: '前 Bitcoin Core 維護者，2014 年接任；BIP 155（addrv2）作者。',
   summary:
-    'Mara van der Laan（GitHub：laanwj）自 2011 年起為比特幣貢獻程式碼，2014 年 4 月 Gavin Andresen 在比特幣基金會部落格宣布 van der Laan 擔任 Bitcoin Core 維護者。van der Laan 撰寫了 addrv2 訊息規範（BIP 155）；2021 年 1 月在個人部落格表示將把自己的工作分派出去、減少參與。',
+    'Mara van der Laan（GitHub：laanwj）2011 年開始為比特幣貢獻程式碼，2014 年 4 月由 Gavin Andresen 宣布接任 Bitcoin Core 維護者。也撰寫了 addrv2 訊息規範（BIP 155）。2021 年 1 月表示將把手上的工作分派出去，逐步減少參與。',
   roles: [
     {
       label: '維護者',
