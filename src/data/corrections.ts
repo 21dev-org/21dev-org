@@ -15,6 +15,40 @@ export interface Correction {
 export const corrections: Correction[] = [
   {
     date: '2026-12-24',
+    page: '/tech/lightning/submarine-swaps/',
+    pageTitle: '潛艇交換（Submarine Swaps）',
+    before: '時間鎖說明寫「先鎖錢、後拿 preimage 的那一方」逾時要較長，套不到任何一方。',
+    after:
+      '改為：先用 preimage 領錢的那筆 HTLC 逾時較早，要等 preimage 公開後才能領的那筆逾時較晚。',
+    source: {
+      label: 'BOLT 2（cltv_expiry_delta，同一原理）',
+      url: 'https://github.com/lightning/bolts/blob/master/02-peer-protocol.md',
+    },
+  },
+  {
+    date: '2026-12-24',
+    page: '/blog/bitcoin-node-2026/',
+    pageTitle: '2026 年架設比特幣全節點指南',
+    before: '完整節點需要 800 GB 以上。',
+    after: '約 910 GB：區塊 897 GB 加鏈狀態 14 GB（Bitcoin Core 32.1 的估計值）。',
+    source: {
+      label: 'Bitcoin Core 32.1 chainparams.cpp',
+      url: 'https://github.com/bitcoin/bitcoin/blob/v32.1/src/kernel/chainparams.cpp#L155-L156',
+    },
+  },
+  {
+    date: '2026-12-24',
+    page: '/blog/bitcoin-core-32-1-node-operators/',
+    pageTitle: 'Bitcoin Core 32.1 發布：節點營運者要注意的變更',
+    before: 'CVE-2025-62861 的修正版本只列 30.0。',
+    after: '補上舊分支的修正版本 29.2 與 28.3。',
+    source: {
+      label: 'Bitcoin Core CVE-2025-62861 公告',
+      url: 'https://bitcoincore.org/en/2026/11/10/disclose-cve-2025-62861/',
+    },
+  },
+  {
+    date: '2026-12-24',
     page: '/tech/bitcoin-core/tor/',
     pageTitle: 'Tor 網路整合',
     before: '「只經 Tor」的設定範例沒有 bind，節點的 8333 埠其實仍對所有網路介面開放。',
@@ -40,7 +74,8 @@ export const corrections: Correction[] = [
     page: '/tech/bitcoin-core/coinjoin/',
     pageTitle: '混幣（CoinJoin）',
     before: 'JoinMarket 截至 2026 年 12 月仍在運作。',
-    after: '主要程式庫 joinmarket-clientserver 已封存，README 要求不要再使用。',
+    after:
+      '主要程式庫 joinmarket-clientserver 已封存，README 警告有不會修補的漏洞、不要再使用；其中 v0.7.0–v0.9.12 傳送 PayJoin 付款可能損失所花的全部資金。',
     source: {
       label: 'joinmarket-clientserver README',
       url: 'https://github.com/JoinMarket-Org/joinmarket-clientserver',

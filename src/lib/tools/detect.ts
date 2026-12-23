@@ -304,6 +304,17 @@ export function detect(raw: string): Detection | null {
     }
   }
 
+  /* The same length and first letter as a WIF key, but with a character Base58 leaves out */
+  if (/^([59][0-9A-Za-z]{50}|[KLc][0-9A-Za-z]{51})$/.test(s) && !/^[0-9a-f]+$/i.test(s))
+    return {
+      kind: 'private-bad',
+      title: '看起來像私鑰，但含有不該出現的字元',
+      reason: '長度與開頭符合 WIF 私鑰，但 Base58 不使用 0、O、I、l，可能是打錯或看錯了字元。',
+      tools: [],
+      docs: [DOC.backup],
+      warning: PRIVATE,
+    };
+
   /* Hex */
   const hex = cleanHex(s);
   const isHex =

@@ -4,6 +4,10 @@
  * single entry. A commit without a note shows its type and page count only.
  */
 export const updateNotes: Record<string, string> = {
+  adfefda599ca7594115eeef446ee78027dbfb68a:
+    '事實更正有三處：潛艇交換的時間鎖順序、節點所需硬碟、CVE-2025-62861 的修正版本。其餘頁面是用語與標題統一（靜默支付、中繼資料、粉塵門檻）。',
+  b5c47eb19a8ed30b45893627ddaef4b0f6276b49:
+    '更正 Schnorr 專利到期日、avoid_reuse 的適用範圍與白皮書表格中 z 的定義，並修復兩則圖說裡消失的腳本符號。',
   e512b796c0355010e6e53bf5738f3da91e8db570:
     'Bitcoin Core 頁逐句對照 32.1 版原始碼與發布說明，修正不符之處。',
   d638c5dcfce770b663697c65dcc9ac49ba787fa5: 'Nostr 頁逐句對照目前的 NIP 原文，修正不符之處。',
