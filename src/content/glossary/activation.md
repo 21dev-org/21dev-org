@@ -1,7 +1,7 @@
 ---
 term: 軟分叉啟用機制
 termEn: Soft Fork Activation
-short: 軟分叉啟用機制是決定新共識規則何時生效的流程；BIP 9 讓礦工用區塊版本欄位的位元發出訊號，一個難度週期內達到門檻即鎖定並啟用。
+short: 軟分叉啟用機制是決定新共識規則何時生效的流程；BIP 9 讓礦工用區塊版本欄位的位元發出訊號，一個難度週期內達到門檻即鎖定，再過一個週期（2016 個區塊）才啟用。
 aliases: [BIP-9, Version Bits, 版本位元, Speedy Trial, BIP-8]
 category: protocol
 difficulty: advanced

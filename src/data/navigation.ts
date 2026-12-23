@@ -191,7 +191,6 @@ export const navigation: MegaMenuItem[] = [
         links: [
           { label: '文章', href: '/blog/' },
           { label: '最近更新', href: '/updates/' },
-          { label: '影片', href: '/videos/' },
         ],
       },
     ],

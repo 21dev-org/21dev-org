@@ -526,7 +526,10 @@ export function decodeAddress(input: string): AddressResult {
       scriptPubKey: spk,
       asm,
       notes,
-      doc: TYPE_DOC[type],
+      doc:
+        type === 'witness-unknown' && version === 2 && program.length === 32
+          ? { href: '/bips/bip-0360/', label: 'BIP-360（P2MR）' }
+          : TYPE_DOC[type],
     },
   };
 }
@@ -646,6 +649,10 @@ function decodeSegwitAddress(s: string): AddressResult {
   if (type === 'witness-unknown')
     notes.push(
       `見證版本 ${version}、${program.length} 位元組的程式目前沒有任何共識意義：送到這裡的幣任何人都能花。錢包不該付款到這種地址，除非未來的軟分叉定義了它。`
+    );
+  if (type === 'witness-unknown' && version === 2 && program.length === 32)
+    notes.push(
+      'BIP-360（P2MR，草案）提議把見證版本 2、32 位元組的程式定義為腳本樹的 Merkle 根，主網地址以 bc1z 開頭；這個提案尚未啟用。'
     );
   return {
     ok: true,

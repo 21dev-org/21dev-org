@@ -8,7 +8,7 @@ difficulty: intermediate
 relatedTerms: [utxo, fee, transaction, output, standardness]
 ---
 
-一個輸出若花掉它的成本比它本身還高，就沒有經濟意義，還會永久佔用每個節點的 UTXO 集。Bitcoin Core 因此預設不轉發含粉塵輸出的交易，門檻 =（輸出大小 + 花費它的輸入大小）× 3 sat/vB：P2PKH 546 聰、P2WPKH 294 聰、P2WSH 與 P2TR 330 聰。這是政策規則，不是共識，被打包的粉塵依然有效。
+一個輸出若花掉它的成本比它本身還高，就沒有經濟意義，還會永久佔用每個節點的 UTXO 集。Bitcoin Core 因此預設不轉發含粉塵輸出的交易，門檻 =（輸出大小 + 花費它的輸入大小）× 3 sat/vB：P2PKH 546 聰、P2WPKH 294 聰、P2WSH 與 P2TR 330 聰。這是政策規則，不是共識，被打包的粉塵依然有效。Bitcoin Core 29.0 起有一個例外：零手續費的交易可以帶一個粉塵輸出（ephemeral dust），條件是花它的子交易也必須同時花掉這個輸出。
 
 29.0 起有一個例外：零手續費的交易可以帶一個粉塵輸出（ephemeral dust），但必須在同一個交易包裡被子交易花掉。
 
