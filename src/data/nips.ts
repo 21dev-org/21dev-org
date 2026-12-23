@@ -61,7 +61,7 @@ export const nips: NIP[] = [
   {
     number: 5,
     title: 'Mapping Nostr keys to DNS-based identifiers',
-    titleZh: '域名驗證',
+    titleZh: '網域驗證',
     status: 'Final',
     category: 'identity',
     summary: '將 Nostr 公鑰映射到網域名稱（如 user@domain.com）。',

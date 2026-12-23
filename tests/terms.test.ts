@@ -23,6 +23,8 @@ const BANNED: [RegExp, string][] = [
   [/套件中繼/, '交易包中繼'],
   [/區塊標頭/, '區塊頭'],
   [/表情包/, '迷因圖'],
+  [/信號/, '訊號'],
+  [/(?<!網)域名/, '網域'],
   [/派生/, '衍生'],
   // 位址 stays for network addresses (IP／onion／節點位址); wallet addresses are 地址
   [/(錢包|收款|比特幣|Taproot|SegWit|P2[A-Z]+|找零|Bech32m?|閃電)位址/, '地址'],

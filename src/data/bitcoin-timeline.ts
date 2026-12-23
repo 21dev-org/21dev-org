@@ -129,7 +129,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
   {
     id: 'domain-registered',
     date: '2008-08-18',
-    title: 'bitcoin.org 域名註冊',
+    title: 'bitcoin.org 網域註冊',
     titleEn: 'bitcoin.org Domain Registered',
     description:
       'bitcoin.org 網域透過 anonymousspeech.com 匿名註冊，約兩個半月後白皮書在此網域發布。',
