@@ -14,19 +14,6 @@ export interface Book {
 
 export const books: Book[] = [
   {
-    id: 'mastering-bitcoin',
-    title: '精通比特幣',
-    subtitle: 'Mastering Bitcoin 第二版',
-    author: 'Andreas M. Antonopoulos',
-    translator: 'Cypherpunks Core',
-    externalUrl: 'https://mastering-bitcoin.doge.tg/',
-    description: '比特幣技術的標準教材。交易、錢包、挖礦、網路協議都有講。',
-    topics: ['交易', '錢包', '挖礦', '網路協議'],
-    difficulty: 'intermediate',
-    pages: 400,
-    year: 2017,
-  },
-  {
     id: 'mastering-bitcoin-3rd',
     title: '精通比特幣 第三版',
     subtitle: 'Mastering Bitcoin 3rd Edition',
@@ -39,6 +26,19 @@ export const books: Book[] = [
     difficulty: 'intermediate',
     pages: 450,
     year: 2023,
+  },
+  {
+    id: 'mastering-bitcoin',
+    title: '精通比特幣',
+    subtitle: 'Mastering Bitcoin 第二版',
+    author: 'Andreas M. Antonopoulos',
+    translator: 'Cypherpunks Core',
+    externalUrl: 'https://mastering-bitcoin.doge.tg/',
+    description: '比特幣技術的標準教材。交易、錢包、挖礦、網路協議都有講。',
+    topics: ['交易', '錢包', '挖礦', '網路協議'],
+    difficulty: 'intermediate',
+    pages: 400,
+    year: 2017,
   },
   {
     id: 'programming-bitcoin',

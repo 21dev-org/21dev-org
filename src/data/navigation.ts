@@ -1,3 +1,5 @@
+import { learnPath } from './learn-path';
+
 export interface NavLink {
   label: string;
   href: string;
@@ -29,33 +31,12 @@ export const navigation: MegaMenuItem[] = [
     featured: {
       title: '開始學習比特幣',
       description: '從零開始理解比特幣的完整指南',
-      href: '/learn/basics/what-is-bitcoin',
+      href: '/learn/basics/what-is-bitcoin/',
     },
-    sections: [
-      {
-        title: '入門基礎',
-        links: [
-          { label: '什麼是比特幣', href: '/learn/basics/what-is-bitcoin' },
-          { label: '比特幣如何運作', href: '/learn/basics/how-bitcoin-works' },
-          { label: '錢包使用指南', href: '/learn/basics/wallet-guide' },
-        ],
-      },
-      {
-        title: '進階知識',
-        links: [
-          { label: 'UTXO 模型', href: '/learn/intermediate/utxo-model' },
-          { label: '交易結構', href: '/learn/intermediate/transaction-structure' },
-          { label: '腳本系統基礎', href: '/learn/intermediate/script-basics' },
-        ],
-      },
-      {
-        title: '深入技術',
-        links: [
-          { label: 'Script 語言', href: '/learn/advanced/script-language' },
-          { label: 'Taproot 升級', href: '/learn/advanced/taproot' },
-        ],
-      },
-    ],
+    sections: learnPath.map((p) => ({
+      title: p.title,
+      links: p.articles.slice(0, 3).map((a) => ({ label: a.title, href: a.href })),
+    })),
   },
   {
     label: '書籍',
@@ -69,8 +50,8 @@ export const navigation: MegaMenuItem[] = [
       {
         title: '核心經典',
         links: [
-          { label: '精通比特幣 第二版', href: '/books/mastering-bitcoin' },
           { label: '精通比特幣 第三版', href: '/books/mastering-bitcoin-3rd' },
+          { label: '精通比特幣 第二版', href: '/books/mastering-bitcoin' },
           { label: 'Bitcoin 程式設計', href: '/books/programming-bitcoin' },
         ],
       },
