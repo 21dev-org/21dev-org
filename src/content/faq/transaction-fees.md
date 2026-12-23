@@ -33,8 +33,8 @@ SegWit 的簽章放在見證區，每位元組只算四分之一的重量，所�
 3. 在費率低時把零碎的小額 UTXO 合併。
 4. 小額、頻繁的付款改用閃電網路。
 
-Bitcoin Core 29.1 起，節點預設轉送的最低費率是 0.1 sat/vB；實際要多少才會被打包，看當下記憶池的競爭。
+Bitcoin Core 29.1 起，節點預設轉送的最低費率（-minrelaytxfee）從 1 sat/vB 降為 0.1 sat/vB；實際要多少才會被打包，看當下記憶池的競爭。
 
 延伸閱讀：[交易手續費（技術頁）](/tech/bitcoin-core/fees/)、[虛擬位元組](/tech/bitcoin-core/vbytes/)、[手續費估算](/learn/intermediate/fee-estimation/)、[UTXO 模型](/learn/intermediate/utxo-model/)。
 
-原始資料：[BIP-141：重量與虛擬大小定義](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki)、[mempool.space 即時費率](https://mempool.space/)。
+原始資料：[BIP-141：重量與虛擬大小定義](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki)、[Bitcoin Core 29.1 版本說明（最低轉發費率）](https://bitcoincore.org/en/releases/29.1/)、[mempool.space 即時費率](https://mempool.space/)。

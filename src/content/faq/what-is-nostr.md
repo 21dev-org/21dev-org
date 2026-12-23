@@ -11,7 +11,7 @@ Nostr（Notes and Other Stuff Transmitted by Relays）是一個開放協定，�
 **四個組成部分**
 
 - **金鑰**：每個使用者有一對 secp256k1 金鑰，簽章照 BIP-340，和比特幣的 Schnorr 簽章相同。公鑰常以 npub 開頭顯示，私鑰以 nsec 開頭。
-- **事件**：協定裡唯一的資料格式，包含 id、pubkey、created_at、kind、tags、content、sig。id 是內容的 SHA-256，sig 是對 id 的簽章，誰收到都能驗證真偽。
+- **事件**：協定裡唯一的資料格式，包含 id、pubkey、created_at、kind、tags、content、sig。id 是把 pubkey、created_at、kind、tags、content 依固定格式序列化後算出的 SHA-256，sig 是對 id 的簽章，誰收到都能驗證真偽。
 - **中繼器（relay）**：收下、保存並轉送事件的 WebSocket 伺服器，誰都能架。
 - **客戶端**：使用者用的 App，自己決定連哪些中繼器、發布到哪裡、從哪裡讀。
 

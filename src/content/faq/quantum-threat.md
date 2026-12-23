@@ -14,7 +14,7 @@ tags: [量子, 安全, 橢圓曲線, 後量子]
 
 **離現在多遠**
 
-- 2026 年 3 月發表的研究估計，破解一把 256 位元橢圓曲線金鑰約需 1,200 個邏輯量子位元、不到 50 萬個物理量子位元，執行數分鐘。
+- 2026 年 3 月 30 日發表的研究（Babbush 等人）估計，破解一把 256 位元橢圓曲線金鑰約需 1,200 個邏輯量子位元、不到 50 萬個物理量子位元，執行數分鐘。
 - 作為對照，Google 在 2024 年 12 月展示的 Willow 晶片有 105 個物理量子位元。
 - 門檻在下降，但現有硬體與攻擊所需規模之間仍有很大差距。
 
@@ -32,4 +32,4 @@ tags: [量子, 安全, 橢圓曲線, 後量子]
 
 延伸閱讀：[量子電腦與比特幣專題](/quantum/)、[哪些比特幣會曝險](/quantum/exposure/)、[量子傳聞查核](/quantum/fact-check/)、[後量子密碼學](/glossary/post-quantum-cryptography/)。
 
-原始資料：[Babbush 等人，arXiv:2603.28846](https://arxiv.org/abs/2603.28846)、[BIP-360](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)。
+原始資料：[Babbush 等人，arXiv:2603.28846](https://arxiv.org/abs/2603.28846)、[BIP-360](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)、[BIP-361](https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki)、[Google：Willow 晶片（2024 年 12 月 9 日）](https://blog.google/technology/research/google-willow-quantum-chip/)。

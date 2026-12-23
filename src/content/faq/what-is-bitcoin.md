@@ -22,4 +22,4 @@ tags: [入門, 基礎]
 
 延伸閱讀：[什麼是比特幣](/learn/basics/what-is-bitcoin/)、[比特幣如何運作](/learn/basics/how-bitcoin-works/)、[創世區塊](/tech/bitcoin-core/genesis-block/)。
 
-原始資料：[比特幣白皮書（bitcoin.org）](https://bitcoin.org/bitcoin.pdf)、[Bitcoin Core 下載頁](https://bitcoincore.org/en/download/)。
+原始資料：[比特幣白皮書（bitcoin.org）](https://bitcoin.org/bitcoin.pdf)、[Bitcoin Core 32.1 版本說明](https://bitcoincore.org/en/releases/32.1/)、[Bitcoin Core 下載頁](https://bitcoincore.org/en/download/)。

@@ -1,6 +1,6 @@
 ---
 question: '什麼是 51% 攻擊？比特幣會被 51% 攻擊嗎？'
-short: '掌握過半算力的人能撤銷自己的付款、讓某些交易進不了區塊，但偷不了別人的幣、改不了共識規則。以 2026 年 12 月約 868 EH/s 的全網算力，要長期壓過其他礦工需要極大的硬體與電力投入。'
+short: '掌握過半算力的人能撤銷自己的付款、讓某些交易進不了區塊，但偷不了別人的幣、改不了共識規則。以 2026 年 12 月約 860 EH/s 的全網算力，要長期壓過其他礦工需要極大的硬體與電力投入。'
 category: security
 order: 3
 tags: [安全, 攻擊, 算力]
@@ -26,8 +26,8 @@ tags: [安全, 攻擊, 算力]
 
 **目前的狀況（截至 2026 年 12 月 23 日）**
 
-mempool.space 估計全網算力約 868 EH/s。過去一週的區塊中，最大的兩個礦池各占約 24% 與 22%。礦池只負責分配工作，背後的礦機屬於許多不同礦工，礦工可以切換礦池；但礦池集中仍是社群持續關注的風險，Stratum V2 等提案讓礦工自己選擇區塊內容。
+mempool.space 估計全網算力約 860 EH/s。過去一週的區塊中，最大的兩個礦池 Foundry USA 與 AntPool 各占約 25% 與 21%。礦池只負責分配工作，背後的礦機屬於許多不同礦工，礦工可以切換礦池；但礦池集中仍是社群持續關注的風險，Stratum V2 等提案讓礦工自己選擇區塊內容。
 
 延伸閱讀：[51% 攻擊（技術頁）](/tech/bitcoin-core/51-attack/)、[雙重支付](/tech/bitcoin-core/double-spend/)、[自私挖礦](/tech/bitcoin-core/selfish-mining/)、[Stratum V2](/tech/bitcoin-core/stratum-v2/)。
 
-原始資料：[比特幣白皮書第 11 節](https://bitcoin.org/bitcoin.pdf)、[mempool.space 挖礦統計](https://mempool.space/mining)。
+原始資料：[比特幣白皮書第 11 節](https://bitcoin.org/bitcoin.pdf)、[mempool.space 挖礦統計](https://mempool.space/mining)、[mempool.space 礦池分布](https://mempool.space/graphs/mining/pools)。

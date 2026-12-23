@@ -26,4 +26,4 @@ tags: [交易, 手續費, RBF, CPFP]
 
 延伸閱讀：[RBF 與 CPFP](/learn/intermediate/rbf-cpfp/)、[Full-RBF](/tech/bitcoin-core/full-rbf/)、[CPFP](/tech/bitcoin-core/cpfp/)、[bumpfee](/tech/bitcoin-core/bumpfee/)、[記憶池驅逐](/tech/bitcoin-core/mempool-eviction/)。
 
-原始資料：[Bitcoin Core 28.0 版本說明](https://bitcoincore.org/en/releases/28.0/)、[mempool.space](https://mempool.space/)。
+原始資料：[Bitcoin Core 28.0 版本說明（full RBF 預設開啟）](https://bitcoincore.org/en/releases/28.0/)、[Bitcoin Core 29.0 版本說明（移除 -mempoolfullrbf 選項）](https://bitcoincore.org/en/releases/29.0/)、[DEFAULT_MEMPOOL_EXPIRY_HOURS = 336（mempool_options.h）](https://github.com/bitcoin/bitcoin/blob/master/src/kernel/mempool_options.h)、[mempool.space](https://mempool.space/)。

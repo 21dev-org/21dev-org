@@ -18,11 +18,11 @@ tags: [地址, SegWit, Taproot]
 
 **bc1q 開頭：原生 SegWit（P2WPKH / P2WSH）**
 
-2017 年 8 月啟用的隔離見證（BIP-141），地址用 bech32 編碼（BIP-173）。簽章放在見證區，每位元組只算四分之一的重量，同樣 1 進 2 出約 141 vB。全小寫、有錯誤偵測，抄錯比較容易被發現。
+2017 年 8 月（高度 481,824）啟用的隔離見證（BIP-141），地址用 bech32 編碼（BIP-173）。簽章放在見證區，每位元組只算四分之一的重量，同樣 1 進 2 出約 141 vB。全小寫、有錯誤偵測，抄錯比較容易被發現。
 
 **bc1p 開頭：Taproot（P2TR）**
 
-2021 年 11 月啟用（BIP-341），用 bech32m 編碼（BIP-350）。單簽花費的大小與 bc1q 相近，多簽或複雜條件在合作情況下看起來和單簽一樣，隱私較好。
+2021 年 11 月（高度 709,632）啟用（BIP-341），用 bech32m 編碼（BIP-350）。單簽花費的大小與 bc1q 相近，多簽或複雜條件在合作情況下看起來和單簽一樣，隱私較好。
 
 **要注意的地方**
 
@@ -32,4 +32,4 @@ tags: [地址, SegWit, Taproot]
 
 延伸閱讀：[地址類型](/learn/intermediate/address-types/)、[地址格式](/tech/bitcoin-core/addresses/)、[SegWit](/tech/bitcoin-core/segwit/)、[Taproot](/learn/advanced/taproot/)、[地址解析工具](/tools/address-parser/)。
 
-原始資料：[BIP-173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki)、[BIP-350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki)。
+原始資料：[BIP-141](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki)、[BIP-173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki)、[BIP-341（部署段落：高度 709,632 啟用）](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki)、[BIP-350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki)、[Bitcoin Core chainparams.cpp（SegwitHeight = 481824）](https://github.com/bitcoin/bitcoin/blob/master/src/kernel/chainparams.cpp)。
