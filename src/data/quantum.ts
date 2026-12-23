@@ -24,7 +24,7 @@ export const sources = {
   bip360: {
     label: 'BIP-360: Pay-to-Merkle-Root (P2MR)',
     url: 'https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki',
-    date: '0.12.1，2026-07-24',
+    date: '0.13.0，2026-12-04',
   },
   bip361: {
     label: 'BIP-361: Post Quantum Migration and Legacy Signature Sunset',
@@ -145,7 +145,7 @@ export const bip361 = {
     {
       id: 'B',
       when: 'Phase A 後 2 年（啟用後約 5 年的旗標日）',
-      what: '節點收緊 ECDSA / Schnorr 花費的驗證規則；未遷移的舊幣實質上無法再用舊簽章花費。',
+      what: 'ECDSA / Schnorr 花費必須附上一套後量子安全的「救援協定」證明才有效，只用舊簽章不能再花費；草案要求有這樣的協定，但還沒指定是哪一套。',
     },
   ],
   source: sources.bip361,
