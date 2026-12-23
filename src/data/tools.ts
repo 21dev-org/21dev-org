@@ -29,7 +29,7 @@ export const tools: Tool[] = [
   {
     id: 'unit-converter',
     name: '單位換算器',
-    description: 'BTC、聰（sats）、mBTC、bits 互相換算，整數不會被截掉。',
+    description: 'BTC、聰（sats）、mBTC、bits（μBTC）互相換算。',
     group: 'convert',
     accepts: '數字，可帶單位：0.5、0.5 BTC、50000 sats',
     doc: { href: '/glossary/satoshi/', label: '聰（satoshi）' },
@@ -77,7 +77,7 @@ export const tools: Tool[] = [
     id: 'invoice-decoder',
     name: '閃電發票解碼器',
     description:
-      'BOLT 11 發票逐段拆解：網路、金額、建立與到期時間、付款雜湊、描述、路由提示與簽章。',
+      'BOLT 11 發票逐段拆解：網路、金額、建立與到期時間、付款雜湊、描述、路由提示與簽章，並驗證 bech32 檢查碼（不驗證簽章）。',
     group: 'inspect',
     accepts: 'lnbc / lntb 開頭的閃電發票',
     doc: { href: '/tech/lightning/invoice-encoding/', label: '發票逐段解碼' },
