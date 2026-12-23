@@ -82,7 +82,7 @@ OP_DUP OP_HASH160 <pubKeyHash> OP_EQUALVERIFY OP_CHECKSIG
 
 用途：
 - 多重簽名
-- 包裝 SegWit（兼容舊錢包）
+- 包裝 SegWit（相容舊錢包）
 - 複雜腳本
 
 scriptPubKey：

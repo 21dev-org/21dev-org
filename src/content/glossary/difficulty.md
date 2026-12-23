@@ -199,7 +199,7 @@ def bits_to_target(bits):
 
 def target_to_bits(target):
     """將目標值編碼為 nBits"""
-    # 計算需要的字節數
+    # 計算需要的位元組數
     target_bytes = target.to_bytes((target.bit_length() + 7) // 8, 'big')
 
     if len(target_bytes) <= 3:
@@ -308,12 +308,12 @@ def target_to_bits(target):
 ```
 評估指標：
 
-健康信號：
+健康訊號：
 ✓ 難度穩定增長
 ✓ 算力分佈均勻
 ✓ 出塊時間接近 10 分鐘
 
-警告信號：
+警告訊號：
 ⚠️ 難度大幅下降
 ⚠️ 算力集中於少數礦池
 ⚠️ 出塊時間異常波動
@@ -336,7 +336,7 @@ def target_to_bits(target):
 - 必須小於網路時間 + 2 小時
 
 操縱方式：
-- 礦工故意設置未來時間戳
+- 礦工故意設定未來時間戳
 - 縮短週期計算的「實際時間」
 - 導致難度增加較少
 

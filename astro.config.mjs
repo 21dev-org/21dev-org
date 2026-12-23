@@ -1,12 +1,17 @@
 import { defineConfig } from 'astro/config';
 import tailwind from '@astrojs/tailwind';
 import sitemap from '@astrojs/sitemap';
+import trailingSlash from './integrations/trailing-slash.mjs';
+import { gitDates, sourcesFor } from './integrations/git-dates.mjs';
+
+const dates = gitDates();
 
 export default defineConfig({
   site: 'https://21dev.org',
   integrations: [
     tailwind(),
     sitemap({
+      filter: (page) => !page.endsWith('/search/'),
       i18n: {
         defaultLocale: 'zh-Hant',
         locales: {
@@ -17,7 +22,7 @@ export default defineConfig({
         // Set priority based on page type
         if (item.url === 'https://21dev.org/') {
           item.priority = 1.0;
-          item.changefreq = 'daily';
+          item.changefreq = 'weekly';
         } else if (item.url.includes('/blog/')) {
           item.priority = 0.9;
           item.changefreq = 'weekly';
@@ -43,16 +48,22 @@ export default defineConfig({
           item.priority = 0.5;
           item.changefreq = 'monthly';
         }
-        // Set lastmod to current build time
-        item.lastmod = new Date().toISOString();
+        // lastmod = last commit that touched the page's source; omitted when unknown
+        const found = sourcesFor(new URL(item.url).pathname)
+          .map((f) => dates.get(f))
+          .filter(Boolean)
+          .sort();
+        if (found.length) item.lastmod = found[found.length - 1];
+        else delete item.lastmod;
         return item;
       }
-    })
+    }),
+    trailingSlash(),
   ],
   output: 'static',
   build: {
     assets: 'assets',
-    inlineStylesheets: 'always'
+    inlineStylesheets: 'auto'
   },
   vite: {
     build: {

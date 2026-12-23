@@ -2,7 +2,7 @@
 term: 雜湊
 termEn: Hash
 short: 將任意長度資料轉換為固定長度輸出的單向函數。比特幣使用 SHA-256 算法，具有確定性、單向性和抗碰撞特性。
-aliases: [哈希, 散列, Hash Value]
+aliases: [雜湊, 散列, Hash Value]
 category: cryptography
 difficulty: beginner
 relatedTerms: [mining, merkle-tree, proof-of-work]

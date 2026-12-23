@@ -181,7 +181,7 @@ export const navigation: MegaMenuItem[] = [
     href: '/glossary/',
     featured: {
       title: '比特幣術語詞典',
-      description: '200+ 專有名詞中文解釋',
+      description: '比特幣與閃電網路術語中文解釋',
       href: '/glossary/',
     },
     sections: [
@@ -205,7 +205,6 @@ export const navigation: MegaMenuItem[] = [
         links: [
           { label: '文章', href: '/blog/' },
           { label: '最近更新', href: '/updates' },
-          { label: '活動', href: '/events/' },
           { label: '影片', href: '/videos/' },
         ],
       },

@@ -34,9 +34,9 @@ CPFP（Child Pays for Parent）是一種交易加速技術，透過花費未確�
 ## 限制
 
 - 需要消耗 UTXO 和區塊空間
-- 父交易鏈深度限制（預設 25 筆）
+- 未確認交易鏈有上限：31.0 起整個 cluster 最多 64 筆、101 kvB（之前是祖先、後代各 25 筆），見[祖先與後代限制](/tech/bitcoin-core/ancestor-limits/)
 - 比 RBF 成本更高
 
 ## Package Relay
 
-Bitcoin Core 正在改進 Package Relay，讓 CPFP 更有效率。
+Bitcoin Core 28.0 起支援「一父一子」（1p1c）的交易包中繼：父交易費率低於節點最低門檻時，只要和子交易一起送，就能靠子交易的手續費進入記憶池。

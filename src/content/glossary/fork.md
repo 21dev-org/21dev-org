@@ -1,7 +1,7 @@
 ---
 term: 分叉
 termEn: Fork
-short: 區塊鏈出現分支的情況。軟分叉向後兼容（如 SegWit），硬分叉不兼容可能導致永久分裂（如 Bitcoin Cash）。
+short: 區塊鏈出現分支的情況。軟分叉向後相容（如 SegWit），硬分叉不相容可能導致永久分裂（如 Bitcoin Cash）。
 aliases: [分岔]
 category: protocol
 difficulty: intermediate
@@ -18,13 +18,13 @@ relatedTerms: [consensus, blockchain, block]
 
 ### 軟分叉（Soft Fork）
 
-- 向後兼容的規則變更
+- 向後相容的規則變更
 - 舊節點仍能驗證新區塊
 - 例如：SegWit（BIP-141）
 
 ### 硬分叉（Hard Fork）
 
-- 不向後兼容的規則變更
+- 不向後相容的規則變更
 - 舊節點會拒絕新區塊
 - 可能導致永久分裂
 - 例如：Bitcoin Cash（2017）

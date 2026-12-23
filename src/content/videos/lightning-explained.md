@@ -1,25 +1,18 @@
 ---
-title: '閃電網路運作原理解析'
-date: 2024-08-20
-duration: '32:15'
+title: '閃電網路簡單說（Bitcoin’s Lightning Network, Simply Explained）'
+date: 2017-12-12
+duration: '5:34'
 platform: 'youtube'
 embedId: 'rrr_zPmEiME'
-speaker: 'Whiteboard Crypto'
-topics: ['閃電網路', 'Layer 2', '擴展']
-description: '深入解釋閃電網路如何解決比特幣的擴展性問題，包含支付通道和 HTLC 的視覺化解說。'
-language: 'zh-sub'
+speaker: 'Simply Explained'
+topics: ['閃電網路', 'Layer 2', '支付通道']
+description: '五分鐘講完支付通道的概念：兩人在鏈下來回付款，只有開關通道上鏈，再透過網路把通道串起來。英文發音。'
+language: 'en'
 ---
 
-## 影片介紹
+五分鐘的概念入門：為什麼鏈上交易慢又貴、支付通道怎麼讓兩個人在鏈下來回付款、多個通道怎麼串成網路。2017 年拍攝，細節（例如費用與實作）已和現在不同。
 
-本影片詳細解釋閃電網路的運作原理，幫助你理解這個重要的 Layer 2 解決方案。
+想看完整機制：
 
-### 內容大綱
-
-- 為何需要閃電網路
-- 支付通道的建立與關閉
-- HTLC 原理
-- 路由機制
-- 實際應用場景
-
-適合已有比特幣基礎知識的觀眾觀看。
+- [閃電網路基礎](/learn/lightning/basics/)
+- [HTLC 詳解](/tech/lightning/htlc/)

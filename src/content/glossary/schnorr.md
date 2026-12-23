@@ -47,7 +47,7 @@ Schnorr 進入比特幣的過程：
 2018-05：BIP 342 草案（Tapscript）
 
 2020-10：BIPs 正式化
-2021-06：Speedy Trial 啟用信號收集
+2021-06：Speedy Trial 啟用訊號收集
 2021-06-12：達到 90% 礦工支持
 2021-11-14：區塊 709,632 啟用 Taproot
 
@@ -512,7 +512,7 @@ FROST：t-of-n 閾值 Schnorr 簽名
 - MuSig2：需要所有人（n-of-n）
 - FROST：只需要門檻（t-of-n）
 
-設置階段（DKG）：
+設定階段（DKG）：
 1. 每個參與者生成秘密份額
 2. 使用 Shamir 秘密分享
 3. 分發份額給其他人

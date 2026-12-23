@@ -836,7 +836,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'BIP-148 UASF 提出',
     titleEn: 'BIP-148 UASF Proposed',
     description:
-      '用戶激活軟分叉（User Activated Soft Fork）提案發布，社群決定不再等待礦工信號，自行推動 SegWit 激活。',
+      '用戶啟用軟分叉（User Activated Soft Fork）提案發布，社群決定不再等待礦工訊號，自行推動 SegWit 啟用。',
     category: 'community',
     significance: 'major',
     relatedBips: ['bip-0148'],
@@ -846,7 +846,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     date: '2017-07-21',
     title: 'SegWit 鎖定',
     titleEn: 'SegWit Locked In',
-    description: '在用戶激活軟分叉（UASF）壓力下，礦工信號支持 SegWit，達到激活門檻。',
+    description: '在用戶啟用軟分叉（UASF）壓力下，礦工訊號支持 SegWit，達到啟用門檻。',
     category: 'technical',
     significance: 'major',
     blockHeight: 477120,
@@ -857,7 +857,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'Bitcoin Cash 硬分叉',
     titleEn: 'Bitcoin Cash Hard Fork',
     description:
-      '因區塊大小之爭，Bitcoin Cash (BCH) 從比特幣主鏈分叉，選擇增大區塊容量而非 SegWit 方案。用戶激活軟分叉（UASF）成功，這一天被稱為「比特幣獨立日」。',
+      '因區塊大小之爭，Bitcoin Cash (BCH) 從比特幣主鏈分叉，選擇增大區塊容量而非 SegWit 方案。用戶啟用軟分叉（UASF）成功，這一天被稱為「比特幣獨立日」。',
     category: 'community',
     significance: 'critical',
     blockHeight: 478558,
@@ -1219,7 +1219,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     date: '2021-06-12',
     title: 'Taproot 鎖定',
     titleEn: 'Taproot Locked In',
-    description: 'Taproot 升級達到激活門檻並鎖定，預計於 11 月正式啟用。',
+    description: 'Taproot 升級達到啟用門檻並鎖定，預計於 11 月正式啟用。',
     category: 'technical',
     significance: 'major',
     blockHeight: 687285,
@@ -1607,7 +1607,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
       '紀念 Hal Finney 發出經典推文 "Running bitcoin" 並收到第一筆 P2P 比特幣交易的日子。Hal Finney 是比特幣的第一個用戶（除中本聰外）和重要貢獻者。',
     origin: '2009 年 1 月 12 日',
     icon: '🏃',
-    celebrationIdeas: ['運行比特幣節點', '學習 RPOW', '緬懷 Hal Finney 的貢獻'],
+    celebrationIdeas: ['執行比特幣節點', '學習 RPOW', '緬懷 Hal Finney 的貢獻'],
   },
   {
     id: 'lightning-day',
@@ -1647,10 +1647,10 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: '比特幣獨立日',
     nameEn: 'Bitcoin Independence Day',
     description:
-      '紀念 2017 年用戶激活軟分叉 (UASF) 成功，社群證明了用戶才是比特幣網路的最終決策者，而非礦工或企業。',
+      '紀念 2017 年用戶啟用軟分叉 (UASF) 成功，社群證明了用戶才是比特幣網路的最終決策者，而非礦工或企業。',
     origin: '2017 年 8 月 1 日',
     icon: '🗽',
-    celebrationIdeas: ['運行全節點', '學習 UASF 歷史', '參與社群討論'],
+    celebrationIdeas: ['執行全節點', '學習 UASF 歷史', '參與社群討論'],
   },
   {
     id: 'segwit-day',
@@ -1737,7 +1737,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
       '紀念 2017 年 SegWit2X 硬分叉計畫被取消，比特幣社群成功抵禦企業集團試圖控制協議的行為，證明用戶才是比特幣的主人。',
     origin: '2017 年 11 月 8 日',
     icon: '⚔️',
-    celebrationIdeas: ['閱讀《區塊大小戰爭》', '運行全節點', '了解去中心化治理'],
+    celebrationIdeas: ['閱讀《區塊大小戰爭》', '執行全節點', '了解去中心化治理'],
   },
   {
     id: 'bitcoin-legal-tender-day',
@@ -1769,7 +1769,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
       '紀念 Hal Finney 的生日。他是比特幣的第一位用戶（除中本聰外）、RPOW 發明者、和 PGP 2.0 的主要開發者。2014 年因 ALS 去世。',
     origin: '1956 年 1 月 28 日',
     icon: '🏃',
-    celebrationIdeas: ['學習 Hal Finney 的貢獻', '運行比特幣全節點', '閱讀他的論壇文章'],
+    celebrationIdeas: ['學習 Hal Finney 的貢獻', '執行比特幣全節點', '閱讀他的論壇文章'],
   },
   {
     id: 'bitcoin-atm-day',

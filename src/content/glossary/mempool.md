@@ -255,13 +255,14 @@ CPFP（Child Pays for Parent）就是利用這個原理
 
 預設限制（Bitcoin Core）：
 
-祖先限制：
-- 最多 25 筆祖先交易
-- 祖先總大小 ≤ 101 KB
+31.0 起：
+- 每個 cluster（互相關聯的未確認交易）最多 64 筆
+- cluster 總大小 ≤ 101 kvB
 
-後代限制：
-- 最多 25 筆後代交易
-- 後代總大小 ≤ 101 KB
+31.0 之前：
+- 祖先、後代各最多 25 筆，總大小各 ≤ 101 kvB
+
+詳見 /tech/bitcoin-core/ancestor-limits/
 
 為什麼有這些限制？
 - 防止 DoS 攻擊
@@ -275,7 +276,7 @@ CPFP（Child Pays for Parent）就是利用這個原理
 交易替換規則：
 
 啟用條件：
-- 原交易必須信號 RBF（nSequence < 0xfffffffe）
+- 原交易必須訊號 RBF（nSequence < 0xfffffffe）
 - 或節點啟用完整 RBF
 
 替換規則：
@@ -530,7 +531,7 @@ bitcoin-cli testmempoolaccept '["<hex>"]'
 ### Package Relay
 
 ```
-交易包中繼（開發中）：
+交易包中繼（28.0 起支援一父一子，1p1c）：
 
 問題：
 - 父交易費率低
@@ -550,7 +551,7 @@ bitcoin-cli testmempoolaccept '["<hex>"]'
 ### Cluster Mempool
 
 ```
-叢集記憶池（提案中）：
+叢集記憶池（Bitcoin Core 31.0 起採用）：
 
 現狀問題：
 - 祖先/後代追蹤複雜

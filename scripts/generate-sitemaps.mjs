@@ -96,7 +96,7 @@ function parseUrls(xml) {
   while ((match = urlRegex.exec(xml)) !== null) {
     const urlBlock = match[1];
     const loc = urlBlock.match(locRegex)?.[1] || '';
-    const lastmod = urlBlock.match(lastmodRegex)?.[1] || new Date().toISOString();
+    const lastmod = urlBlock.match(lastmodRegex)?.[1] || '';
     const changefreq = urlBlock.match(changefreqRegex)?.[1] || 'monthly';
     const priority = urlBlock.match(priorityRegex)?.[1] || '0.5';
 
@@ -110,8 +110,7 @@ function parseUrls(xml) {
 function generateSitemapXml(urls) {
   const urlEntries = urls.map(url => `  <url>
     <loc>${url.loc}</loc>
-    <lastmod>${url.lastmod}</lastmod>
-    <changefreq>${url.changefreq}</changefreq>
+${url.lastmod ? `    <lastmod>${url.lastmod}</lastmod>\n` : ''}    <changefreq>${url.changefreq}</changefreq>
     <priority>${url.priority}</priority>
   </url>`).join('\n');
 
@@ -123,10 +122,8 @@ ${urlEntries}
 
 // 生成 sitemap index XML
 function generateSitemapIndexXml(sitemaps) {
-  const lastmod = new Date().toISOString();
   const sitemapEntries = sitemaps.map(name => `  <sitemap>
     <loc>${SITE_URL}/${name}.xml</loc>
-    <lastmod>${lastmod}</lastmod>
   </sitemap>`).join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>

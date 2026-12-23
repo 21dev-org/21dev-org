@@ -1,25 +1,19 @@
 ---
-title: 'Taproot 升級完整解析'
-date: 2024-10-10
-duration: '28:45'
+title: 'Schnorr 與 Taproot 工作坊導論（Taproot and Schnorr Workshop Intro）'
+date: 2019-10-29
+duration: '7:37'
 platform: 'youtube'
 embedId: '1gRCVLgkyAE'
-speaker: 'Bitcoin Magazine'
-topics: ['Taproot', 'Schnorr', '隱私']
-description: '全面解析比特幣 Taproot 升級，包括 Schnorr 簽章、MAST 和腳本路徑支付。'
+speaker: 'Bitcoin Optech'
+topics: ['Taproot', 'Schnorr', '軟分叉']
+description: 'Bitcoin Optech 2019 年 Schnorr／Taproot 工作坊的開場，說明這組提案要解決什麼、工作坊怎麼進行。英文發音。'
 language: 'en'
 ---
 
-## 影片介紹
+Bitcoin Optech 在 Taproot 啟用（2021 年 11 月）之前辦的工作坊開場影片，介紹 Schnorr 簽章與 Taproot 提案的動機。
 
-深入了解 2021 年比特幣最重要的升級 - Taproot。
+相關頁面：
 
-### 內容大綱
-
-- Schnorr 簽章的優勢
-- MAST (Merkelized Abstract Syntax Trees)
-- 腳本路徑支付
-- 隱私性改進
-- 未來發展方向
-
-適合對比特幣技術有一定了解的觀眾。
+- [Taproot](/learn/advanced/taproot/)
+- [BIP-340：Schnorr 簽章](/bips/bip-0340/)
+- [BIP-341：Taproot](/bips/bip-0341/)

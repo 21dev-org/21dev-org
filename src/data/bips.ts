@@ -102,7 +102,7 @@ export const bips: BIP[] = [
     number: 16,
     title: 'Pay to Script Hash',
     file: 'bip-0016.mediawiki',
-    titleZh: 'P2SH 腳本哈希支付',
+    titleZh: 'P2SH 腳本雜湊支付',
     status: 'Deployed',
     type: 'Specification',
     layer: 'Consensus (soft fork)',
@@ -250,7 +250,7 @@ export const bips: BIP[] = [
     layer: 'Applications',
     authors: 'David A. Harding, Peter Todd',
     assigned: '2015-12-04',
-    summary: '交易可以發出信號，表示確認前允許被替換；收款方因此可以在確認前不把它當作已付款。',
+    summary: '交易可以發出訊號，表示確認前允許被替換；收款方因此可以在確認前不把它當作已付款。',
   },
   {
     number: 141,

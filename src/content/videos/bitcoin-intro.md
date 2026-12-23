@@ -1,24 +1,18 @@
 ---
-title: '比特幣完整入門指南'
-date: 2024-06-15
-duration: '45:30'
+title: '比特幣到底怎麼運作？（But how does bitcoin actually work?）'
+date: 2017-07-07
+duration: '25:15'
 platform: 'youtube'
 embedId: 'bBC-nXj3Ng4'
 speaker: '3Blue1Brown'
-topics: ['比特幣', '入門', '區塊鏈']
-description: '最清楚易懂的比特幣原理解說，透過視覺化動畫深入淺出地介紹比特幣的運作機制。'
-language: 'zh-sub'
+topics: ['比特幣', '入門', '數位簽章', '工作量證明']
+description: '從「一群朋友共用一本帳」出發，一步步加上數位簽章、雜湊與工作量證明，推導出比特幣為什麼長這樣。英文發音。'
+language: 'en'
 ---
 
-## 影片介紹
+3Blue1Brown 用動畫從零推導比特幣：先有一本大家共享的帳本，再用數位簽章防止偽造、用工作量證明決定哪條鏈算數。2017 年的影片，原理至今沒變。
 
-這是 3Blue1Brown 製作的經典比特幣入門影片，以其一貫的高品質動畫風格，清楚解釋比特幣的核心概念。
+看完可以接著讀：
 
-### 內容大綱
-
-- 數字簽名原理
-- 去中心化帳本
-- 工作量證明機制
-- 區塊鏈結構
-
-適合所有想要理解比特幣技術原理的觀眾。
+- [數位簽章](/learn/advanced/digital-signatures/)
+- [挖礦](/learn/intermediate/mining/)

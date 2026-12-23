@@ -93,15 +93,15 @@ version 2-16：保留未來升級
 | P2WPKH | bc1q + 20 bytes | bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4                     |
 | P2WSH  | bc1q + 32 bytes | bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3 |
 
-### 兼容包裝（P2SH-wrapped）
+### 相容包裝（P2SH-wrapped）
 
-為了向後兼容，可將 SegWit 腳本包裝在 P2SH 內：
+為了向後相容，可將 SegWit 腳本包裝在 P2SH 內：
 
 ```
 P2SH-P2WPKH：
 - 地址以 3 開頭（看起來像傳統多簽）
 - 內部是 SegWit 腳本
-- 比純 SegWit 稍大，但兼容舊錢包
+- 比純 SegWit 稍大，但相容舊錢包
 
 結構：
 scriptPubKey: OP_HASH160 <hash(redeemScript)> OP_EQUAL
@@ -168,7 +168,7 @@ P2WSH 2-of-3 多簽見證：
 
 ## 實施細節
 
-### 軟分叉兼容性
+### 軟分叉相容性
 
 ```
 SegWit 作為軟分叉的關鍵：
@@ -268,7 +268,7 @@ BIP-143 sighash：
 ```javascript
 // 檢查原始交易是否為 SegWit
 function isSegWit(rawTx) {
-  // 第 5 個字節是 marker
+  // 第 5 個位元組是 marker
   // SegWit 交易：version(4) + marker(1)=0x00 + flag(1)=0x01
   return rawTx[4] === 0x00 && rawTx[5] === 0x01;
 }

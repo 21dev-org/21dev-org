@@ -103,7 +103,7 @@ SegWit 引入了權重和虛擬位元組：
 虛擬大小：379 / 4 = 94.75 vB
 
 為什麼這樣設計？
-- 向後兼容舊節點
+- 向後相容舊節點
 - 激勵使用 SegWit
 - SegWit 交易有「見證折扣」
 ```
@@ -155,7 +155,7 @@ SegWit 引入了權重和虛擬位元組：
    - 輸入：~68 vB
 
 3. P2SH-P2WPKH (3...)
-   - 兼容 SegWit
+   - 相容 SegWit
    - 輸入：~91 vB
 
 4. P2PKH (1...)
@@ -502,7 +502,7 @@ print(f"估算費用: {result['fee_sat']} sat ({result['fee_btc']} BTC)")
 # 估算費率
 bitcoin-cli estimatesmartfee 6  # 6 區塊內確認
 
-# 設置錢包費率
+# 設定錢包費率
 bitcoin-cli settxfee 0.0001  # BTC/kB
 
 # 查看交易費用
