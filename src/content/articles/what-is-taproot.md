@@ -3,7 +3,7 @@ title: 'Taproot 在 Bitcoin Core 裡：每一版支援了什麼'
 description: 'Taproot 的原理本站已有兩篇文件。這篇補上另一半：Bitcoin Core 從 0.21.1 到 30.0 各版分別加入了哪些 Taproot 功能、預設地址至今仍不是 bc1p、要怎麼明確指定，以及三個常見的過度說法。'
 date: 2026-02-01
 updatedDate: 2026-12-23
-author: '21dev'
+author: '21dev.org 編輯部'
 tags: ['taproot', 'bitcoin-core', 'schnorr', '錢包']
 difficulty: 'intermediate'
 readingTime: 8

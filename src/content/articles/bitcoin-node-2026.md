@@ -3,7 +3,7 @@ title: '2026 年架設比特幣全節點指南'
 description: '在 Linux 上安裝 Bitcoin Core 32.1：硬體怎麼挑、下載後如何用 SHA256SUMS 與 GPG 簽章驗證、第一次同步要多久、bitcoin.conf 的安全設定，以及磁碟不夠時的修剪模式。'
 date: 2026-01-15
 updatedDate: 2026-12-23
-author: '21dev'
+author: '21dev.org 編輯部'
 tags: ['bitcoin-core', '全節點', '教學', '入門']
 difficulty: 'beginner'
 readingTime: 15

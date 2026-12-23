@@ -2,7 +2,7 @@
 title: '2026 年下半年的比特幣協定動態'
 description: '給開發者的整理：Bitcoin Core 32.1 與 31.x 維護版要注意的設定與 RPC 變更、BIP-360 P2MR 從 0.12.0 到 0.13.0 的來回、BIP-352 新增的掃描條件，以及 BOLT 11、BOLT 12 與 NIP-47 在下半年合併的規格修改。每一項都附原始出處。'
 date: 2026-12-23
-author: '21dev'
+author: '21dev.org 編輯部'
 tags: ['bitcoin-core', 'bip', '閃電網路', 'nostr', '開發']
 difficulty: 'intermediate'
 readingTime: 10
@@ -37,7 +37,7 @@ BIP-361 在 2026-04-17 的修改改寫了 Phase B：原本是在預定高度之�
 - **連線數**：`-maxconnections` 預設從 125 提高到 200，多出的入站空間給只轉發區塊的對等節點。新選項 `-inboundrelaypercent`（預設 50）限制會轉發交易的對等節點最多占入站連線的一半。自己設定過 `-maxconnections` 的值不會被改，但這個入站上限照樣適用；要回到舊行為，設定 `-maxconnections=125 -inboundrelaypercent=100`。超過 2,000 的值會被限制並發出警告。
 - **錢包 RBF**：`-walletrbf` 已標為棄用，下一版移除；圖形介面「傳送」分頁裡啟用 RBF 的勾選框也拿掉了。
 - **RPC 伺服器**：libevent 換成自己實作的 HTTP 伺服器，對標頭大小（8,192 位元組）、重複的 `Content-Length` 等邊界情況更嚴格。新選項 `-rpcmaxconnections`（預設 16）限制同時連線的 HTTP 客戶端數；不在 `-rpcallowip` 允許範圍內的地址會直接斷線，不再回傳 `403 Forbidden`。
-- **`-walletnotify`**：在非 Windows 系統上，設定了 `-walletnotify` 時，有權建立錢包的 RPC 呼叫者可以用特製的錢包名稱，以節點程序的帳號執行任意指令；32.1 改成照字面處理錢包名稱（#36048）。
+- **`-walletnotify`**：在非 Windows 系統上，設定了 `-walletnotify` 時，有權建立錢包的 RPC 呼叫者可以用特製的錢包名稱，以節點行程的帳號執行任意指令；32.1 改成照字面處理錢包名稱（#36048）。
 - **`-txindex`**：重建後的交易索引不到原本的一半大小，但舊版讀不了新格式。不重建就不會省下空間。
 
 寫程式呼叫 RPC 的開發者要注意的變更：

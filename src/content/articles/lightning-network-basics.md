@@ -3,7 +3,7 @@ title: '閃電網路怎麼讀：本站章節導覽與對應的 BOLT 規格'
 description: '閃電網路的入門內容已整理在「學習 › 閃電網路」。這篇給一條閱讀順序，並把每個概念對應到站內頁面與 BOLT 規格編號，方便查原文。'
 date: 2026-01-28
 updatedDate: 2026-12-23
-author: '21dev'
+author: '21dev.org 編輯部'
 tags: ['lightning', 'layer2', 'BOLT', '入門']
 difficulty: 'beginner'
 readingTime: 5

@@ -3,7 +3,7 @@ title: '2026 年 12 月改版：量子安全專題、六篇新學習章節與新
 description: '12 月 7 日的改版新增 9 章量子安全專題（含 10 條說法的謠言查核）、對照《精通比特幣》第三版補上的六篇學習章節，以及新的設計系統。這篇說明改了什麼、專題的主要結論出自哪些一手來源，以及上線後做過的修正。'
 date: 2026-12-07
 updatedDate: 2026-12-23
-author: '21dev'
+author: '21dev.org 編輯部'
 tags: ['量子', '後量子', '改版', 'bitcoin']
 difficulty: 'beginner'
 readingTime: 5
