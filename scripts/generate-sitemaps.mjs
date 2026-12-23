@@ -108,11 +108,15 @@ function parseUrls(xml) {
 
 // 生成 sitemap XML
 function generateSitemapXml(urls) {
-  const urlEntries = urls.map(url => `  <url>
+  const urlEntries = urls
+    .map(
+      (url) => `  <url>
     <loc>${url.loc}</loc>
 ${url.lastmod ? `    <lastmod>${url.lastmod}</lastmod>\n` : ''}    <changefreq>${url.changefreq}</changefreq>
     <priority>${url.priority}</priority>
-  </url>`).join('\n');
+  </url>`
+    )
+    .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -122,9 +126,13 @@ ${urlEntries}
 
 // 生成 sitemap index XML
 function generateSitemapIndexXml(sitemaps) {
-  const sitemapEntries = sitemaps.map(name => `  <sitemap>
+  const sitemapEntries = sitemaps
+    .map(
+      (name) => `  <sitemap>
     <loc>${SITE_URL}/${name}.xml</loc>
-  </sitemap>`).join('\n');
+  </sitemap>`
+    )
+    .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -146,7 +154,7 @@ function main() {
   // 先處理有 pattern 的類別
   Object.entries(sitemapCategories).forEach(([key, config]) => {
     if (config.pattern) {
-      categorizedUrls[key] = allUrls.filter(url => {
+      categorizedUrls[key] = allUrls.filter((url) => {
         if (url.loc.includes(config.pattern) && !usedUrls.has(url.loc)) {
           usedUrls.add(url.loc);
           return true;
@@ -157,7 +165,7 @@ function main() {
   });
 
   // 處理「其他頁面」類別
-  categorizedUrls['sitemap-pages'] = allUrls.filter(url => !usedUrls.has(url.loc));
+  categorizedUrls['sitemap-pages'] = allUrls.filter((url) => !usedUrls.has(url.loc));
 
   // 生成各類別 sitemap
   const generatedSitemaps = [];
@@ -178,9 +186,13 @@ function main() {
   fs.writeFileSync(indexPath, indexXml, 'utf-8');
   console.log(`\nGenerated sitemap-index.xml with ${generatedSitemaps.length} sitemaps`);
 
+  // The integration's single sitemap-0.xml is now split into the files above;
+  // left in place it would be an orphan duplicate of every URL.
+  fs.unlinkSync(sitemapPath);
+
   // 統計
   console.log('\n=== Sitemap 統計 ===');
-  generatedSitemaps.forEach(name => {
+  generatedSitemaps.forEach((name) => {
     const config = sitemapCategories[name];
     const count = categorizedUrls[name].length;
     console.log(`${config.name}: ${count} 頁面`);

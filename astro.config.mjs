@@ -11,12 +11,12 @@ export default defineConfig({
   integrations: [
     tailwind(),
     sitemap({
-      filter: (page) => !page.endsWith('/search/'),
+      filter: (page) => !page.endsWith('/search/') && !page.endsWith('/events/'),
       i18n: {
         defaultLocale: 'zh-Hant',
         locales: {
-          'zh-Hant': 'zh-Hant'
-        }
+          'zh-Hant': 'zh-Hant',
+        },
       },
       serialize(item) {
         // Set priority based on page type
@@ -56,23 +56,23 @@ export default defineConfig({
         if (found.length) item.lastmod = found[found.length - 1];
         else delete item.lastmod;
         return item;
-      }
+      },
     }),
     trailingSlash(),
   ],
   output: 'static',
   build: {
     assets: 'assets',
-    inlineStylesheets: 'auto'
+    inlineStylesheets: 'auto',
   },
   vite: {
     build: {
       cssCodeSplit: true,
       rollupOptions: {
         output: {
-          manualChunks: undefined
-        }
-      }
-    }
-  }
+          manualChunks: undefined,
+        },
+      },
+    },
+  },
 });
