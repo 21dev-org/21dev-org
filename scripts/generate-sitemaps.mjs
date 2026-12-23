@@ -8,7 +8,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, '../dist');
@@ -106,6 +106,40 @@ function parseUrls(xml) {
   return urls;
 }
 
+/**
+ * Why a built page must stay out of the sitemap, or null if it belongs there:
+ * redirect stubs (meta refresh, e.g. the astro.config `redirects`) and pages
+ * that carry robots noindex. A sitemap URL is a claim "index this".
+ */
+export function sitemapExclusion(html) {
+  const head = html.split(/<\/head>/i)[0];
+  if (/<meta[^>]+http-equiv=["']?refresh/i.test(head)) return 'redirect';
+  const robots = [...head.matchAll(/<meta\b[^>]*\bname=["']robots["'][^>]*>/gi)].map((m) => m[0]);
+  if (robots.some((t) => /content=["'][^"']*noindex/i.test(t))) return 'noindex';
+  return null;
+}
+
+/** dist/ file that serves a sitemap <loc> (directory format: …/index.html). */
+export function distFileFor(loc, distDir = DIST_DIR) {
+  const pathname = decodeURIComponent(new URL(loc).pathname);
+  return path.join(distDir, pathname, pathname.endsWith('/') ? 'index.html' : '');
+}
+
+/** Drop URLs whose page is missing, a redirect or noindex; returns { kept, dropped }. */
+export function filterIndexable(urls, distDir = DIST_DIR) {
+  const kept = [];
+  const dropped = [];
+  for (const url of urls) {
+    const file = distFileFor(url.loc, distDir);
+    const reason = fs.existsSync(file)
+      ? sitemapExclusion(fs.readFileSync(file, 'utf-8'))
+      : 'missing';
+    if (reason) dropped.push({ loc: url.loc, reason });
+    else kept.push(url);
+  }
+  return { kept, dropped };
+}
+
 // 生成 sitemap XML
 function generateSitemapXml(urls) {
   const urlEntries = urls
@@ -125,13 +159,19 @@ ${urlEntries}
 }
 
 // 生成 sitemap index XML
-function generateSitemapIndexXml(sitemaps) {
+// lastmod of a child sitemap = newest lastmod among its URLs (omitted when none)
+function generateSitemapIndexXml(sitemaps, urlsByName = {}) {
   const sitemapEntries = sitemaps
-    .map(
-      (name) => `  <sitemap>
+    .map((name) => {
+      const newest = (urlsByName[name] ?? [])
+        .map((u) => u.lastmod)
+        .filter(Boolean)
+        .sort()
+        .pop();
+      return `  <sitemap>
     <loc>${SITE_URL}/${name}.xml</loc>
-  </sitemap>`
-    )
+${newest ? `    <lastmod>${newest}</lastmod>\n` : ''}  </sitemap>`;
+    })
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -144,8 +184,11 @@ ${sitemapEntries}
 function main() {
   console.log('Reading original sitemap...');
   const originalXml = readOriginalSitemap();
-  const allUrls = parseUrls(originalXml);
-  console.log(`Found ${allUrls.length} URLs`);
+  const { kept: allUrls, dropped } = filterIndexable(parseUrls(originalXml));
+  console.log(`Found ${allUrls.length + dropped.length} URLs`);
+  for (const d of dropped) console.log(`  dropped (${d.reason}): ${d.loc}`);
+  const noLastmod = allUrls.filter((u) => !u.lastmod);
+  if (noLastmod.length) console.warn(`  ${noLastmod.length} URLs have no <lastmod> (no git date)`);
 
   // 分類 URL
   const categorizedUrls = {};
@@ -181,7 +224,7 @@ function main() {
   });
 
   // 生成 sitemap index
-  const indexXml = generateSitemapIndexXml(generatedSitemaps);
+  const indexXml = generateSitemapIndexXml(generatedSitemaps, categorizedUrls);
   const indexPath = path.join(DIST_DIR, 'sitemap-index.xml');
   fs.writeFileSync(indexPath, indexXml, 'utf-8');
   console.log(`\nGenerated sitemap-index.xml with ${generatedSitemaps.length} sitemaps`);
@@ -200,4 +243,6 @@ function main() {
   console.log(`總計: ${allUrls.length} 頁面`);
 }
 
-main();
+// Run only as a script, so tests can import the helpers without touching dist/
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href)
+  main();

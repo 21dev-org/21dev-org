@@ -48,6 +48,66 @@ export function isSiteAuthor(author: string): boolean {
   return SITE_AUTHORS.has(author.trim());
 }
 
+/**
+ * Absolute URL of a site path. Page paths get the trailing slash the site
+ * serves (and the canonical uses), so JSON-LD never names a URL that 308s;
+ * file paths (`/og-image.png`), queries and fragments are left alone.
+ */
+export function absoluteUrl(path = '/'): string {
+  if (/^https?:\/\//.test(path)) return path;
+  let p = path.startsWith('/') ? path : `/${path}`;
+  if (!/[?#]/.test(p) && !/\.[a-z0-9]+$/i.test(p) && !p.endsWith('/')) p += '/';
+  return `${siteConfig.url}${p}`;
+}
+
+/** Stable node ids so every page's WebSite / Organization refer to one entity. */
+export const WEBSITE_ID = `${siteConfig.url}/#website`;
+export const ORGANIZATION_ID = `${siteConfig.url}/#organization`;
+
+/** Raster logo (Google does not take SVG for Organization.logo); 512×512 PNG in public/. */
+export const ORGANIZATION_LOGO = {
+  '@type': 'ImageObject',
+  url: `${siteConfig.url}/android-chrome-512x512.png`,
+  width: 512,
+  height: 512,
+} as const;
+
+/** Publisher reference used inside Article-type nodes. */
+export function publisherRef() {
+  return {
+    '@type': 'Organization',
+    '@id': ORGANIZATION_ID,
+    name: siteConfig.name,
+    url: absoluteUrl('/'),
+    logo: ORGANIZATION_LOGO,
+  };
+}
+
+/**
+ * 生成 WebSite schema（每頁都輸出）
+ * SearchAction 指向 /search/?q=（站內搜尋頁讀 q 參數；帶斜線避免 308 轉址）
+ */
+export function generateWebSiteSchema() {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    '@id': WEBSITE_ID,
+    name: siteConfig.name,
+    description: siteConfig.description,
+    url: absoluteUrl('/'),
+    inLanguage: siteConfig.locale,
+    publisher: publisherRef(),
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: {
+        '@type': 'EntryPoint',
+        urlTemplate: `${siteConfig.url}/search/?q={search_term_string}`,
+      },
+      'query-input': 'required name=search_term_string',
+    },
+  };
+}
+
 // ============================================
 // Schema 生成函數
 // ============================================
@@ -76,8 +136,6 @@ export function generateFAQSchema(items: FAQItem[]) {
  * 用於麵包屑導航，幫助搜尋引擎理解網站結構
  */
 export function generateBreadcrumbSchema(items: BreadcrumbItem[]) {
-  const baseUrl = siteConfig.url;
-
   return {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
@@ -85,7 +143,7 @@ export function generateBreadcrumbSchema(items: BreadcrumbItem[]) {
       '@type': 'ListItem',
       position: index + 1,
       name: item.name,
-      ...(item.url && { item: `${baseUrl}${item.url}` }),
+      ...(item.url && { item: absoluteUrl(item.url) }),
     })),
   };
 }
@@ -95,14 +153,12 @@ export function generateBreadcrumbSchema(items: BreadcrumbItem[]) {
  * 用於技術文章，包含 BIP 文件和教程
  */
 export function generateTechArticleSchema(article: TechArticleData) {
-  const baseUrl = siteConfig.url;
-
   return {
     '@context': 'https://schema.org',
     '@type': 'TechArticle',
     headline: article.title,
     description: article.description,
-    url: `${baseUrl}${article.url}`,
+    url: absoluteUrl(article.url),
     inLanguage: 'zh-Hant',
     ...(article.proficiencyLevel && { proficiencyLevel: article.proficiencyLevel }),
     ...(article.keywords && { keywords: article.keywords.join(', ') }),
@@ -113,7 +169,12 @@ export function generateTechArticleSchema(article: TechArticleData) {
     author:
       article.author && !isSiteAuthor(article.author)
         ? { '@type': 'Person', name: article.author }
-        : { '@type': 'Organization', name: siteConfig.name, url: baseUrl },
+        : {
+            '@type': 'Organization',
+            '@id': ORGANIZATION_ID,
+            name: siteConfig.name,
+            url: absoluteUrl('/'),
+          },
     ...(siteConfig.owner.editor && {
       editor: {
         '@type': 'Person',
@@ -121,11 +182,7 @@ export function generateTechArticleSchema(article: TechArticleData) {
         ...(siteConfig.owner.editor.url && { url: siteConfig.owner.editor.url }),
       },
     }),
-    publisher: {
-      '@type': 'Organization',
-      name: siteConfig.name,
-      url: baseUrl,
-    },
+    publisher: publisherRef(),
   };
 }
 
@@ -134,20 +191,19 @@ export function generateTechArticleSchema(article: TechArticleData) {
  * 用於一般頁面
  */
 export function generateWebPageSchema(page: WebPageData) {
-  const baseUrl = siteConfig.url;
-
   return {
     '@context': 'https://schema.org',
     '@type': 'WebPage',
     name: page.title,
     description: page.description,
-    url: `${baseUrl}${page.url}`,
+    url: absoluteUrl(page.url),
     inLanguage: 'zh-Hant',
     ...(page.dateModified && { dateModified: page.dateModified }),
     isPartOf: {
       '@type': 'WebSite',
+      '@id': WEBSITE_ID,
       name: siteConfig.name,
-      url: baseUrl,
+      url: absoluteUrl('/'),
     },
   };
 }
@@ -187,8 +243,6 @@ export function generateBookSchema(book: {
   image?: string;
   isbn?: string;
 }) {
-  const baseUrl = siteConfig.url;
-
   return {
     '@context': 'https://schema.org',
     '@type': 'Book',
@@ -198,7 +252,7 @@ export function generateBookSchema(book: {
       name: book.author,
     },
     description: book.description,
-    url: `${baseUrl}${book.url}`,
+    url: absoluteUrl(book.url),
     inLanguage: 'zh-Hant',
     ...(book.image && { image: book.image }),
     ...(book.isbn && { isbn: book.isbn }),
@@ -213,8 +267,11 @@ export function generateOrganizationSchema() {
   return {
     '@context': 'https://schema.org',
     '@type': 'EducationalOrganization',
+    '@id': ORGANIZATION_ID,
     name: siteConfig.name,
-    url: siteConfig.url,
+    url: absoluteUrl('/'),
+    logo: ORGANIZATION_LOGO,
+    image: ORGANIZATION_LOGO.url,
     description: siteConfig.description,
     sameAs: [siteConfig.social.github, siteConfig.social.twitter],
     knowsAbout: [
@@ -246,19 +303,17 @@ export interface CourseData {
  * 用於學習路徑和課程頁面，提高在教育類搜尋結果中的可見度
  */
 export function generateCourseSchema(course: CourseData) {
-  const baseUrl = siteConfig.url;
-
   return {
     '@context': 'https://schema.org',
     '@type': 'Course',
     name: course.name,
     description: course.description,
-    url: `${baseUrl}${course.url}`,
+    url: absoluteUrl(course.url),
     inLanguage: 'zh-Hant',
     provider: {
       '@type': 'Organization',
       name: course.provider || siteConfig.name,
-      url: baseUrl,
+      url: absoluteUrl('/'),
     },
     ...(course.difficulty && {
       educationalLevel: course.difficulty,
@@ -293,8 +348,6 @@ export function generateCourseSchema(course: CourseData) {
 export function generateCourseListSchema(
   courses: { name: string; url: string; description: string }[]
 ) {
-  const baseUrl = siteConfig.url;
-
   return {
     '@context': 'https://schema.org',
     '@type': 'ItemList',
@@ -308,7 +361,7 @@ export function generateCourseListSchema(
         '@type': 'Course',
         name: course.name,
         description: course.description,
-        url: `${baseUrl}${course.url}`,
+        url: absoluteUrl(course.url),
         provider: {
           '@type': 'Organization',
           name: siteConfig.name,
@@ -338,14 +391,12 @@ export interface PersonData {
  * 用於重要人物頁面，提升 Rich Snippets 顯示
  */
 export function generatePersonSchema(person: PersonData) {
-  const baseUrl = siteConfig.url;
-
   return {
     '@context': 'https://schema.org',
     '@type': 'Person',
     name: person.name,
     description: person.description,
-    url: `${baseUrl}${person.url}`,
+    url: absoluteUrl(person.url),
     ...(person.jobTitle && { jobTitle: person.jobTitle }),
     ...(person.image && { image: person.image }),
     ...(person.sameAs && person.sameAs.length > 0 && { sameAs: person.sameAs }),
@@ -359,8 +410,6 @@ export function generatePersonSchema(person: PersonData) {
  * 用於人物簡介頁面
  */
 export function generateProfilePageSchema(person: PersonData) {
-  const baseUrl = siteConfig.url;
-
   return {
     '@context': 'https://schema.org',
     '@type': 'ProfilePage',
@@ -373,12 +422,13 @@ export function generateProfilePageSchema(person: PersonData) {
       ...(person.sameAs && person.sameAs.length > 0 && { sameAs: person.sameAs }),
       ...(person.knowsAbout && person.knowsAbout.length > 0 && { knowsAbout: person.knowsAbout }),
     },
-    url: `${baseUrl}${person.url}`,
+    url: absoluteUrl(person.url),
     inLanguage: 'zh-Hant',
     isPartOf: {
       '@type': 'WebSite',
+      '@id': WEBSITE_ID,
       name: siteConfig.name,
-      url: baseUrl,
+      url: absoluteUrl('/'),
     },
   };
 }

@@ -68,3 +68,28 @@ export const priorityTech = [
     color: 'purple',
   },
 ];
+
+/**
+ * Display width of a string as search results truncate it: CJK and full-width
+ * characters count 2, everything else 1. Google cuts titles near 600 px, about
+ * 60 of these units.
+ */
+export function titleWeight(s: string): number {
+  let n = 0;
+  for (const c of s) n += /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/.test(c) ? 2 : 1;
+  return n;
+}
+
+export const TITLE_BUDGET = 60;
+
+/**
+ * The <title> for a page: `title | 21dev.org`, unless the suffix alone would push
+ * it past the budget, in which case the page title stands alone (og:site_name
+ * still names the site). The home page always keeps the brand.
+ */
+export function pageTitle(title: string, pathname = ''): string {
+  if (title === siteConfig.title || title.includes(siteConfig.name)) return title;
+  const full = `${title} | ${siteConfig.name}`;
+  if (pathname === '/' || titleWeight(full) <= TITLE_BUDGET) return full;
+  return title;
+}
