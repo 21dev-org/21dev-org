@@ -526,10 +526,7 @@ export function decodeAddress(input: string): AddressResult {
       scriptPubKey: spk,
       asm,
       notes,
-      doc:
-        type === 'witness-unknown' && version === 2 && program.length === 32
-          ? { href: '/bips/bip-0360/', label: 'BIP-360（P2MR）' }
-          : TYPE_DOC[type],
+      doc: TYPE_DOC[type],
     },
   };
 }
@@ -669,7 +666,10 @@ function decodeSegwitAddress(s: string): AddressResult {
       scriptPubKey: r.s.spk,
       asm: witnessAsm(version, progHex),
       notes,
-      doc: TYPE_DOC[type],
+      doc:
+        type === 'witness-unknown' && version === 2 && program.length === 32
+          ? { href: '/bips/bip-0360/', label: 'BIP-360（P2MR）' }
+          : TYPE_DOC[type],
     },
   };
 }

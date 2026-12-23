@@ -145,3 +145,16 @@ describe('addressFromScript', () => {
     expect(addressFromScript('6a0401020304')).toBeNull();
   });
 });
+
+describe('BIP-360 (P2MR) addresses', () => {
+  it('flags a witness v2 32-byte program and links the BIP-360 page', () => {
+    // Example address from bip-0360.mediawiki
+    const r = decodeAddress('bc1zzmv50jjgxxhww6ve4g5zpewrkjqhr06fyujpm20tuezdlxmfphcqfc80ve');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.info.witnessVersion).toBe(2);
+    expect(r.info.programLength).toBe(32);
+    expect(r.info.doc.href).toBe('/bips/bip-0360/');
+    expect(r.info.notes.some((n) => n.includes('BIP-360'))).toBe(true);
+  });
+});
