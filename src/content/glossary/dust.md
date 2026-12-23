@@ -1,39 +1,22 @@
 ---
 term: 粉塵
 termEn: Dust
-short: 價值太小、花費所需手續費超過其本身價值的 UTXO。比特幣有粉塵限制（約 294-546 sats）防止 UTXO 集膨脹。
+short: 粉塵是金額低於花費它所需手續費的小額輸出，Bitcoin Core 依輸出類型以每虛擬位元組 3 聰計算轉發門檻，例如 P2WPKH 輸出的門檻是 294 聰。
 aliases: [Dust UTXO, 微額]
 category: transaction
 difficulty: intermediate
-relatedTerms: [utxo, fee, transaction]
-seeAlso: [/tech/bitcoin-core/dust]
+relatedTerms: [utxo, fee, transaction, output]
 ---
 
-粉塵（Dust）是指價值太小，花費它所需的手續費超過其本身價值的 UTXO。比特幣協議有粉塵限制來防止 UTXO 集膨脹。
+一個輸出若花掉它的成本比它本身還高，就沒有經濟意義，還會永久佔用每個節點的 UTXO 集。Bitcoin Core 因此預設不轉發含粉塵輸出的交易，門檻 =（輸出大小 + 花費它的輸入大小）× 3 sat/vB：P2PKH 546 聰、P2WPKH 294 聰、P2WSH 與 P2TR 330 聰。這是政策規則，不是共識，被打包的粉塵依然有效。
 
-## 粉塵閾值
+29.0 起有一個例外：零手續費的交易可以帶一個粉塵輸出（ephemeral dust），但必須在同一個交易包裡被子交易花掉。
 
-```
-粉塵限制 ≈ 花費該 UTXO 所需的最低手續費
+## 常見誤解
 
-P2PKH: ~546 sats
-P2WPKH: ~294 sats
-P2TR: ~330 sats
-```
+「收到不明小額轉帳只是小事」：有人會故意送粉塵到大量地址（粉塵攻擊），等你把它和其他幣一起花，藉此把你的地址串在一起。錢包的幣控制功能可以把這類 UTXO 凍結不用。
 
-## 影響
+## 深入閱讀
 
-- **錢包**：顯示「無法發送」的餘額
-- **UTXO 集**：永久佔用節點記憶體
-- **隱私**：粉塵攻擊用於追蹤
-
-## 粉塵攻擊
-
-攻擊者向大量地址發送微額比特幣，當目標花費這些 UTXO 時，攻擊者可以追蹤資金流向。
-
-## 處理方式
-
-- **不要合併**：避免連結不同地址
-- **捐贈手續費**：讓粉塵作為額外手續費
-- **UTXO 整理**：低費率時期合併
-- **忽略**：不使用來源不明的粉塵
+- [粉塵門檻怎麼算](/tech/bitcoin-core/dust/)
+- [幣控制](/tech/bitcoin-core/coin-control/)

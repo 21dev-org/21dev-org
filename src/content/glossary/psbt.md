@@ -1,53 +1,19 @@
 ---
 term: PSBT
 termEn: Partially Signed Bitcoin Transaction
-short: 標準格式，用於在多個設備或參與者之間傳遞未完成簽名的交易。適用於硬體錢包、多重簽名和協作交易。
+short: PSBT 是 BIP 174 定義的交易交換格式，讓尚未簽完的交易在錢包、硬體錢包與多簽參與者之間傳遞，各自加上簽名後再合併廣播。
 aliases: [部分簽名交易]
 category: transaction
 difficulty: advanced
-relatedTerms: [transaction, multisig, wallet]
-seeAlso: [/learn/intermediate/psbt, /bips/bip-0174]
+relatedTerms: [transaction, multisig, wallet, cold-storage, signature]
 ---
 
-PSBT（Partially Signed Bitcoin Transaction）是一種標準格式，用於在多個設備或參與者之間傳遞未完成簽名的交易。
+一筆交易要簽名，簽名的一方需要知道每個輸入花的是多少錢、用什麼腳本、對應哪條金鑰推導路徑，這些資訊不在原始交易裡。PSBT 把它們和交易打包在一起：一個全域區段，加上每個輸入、每個輸出各一個區段，以 key-value 格式儲存。Base64 編碼後一律以 cHNidP8 開頭。
 
-## 使用場景
+典型流程：線上的錢包建立並補齊資訊，送到離線的硬體錢包簽名，再帶回來完成並廣播；多簽時則把同一份 PSBT 交給各個簽署者，最後合併。BIP 370 定義的第 2 版允許之後再新增輸入與輸出。
 
-- **硬體錢包**：在線上電腦構建，離線設備簽名
-- **多重簽名**：多方逐一簽署
-- **協作交易**：CoinJoin、Payjoin
+## 深入閱讀
 
-## PSBT 流程
-
-```
-1. Creator：創建未簽名交易
-2. Updater：添加 UTXO 資訊
-3. Signer：添加簽名
-4. Combiner：合併多個簽名
-5. Finalizer：完成交易
-6. Extractor：提取可廣播的交易
-```
-
-## 格式
-
-```
-Base64 編碼：
-cHNidP8BAFUCAAAAAY...
-
-或 Hex 格式：
-70736274ff0100...
-```
-
-## 錢包支持
-
-主流錢包都支持 PSBT：
-
-- Sparrow
-- Electrum
-- Coldcard
-- Specter
-
-## BIP-174 & BIP-370
-
-- BIP-174：原始 PSBT 規範
-- BIP-370：PSBT 版本 2，支持更多功能
+- [PSBT 入門](/learn/intermediate/psbt/)
+- [BIP 174 導讀](/bips/bip-0174/)
+- [Bitcoin Core 的 PSBT 指令](/tech/bitcoin-core/psbt/)

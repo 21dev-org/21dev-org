@@ -1,49 +1,23 @@
 ---
 term: 主網
 termEn: Mainnet
-short: 比特幣的正式生產網路，所有真實比特幣交易在此進行。與測試網不同，主網比特幣具有實際經濟價值。
+short: 主網是承載真實比特幣價值的正式網路，所有實際的付款與交易都在這裡進行，相對於開發測試用的 testnet4、signet 與 regtest 等網路。
 aliases: [主網路, 正式網路]
 category: protocol
 difficulty: beginner
-relatedTerms: [testnet, bitcoin, blockchain]
+relatedTerms: [testnet, bitcoin, blockchain, node]
 ---
 
-主網（Mainnet）是比特幣的正式生產網路，所有真實的比特幣交易都在此進行。與測試網路不同，主網的比特幣具有實際經濟價值。
+Bitcoin Core 啟動時若不加任何網路參數，連上的就是主網。主網有自己的創世區塊、P2P 預設埠 8333、訊息開頭的網路魔數，以及獨立的地址前綴：bc1 或 1、3 開頭；測試網路的地址則以 tb1、m、n、2 等開頭，兩邊的地址與幣不能互通。
 
-## 主網特性
+開發時通常先在 regtest（本機）或 signet、testnet4（公開測試網路）上驗證，確定沒問題再上主網。主網上的錯誤無法撤回：送錯地址、手續費填錯一位數，損失都是真的。
 
-| 特性       | 說明              |
-| ---------- | ----------------- |
-| 啟動時間   | 2009 年 1 月 3 日 |
-| 區塊時間   | 約 10 分鐘        |
-| 最大供應量 | 2100 萬 BTC       |
-| 難度調整   | 每 2016 區塊      |
+## 常見誤解
 
-## 地址前綴
+「測試網的幣也值錢」：測試網的幣依設計沒有價值，可以從水龍頭免費領取。若有人兜售測試幣或聲稱能兌換成主網比特幣，多半是詐騙。
 
-| 類型    | 前綴 | 範例       |
-| ------- | ---- | ---------- |
-| P2PKH   | 1    | 1A1zP1...  |
-| P2SH    | 3    | 3J98t1...  |
-| SegWit  | bc1q | bc1qar0... |
-| Taproot | bc1p | bc1pxyz... |
+## 深入閱讀
 
-## 主網與測試網差異
-
-```
-主網：
-- 真實價值的比特幣
-- 全球礦工參與
-- 最高安全性
-- 不可逆的交易
-
-測試網：
-- 無價值的測試幣
-- 較低算力
-- 可能重置
-- 用於開發測試
-```
-
-## 連接主網
-
-執行 Bitcoin Core 時，預設連接主網。需要特別指定參數才能連接測試網。
+- [測試網路比較](/tech/bitcoin-core/test-networks/)
+- [網路魔數](/tech/bitcoin-core/network-magic/)
+- [chainparams：各網路的參數](/tech/bitcoin-core/chainparams/)

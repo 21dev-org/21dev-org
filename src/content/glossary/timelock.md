@@ -1,50 +1,25 @@
 ---
 term: 時間鎖
 termEn: Timelock
-short: 限制 UTXO 在特定時間或區塊高度之前不能花費的機制。是閃電網路和智能合約的基礎，支持絕對和相對時間鎖。
+short: 時間鎖是讓一筆交易或輸出在指定的區塊高度、時間點，或經過一段相對時間之前無法被花費的機制，分為絕對與相對兩類。
 aliases: [時間鎖定, CLTV, CSV]
 category: transaction
 difficulty: advanced
-relatedTerms: [script, transaction, lightning-network]
-seeAlso: [/learn/intermediate/timelock]
+relatedTerms: [script, transaction, lightning-network, htlc, input]
 ---
 
-時間鎖是限制 UTXO 在特定時間或區塊高度之前不能被花費的機制，是閃電網路和智能合約的基礎。
+絕對時間鎖指定「某個高度或時間之後」：交易層級用 nLockTime 欄位，腳本層級用 OP_CHECKLOCKTIMEVERIFY（BIP 65）。數值小於 5 億視為區塊高度，否則視為 Unix 時間；時間以前 11 個區塊的中位數時間（MTP）判斷。
 
-## 時間鎖類型
+相對時間鎖指定「這筆 UTXO 被確認後再過多久」：交易層級用輸入的 nSequence（BIP 68），腳本層級用 OP_CHECKSEQUENCEVERIFY（BIP 112）。
 
-| 類型      | 級別   | 說明         |
-| --------- | ------ | ------------ |
-| nLocktime | 交易級 | 整筆交易延遲 |
-| OP_CLTV   | 腳本級 | 絕對時間鎖   |
-| OP_CSV    | 腳本級 | 相對時間鎖   |
+應用很多：閃電網路的 HTLC 與強制關閉後的等待期都靠時間鎖；繼承規劃可以設計「主金鑰隨時可花，三年後備用金鑰也能花」。
 
-## nLocktime
+## 常見誤解
 
-```
-交易設定 nLocktime = 800000
-在區塊 800000 之前無法被打包
-```
+「時間鎖可以把幣凍結到某天，連自己都動不了，所以很安全」：鎖定期間確實動不了，但私鑰外洩的話，攻擊者只要等到期就能拿走；時間鎖不能取代金鑰保管。
 
-## OP_CHECKLOCKTIMEVERIFY (CLTV)
+## 深入閱讀
 
-```
-<時間戳或區塊高度> OP_CLTV OP_DROP
-```
-
-在指定時間之後才能花費。
-
-## OP_CHECKSEQUENCEVERIFY (CSV)
-
-```
-<相對區塊數> OP_CSV OP_DROP
-```
-
-自 UTXO 確認後經過指定區塊數才能花費。
-
-## 應用
-
-- 閃電網路通道
-- 遺產規劃
-- 託管合約
-- 時間鎖定存款
+- [時間鎖入門](/learn/intermediate/timelock/)
+- [時間鎖技術細節](/tech/bitcoin-core/timelock/)
+- [OP_CSV](/tech/bitcoin-core/op-csv/)

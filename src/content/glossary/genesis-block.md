@@ -1,41 +1,20 @@
 ---
 term: 創世區塊
 termEn: Genesis Block
-short: 比特幣區塊鏈的第一個區塊
+short: 創世區塊是比特幣高度 0 的第一個區塊，於 2009 年 1 月 3 日產生並直接寫死在節點程式碼中，它的 50 BTC 永遠無法花費。
 aliases: [區塊 0, Block 0]
 category: protocol
 difficulty: beginner
-relatedTerms: [blockchain, block, coinbase]
+relatedTerms: [blockchain, block, coinbase, bitcoin]
 ---
 
-創世區塊是比特幣區塊鏈的第一個區塊，由中本聰在 2009 年 1 月 3 日創建。區塊高度為 0，是所有後續區塊的起源。
+創世區塊是整條鏈中唯一沒有前一個區塊的區塊，前一區塊雜湊欄位全為 0。節點不從網路下載它，而是從原始碼取得，雜湊值為 000000000019d6…8ce26f。
 
-## 區塊資訊
+它的 coinbase 嵌入了當天《泰晤士報》頭版標題「Chancellor on brink of second bailout for banks」，證明這個區塊不可能早於那天產生，也被普遍解讀為對銀行紓困的評論。
 
-| 屬性   | 值                      |
-| ------ | ----------------------- |
-| 高度   | 0                       |
-| 時間戳 | 2009-01-03 18:15:05 UTC |
-| 難度   | 1                       |
-| Nonce  | 2083236893              |
-| 獎勵   | 50 BTC                  |
+這筆 50 BTC 的 coinbase 輸出從未加入 UTXO 集合，因此誰也花不掉。之後許多人把少量比特幣送到創世區塊的地址作為紀念；那些是一般的輸出，只是從來沒有人動過。
 
-## 嵌入訊息
+## 深入閱讀
 
-創世區塊的 coinbase 交易包含一段歷史性文字：
-
-> The Times 03/Jan/2009 Chancellor on brink of second bailout for banks
-
-這是當天《泰晤士報》的頭條，記錄了比特幣誕生的時代背景。
-
-## 特殊之處
-
-- 創世區塊的 50 BTC 獎勵**無法花費**
-- 這是硬編碼在程式中，而非來自共識規則
-- 可能是設計選擇或無意的程式行為
-
-## 區塊雜湊
-
-```
-000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
-```
+- [創世區塊逐位元組拆解](/tech/bitcoin-core/genesis-block/)
+- [比特幣大事記](/timeline/)

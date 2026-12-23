@@ -1,41 +1,19 @@
 ---
 term: 白皮書
 termEn: Whitepaper
-short: '中本聰於 2008 年發布的技術文件《Bitcoin: A Peer-to-Peer Electronic Cash System》，僅 9 頁，提出點對點電子現金系統。'
+short: '比特幣白皮書是中本聰於 2008 年 10 月 31 日發表的九頁論文《Bitcoin: A Peer-to-Peer Electronic Cash System》，提出一套不需要可信第三方的點對點電子現金系統。'
 aliases: [比特幣白皮書, Bitcoin Whitepaper]
 category: basic
 difficulty: beginner
-relatedTerms: [bitcoin, genesis-block, proof-of-work]
-seeAlso:
-  - /books/whitepapers
+relatedTerms: [bitcoin, genesis-block, proof-of-work, spv, satoshi-nakamoto]
 ---
 
-比特幣白皮書是中本聰於 2008 年 10 月 31 日發布的技術文件，標題為《Bitcoin: A Peer-to-Peer Electronic Cash System》（比特幣：點對點電子現金系統）。
+白皮書發表在一個密碼學郵件論壇上，全文共 12 節。它要解決的問題是：沒有可信的第三方時，如何防止同一筆數位貨幣被花兩次。答案是把交易依序寫進以雜湊相連的區塊，再用工作量證明決定誰能出塊；誠實的算力佔多數時，攻擊者追上的機率隨確認數呈指數下降。
 
-## 核心概念
+其他幾節也影響深遠：以 Merkle 樹壓縮舊交易、只下載區塊頭的簡化支付驗證（SPV），以及「公開交易、隱藏身分」的隱私模型。白皮書寫的是「最長鏈」，實作則是累積工作量最多的鏈。兩個月後的 2009 年 1 月 3 日，創世區塊誕生。
 
-白皮書僅 9 頁，提出了以下關鍵創新：
+## 深入閱讀
 
-1. **點對點網路**：無需中介的價值傳輸
-2. **工作量證明**：解決雙重支付問題
-3. **時間戳伺服器**：交易的時序證明
-4. **區塊鏈**：不可篡改的交易記錄
-
-## 章節結構
-
-1. 簡介
-2. 交易
-3. 時間戳伺服器
-4. 工作量證明
-5. 網路
-6. 激勵機制
-7. 回收磁碟空間
-8. 簡化支付驗證
-9. 價值的組合與分割
-10. 隱私
-11. 計算
-12. 結論
-
-## 歷史意義
-
-白皮書首次實現了無需信任第三方的數位貨幣系統，解決了困擾密碼學家數十年的拜占庭將軍問題。
+- [比特幣與閃電網路白皮書](/books/whitepapers/)
+- [比特幣歷史](/learn/basics/bitcoin-history/)
+- [比特幣白皮書原文（PDF）](https://bitcoin.org/bitcoin.pdf)

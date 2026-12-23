@@ -1,45 +1,23 @@
 ---
 term: 發票
 termEn: Invoice
-short: 閃電網路的支付請求，以 lnbc 開頭的字串編碼，包含金額、收款節點、付款雜湊和過期時間等資訊。
+short: 閃電發票是收款方產生的付款請求字串，主網以 lnbc 開頭，內含付款雜湊、金額、到期時間與收款節點的簽名，只能付一次。
 aliases: [閃電發票, Lightning Invoice, BOLT11]
 category: lightning
 difficulty: beginner
-relatedTerms: [lightning-network, channel, htlc]
-seeAlso: [/learn/lightning/invoices]
+relatedTerms: [lightning-network, channel, htlc, lightning-address]
 ---
 
-閃電網路發票是接收方生成的支付請求，包含金額、收款節點、付款雜湊等資訊，以 `lnbc` 開頭的字串編碼。
+最常見的格式是 BOLT 11：一段 bech32 編碼的字串，前綴標示網路（主網 lnbc、testnet lntb、signet lntbs、regtest lnbcrt），後面可帶金額。內容包括付款雜湊、付款秘密值、描述、到期時間（預設 3600 秒），以及可選的路由提示，最後由收款節點簽名。不帶金額的發票由付款方自行決定金額。
 
-## 發票內容
+每張發票對應一個付款雜湊，付過一次就不該再付。需要重複收款時，可以改用 BOLT 12 offer，或是 Lightning Address 這類每次自動產生新發票的服務。
 
-```
-lnbc10u1p3...（BOLT11 編碼）
+## 常見誤解
 
-解碼後包含：
-- 金額：10 μBTC (1,000 sats)
-- 付款雜湊：sha256(preimage)
-- 收款節點公鑰
-- 過期時間
-- 描述/備註
-```
+「發票就像地址，可以一直收款」：發票會過期，而且只能付一次；把舊發票存起來重複使用，付款通常會失敗。
 
-## 發票類型
+## 深入閱讀
 
-| 類型         | 說明           |
-| ------------ | -------------- |
-| 標準發票     | 一次性，有金額 |
-| 無金額發票   | 付款者決定金額 |
-| Hold Invoice | 延遲結算       |
-| BOLT12 Offer | 可重複使用     |
-
-## 使用流程
-
-1. 收款方生成發票
-2. 發送給付款方（掃碼/複製）
-3. 付款方錢包解析並支付
-4. 收款方收到即時確認
-
-## 過期時間
-
-發票通常設有過期時間（如 1 小時），過期後需重新生成。
+- [閃電發票入門](/learn/lightning/invoices/)
+- [BOLT 11 欄位拆解](/tech/lightning/bolt-invoice/)
+- [BOLT 12 Offers](/tech/lightning/bolt12-offers/)

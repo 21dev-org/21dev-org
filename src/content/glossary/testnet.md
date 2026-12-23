@@ -1,44 +1,22 @@
 ---
 term: 測試網路
 termEn: Testnet
-short: 用於測試和開發的替代區塊鏈，測試幣沒有實際價值。開發者可安全實驗而不冒財務風險。地址以 tb1 開頭。
+short: 測試網路是規則與主網幾乎相同、但幣沒有價值的公開比特幣網路，供開發者測試軟體與交易，目前主要使用 testnet4，地址以 tb1 開頭。
 aliases: [測試網, Testnet3, Testnet4]
 category: development
 difficulty: beginner
 relatedTerms: [mainnet, bitcoin, node]
 ---
 
-測試網路是比特幣的替代區塊鏈，用於測試和開發目的。測試網的比特幣沒有實際價值，讓開發者可以安全地實驗而不冒財務風險。
+比特幣有三種常用的測試環境。testnet4（BIP 94，Bitcoin Core 28.0 加入）是公開的工作量證明網路，最接近主網的真實狀況；舊的 testnet3 在 28.0 起標為棄用。signet 是由簽章控制出塊的公開網路，區塊間隔穩定，適合整合測試與示範。regtest 只在自己的電腦上執行，可以一次挖出任意數量的區塊，適合自動化測試。
 
-## 測試網版本
+在 Bitcoin Core 中以 -testnet4、-signet 或 -regtest 啟動即可切換。測試幣可以從水龍頭免費領取。
 
-| 版本     | 狀態   | 說明                 |
-| -------- | ------ | -------------------- |
-| Testnet3 | 使用中 | 2012 年啟動，最常用  |
-| Testnet4 | 規劃中 | 解決 Testnet3 的問題 |
-| Signet   | 使用中 | 受控的測試環境       |
-| Regtest  | 本地   | 本地開發用           |
+## 常見誤解
 
-## 地址格式
+「測試網的幣可以拿來賣」：測試幣依設計沒有價值。testnet3 曾因有人囤積、轉售測試幣而難以取得，這也是推出 testnet4 的原因之一。
 
-測試網地址以不同前綴區分：
+## 深入閱讀
 
-| 類型   | 主網前綴 | 測試網前綴 |
-| ------ | -------- | ---------- |
-| P2PKH  | 1        | m 或 n     |
-| P2SH   | 3        | 2          |
-| Bech32 | bc1      | tb1        |
-
-## 取得測試幣
-
-測試幣可從「水龍頭」（Faucet）免費取得：
-
-- https://coinfaucet.eu/en/btc-testnet/
-- https://bitcoinfaucet.uo1.net/
-
-## 用途
-
-- 測試錢包功能
-- 開發智能合約
-- 學習比特幣運作
-- 測試新功能部署
+- [測試網路比較與 regtest 實作](/tech/bitcoin-core/test-networks/)
+- [BIP 94（testnet4）](https://github.com/bitcoin/bips/blob/master/bip-0094.mediawiki)

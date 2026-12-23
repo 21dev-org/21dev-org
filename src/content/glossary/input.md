@@ -1,41 +1,23 @@
 ---
 term: 輸入
 termEn: Input
-short: 比特幣交易中引用先前輸出（UTXO）的部分。每個輸入必須提供解鎖腳本來滿足被引用輸出的花費條件。
+short: 輸入是交易中指向一筆既有 UTXO、並附上解鎖資料來證明有權花費它的部分，一筆交易可以有一個或多個輸入。
 aliases: [交易輸入]
 category: transaction
 difficulty: beginner
-relatedTerms: [utxo, transaction, output]
+relatedTerms: [utxo, transaction, output, script, signature]
 ---
 
-輸入是比特幣交易中引用先前輸出（UTXO）的部分。每個輸入必須提供解鎖腳本（scriptSig）來滿足被引用輸出的花費條件。
+每個輸入包含三樣東西：要花的前一筆輸出（txid 加上輸出編號，稱為 outpoint）、解鎖資料（舊式交易放在 scriptSig，SegWit 與 Taproot 放在 witness），以及 nSequence 欄位（用於相對時間鎖）。
 
-## 輸入結構
+輸入本身不寫金額，金額來自它指向的那筆 UTXO。節點驗證時查出那筆輸出的金額與鎖定腳本，再用輸入提供的簽名等資料執行腳本，結果成立才算有效。所有輸入的金額加總減去所有輸出，差額就是手續費。
 
-```
-輸入 = {
-  txid: 引用交易的雜湊,
-  vout: 輸出索引,
-  scriptSig: 解鎖腳本,
-  sequence: 序列號
-}
-```
+## 常見誤解
 
-## 解鎖腳本類型
+「輸入越多代表轉的錢越多」：輸入數量取決於錢包要湊幾個 UTXO，和金額沒有直接關係。輸入是交易中最佔空間的部分，零碎的 UTXO 越多，手續費通常越高。
 
-| 輸出類型 | 解鎖腳本內容         |
-| -------- | -------------------- |
-| P2PKH    | 簽名 + 公鑰          |
-| P2SH     | 資料 + 贖回腳本      |
-| P2WPKH   | 空（見證在 witness） |
-| P2TR     | 空（見證在 witness） |
+## 深入閱讀
 
-## 輸入與輸出關係
-
-```
-交易 A 輸出 0 ─→ 交易 B 輸入 0
-                    │
-交易 C 輸出 2 ─→ 交易 B 輸入 1
-```
-
-每個輸入消耗一個完整的 UTXO，無法部分消耗。
+- [交易結構](/learn/intermediate/transaction-structure/)
+- [UTXO 模型](/learn/intermediate/utxo-model/)
+- [nSequence](/tech/bitcoin-core/nsequence/)

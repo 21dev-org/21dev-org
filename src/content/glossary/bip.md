@@ -1,41 +1,23 @@
 ---
 term: BIP
 termEn: Bitcoin Improvement Proposal
-short: 比特幣改進提案的正式文件格式
+short: BIP 是比特幣改進提案，以固定格式描述協議、節點軟體或流程的變更，公開收錄在 GitHub 的 bitcoin/bips 儲存庫供社群討論。
 aliases: [比特幣改進提案]
 category: development
 difficulty: beginner
-relatedTerms: [consensus, fork]
-seeAlso: [/bips/, /bips/bip-0001]
+relatedTerms: [consensus, fork, soft-fork]
 ---
 
-BIP（Bitcoin Improvement Proposal）是提議比特幣新功能、改進或資訊標準的正式文件。任何人都可以提交 BIP。
+BIP 是比特幣社群提出與討論改動的標準文件。任何人都能撰寫，經郵件論壇與儲存庫討論後取得編號，內容包含動機、規格與相容性分析。依性質大致分三類：標準類（影響共識、P2P 或錢包互通，例如 SegWit 的 BIP 141）、資訊類（指引或慣例），以及流程類（規範提案本身怎麼運作，例如 BIP 1）。
 
-## BIP 類型
+錢包常見的 BIP 39（助記詞）、BIP 32（HD 錢包）、BIP 84（bc1q 地址的推導路徑）都屬於錢包層的標準，不需要軟分叉。
 
-| 類型            | 說明     | 範例             |
-| --------------- | -------- | ---------------- |
-| Standards Track | 協議變更 | BIP-141 (SegWit) |
-| Informational   | 設計指南 | BIP-32 (HD 錢包) |
-| Process         | 流程規範 | BIP-1 (BIP 流程) |
+## 常見誤解
 
-## 重要 BIPs
+「拿到 BIP 編號就代表被採納」：編號只表示文件格式合格、可以討論。共識規則的提案要等節點軟體實作、經使用者與礦工部署並啟用，才真正生效；不少 BIP 從未啟用。
 
-- **BIP-32**：HD 錢包
-- **BIP-39**：助記詞
-- **BIP-44**：派生路徑
-- **BIP-141**：SegWit
-- **BIP-340/341/342**：Taproot
+## 深入閱讀
 
-## BIP 流程
-
-1. **Draft**：草稿，徵求意見
-2. **Proposed**：正式提案
-3. **Final**：被廣泛採用
-4. **Active/Replaced/Withdrawn**：最終狀態
-
-## 如何貢獻
-
-1. 在 bitcoin-dev 郵件列表討論想法
-2. 編寫 BIP 文件
-3. 提交 PR 到 bitcoin/bips 倉庫
+- [BIP 索引與中文導讀](/bips/)
+- [BIP 1：提案流程](/bips/bip-0001/)
+- [bitcoin/bips 儲存庫](https://github.com/bitcoin/bips)

@@ -1,48 +1,23 @@
 ---
 term: HTLC
 termEn: Hash Time-Locked Contract
-short: 閃電網路支付的核心機制，結合雜湊鎖和時間鎖實現無需信任的多跳支付。知道原像可領取，超時則退回。
+short: HTLC 是附帶雜湊鎖與時間鎖的條件付款，收款方在期限內出示雜湊的原像就能領走資金，逾期則退回付款方，是閃電網路多跳付款的基礎。
 aliases: [雜湊時間鎖合約]
 category: lightning
 difficulty: advanced
-relatedTerms: [lightning-network, channel, hash]
-seeAlso: [/learn/lightning/htlc]
+relatedTerms: [lightning-network, channel, hash, timelock, invoice]
 ---
 
-HTLC（Hash Time-Locked Contract）是閃電網路支付的核心機制，結合雜湊鎖和時間鎖，實現無需信任的多跳支付。
+收款方先產生一個秘密值（preimage），把它的雜湊放進發票。付款沿路徑逐跳建立 HTLC：「誰能在區塊高度 X 之前出示這個雜湊的原像，就能拿走這筆錢；過了 X 就退回」。
 
-## 運作原理
+收款方出示原像領款，前一跳因此得知原像，再向它的上一跳領款，一路回到付款方。每一跳的到期高度都比上一跳早一段（cltv_expiry_delta），確保轉發節點在下游付清後，仍有時間向上游收回。原像同時是付款收據。
 
-```
-條件 1：知道 preimage（原像）可立即領取
-條件 2：超時後原發送者可取回資金
+## 常見誤解
 
-hash = SHA256(preimage)
-```
+「HTLC 會上鏈」：正常情況下 HTLC 只存在於通道的承諾交易裡，不會廣播。只有通道被強制關閉、HTLC 還沒結清時，它才以鏈上輸出的形式出現並依腳本結算。
 
-## 支付流程
+## 深入閱讀
 
-```
-Alice → Bob → Carol
-
-1. Carol 生成隨機數 R，給 Alice hash(R)
-2. Alice 給 Bob：1000 sats，條件是知道 R
-3. Bob 給 Carol：999 sats，條件是知道 R
-4. Carol 揭露 R 領取 999 sats
-5. Bob 用 R 向 Alice 領取 1000 sats
-```
-
-## 安全保障
-
-- **原子性**：要嘛全成功，要嘛全失敗
-- **無需信任**：中間節點無法盜取資金
-- **時間保護**：超時自動退款
-
-## 時間鎖遞減
-
-每一跳的時間鎖必須遞減，確保下游有時間領取：
-
-```
-Alice→Bob: 100 區塊
-Bob→Carol: 50 區塊
-```
+- [HTLC 入門](/learn/lightning/htlc/)
+- [HTLC 技術細節](/tech/lightning/htlc/)
+- [CLTV 到期](/tech/lightning/cltv-expiry/)

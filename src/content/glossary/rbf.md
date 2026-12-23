@@ -1,42 +1,23 @@
 ---
 term: RBF
 termEn: Replace-By-Fee
-short: 允許發送者通過支付更高手續費來替換未確認交易的機制。可用於加速確認、取消交易或合併交易。
+short: RBF 是用一筆花費相同輸入、手續費更高的新交易取代記憶池中未確認舊交易的做法，常用來加速卡住的交易或改寫收款對象。
 aliases: [費用替換]
 category: transaction
 difficulty: intermediate
-relatedTerms: [transaction, fee, mempool]
-seeAlso: [/learn/intermediate/rbf-cpfp, /tech/bitcoin-core/rbf]
+relatedTerms: [transaction, fee, mempool, cpfp, double-spend]
 ---
 
-RBF（Replace-By-Fee）允許未確認交易的發送者通過支付更高手續費來替換原交易，加速確認或修改輸出。
+新交易與舊交易花同一個輸入，就互相衝突，節點只會保留一筆。替換要成立，新交易的總手續費不得低於被取代的交易（連同其後代），多出的部分還要付得起自己的轉發頻寬（預設 0.1 sat/vB），例如 500 vB 的替換交易至少要多付 50 聰。31.0 起採用叢集記憶池，替換還必須讓整體費率排序變得更好。
 
-## 啟用條件
+演變：BIP 125 原本要求交易自己標示可替換；Bitcoin Core 28.0 起預設 full-RBF，不看標示，29.0 移除這個選項；30.0 起錢包的 bumpfee 也不再要求原交易帶標示。
 
-交易必須明確標記支持 RBF：
+## 常見誤解
 
-- nSequence < 0xfffffffe
-- BIP-125 定義
+「沒標 RBF 的交易就不會被替換」：在 full-RBF 成為預設之後，任何未確認交易都可能被取代，收款方不應把 0 確認當成已收到。
 
-## 使用場景
+## 深入閱讀
 
-1. **加速確認**：手續費設太低時提高費率
-2. **取消交易**：替換成發送給自己的交易
-3. **合併交易**：減少總手續費
-
-## RBF 類型
-
-| 類型       | 說明                                                        |
-| ---------- | ----------------------------------------------------------- |
-| Opt-in RBF | 交易標記可替換                                              |
-| Full RBF   | 任何交易都可替換（Bitcoin Core 28.0 起預設；29.0 移除開關） |
-
-## 安全考量
-
-- 商家應等待至少 1 確認
-- 0 確認交易不安全
-- 使用閃電網路處理即時支付
-
-## 錢包支持
-
-大多數現代錢包都支持 RBF，如 Sparrow、Electrum、BlueWallet。
+- [RBF 與 CPFP](/learn/intermediate/rbf-cpfp/)
+- [RBF 替換規則](/tech/bitcoin-core/rbf/)
+- [Full-RBF 的演變](/tech/bitcoin-core/full-rbf/)
