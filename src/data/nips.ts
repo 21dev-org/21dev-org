@@ -82,7 +82,7 @@ export const nips: NIP[] = [
     titleZh: '瀏覽器擴展',
     status: 'Final',
     category: 'client',
-    summary: '瀏覽器擴展提供簽名功能的標準接口。',
+    summary: '瀏覽器擴展提供簽名功能的標準介面。',
     importance: 'critical',
   },
   {
@@ -199,10 +199,10 @@ export const nips: NIP[] = [
   {
     number: 27,
     title: 'Text Note References',
-    titleZh: '文本引用',
+    titleZh: '文字引用',
     status: 'Final',
     category: 'content',
-    summary: '在純文本中引用其他事件和用戶。',
+    summary: '在純文字中引用其他事件和使用者。',
   },
   {
     number: 28,
@@ -272,10 +272,10 @@ export const nips: NIP[] = [
   {
     number: 38,
     title: 'User Statuses',
-    titleZh: '用戶狀態',
+    titleZh: '使用者狀態',
     status: 'Draft',
     category: 'content',
-    summary: '用戶當前狀態（音樂、活動等）。',
+    summary: '使用者當前狀態（音樂、活動等）。',
   },
   {
     number: 39,
@@ -426,7 +426,7 @@ export const nips: NIP[] = [
     titleZh: '徽章',
     status: 'Final',
     category: 'content',
-    summary: '用戶徽章和成就系統。',
+    summary: '使用者徽章和成就系統。',
   },
   {
     number: 59,
@@ -459,7 +459,7 @@ export const nips: NIP[] = [
     titleZh: '中繼器列表',
     status: 'Final',
     category: 'relay',
-    summary: '用戶偏好的中繼器列表。',
+    summary: '使用者偏好的中繼器列表。',
     importance: 'important',
   },
   {

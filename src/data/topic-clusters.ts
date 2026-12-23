@@ -126,7 +126,7 @@ export const topicClusters: TopicCluster[] = [
   {
     id: 'scripting',
     name: '腳本系統',
-    description: '比特幣腳本與智能合約',
+    description: '比特幣腳本與智慧合約',
     pillarPage: '/learn/intermediate/script-basics/',
     relatedPages: [
       { href: '/learn/intermediate/script-basics/', title: '腳本系統基礎', type: 'article' },
@@ -396,7 +396,7 @@ export const topicClusters: TopicCluster[] = [
       '命名空間',
       'namespace',
       'user status',
-      '用戶狀態',
+      '使用者狀態',
       'kind 30315',
       'music',
       '音樂',
@@ -480,7 +480,7 @@ export const topicClusters: TopicCluster[] = [
       'custom data',
       '自訂資料',
       'user preferences',
-      '用戶設定',
+      '使用者設定',
       'storage',
       '儲存',
       'NIP-06',

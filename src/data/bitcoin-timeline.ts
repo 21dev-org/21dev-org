@@ -465,7 +465,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'Mt.Gox 遭駭客攻擊',
     titleEn: 'Mt.Gox Hacked',
     description:
-      'Mt.Gox 的管理帳號遭盜用，攻擊者大量拋售使該平台價格在數分鐘內從約 17.5 美元跌至 0.01 美元，用戶資料庫同時外洩。',
+      'Mt.Gox 的管理帳號遭盜用，攻擊者大量拋售使該平台價格在數分鐘內從約 17.5 美元跌至 0.01 美元，使用者資料庫同時外洩。',
     category: 'market',
     significance: 'major',
     links: [{ label: 'Bitcoin Wiki 歷史頁', url: 'https://en.bitcoin.it/wiki/History' }],
@@ -1003,7 +1003,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     title: 'BIP-148 UASF 提出',
     titleEn: 'BIP-148 UASF Proposed',
     description:
-      'BIP-148 提出用戶啟用軟分叉（UASF）：支援的節點自 2017 年 8 月 1 日起拒絕未發出 SegWit 訊號的區塊，以此推動 SegWit 啟用。',
+      'BIP-148 提出使用者啟用軟分叉（UASF）：支援的節點自 2017 年 8 月 1 日起拒絕未發出 SegWit 訊號的區塊，以此推動 SegWit 啟用。',
     category: 'community',
     significance: 'major',
     relatedBips: ['bip-0148'],
@@ -1671,7 +1671,7 @@ export const bitcoinMilestones: BitcoinMilestone[] = [
     date: '2022-07-13',
     title: 'Celsius 申請破產',
     titleEn: 'Celsius Files for Bankruptcy',
-    description: '加密借貸平台 Celsius Network 申請第 11 章破產保護，當時積欠用戶約 47 億美元。',
+    description: '加密借貸平台 Celsius Network 申請第 11 章破產保護，當時積欠使用者約 47 億美元。',
     category: 'market',
     significance: 'major',
     links: [
@@ -2155,7 +2155,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: 'Hal Finney 日',
     nameEn: 'Running Bitcoin Day',
     description:
-      '紀念 Hal Finney 發出經典推文 "Running bitcoin" 並收到第一筆 P2P 比特幣交易的日子。Hal Finney 是比特幣的第一個用戶（除中本聰外）和重要貢獻者。',
+      '紀念 Hal Finney 發出經典推文 "Running bitcoin" 並收到第一筆 P2P 比特幣交易的日子。Hal Finney 是比特幣的第一個使用者（除中本聰外）和重要貢獻者。',
     origin: '2009 年 1 月 12 日',
     icon: '🏃',
     celebrationIdeas: ['執行比特幣節點', '學習 RPOW', '緬懷 Hal Finney 的貢獻'],
@@ -2198,7 +2198,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: '比特幣獨立日',
     nameEn: 'Bitcoin Independence Day',
     description:
-      '紀念 2017 年用戶啟用軟分叉 (UASF) 成功，社群證明了用戶才是比特幣網路的最終決策者，而非礦工或企業。',
+      '紀念 2017 年使用者啟用軟分叉 (UASF) 成功，社群證明了使用者才是比特幣網路的最終決策者，而非礦工或企業。',
     origin: '2017 年 8 月 1 日',
     icon: '🗽',
     celebrationIdeas: ['執行全節點', '學習 UASF 歷史', '參與社群討論'],
@@ -2263,7 +2263,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: 'HODL 日',
     nameEn: 'HODL Day',
     description:
-      '紀念 2013 年 GameKyuubi 在 Bitcointalk 發表的經典醉酒帖子「I AM HODLING」，HODL 成為比特幣文化的標誌性梗。',
+      '紀念 2013 年 GameKyuubi 在 Bitcointalk 發表的經典醉酒貼文「I AM HODLING」，HODL 成為比特幣文化的標誌性梗。',
     origin: '2013 年 12 月 18 日',
     icon: '💎',
     celebrationIdeas: ['堅定持有', '閱讀原文', '分享 HODL 表情包'],
@@ -2285,7 +2285,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: '區塊大小戰爭勝利日',
     nameEn: 'Blocksize War Victory Day',
     description:
-      '紀念 2017 年 SegWit2X 硬分叉計畫被取消，比特幣社群成功抵禦企業集團試圖控制協議的行為，證明用戶才是比特幣的主人。',
+      '紀念 2017 年 SegWit2X 硬分叉計畫被取消，比特幣社群成功抵禦企業集團試圖控制協議的行為，證明使用者才是比特幣的主人。',
     origin: '2017 年 11 月 8 日',
     icon: '⚔️',
     celebrationIdeas: ['閱讀《區塊大小戰爭》', '執行全節點', '了解去中心化治理'],
@@ -2361,7 +2361,7 @@ export const bitcoinHolidays: BitcoinHoliday[] = [
     name: '閃電 P2P 交易日',
     nameEn: 'Lightning P2P Day',
     description:
-      '紀念去中心化閃電網路 P2P 交易平台的興起，如 RoboSats 和 LNP2PBot，讓用戶可以無需 KYC 購買比特幣。',
+      '紀念去中心化閃電網路 P2P 交易平台的興起，如 RoboSats 和 LNP2PBot，讓使用者可以無需 KYC 購買比特幣。',
     origin: '社群自發紀念',
     icon: '🤖',
     celebrationIdeas: ['嘗試 P2P 交易', '了解去中心化交易', '支持隱私權'],

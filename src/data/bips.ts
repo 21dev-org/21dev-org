@@ -123,7 +123,7 @@ export const bips: BIP[] = [
     assigned: '2012-01-29',
     replaces: [20],
     proposedReplacement: [321],
-    summary: '定義比特幣支付的 URI 格式，讓用戶可以透過點擊連結或掃描 QR Code 發起支付。',
+    summary: '定義比特幣支付的 URI 格式，讓使用者可以透過點擊連結或掃描 QR Code 發起支付。',
   },
   {
     number: 32,
