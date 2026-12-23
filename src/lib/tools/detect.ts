@@ -15,7 +15,8 @@ export type ToolId =
   | 'hash-calculator'
   | 'encoding-converter'
   | 'unit-converter'
-  | 'block-reward';
+  | 'block-reward'
+  | 'invoice-decoder';
 
 export interface Link {
   href: string;
@@ -128,8 +129,8 @@ export function detect(raw: string): Detection | null {
     return {
       kind: 'bolt11',
       title: '閃電網路發票（BOLT 11）',
-      reason: `以 ${ln.match(/^ln[a-z]+/)![0]} 開頭、bech32 字元集：這是 BOLT 11 發票。本站沒有發票解碼工具，下面的文件裡有一個逐段拆解真實發票的互動圖。`,
-      tools: [],
+      reason: `以 ${ln.match(/^ln[a-z]+/)![0]} 開頭、bech32 字元集：這是 BOLT 11 發票。解碼器會拆出金額、到期時間、付款雜湊與每一段欄位。`,
+      tools: [T('invoice-decoder', '閃電發票解碼器', ln)],
       docs: [DOC.bolt11, DOC.bolt11b],
     };
   if (/^lno1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/.test(ln))

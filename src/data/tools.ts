@@ -74,6 +74,16 @@ export const tools: Tool[] = [
     icon: `<svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>`,
   },
   {
+    id: 'invoice-decoder',
+    name: '閃電發票解碼器',
+    description:
+      'BOLT 11 發票逐段拆解：網路、金額、建立與到期時間、付款雜湊、描述、路由提示與簽章。',
+    group: 'inspect',
+    accepts: 'lnbc / lntb 開頭的閃電發票',
+    doc: { href: '/tech/lightning/invoice-encoding/', label: '發票逐段解碼' },
+    icon: `<svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>`,
+  },
+  {
     id: 'block-reward',
     name: '區塊獎勵計算器',
     description: '任意區塊高度的區塊補貼、所在減半紀元與距下次減半的區塊數。',

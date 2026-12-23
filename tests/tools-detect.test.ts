@@ -49,12 +49,13 @@ describe('detect: what it is', () => {
     expect(best('840000')).toBe('block-reward');
     expect(best('2100000000000000')).toBe('unit-converter');
   });
-  it('things the site has no tool for say so and link the doc', () => {
+  it('a BOLT 11 invoice goes to the invoice decoder; npub links the doc', () => {
     const inv =
       'lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh';
     const d = detect(inv)!;
     expect(d.kind).toBe('bolt11');
-    expect(d.tools).toEqual([]);
+    expect(d.tools[0].tool).toBe('invoice-decoder');
+    expect(d.tools[0].href.startsWith('/tools/invoice-decoder/#q=lnbc2500u')).toBe(true);
     expect(d.docs[0].href).toBe('/tech/lightning/invoice-encoding/');
     const n = detect('npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg')!;
     expect(n.kind).toBe('nip19');
