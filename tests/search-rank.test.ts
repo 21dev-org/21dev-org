@@ -5,6 +5,8 @@ import {
   scoreResult,
   isListPage,
   normalize,
+  titleMatches,
+  aliasesIn,
 } from '../src/lib/search-rank';
 
 /**
@@ -152,5 +154,101 @@ describe('search ranking', () => {
     const best = leadingTitleMatches('taproot', ranked, 10).map((r) => r.url);
     expect(best).not.toContain('/videos/taproot-upgrade/');
     expect(leadingTitleMatches('閃電發票', MEMPOOL)).toEqual([]);
+  });
+
+  it('ranks a page titled with a long sub-term of a Chinese query first', () => {
+    // 「閃電通道儲備金」: Pagefind's own top results only share characters.
+    const list = [
+      { url: '/learn/lightning/', title: '閃電網路', excerpt: '閃電通道怎麼開' },
+      { url: '/glossary/lightning-address/', title: '閃電地址', excerpt: '閃電 地址' },
+      { url: '/glossary/routing/', title: '路由', excerpt: '電 道 金' },
+      {
+        url: '/tech/lightning/channel-capacity/',
+        title: '通道容量（Channel Capacity）',
+        excerpt: '看儲備金如何讓可用金額變小',
+      },
+      {
+        url: '/tech/lightning/channel-reserve/',
+        title: '通道儲備金（Channel Reserve）',
+        excerpt: '通道儲備金',
+      },
+    ];
+    const ranked = urls('閃電通道儲備金', list, 5);
+    expect(ranked[0]).toBe('/tech/lightning/channel-reserve/');
+    // Sharing only single characters ranks below sharing a phrase (the
+    // list page /learn/lightning/ is pushed down for being a list page).
+    expect(ranked.indexOf('/glossary/routing/')).toBeGreaterThan(
+      ranked.indexOf('/glossary/lightning-address/')
+    );
+    expect(
+      leadingTitleMatches('閃電通道儲備金', rankResults('閃電通道儲備金', list)).map((r) => r.url)
+    ).toEqual(['/tech/lightning/channel-reserve/']);
+  });
+
+  it('counts a short generic sub-term in a title less than the phrase in the text', () => {
+    const list = [
+      { url: '/glossary/transaction/', title: '交易', excerpt: '一筆交易' },
+      { url: '/tech/bitcoin-core/v3-transactions/', title: 'TRUC 交易', excerpt: '交易包 交易包' },
+      { url: '/glossary/package-relay/', title: '交易包中繼', excerpt: '交易包' },
+    ];
+    expect(urls('交易包', list, 3)).toEqual([
+      '/glossary/package-relay/',
+      '/tech/bitcoin-core/v3-transactions/',
+      '/glossary/transaction/',
+    ]);
+  });
+
+  it('penalises a page that shares only scattered characters with a Chinese query', () => {
+    const scattered = scoreResult('時間鎖', { url: '/glossary/a/', title: '鎖', excerpt: '時 間' });
+    const phrase = scoreResult('時間鎖', { url: '/glossary/b/', title: '其他', excerpt: '時間' });
+    expect(scattered).toBeLessThan(0);
+    expect(phrase).toBeGreaterThan(scattered);
+  });
+
+  it('treats a title as matching when it holds most of a Chinese query', () => {
+    expect(titleMatches('閃電通道儲備金', '通道儲備金（Channel Reserve）')).toBe(true);
+    expect(titleMatches('閃電通道儲備金', '閃電網路')).toBe(false);
+    expect(titleMatches('閃電發票', '發票')).toBe(false);
+    expect(titleMatches('taproot', 'Taproot 升級')).toBe(true);
+    expect(titleMatches('taproot', 'Schnorr')).toBe(false);
+  });
+
+  it('ranks a glossary entry first when the Chinese query is one of its 又稱 synonyms', () => {
+    // Text as Pagefind indexes /glossary/seed-phrase/ (2026-12-23), shortened.
+    const seed = {
+      url: '/glossary/seed-phrase/',
+      title: '助記詞',
+      content:
+        '錢包 入門 助記詞 Seed Phrase. 又稱：種子詞、恢復詞組、Mnemonic、Recovery Phrase 助記詞是依 BIP 39',
+    };
+    expect(aliasesIn(normalize(seed.content))).toEqual([
+      '種子詞',
+      '恢復詞組',
+      'mnemonic',
+      'recovery phrase',
+    ]);
+    // The list ends where the body starts, even when the body has 「、」
+    // (/glossary/npub/ lists only 「Nostr 公鑰」).
+    expect(
+      aliasesIn(
+        normalize('npub. 又稱：Nostr 公鑰 Nostr 協定一律用十六進位表示公鑰，但公鑰、私鑰、事件 ID')
+      )
+    ).toEqual(['nostr']);
+    const list = [
+      {
+        url: '/tech/lightning/node-operation/',
+        title: '節點營運（Node Operation）',
+        content: '種子詞 種子詞 種子詞 種子詞 種子詞',
+      },
+      { url: '/bips/bip-0039/', title: 'BIP-39: 助記詞生成確定性金鑰', content: '種子 詞' },
+      seed,
+    ];
+    expect(urls('種子詞', list, 1)).toEqual(['/glossary/seed-phrase/']);
+    expect(leadingTitleMatches('種子詞', rankResults('種子詞', list)).map((r) => r.url)).toEqual([
+      '/glossary/seed-phrase/',
+    ]);
+    // Latin queries are not matched against synonyms.
+    expect(scoreResult('mnemonic', seed)).toBeLessThan(scoreResult('種子詞', seed));
+    expect(aliasesIn('沒有同義詞的頁面')).toEqual([]);
   });
 });

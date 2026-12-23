@@ -10,8 +10,16 @@
  *   > text contains the query
  *
  * and pushes transcripts, book pages, people pages and list pages down.
+ *
+ * For a Chinese query the longest piece of it that a title or the text holds
+ * as a phrase counts in proportion to its length (「通道儲備金」 is 5/7 of
+ * 「閃電通道儲備金」), so a page titled with a sub-term outranks pages that
+ * only share characters; a page sharing nothing longer than single
+ * characters is penalised.
  * Pure function: no DOM, no Pagefind, so it can be unit-tested.
  */
+
+import { hanLength, hasHan, longestSharedRun } from './search-cjk';
 
 export interface RankInput {
   url: string;
@@ -29,6 +37,19 @@ export const WEIGHTS = {
   slugToken: 1,
   content: 2,
   contentRepeated: 1,
+  /**
+   * × (sub-term length / query length), for Chinese queries. A long sub-term
+   * (see `isMainRun`) is what the title is about; a short one like 「交易」
+   * in 「交易包」 is a generic word many titles share, so it counts less.
+   */
+  titleRun: 6,
+  titleRunExact: 3,
+  titleRunShort: 2,
+  titleRunShortExact: 1,
+  contentRun: 1,
+  scattered: -4,
+  /** A glossary entry that lists a Chinese query among its 「又稱」 synonyms. */
+  alias: 8,
   list: -6,
   transcript: -4,
   book: -3,
@@ -78,6 +99,41 @@ export function isListPage(path: string): boolean {
 }
 
 /**
+ * The synonyms a glossary entry lists in its 「又稱：A、B、C」 line (only
+ * glossary pages have one), from normalised page text. The body follows
+ * after a space and may itself contain 「、」, so the list ends at the first
+ * space that is not inside a Latin phrase like 「Recovery Phrase」; an item
+ * like 「Nostr 公鑰」 is cut short rather than read into the body.
+ */
+export function aliasesIn(text: string): string[] {
+  const at = text.search(/又稱[:：]/);
+  if (at < 0) return [];
+  const words = text
+    .slice(at + 3, at + 200)
+    .trim()
+    .split(/\s+/);
+  let list = words[0] ?? '';
+  for (let i = 1; i < words.length; i++) {
+    if (!/[a-z0-9]$/i.test(list) || !/^[a-z0-9]/i.test(words[i])) break;
+    list += ' ' + words[i];
+  }
+  return list
+    .split('、')
+    .map((a) => a.trim())
+    .filter(Boolean);
+}
+
+/** Whether a Chinese query is one of the page's 「又稱」 synonyms. */
+function isAliasOf(q: string, r: RankInput): boolean {
+  return hanLength(q) >= 2 && aliasesIn(normalize(r.content ?? r.excerpt ?? '')).includes(q);
+}
+
+/** A sub-term at least 3 characters and 60% of the query long. */
+function isMainRun(run: string, qLen: number): boolean {
+  return run.length >= 3 && run.length >= 0.6 * qLen;
+}
+
+/**
  * @param aliasSlugs slugs that also mean the query, e.g. "silent-payments" for
  *   "靜默支付" once /glossary/silent-payments/ is known to be titled 靜默支付.
  */
@@ -110,6 +166,22 @@ export function scoreResult(
     if (text.split(q).length > 4) s += WEIGHTS.contentRepeated;
   }
 
+  const qLen = hanLength(q);
+  if (qLen >= 2 && !forms.includes(q) && aliasesIn(text).includes(q)) s += WEIGHTS.alias;
+  if (qLen >= 2) {
+    const titleRun = title.includes(q) ? q : longestSharedRun(q, title);
+    if (titleRun && titleRun !== q) {
+      const share = titleRun.length / qLen;
+      const main = isMainRun(titleRun, qLen);
+      s += (main ? WEIGHTS.titleRun : WEIGHTS.titleRunShort) * share;
+      if (forms.includes(titleRun))
+        s += (main ? WEIGHTS.titleRunExact : WEIGHTS.titleRunShortExact) * share;
+    }
+    const textRun = text.includes(q) ? q : longestSharedRun(q, text);
+    if (textRun && textRun !== q) s += (WEIGHTS.contentRun * textRun.length) / qLen;
+    if (!titleRun && !textRun) s += WEIGHTS.scattered;
+  }
+
   if (isListPage(path)) s += WEIGHTS.list;
   else if (path.startsWith('/videos/')) s += WEIGHTS.transcript;
   else if (path.startsWith('/books/')) s += WEIGHTS.book;
@@ -125,7 +197,7 @@ export function rankResults<T extends RankInput>(query: string, results: T[]): T
   const q = normalize(query);
   const aliasSlugs = new Set<string>();
   for (const r of results) {
-    if (!titleForms(normalize(r.title || '')).forms.includes(q)) continue;
+    if (!titleForms(normalize(r.title || '')).forms.includes(q) && !isAliasOf(q, r)) continue;
     const slug = pathOf(r.url).toLowerCase().split('/').filter(Boolean).pop();
     if (slug && !isListPage(pathOf(r.url)) && !/^(bip|nip)-\d+$/.test(slug)) aliasSlugs.add(slug);
   }
@@ -136,7 +208,22 @@ export function rankResults<T extends RankInput>(query: string, results: T[]): T
 }
 
 /**
- * The leading run of ranked results whose title contains the query (at most
+ * Whether a title is about the query: it contains the query, or (Chinese)
+ * a piece of it at least 3 characters and 60% of the query long, so
+ * 「通道儲備金（Channel Reserve）」 counts for 「閃電通道儲備金」 but
+ * 「閃電網路」 does not.
+ */
+export function titleMatches(query: string, title: string): boolean {
+  const q = normalize(query);
+  const t = normalize(title);
+  if (!q) return false;
+  if (t.includes(q)) return true;
+  if (!hasHan(q)) return false;
+  return isMainRun(longestSharedRun(q, t), hanLength(q));
+}
+
+/**
+ * The leading run of ranked results whose title matches the query (at most
  * `max`), for showing in rank order ahead of the per-section groups.
  */
 export function leadingTitleMatches<T extends RankInput>(query: string, ranked: T[], max = 5): T[] {
@@ -144,7 +231,7 @@ export function leadingTitleMatches<T extends RankInput>(query: string, ranked: 
   const out: T[] = [];
   if (!q) return out;
   for (const r of ranked) {
-    if (out.length >= max || !normalize(r.title || '').includes(q)) break;
+    if (out.length >= max || !(titleMatches(q, r.title || '') || isAliasOf(q, r))) break;
     const path = pathOf(r.url).toLowerCase();
     if (isListPage(path) || /^\/(videos|books|notable-figures)\//.test(path)) break;
     out.push(r);

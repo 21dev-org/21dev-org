@@ -31,16 +31,18 @@
   id="search-backdrop"
   class="fixed inset-0 z-50 bg-black/50 opacity-0 pointer-events-none transition-opacity duration-200"
   aria-hidden="true"
+  inert
 >
 </div>
 
-<!-- Search modal -->
+<!-- Search modal: inert while closed, so Tab and screen readers skip it -->
 <div
   id="search-modal"
   class="fixed inset-x-4 top-[10vh] md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:w-full md:max-w-2xl z-50 opacity-0 pointer-events-none scale-95 transition-all duration-200"
   role="dialog"
   aria-modal="true"
   aria-label="搜尋"
+  inert
 >
   <div
     class="bg-[var(--bg-primary)] rounded-xl shadow-2xl border border-[var(--border-default)] overflow-hidden"
@@ -62,6 +64,11 @@
       <input
         id="search-input"
         type="search"
+        role="combobox"
+        aria-label="搜尋全站"
+        aria-expanded="false"
+        aria-controls="search-list"
+        aria-autocomplete="list"
         class="flex-1 bg-transparent text-[var(--text-primary)] placeholder-[var(--text-tertiary)] outline-none text-lg"
         placeholder="搜尋文章、BIP、技術文件..."
         autocomplete="off"
@@ -82,8 +89,13 @@
       </button>
     </div>
 
+    <!-- Announces the result count to screen readers. The ids here carry a
+         search-modal- prefix: /timeline/ has its own #search-results and
+         /search/ its own #search-status, and this header comes first. -->
+    <p id="search-modal-status" role="status" aria-atomic="true" class="sr-only"></p>
+
     <!-- Search results -->
-    <div id="search-results" class="max-h-[60vh] overflow-y-auto">
+    <div id="search-modal-results" class="max-h-[60vh] overflow-y-auto">
       <!-- Initial state -->
       <div id="search-initial" class="px-4 py-8 text-center text-[var(--text-tertiary)]">
         <p>輸入關鍵字開始搜尋</p>
@@ -104,10 +116,14 @@
         <p class="text-sm mt-1" data-empty-hint>試試其他關鍵字</p>
       </div>
 
-      <!-- Results list -->
-      <ul id="search-list" class="hidden divide-y divide-[var(--border-default)]">
-        <!-- Results will be inserted here -->
-      </ul>
+      <!-- Results: a listbox of per-section groups of options (see renderResults) -->
+      <div
+        id="search-list"
+        role="listbox"
+        aria-label="搜尋結果"
+        class="hidden divide-y divide-[var(--border-default)]"
+      >
+      </div>
     </div>
 
     <!-- Search footer -->
@@ -141,11 +157,14 @@
 
 <script>
   import { leadingTitleMatches, rankResults } from '../../lib/search-rank';
+  import { escapeHtml, excerptFor, gatherHits } from '../../lib/search-cjk';
 
   interface PagefindResult {
     url: string;
     excerpt: string;
     content?: string;
+    /** meta.title, copied up for the ranker. */
+    title?: string;
     meta: {
       title?: string;
       image?: string;
@@ -153,6 +172,7 @@
   }
 
   interface PagefindSearchResult {
+    id: string;
     data: () => Promise<PagefindResult>;
   }
 
@@ -172,6 +192,15 @@
 
   let pagefind: Pagefind | null = null;
   let selectedIndex = -1;
+  /** Bumped by every search, so a slower earlier search cannot overwrite a later one. */
+  let searchSeq = 0;
+  /** The listeners of the latest initSearch run; aborted when it runs again. */
+  let listeners: AbortController | null = null;
+  /** Results shown before the rest of the candidates have loaded. */
+  const FIRST_PAINT = 8;
+  const MAX_RESULTS = 15;
+  /** After the first batch has loaded, how long to wait for the rest before painting it alone. */
+  const REST_GRACE_MS = 150;
 
   async function loadPagefind(): Promise<Pagefind | null> {
     if (pagefind) return pagefind;
@@ -188,13 +217,24 @@
     }
   }
 
+  /** An element id derived from the result's URL, so it survives a re-render. */
+  function optionId(url: string, taken: Set<string>): string {
+    const path = url.replace(/^[a-z]+:\/\/[^/]+/i, '');
+    const base =
+      'search-opt-' + (path.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') || 'home');
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    taken.add(id);
+    return id;
+  }
+
   function initSearch() {
     const button = document.getElementById('search-button');
     const backdrop = document.getElementById('search-backdrop');
     const modal = document.getElementById('search-modal');
     const closeBtn = document.getElementById('search-close');
     const input = document.getElementById('search-input') as HTMLInputElement | null;
-    const results = document.getElementById('search-results');
+    const statusLine = document.getElementById('search-modal-status');
     const initialState = document.getElementById('search-initial');
     const loadingState = document.getElementById('search-loading');
     const emptyState = document.getElementById('search-empty');
@@ -206,7 +246,7 @@
       !modal ||
       !closeBtn ||
       !input ||
-      !results ||
+      !statusLine ||
       !initialState ||
       !loadingState ||
       !emptyState ||
@@ -214,10 +254,19 @@
     )
       return;
 
+    // DOMContentLoaded and astro:page-load both fire on the first load (and
+    // astro:page-load again after every navigation): drop the previous run's
+    // listeners so each key press is handled once.
+    listeners?.abort();
+    listeners = new AbortController();
+    const on = { signal: listeners.signal };
+
     // Store references to avoid null checks in closures
     const bd = backdrop;
     const md = modal;
+    const cls = closeBtn;
     const inp = input;
+    const status = statusLine;
     const init = initialState;
     const load = loadingState;
     const empty = emptyState;
@@ -225,20 +274,59 @@
 
     let isOpen = false;
     let debounceTimer: ReturnType<typeof setTimeout>;
+    /** Where focus was before the dialog opened; it goes back there on close. */
+    let returnFocus: HTMLElement | null = null;
+    /** Elements outside the dialog made inert while it is open. */
+    let inerted: HTMLElement[] = [];
+
+    /**
+     * Make everything outside the dialog inert (the siblings of the dialog
+     * and of each of its ancestors), so neither Tab nor a screen reader's
+     * cursor can leave it. Elements that were already inert stay untouched.
+     */
+    function inertOutside() {
+      inerted = [];
+      for (
+        let node: Element | null = md;
+        node && node !== document.body;
+        node = node.parentElement
+      ) {
+        const parent: HTMLElement | null = node.parentElement;
+        if (!parent) break;
+        for (const el of Array.from<Element>(parent.children)) {
+          if (el === node || el === bd || !(el instanceof HTMLElement) || el.inert) continue;
+          el.inert = true;
+          inerted.push(el);
+        }
+      }
+    }
+
+    function restoreOutside() {
+      for (const el of inerted) el.inert = false;
+      inerted = [];
+    }
 
     function openModal() {
+      if (isOpen) return;
       isOpen = true;
+      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      bd.inert = false;
+      md.inert = false;
+      inertOutside();
       bd.classList.remove('opacity-0', 'pointer-events-none');
       bd.classList.add('opacity-100');
       md.classList.remove('opacity-0', 'pointer-events-none', 'scale-95');
       md.classList.add('opacity-100', 'scale-100');
       document.body.style.overflow = 'hidden';
       inp.focus();
-      loadPagefind();
+      void loadPagefind();
     }
 
     function closeModal() {
+      if (!isOpen) return;
       isOpen = false;
+      searchSeq++;
+      clearTimeout(debounceTimer);
       bd.classList.add('opacity-0', 'pointer-events-none');
       bd.classList.remove('opacity-100');
       md.classList.add('opacity-0', 'pointer-events-none', 'scale-95');
@@ -247,6 +335,22 @@
       inp.value = '';
       showInitial();
       selectedIndex = -1;
+      restoreOutside();
+      md.inert = true;
+      bd.inert = true;
+      const back = returnFocus;
+      returnFocus = null;
+      if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true });
+    }
+
+    /** Set the screen-reader status line; a repeat of the same text is still announced. */
+    function announce(text: string) {
+      status.textContent = text && status.textContent === text ? text + '\u00a0' : text;
+    }
+
+    function setExpanded(expanded: boolean) {
+      inp.setAttribute('aria-expanded', String(expanded));
+      if (!expanded) inp.removeAttribute('aria-activedescendant');
     }
 
     function showInitial() {
@@ -254,6 +358,8 @@
       load.classList.add('hidden');
       empty.classList.add('hidden');
       list.classList.add('hidden');
+      setExpanded(false);
+      announce('');
     }
 
     function showLoading() {
@@ -261,13 +367,16 @@
       load.classList.remove('hidden');
       empty.classList.add('hidden');
       list.classList.add('hidden');
+      setExpanded(false);
     }
 
-    function showEmpty() {
+    function showEmpty(message = '沒有結果') {
       init.classList.add('hidden');
       load.classList.add('hidden');
       empty.classList.remove('hidden');
       list.classList.add('hidden');
+      setExpanded(false);
+      announce(message);
     }
 
     function showResults() {
@@ -275,9 +384,12 @@
       load.classList.add('hidden');
       empty.classList.add('hidden');
       list.classList.remove('hidden');
+      setExpanded(true);
     }
 
-    // Category mapping for URL paths
+    // Category mapping for URL paths. The colour is drawn as a dot beside the
+    // label; the label text itself uses --text-secondary, since these
+    // colours on the light header background are below 4.5:1.
     const categoryMap: Record<string, { label: string; color: string }> = {
       bips: { label: 'BIP 提案', color: '#3B82F6' },
       'tech/bitcoin-core': { label: 'Bitcoin Core', color: '#F7931A' },
@@ -352,6 +464,7 @@
     }
 
     async function performSearch(query: string) {
+      const seq = ++searchSeq;
       if (!query.trim()) {
         showInitial();
         return;
@@ -359,41 +472,80 @@
 
       showLoading();
       const pf = await loadPagefind();
+      if (seq !== searchSeq) return;
+      const t = empty.querySelector('[data-empty-title]');
+      const h = empty.querySelector('[data-empty-hint]');
       if (!pf) {
-        showEmpty();
-        const t = emptyState?.querySelector('[data-empty-title]');
-        const h = emptyState?.querySelector('[data-empty-hint]');
         if (t) t.textContent = '搜尋暫時無法使用';
         if (h) h.textContent = '索引載入失敗，請稍後再試或重新整理頁面。';
+        showEmpty('搜尋暫時無法使用');
         return;
       }
-      {
-        const t = emptyState?.querySelector('[data-empty-title]');
-        const h = emptyState?.querySelector('[data-empty-hint]');
-        if (t) t.textContent = '找不到相關結果';
-        if (h) h.textContent = '試試其他關鍵字';
-      }
+      if (t) t.textContent = '找不到相關結果';
+      if (h) h.textContent = '試試其他關鍵字';
 
-      const search = await pf.search(query);
-      if (search.results.length === 0) {
+      // Pagefind splits a Chinese query into single characters and ORs them,
+      // so the page about the term can sit below pages that merely share
+      // characters. For a Chinese query gatherHits also searches its sub-terms
+      // (閃電通道儲備金 → 通道儲備金, 儲備金 …) and looks deeper (top 60);
+      // rankResults (src/lib/search-rank.ts) then scores phrase matches in
+      // titles and text and pushes transcripts, books and list pages down.
+      const { first, rest, total } = await gatherHits((q) => pf.search(q), query);
+      if (seq !== searchSeq) return;
+      if (total === 0) {
         showEmpty();
         return;
       }
 
-      // Save to recent searches
       saveRecentSearch(query);
 
-      // Load result data. Pagefind splits CJK queries into single characters,
-      // so pages that merely share a character can outrank the page about the
-      // term; re-rank (src/lib/search-rank.ts) so the explainer titled with the
-      // term leads and transcripts, book pages and list pages follow.
-      const loaded = await Promise.all(
-        search.results.slice(0, 30).map((r: PagefindSearchResult) => r.data())
-      );
-      const resultsData = rankResults(
-        query,
-        loaded.map((d) => ({ ...d, title: d.meta?.title }))
-      ).slice(0, 15);
+      const loadData = (hits: PagefindSearchResult[]) =>
+        Promise.all(
+          hits.map((hit) =>
+            hit.data().then(
+              (d) => ({ ...d, title: d.meta?.title }),
+              () => null
+            )
+          )
+        ).then((loaded) => loaded.filter((d) => d !== null));
+      // Both batches load in parallel; the first is the likeliest candidates.
+      // If the rest lands within REST_GRACE_MS of the first, paint once with
+      // everything ranked; otherwise paint the first batch's top 8 now so a
+      // slow connection still sees results, and re-rank when the rest arrives.
+      const firstLoad = loadData(first);
+      const restLoad = loadData(rest);
+      const firstData = await firstLoad;
+      if (seq !== searchSeq) return;
+      const restInTime = await Promise.race([
+        restLoad,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), REST_GRACE_MS)),
+      ]);
+      if (seq !== searchSeq) return;
+      if (restInTime) {
+        const all = rankResults(query, [...firstData, ...restInTime]);
+        renderResults(query, all.slice(0, MAX_RESULTS), true);
+        return;
+      }
+      renderResults(query, rankResults(query, firstData).slice(0, FIRST_PAINT), false);
+      const restData = await restLoad;
+      if (seq !== searchSeq) return;
+      const all = rankResults(query, [...firstData, ...restData]).slice(0, MAX_RESULTS);
+      renderResults(query, all, true);
+    }
+
+    /**
+     * Render the results as a listbox: one group per section (「最相關」
+     * first), each option a link with a URL-derived id that the input's
+     * aria-activedescendant points at. `final` announces the count.
+     */
+    function renderResults(query: string, resultsData: PagefindResult[], final: boolean) {
+      if (resultsData.length === 0) {
+        if (final) showEmpty();
+        return;
+      }
+      // Keep the keyboard selection on the same page across the second paint.
+      const selected = list.querySelectorAll<HTMLAnchorElement>('.search-result')[selectedIndex];
+      const selectedHref = selected?.getAttribute('href') ?? null;
 
       // The pages titled with the query lead in rank order under 「最相關」;
       // grouping them by section would let a weak hit in the first section
@@ -411,112 +563,158 @@
         grouped.set(k, v);
       }
 
-      // Render grouped results
       let html = '';
       let globalIndex = 0;
+      let groupIndex = 0;
+      const taken = new Set<string>();
+      selectedIndex = -1;
 
       for (const [categoryLabel, categoryResults] of grouped) {
-        const category = categoryResults[0]?.category;
-        const color = category?.color || '#78716C';
-
-        html += `
-          <li class="px-4 py-2 bg-[var(--bg-secondary)] border-b border-[var(--border-default)]">
-            <span class="text-xs font-semibold uppercase tracking-wider" style="color: ${color}">
-              ${categoryLabel} (${categoryResults.length})
-            </span>
-          </li>
-        `;
+        const color = categoryResults[0]?.category?.color || '#78716C';
+        const groupId = `search-group-${groupIndex++}`;
+        let options = '';
 
         for (const result of categoryResults) {
-          html += `
-            <li>
-              <a
-                href="${result.url}"
-                class="search-result block px-4 py-3 hover:bg-[var(--bg-secondary)] transition-colors ${globalIndex === selectedIndex ? 'bg-[var(--bg-secondary)]' : ''}"
-                data-index="${globalIndex}"
-              >
-                <div class="font-medium text-[var(--text-primary)]">${result.meta?.title || 'Untitled'}</div>
-                <div class="text-sm text-[var(--text-secondary)] line-clamp-2 mt-1">${result.excerpt}</div>
-              </a>
-            </li>
+          const id = optionId(result.url, taken);
+          if (selectedHref !== null && result.url === selectedHref) selectedIndex = globalIndex;
+          options += `
+            <a
+              id="${id}"
+              role="option"
+              aria-selected="false"
+              aria-labelledby="${id}-t"
+              aria-describedby="${id}-d"
+              tabindex="-1"
+              href="${escapeHtml(result.url)}"
+              class="search-result block px-4 py-3 hover:bg-[var(--bg-secondary)] transition-colors"
+            >
+              <div id="${id}-t" class="font-medium text-[var(--text-primary)]">${escapeHtml(result.meta?.title || 'Untitled')}</div>
+              <div id="${id}-d" class="text-sm text-[var(--text-secondary)] line-clamp-2 mt-1">${excerptFor(query, result)}</div>
+            </a>
           `;
           globalIndex++;
         }
+
+        html += `
+          <div role="presentation">
+            <div
+              id="${groupId}"
+              aria-hidden="true"
+              class="flex items-center gap-2 px-4 py-2 bg-[var(--bg-secondary)] border-b border-[var(--border-default)]"
+            >
+              <span class="h-2 w-2 shrink-0 rounded-full" style="background-color: ${color}"></span>
+              <span class="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                ${escapeHtml(categoryLabel)} (${categoryResults.length})
+              </span>
+            </div>
+            <div role="group" aria-labelledby="${groupId}" class="divide-y divide-[var(--border-default)]">
+              ${options}
+            </div>
+          </div>
+        `;
       }
 
       list.innerHTML = html;
       showResults();
-      selectedIndex = -1;
+      updateSelection(false);
+      if (final) announce(`找到 ${globalIndex} 筆結果`);
     }
 
-    function updateSelection() {
-      const items = list.querySelectorAll('.search-result');
+    /** Highlight the selected option and point aria-activedescendant at it. */
+    function updateSelection(scroll = true) {
+      const items = list.querySelectorAll<HTMLElement>('.search-result');
       items.forEach((item, index) => {
-        if (index === selectedIndex) {
-          item.classList.add('bg-[var(--bg-secondary)]');
-          item.scrollIntoView({ block: 'nearest' });
-        } else {
-          item.classList.remove('bg-[var(--bg-secondary)]');
-        }
+        const isSelected = index === selectedIndex;
+        item.setAttribute('aria-selected', String(isSelected));
+        // No smooth scrolling here; global.css also turns it off for
+        // prefers-reduced-motion.
+        if (isSelected && scroll) item.scrollIntoView({ block: 'nearest' });
       });
+      const active = items[selectedIndex];
+      if (active) inp.setAttribute('aria-activedescendant', active.id);
+      else inp.removeAttribute('aria-activedescendant');
     }
 
     // Event listeners
-    button.addEventListener('click', openModal);
+    button.addEventListener('click', openModal, on);
     // Start fetching the index before the click lands
-    button.addEventListener('pointerenter', () => void loadPagefind(), { once: true });
-    button.addEventListener('focus', () => void loadPagefind(), { once: true });
-    bd.addEventListener('click', closeModal);
-    closeBtn.addEventListener('click', closeModal);
+    button.addEventListener('pointerenter', () => void loadPagefind(), { once: true, ...on });
+    button.addEventListener('focus', () => void loadPagefind(), { once: true, ...on });
+    bd.addEventListener('click', closeModal, on);
+    cls.addEventListener('click', closeModal, on);
 
     // Keyboard shortcuts
-    document.addEventListener('keydown', (e) => {
-      // Open with Cmd/Ctrl + K
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        if (isOpen) {
-          closeModal();
-        } else {
-          openModal();
-        }
-      }
-
-      // Close with Escape
-      if (e.key === 'Escape' && isOpen) {
-        closeModal();
-      }
-
-      // Navigate results with arrow keys
-      if (isOpen && !list.classList.contains('hidden')) {
-        const items = list.querySelectorAll('.search-result');
-        if (e.key === 'ArrowDown') {
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        // Open with Cmd/Ctrl + K
+        if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
           e.preventDefault();
-          selectedIndex = Math.min(selectedIndex + 1, items.length - 1);
-          updateSelection();
-        } else if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          selectedIndex = Math.max(selectedIndex - 1, 0);
-          updateSelection();
-        } else if (e.key === 'Enter' && selectedIndex >= 0) {
-          e.preventDefault();
-          const selectedItem = items[selectedIndex] as HTMLAnchorElement;
-          if (selectedItem) {
+          if (isOpen) {
             closeModal();
-            window.location.href = selectedItem.href;
+          } else {
+            openModal();
+          }
+          return;
+        }
+
+        if (!isOpen) return;
+
+        // Close with Escape
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeModal();
+          return;
+        }
+
+        // Keep Tab inside the dialog: its tab stops are the input and the
+        // close button (the options are reached with the arrow keys).
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          const stops: HTMLElement[] = [inp, cls];
+          const at = stops.indexOf(document.activeElement as HTMLElement);
+          const next = at < 0 ? 0 : (at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length;
+          stops[next].focus();
+          return;
+        }
+
+        // Navigate results with arrow keys
+        if (!list.classList.contains('hidden')) {
+          const items = list.querySelectorAll<HTMLAnchorElement>('.search-result');
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            selectedIndex = Math.min(selectedIndex + 1, items.length - 1);
+            updateSelection();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            selectedIndex = Math.max(selectedIndex - 1, 0);
+            updateSelection();
+          } else if (e.key === 'Enter' && selectedIndex >= 0) {
+            e.preventDefault();
+            const selectedItem = items[selectedIndex];
+            if (selectedItem) {
+              closeModal();
+              window.location.href = selectedItem.href;
+            }
           }
         }
-      }
-    });
+      },
+      on
+    );
 
     // Search input handler with debounce
-    inp.addEventListener('input', () => {
-      clearTimeout(debounceTimer);
-      // fetch the index chunks for what is typed so far while the debounce runs
-      if (inp.value.trim()) void pagefind?.preload(inp.value.trim());
-      debounceTimer = setTimeout(() => {
-        performSearch(inp.value);
-      }, 150);
-    });
+    inp.addEventListener(
+      'input',
+      () => {
+        clearTimeout(debounceTimer);
+        // fetch the index chunks for what is typed so far while the debounce runs
+        if (inp.value.trim()) void pagefind?.preload(inp.value.trim());
+        debounceTimer = setTimeout(() => {
+          void performSearch(inp.value);
+        }, 150);
+      },
+      on
+    );
   }
 
   // Initialize on page load
@@ -526,6 +724,18 @@
 </script>
 
 <style is:global>
+  /* The option the arrow keys point at (focus stays in the input). */
+  .search-result[aria-selected='true'] {
+    background-color: var(--bg-tertiary);
+    box-shadow: inset 3px 0 0 var(--accent-ink);
+  }
+  @media (forced-colors: active) {
+    .search-result[aria-selected='true'] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+
   /* Highlight search matches */
   .search-result mark {
     background-color: rgba(247, 147, 26, 0.3);
