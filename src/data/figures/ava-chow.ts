@@ -7,7 +7,7 @@ const BIPS =
 const WORK = 'https://wuille.net/work/';
 
 export const figure: Figure = {
-  slug: 'andrew-chow',
+  slug: 'ava-chow',
   name: 'Ava Chow',
   group: 'core',
   tagline: 'Bitcoin Core 與 HWI 的維護者，PSBT（BIP 174）的作者。',

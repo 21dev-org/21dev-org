@@ -8,6 +8,10 @@ const dates = gitDates();
 
 export default defineConfig({
   site: 'https://21dev.org',
+  // Former slugs kept as redirects so old links and search results still land
+  redirects: {
+    '/notable-figures/andrew-chow/': '/notable-figures/ava-chow/',
+  },
   integrations: [
     tailwind({ applyBaseStyles: false }),
     sitemap({
